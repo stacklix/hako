@@ -615,7 +615,7 @@ private struct InvestmentLifecycleActions: View {
 
 private struct InvestmentSettings: View {
     private enum Sheet: Hashable, Identifiable {
-        case credential(InvestmentQuoteSource), dataBackup
+        case channel(MarketAPIProvider), dataBackup
         var id: Self { self }
     }
 
@@ -662,14 +662,11 @@ private struct InvestmentSettings: View {
                 Text("仅影响总览卡片的历史总盈亏。按已交保费时，在保保单以已交保费替代现金价值，已退保的实际盈亏仍保留。")
             }
             Section {
-                InvestmentQuoteChannels()
-                ForEach(InvestmentQuoteSource.allCases) { source in
-                    credentialLink(source)
-                }
+                InvestmentQuoteChannels { channel in sheet = .channel(channel.provider) }
             } header: {
                 Text("行情接口")
             } footer: {
-                Text("密钥由主应用统一配置和验证；点击接口可查看最近24小时的成功与失败调用量。")
+                Text("密钥由主应用统一配置和验证。所有渠道均可查看最近24小时调用图表、失败详情及接口用途。")
                 if !store.quoteStatus.isEmpty { Text(store.quoteStatus) }
             }
             Section {
@@ -716,7 +713,10 @@ private struct InvestmentSettings: View {
         .onAppear { store.refreshCredentialStatus() }
         .sheet(item: $sheet) { item in
             switch item {
-            case .credential(let source): InvestmentQuoteCredentialStatus(source: source)
+            case .channel(let provider):
+                if let channel = InvestmentChannelCatalog.all.first(where: { $0.provider == provider }) {
+                    InvestmentQuoteChannelDetail(channel: channel)
+                }
             case .dataBackup: InvestmentDataBackupSettings()
             }
         }
@@ -733,21 +733,6 @@ private struct InvestmentSettings: View {
         .alert("操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
-    }
-
-    private func credentialLink(_ source: InvestmentQuoteSource) -> some View {
-        Button { sheet = .credential(source) } label: {
-            HStack {
-                Text(source.title)
-                Spacer()
-                HakoCredentialStatus(key: source.credentialKey)
-                InvestmentChevron()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .investmentListRow()
-        .accessibilityHint("查看调用统计；密钥由主应用统一管理")
     }
 
     private func prepareExport() async {
@@ -1050,22 +1035,69 @@ private struct SectionReportTotals: View {
     }
 }
 
-private struct InvestmentQuoteCredentialStatus: View {
-    let source: InvestmentQuoteSource
+private struct InvestmentQuoteChannelDetail: View {
+    let channel: InvestmentChannelDefinition
     @StateObject private var usage = InvestmentAPIUsageState()
     var body: some View {
-        SettingsSheet(title: source.title) {
+        SettingsSheet(title: channel.title) {
             Form {
                 Section {
-                    LabeledContent(source.credential) { HakoCredentialStatus(key: source.credentialKey) }
-                        .investmentListRow()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(channel.coverage).font(.subheadline)
+                        Text(channel.host).font(.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }.padding(.vertical, 6).investmentListRow()
+                    if let key = channel.credentialKey {
+                        LabeledContent(channel.credentialName) { HakoCredentialStatus(key: key) }
+                            .investmentListRow()
+                    } else {
+                        LabeledContent("公共行情", value: "无需密钥").investmentListRow()
+                    }
+                } header: {
+                    Text("渠道信息")
                 } footer: {
-                    Text("密钥由主应用统一管理，请前往主应用设置的“金融 API Token”配置或验证。")
+                    if channel.credentialKey != nil {
+                        Text("密钥由主应用统一管理，请前往主应用设置的“金融 API Token”配置或验证。")
+                    }
                 }
-                InvestmentAPIUsageChart(source: source, usage: usage)
+                if channel.provider == .tushare {
+                    Section("比较基准") {
+                        LabeledContent("沪深300", value: "index_daily · 000300.SH")
+                            .font(.subheadline).investmentListRow()
+                        LabeledContent("标普500", value: "index_global · SPX")
+                            .font(.subheadline).investmentListRow()
+                    }
+                }
+                Section("使用的接口（\(channel.endpoints.count)项）") {
+                    ForEach(channel.endpoints) { endpoint in
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(endpoint.method).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                Text(endpoint.detail).font(.subheadline)
+                                if channel.provider == .tushare {
+                                    Text("请求 api.tushare.pro，正文 api_name 指定对应接口。")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .fixedSize(horizontal: false, vertical: true)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(endpoint.name).font(.subheadline.monospaced())
+                                Text(endpoint.purpose).font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 4)
+                        }
+                        .tint(.primary)
+                        .investmentListRow()
+                    }
+                }
+                Section("数据使用方式") {
+                    Text(channel.policy).font(.subheadline).investmentListRow()
+                }
+                InvestmentAPIUsageChart(provider: channel.provider, usage: usage)
             }
         }
-        .task(id: source) { await usage.observe(source) }
+        .task(id: channel.provider) { await usage.observe(channel.provider) }
     }
 }
 

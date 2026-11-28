@@ -58,6 +58,12 @@ internal static class AgentDirectChecks
     }
     public static async Task RunAsync()
     {
+        Check(WorkshopRegistration.IsRemoteNdis("Remote NDIS based Internet Sharing Device")
+            && WorkshopRegistration.IsRemoteNdis("remote ndis compatible device")
+            && WorkshopRegistration.IsRemoteNdis("USB RNDIS Adapter"), "Remote NDIS sharing adapters must be excluded from Workshop discovery");
+        Check(!WorkshopRegistration.IsRemoteNdis("Intel(R) Ethernet Controller I226-V #2")
+            && !WorkshopRegistration.IsRemoteNdis("Intel(R) Wi-Fi 6 AX201")
+            && !WorkshopRegistration.IsRemoteNdis("NDIS Ethernet Adapter"), "Workshop filtering must retain ordinary Ethernet and Wi-Fi adapters");
         var directory = Path.Combine(Path.GetTempPath(), "hako-direct-" + Guid.NewGuid().ToString("N"));
         var storage = Path.Combine(directory, "code-workshop");
         Directory.CreateDirectory(storage);

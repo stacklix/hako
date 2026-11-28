@@ -3,7 +3,8 @@ import Foundation
 enum InvestmentBenchmark: String, CaseIterable, Identifiable, Sendable {
     case sp500 = "标普500", hs300 = "沪深300"
     var id: Self { self }
-    var quoteID: String { self == .sp500 ? "100.SPX" : "1.000300" }
+    var tushareAPI: String { self == .sp500 ? "index_global" : "index_daily" }
+    var symbol: String { self == .sp500 ? "SPX" : "000300.SH" }
 
     func effectiveDay(session: Date, now: Date) -> Date? {
         let close = self == .sp500 ? InvestmentBook.usEquityClose(on: session)

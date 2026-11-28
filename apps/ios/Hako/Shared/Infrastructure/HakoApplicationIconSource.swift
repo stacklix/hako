@@ -1,4 +1,4 @@
-/// Child-owned artwork key. The host loads its transparent PNG and applies tint.
+/// Child-owned asset catalog key. The host resolves its artwork and applies tint.
 enum HakoApplicationIconSource: Equatable {
     case asset(String)
 }

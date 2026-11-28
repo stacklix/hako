@@ -39,7 +39,7 @@ struct SwissArmyKnifeView: View {
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
         }
-        .navigationTitle("瑞士军刀")
+        .navigationTitle(HakoApplications.Application.swissArmyKnife.title)
         .navigationBarTitleDisplayMode(.large)
     }
 }

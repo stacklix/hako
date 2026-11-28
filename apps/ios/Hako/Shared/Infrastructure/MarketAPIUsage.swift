@@ -7,7 +7,7 @@ enum MarketAPIRequestContext {
     @TaskLocal static var reason: String?
 }
 
-// Transport channels include public sources without adding them to credential usage settings.
+// Transport channels coordinate requests independently of the usage settings catalogue.
 enum MarketAPIChannel: String, Sendable {
     case twelveData, tushare, eastmoney, binance, coinbase, ecb
 
@@ -182,14 +182,26 @@ actor MarketAPIRequestGate {
 }
 
 enum MarketAPIProvider: String, Codable, CaseIterable, Sendable {
-    case tushare, twelveData
+    case tushare, twelveData, eastmoney, tiantianFund, binance
+
+    var title: String {
+        switch self {
+        case .tushare: "Tushare Pro"
+        case .twelveData: "Twelve Data"
+        case .eastmoney: "东方财富"
+        case .tiantianFund: "天天基金"
+        case .binance: "Binance"
+        }
+    }
 
     static func matching(_ host: String?) -> Self? {
-        switch host?.lowercased() {
-        case "api.tushare.pro": .tushare
-        case "api.twelvedata.com": .twelveData
-        default: nil
-        }
+        guard let host = host?.lowercased() else { return nil }
+        if host == "api.tushare.pro" { return .tushare }
+        if host == "api.twelvedata.com" { return .twelveData }
+        if host == "api.fund.eastmoney.com" { return .tiantianFund }
+        if host == "eastmoney.com" || host.hasSuffix(".eastmoney.com") { return .eastmoney }
+        if host == "data-api.binance.vision" || host == "www.binance.com" { return .binance }
+        return nil
     }
 }
 
@@ -218,6 +230,11 @@ struct MarketAPIFailure: Codable, Identifiable, Equatable, Sendable {
     let httpStatus: Int?
     let code: String?
     let message: String
+    var symbol: String? = nil
+    var exchange: String? = nil
+    var queryRange: String? = nil
+    var reason: String? = nil
+    var responseBody: String? = nil
 
     var title: String {
         if httpStatus == 429 || code == "429" { return "请求频率超限" }
@@ -228,10 +245,14 @@ struct MarketAPIFailure: Codable, Identifiable, Equatable, Sendable {
     }
 
     var diagnosticText: String {
-        let providerName = provider == .tushare ? "Tushare Pro" : "Twelve Data"
-        return "\(providerName)\n请求时间：\(time.formatted(.iso8601))\n接口：\(endpoint)\nHTTP 状态："
+        return "\(provider.title)\n请求时间：\(time.formatted(.iso8601))\n接口：\(endpoint)\nHTTP 状态："
             + (httpStatus.map(String.init) ?? "未收到响应")
             + (code.map { "\n错误码：" + $0 } ?? "") + "\n错误信息：\n" + message
+            + (symbol.map { "\n请求标的：" + $0 } ?? "")
+            + (exchange.map { "\n交易所：" + $0 } ?? "")
+            + (queryRange.map { "\n查询区间：" + $0 } ?? "")
+            + (reason.map { "\n触发原因：" + $0 } ?? "")
+            + (responseBody.map { "\n响应正文：\n" + $0 } ?? "")
     }
 }
 
@@ -239,6 +260,11 @@ struct MarketAPIFailureDetail: Sendable {
     let httpStatus: Int?
     let code: String?
     let message: String
+    var symbol: String? = nil
+    var exchange: String? = nil
+    var queryRange: String? = nil
+    var reason: String? = nil
+    var responseBody: String? = nil
 }
 
 // Device-wide request attempts, not vendor billing credits. Never store request URLs or keys.
@@ -304,15 +330,20 @@ actor MarketAPIUsage {
                                          data: Data? = nil, error: Error? = nil, secrets: [String] = [], reason: String? = nil) -> MarketAPIFailureDetail {
         let http = response as? HTTPURLResponse
         let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        let redactor = HTTPLogRedactor(request: request, secrets: secrets)
+        var redactor = HTTPLogRedactor(request: request, secrets: secrets)
+        // Discover secrets in structured error responses before rendering any echoed message.
+        let responseBody = data.map { redactor.responseBody($0, contentType: http?.value(forHTTPHeaderField: "Content-Type")) }
         var code: String?
         if let number = object?["code"] as? NSNumber { code = number.stringValue }
+        else if let value = object?["code"] as? String { code = value }
+        else if let number = (object?["ErrCode"] ?? object?["rc"]) as? NSNumber { code = number.stringValue }
         let message: String
         if let error {
             let cause = error as NSError
             code = "\(cause.domain) \(cause.code)"
             message = cause.localizedDescription
-        } else if let reason = (object?["message"] as? String) ?? (object?["msg"] as? String), !reason.isEmpty {
+        } else if let reason = (object?["message"] as? String) ?? (object?["msg"] as? String)
+                    ?? (object?["ErrMsg"] as? String), !reason.isEmpty {
             message = reason
         } else if object == nil, let data, data.count <= HTTPLogRedactor.bodyLimit,
                   let body = String(data: data, encoding: .utf8), !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -330,17 +361,24 @@ actor MarketAPIUsage {
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         let params = body?["params"] as? [String: Any] ?? [:]
         func parameter(_ name: String) -> String? { query.first { $0.name == name }?.value ?? params[name] as? String }
-        var context: [String] = []
-        if let symbol = parameter("symbol") ?? parameter("ts_code") { context.append("请求标的：" + symbol) }
-        if let mic = parameter("mic_code") { context.append("交易所 MIC：" + mic) }
-        if let exchange = parameter("exchange") { context.append("交易所：" + exchange) }
-        if let start = parameter("start_date"), let end = parameter("end_date") { context.append("查询区间：" + start + " 至 " + end) }
-        let cause = reason ?? ["/symbol_search": "标的搜索", "/api_usage": "连接测试", "/quote": "最新股票报价"][request.url?.path ?? ""]
-        if let cause { context.append("触发原因：" + cause) }
-        let diagnostic = redactor.diagnosticText(message, limit: 1400) + (context.isEmpty ? "" : "\n\n" + context.joined(separator: "\n"))
+        let symbol = parameter("symbol") ?? parameter("ts_code") ?? parameter("secid") ?? parameter("fundCode") ?? parameter("input")
+        let exchange = [parameter("mic_code"), parameter("exchange")].compactMap { $0 }.joined(separator: " · ")
+        let start = parameter("start_date") ?? parameter("startDate") ?? parameter("beg") ?? parameter("startTime")
+        let end = parameter("end_date") ?? parameter("endDate") ?? parameter("end") ?? parameter("endTime")
+        let range = start.flatMap { first in end.map { first + " 至 " + $0 } }
+        let cause = reason ?? ["/symbol_search": "标的搜索", "/api_usage": "连接测试", "/quote": "最新股票报价",
+            "/api/suggest/get": "标的搜索", "/api/qt/stock/get": "标的元数据核对",
+            "/api/qt/stock/kline/get": "历史行情补数", "/f10/lsjz": "基金公布净值",
+            "/api/v3/exchangeInfo": "加密交易对目录", "/api/v3/ticker/price": "最新现货报价",
+            "/api/v3/klines": "加密历史日价", "/bapi/asset/v2/public/asset/asset/get-all-asset": "公开币种名称"][request.url?.path ?? ""]
         return MarketAPIFailureDetail(httpStatus: http?.statusCode,
             code: code.map { redactor.diagnosticText($0, limit: 128) },
-            message: redactor.diagnosticText(diagnostic))
+            message: redactor.diagnosticText(message, limit: 1400),
+            symbol: symbol.map { redactor.diagnosticText($0, limit: 160) },
+            exchange: exchange.isEmpty ? nil : redactor.diagnosticText(exchange, limit: 160),
+            queryRange: range.map { redactor.diagnosticText($0, limit: 160) },
+            reason: cause.map { redactor.diagnosticText($0, limit: 160) },
+            responseBody: responseBody.map { redactor.diagnosticText($0, limit: 4096) })
     }
 
     private static func endpoint(for request: URLRequest) -> String {
@@ -350,7 +388,9 @@ actor MarketAPIUsage {
            let api = object["api_name"] as? String,
            api.range(of: #"^[a-zA-Z0-9_]{1,64}$"#, options: .regularExpression) != nil { return api }
         let path = request.url?.path ?? ""
-        return ["/quote", "/time_series", "/symbol_search", "/api_usage"].contains(path) ? path : "行情接口"
+        return ["/quote", "/time_series", "/symbol_search", "/api_usage", "/api/suggest/get", "/api/qt/stock/get",
+                "/api/qt/stock/kline/get", "/f10/lsjz", "/api/v3/exchangeInfo", "/api/v3/ticker/price",
+                "/api/v3/klines", "/bapi/asset/v2/public/asset/asset/get-all-asset"].contains(path) ? path : "行情接口"
     }
 
     @discardableResult private func prune(at date: Date) -> Bool {
@@ -375,7 +415,8 @@ actor MarketAPIUsage {
     nonisolated static func outcome(for request: URLRequest, response: URLResponse, data: Data) -> Outcome {
         guard let provider = MarketAPIProvider.matching(request.url?.host),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .failed }
+              let json = try? JSONSerialization.jsonObject(with: data) else { return .failed }
+        let object = json as? [String: Any] ?? [:]
         switch provider {
         case .tushare:
             return (object["code"] as? NSNumber)?.intValue == 0 && object["data"] is [String: Any] ? .succeeded : .failed
@@ -397,6 +438,37 @@ actor MarketAPIUsage {
             default: break
             }
             return .succeeded
+        case .eastmoney:
+            if request.url?.path == "/api/suggest/get" {
+                guard let table = object["QuotationCodeTable"] as? [String: Any],
+                      (table["Status"] as? NSNumber)?.intValue == 0, table["Data"] is [[String: Any]] else { return .failed }
+            } else {
+                guard (object["rc"] as? NSNumber)?.intValue == 0, let table = object["data"] as? [String: Any] else { return .failed }
+                if request.url?.path == "/api/qt/stock/kline/get", !(table["klines"] is [String]) { return .failed }
+            }
+            return .succeeded
+        case .tiantianFund:
+            guard (object["ErrCode"] as? NSNumber)?.intValue == 0,
+                  let table = object["Data"] as? [String: Any], table["LSJZList"] is [[String: Any]],
+                  table["FundType"] as? String != "005", !(table["SYType"] as? String ?? "").contains("万份") else { return .failed }
+            return .succeeded
+        case .binance:
+            if let code = object["code"] as? NSNumber, code.intValue != 0 { return .failed }
+            switch request.url?.path {
+            case "/api/v3/klines": return json is [[Any]] ? .succeeded : .failed
+            case "/api/v3/exchangeInfo": return object["symbols"] is [[String: Any]] ? .succeeded : .failed
+            case "/api/v3/ticker/price":
+                let requested = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "symbol" }?.value
+                guard let requested, object["symbol"] as? String == requested,
+                      let price = (object["price"] as? String).flatMap(Double.init), price.isFinite, price > 0 else { return .failed }
+                return .succeeded
+            case "/bapi/asset/v2/public/asset/asset/get-all-asset":
+                guard object["success"] as? Bool != false,
+                      object["code"] == nil || object["code"] as? String == "000000",
+                      object["data"] is [[String: Any]] else { return .failed }
+                return .succeeded
+            default: return .failed
+            }
         }
     }
 
@@ -410,7 +482,12 @@ actor MarketAPIUsage {
                 failures?.append(.init(id: UUID(), provider: provider, time: date,
                     endpoint: redactor.diagnosticText(Self.endpoint(for: request), limit: 128),
                     httpStatus: detail.httpStatus, code: detail.code.map { redactor.diagnosticText($0, limit: 128) },
-                    message: redactor.diagnosticText(detail.message)))
+                    message: redactor.diagnosticText(detail.message),
+                    symbol: detail.symbol.map { redactor.diagnosticText($0, limit: 160) },
+                    exchange: detail.exchange.map { redactor.diagnosticText($0, limit: 160) },
+                    queryRange: detail.queryRange.map { redactor.diagnosticText($0, limit: 160) },
+                    reason: detail.reason.map { redactor.diagnosticText($0, limit: 160) },
+                    responseBody: detail.responseBody.map { redactor.diagnosticText($0, limit: 4096) }))
                 try persistFailures(at: max(date, failures?.map(\.time).max() ?? date))
             } catch { failuresPersistenceFailed = true }
         }

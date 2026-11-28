@@ -25,32 +25,64 @@ extension InvestmentMarketDataTests {
         }
     }
 
-    static func eastmoneyBenchmarkIdentitiesAndClosingDates() async throws {
-        let calendar = InvestmentBook.calendar
-        let day = calendar.date(from: DateComponents(year: 2026, month: 11, day: 18))!
+    static func tushareBenchmarkIdentitiesAndClosingDates() async throws {
+        let formatter = InvestmentBook.snapshotDateFormatter()
+        let today = formatter.date(from: "2026-11-18")!
+        let now = today.addingTimeInterval(4 * 3600)
         for benchmark in InvestmentBenchmark.allCases {
-            let provider = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, secrets in
-                let query = eastmoneyQuery(request)
-                precondition(secrets.isEmpty && query["secid"] == benchmark.quoteID && query["fqt"] == "0")
-                precondition(request.url?.host == "push2his.eastmoney.com")
-                return try eastmoneyBars(request, code: benchmark == .sp500 ? "SPX" : "000300", market: benchmark == .sp500 ? 100 : 1,
-                    bars: ["2026-11-16,100,101", "2026-11-17,101,102", "2026-11-18,102,103"])
+            let symbol = benchmark == .hs300 ? "000300.SH" : "SPX"
+            let provider = InvestmentQuoteProvider { request, secrets in
+                precondition(request.url?.host == "api.tushare.pro" && secrets == ["fixture"])
+                let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                precondition(body["api_name"] as? String == (benchmark == .hs300 ? "index_daily" : "index_global"))
+                let params = body["params"] as! [String: String]
+                precondition(params["ts_code"] == symbol)
+                precondition(params["end_date"] == (benchmark == .hs300 ? "20261117" : "20261116"),
+                             "Only query index daily bars after the next exchange-local date")
+                return response(request, "{\"code\":0,\"data\":{\"fields\":[\"ts_code\",\"trade_date\",\"close\"],\"items\":[[\"\(symbol)\",\"20261116\",101],[\"\(symbol)\",\"20261117\",102],[\"\(symbol)\",\"20261118\",103]]}}")
             }
-            let values = try await provider.benchmarkHistory(benchmark, from: InvestmentBook.addDays(-10, to: day), through: day,
-                now: day.addingTimeInterval(4 * 3600))
-            precondition(values.allSatisfy { $0.isDailyClose == true && $0.day <= day })
-            if benchmark == .sp500 {
-                precondition(values.count == 1 && values[0].day == InvestmentBook.addDays(-1, to: day) && values[0].price == 101,
-                             "A US session must be closed before it becomes visible on its Beijing date")
-            } else { precondition(values.count == 2 && values.last?.day == InvestmentBook.addDays(-1, to: day)) }
+            let values = try await provider.tushareBenchmarkHistory(benchmark, from: InvestmentBook.addDays(-10, to: today),
+                through: today, key: "fixture", now: now)
+            precondition(values.allSatisfy { $0.isDailyClose == true && $0.source == "Tushare Pro · " + benchmark.rawValue })
+            precondition(values.last?.day == InvestmentBook.addDays(-1, to: today))
+            precondition(values.count == (benchmark == .hs300 ? 2 : 1))
         }
-        let wrong = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
-            try eastmoneyBars(request, code: "510300", market: 1, bars: ["2026-11-17,10,10"])
+        let noRequest = InvestmentQuoteProvider { _, _ in preconditionFailure("Missing credentials must not request public fallbacks") }
+        do {
+            _ = try await noRequest.tushareBenchmarkHistory(.hs300, from: today, through: today, key: "", now: now)
+            preconditionFailure("Missing index credentials accepted")
+        } catch is InvestmentError { }
+        let wrong = InvestmentQuoteProvider { request, _ in
+            response(request, #"{"code":0,"data":{"fields":["ts_code","trade_date","close"],"items":[["510300.SH","20261117",10]]}}"#)
         }
         do {
-            _ = try await wrong.benchmarkHistory(.hs300, from: InvestmentBook.addDays(-10, to: day), through: day)
-            preconditionFailure("An ETF must never be accepted as the index benchmark")
+            let values = try await wrong.tushareBenchmarkHistory(.hs300, from: InvestmentBook.addDays(-10, to: today), through: today, key: "fixture", now: now)
+            precondition(values.isEmpty, "An ETF must never be accepted as the index benchmark")
         } catch is InvestmentError { }
+    }
+
+    static func benchmarkCacheSeparatesCredentials() async throws {
+        var calls = 0
+        let provider = InvestmentQuoteProvider { request, _ in
+            calls += 1
+            precondition(request.url?.host == "api.tushare.pro")
+            return response(request, #"{"code":0,"data":{"fields":["ts_code","trade_date","close"],"items":[["000300.SH","20261117",100]]}}"#)
+        }
+        let cache = InvestmentBenchmarkCache(provider: provider)
+        let first = InvestmentBook.snapshotDateFormatter().date(from: "2026-11-01")!
+        let last = InvestmentBook.snapshotDateFormatter().date(from: "2026-11-18")!
+        _ = try await cache.history(.hs300, from: first, through: last, key: "fixture-a")
+        _ = try await cache.history(.hs300, from: first, through: last, key: "fixture-a")
+        precondition(calls == 1, "Repeated benchmark requests should reuse the short-lived cache")
+        _ = try await cache.history(.hs300, from: first, through: last, key: "fixture-b")
+        precondition(calls == 2, "Changing the credential must not reuse a previous credential's benchmark response")
+        do {
+            _ = try await cache.history(.hs300, from: first, through: last, key: "")
+            preconditionFailure("An empty credential must not expose a cached response")
+        } catch is InvestmentError { }
+        precondition(calls == 2)
+        _ = try await cache.history(.hs300, from: first, through: last, key: "fixture-b", refresh: true)
+        precondition(calls == 3, "Explicit retry must bypass the benchmark cache")
     }
 
     static func eastmoneySearch(_ request: URLRequest, _ entries: [[String: String]]) throws -> (Data, URLResponse) {
@@ -195,6 +227,17 @@ extension InvestmentMarketDataTests {
         }
         let quote = try await provider.latestQuote(for: asset("SPCX", .stock, .usd, market: "XNMS"), keys: [.twelveData: "fixture"], now: now)
         precondition(quote.price == Decimal(string: "137.36") && quote.isDailyClose == false)
+        let target = asset("SPCX", .stock, .usd, market: "XNMS")
+        for time in ["2026-10-30T21:00:00Z", "2026-10-31T03:59:59Z", "2026-10-31T04:00:00Z"] {
+            let observed = ISO8601DateFormatter().date(from: time)!
+            let latest = try await provider.latestQuote(for: target, keys: [.twelveData: "fixture"], now: observed)
+            precondition(latest.day == day(30) && latest.isDailyClose == false,
+                         "After-close and next-day latest prices must keep their actual session date and remain provisional")
+            precondition(provider.needsLatestQuote(for: target, observations: [latest], now: observed))
+            var confirmed = latest; confirmed.isDailyClose = true
+            precondition(!provider.needsLatestQuote(for: target, observations: [confirmed], now: observed),
+                         "A saved daily close replaces the need to fetch the closed session's latest price")
+        }
         for payload in [
             #"{"symbol":"OTHER","currency":"USD","mic_code":"XNMS","datetime":"2026-10-30","close":"137.36"}"#,
             #"{"symbol":"SPCX","currency":"CNY","mic_code":"XNMS","datetime":"2026-10-30","close":"137.36"}"#,
@@ -642,11 +685,13 @@ extension InvestmentMarketDataTests {
                             ("2026-11-27T22:53:41Z", "2026-11-25"), ("2026-11-28T04:59:59Z", "2026-11-25"), ("2026-11-28T05:00:00Z", "2026-11-27")] {
             let now = ISO8601DateFormatter().date(from: time)!
             let provider = InvestmentQuoteProvider(calendars: calendars) { request, _ in
-                precondition(request.url?.path == "/time_series", "Closed markets must not poll /quote")
+                precondition(request.url?.path == "/time_series", "Historical snapshots must only query daily bars")
                 precondition(eastmoneyQuery(request)["end_date"] == end)
                 return response(request, "{\"meta\":{\"symbol\":\"SPYM\",\"currency\":\"USD\",\"mic_code\":\"ARCX\",\"type\":\"ETF\"},\"values\":[{\"datetime\":\"\(end)\",\"close\":\"100\"}]}")
             }
-            let quote = try await provider.latestQuote(for: asset("SPYM", .etf, .usd, market: "US"), keys: [.twelveData: "fixture"], now: now)
+            let quote = try await provider.history(asset: asset("SPYM", .etf, .usd, market: "US"), start: day(1),
+                through: InvestmentBook.snapshotDateFormatter().date(from: "2026-11-28")!, cached: nil,
+                keys: [.twelveData: "fixture"], now: now).last!
             precondition(InvestmentBook.snapshotDateFormatter().string(from: quote.day) == end && quote.isDailyClose == true)
         }
         let pending = InvestmentQuoteProvider(calendars: calendars) { _, _ in

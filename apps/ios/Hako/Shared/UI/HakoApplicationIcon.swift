@@ -2,16 +2,15 @@ import SwiftUI
 import UIKit
 
 /// The single application-icon rendering path for home, ordering and notices.
-/// Load transparent PNGs directly, keeping template alpha out of CAR conversion.
+/// Resolve child-owned artwork from the compiled asset catalog.
 /// The surrounding foreground style supplies the light/dark appearance color.
 struct HakoApplicationIcon: View {
     let application: HakoApplications.Application?
     var size: CGFloat = 24
 
     private var image: UIImage? {
-        if case .asset(let name) = application?.icon,
-           let url = Bundle.main.url(forResource: name + "Template@3x", withExtension: "png") {
-            return UIImage(contentsOfFile: url.path)
+        if case .asset(let name) = application?.icon {
+            return UIImage(named: name)
         }
         return nil
     }

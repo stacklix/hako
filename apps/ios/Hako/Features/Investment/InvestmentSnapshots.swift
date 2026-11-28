@@ -192,7 +192,7 @@ extension InvestmentBook {
     func dailyPortfolio(on dates: [Date]) -> [Date: InvestmentValuation] {
         if usesServerSnapshots {
             let today = Self.day()
-            var result = portfolioHistory(on: dates.filter { $0 >= today }, requiresDailyPrices: true)
+            var result = portfolioHistory(on: dates.filter { $0 >= today }, requiresDailyPrices: false)
             for day in dates where day < today { result[day] = dailySnapshots?.values[day] }
             return result
         }

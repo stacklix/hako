@@ -1,0 +1,98 @@
+import Foundation
+
+@MainActor
+enum InvestmentRefreshCoordinator {
+    /// Wait without dropping a requested refresh, but never carry it into a new login scope.
+    static func waitUntilIdle(isBusy: () -> Bool, isCurrent: () -> Bool,
+                              onReady: () -> Void = {}) async throws {
+        while isBusy() {
+            try Task.checkCancellation()
+            guard isCurrent() else { throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
+        onReady()
+    }
+}
+
+/// One active update and at most one pending recheck. Joined callers share the
+/// active task; a recheck uses current state instead of synchronizing again.
+@MainActor
+final class InvestmentUpdatePipeline {
+    enum Stage: String, CaseIterable {
+        case synchronize, history, plans, snapshots, latest, presentation
+        var progress: String? {
+            switch self {
+            case .history: return "补充历史行情"
+            case .plans: return "处理定投"
+            case .snapshots: return "计算历史快照"
+            case .latest: return "更新最新报价"
+            default: return nil
+            }
+        }
+    }
+
+    static func runStages(synchronize: Bool, isCurrent: () -> Bool,
+                          progress: (String?) -> Void,
+                          failure: (Stage, Error) -> Void,
+                          operation: (Stage) async throws -> Void) async throws {
+        for stage in Stage.allCases {
+            if stage == .synchronize && !synchronize { continue }
+            try Task.checkCancellation()
+            guard isCurrent() else { throw CancellationError() }
+            if let text = stage.progress { progress(text) }
+            do { try await operation(stage) }
+            catch is CancellationError { throw CancellationError() }
+            catch { failure(stage, error) }
+        }
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
+    }
+    private var task: Task<Void, Never>?
+    private var pending = false
+    private var identity: UUID?
+    var isRunning: Bool { task != nil }
+
+    func run(_ operation: @escaping @MainActor (Bool) async -> Void) async {
+        guard !Task.isCancelled else { return }
+        if let task {
+            pending = true
+            await task.value
+            return
+        }
+        let id = UUID()
+        identity = id
+        let work = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var synchronize = true
+            repeat {
+                guard self.identity == id, !Task.isCancelled else { break }
+                self.pending = false
+                await operation(synchronize)
+                synchronize = false
+            } while self.pending && self.identity == id && !Task.isCancelled
+            if self.identity == id {
+                self.task = nil
+                self.identity = nil
+            }
+        }
+        task = work
+        await work.value
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        identity = nil
+        pending = false
+    }
+}
+
+/// Attempts are scoped to one drained queue. Failed/unpublished gaps remain in
+/// the ledger and can be retried on the next independent refresh request.
+@MainActor
+final class InvestmentRefreshAttempts {
+    private var keys = Set<String>()
+    func begin(_ key: String) -> Bool { keys.insert(key).inserted }
+}

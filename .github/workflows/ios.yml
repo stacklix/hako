@@ -69,12 +69,14 @@ jobs:
           /tmp/hako-notification-management-tests
       - name: Test persisted market API request usage
         run: |
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/MarketAPIUsageTests.swift -o /tmp/hako-market-api-usage-tests
+          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Investment/InvestmentChannelCatalog.swift Tests/MarketAPIUsageTests.swift -o /tmp/hako-market-api-usage-tests
           /tmp/hako-market-api-usage-tests
           swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/MarketAPIRequestGateTests.swift -o /tmp/hako-market-api-gate-tests
           /tmp/hako-market-api-gate-tests
           swiftc Hako/Features/Investment/InvestmentQuoteBatch.swift Tests/InvestmentQuoteBatchTests.swift -o /tmp/hako-investment-quote-batch-tests
           /tmp/hako-investment-quote-batch-tests
+          swiftc Hako/Features/Investment/InvestmentRefreshCoordinator.swift Tests/InvestmentRefreshCoordinatorTests.swift -o /tmp/hako-investment-refresh-coordinator-tests
+          /tmp/hako-investment-refresh-coordinator-tests
       - name: Test investment assistant proposals and model protocols
         run: |
           swiftc Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Tests/InvestmentBookTests.swift -o /tmp/hako-investment-book-tests
@@ -97,7 +99,7 @@ jobs:
           /tmp/hako-investment-agent-tests
           swiftc Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentWriteValidation.swift Tests/InvestmentWriteValidationTests.swift -o /tmp/hako-investment-write-validation-tests
           /tmp/hako-investment-write-validation-tests
-          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentPerformance.swift Hako/Features/Investment/InvestmentBenchmark.swift Hako/Features/Investment/InvestmentMarketData.swift Hako/Features/Investment/InvestmentEastmoneyMarketData.swift Hako/Features/Investment/InvestmentCryptoMarketData.swift Tests/InvestmentEastmoneyTests.swift Tests/InvestmentMarketDataTests.swift -o /tmp/hako-investment-market-tests
+          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentPerformance.swift Hako/Features/Investment/InvestmentBenchmark.swift Hako/Features/Investment/InvestmentBenchmarkCache.swift Hako/Features/Investment/InvestmentMarketData.swift Hako/Features/Investment/InvestmentEastmoneyMarketData.swift Hako/Features/Investment/InvestmentCryptoMarketData.swift Tests/InvestmentEastmoneyTests.swift Tests/InvestmentMarketDataTests.swift -o /tmp/hako-investment-market-tests
           /tmp/hako-investment-market-tests
       - name: Test code workshop request identity and message rendering
         run: |

@@ -36,7 +36,6 @@ final class InvestmentStore: ObservableObject {
     @Published private(set) var cacheError: String?
     private var cacheWasCleared = false
     private var lastServerReadSucceeded = false
-    private var lastFundNAVRefresh: Date?
     private let diskCache = InvestmentDiskCache.shared
     var dataCacheScope: String { (authentication.serverURL + "\n" + authentication.username).consoleDigest }
     private var authenticationChanges: AnyCancellable?
@@ -52,15 +51,13 @@ final class InvestmentStore: ObservableObject {
     }
     private var loaded = false
     @Published private(set) var ledgerRevision = UUID()
-    private var dailySnapshotTask: Task<Void, Never>?
-    private var dailySnapshotRequestID: UUID?
+    private let updatePipeline = InvestmentUpdatePipeline()
+    private var forceLatestRequested = false
+    private var updateStatusOwner: UUID?
     @Published private(set) var snapshotUpdateStatus: String?
     @Published private(set) var snapshotWriteRunning = false
-    private var lastAutomaticRefresh: Date?
-    private var lastAutomaticCurrencies: Set<InvestmentCurrency> = []
+    private var lastAutomaticLatestRefresh: Date?
     private var lastAutomaticMarketQuotes: Set<UUID> = []
-    private var lastPublicQuoteRefresh: Date?
-    private var lastPublicHistoryDay: Date?
     private var lastAutomaticPublicQuotes: Set<UUID> = []
     private var cryptoCatalog: (loadedAt: Date, entries: [InvestmentAsset])?
     private var cryptoCatalogRequest: Task<[InvestmentAsset], Error>?
@@ -97,9 +94,10 @@ final class InvestmentStore: ObservableObject {
         let sessionChanged = serverContext.map { $0 != authentication.requestContext } ?? false
         let signedOut = loadedScope != nil && (authentication.logoutPending || (!authentication.authenticated && !authentication.hasSavedSession))
         guard scopeChanged || sessionChanged || signedOut else { return }
-        dailySnapshotTask?.cancel()
-        dailySnapshotRequestID = nil
+        updatePipeline.cancel()
+        forceLatestRequested = false
         snapshotUpdateStatus = nil
+        updateStatusOwner = nil
         ledgerRevision = UUID()
         self.serverContext = nil
         loadedScope = nil
@@ -109,16 +107,12 @@ final class InvestmentStore: ObservableObject {
         loaded = false
         presentation = InvestmentPresentation(book: InvestmentBook())
         book = InvestmentBook()
-        lastAutomaticRefresh = nil
-        lastFundNAVRefresh = nil
-        lastAutomaticCurrencies = []
+        lastAutomaticLatestRefresh = nil
         lastAutomaticMarketQuotes = []
-        lastPublicQuoteRefresh = nil
-        lastPublicHistoryDay = nil
         lastAutomaticPublicQuotes = []
     }
 
-    func load(force: Bool = false, scheduleSnapshots: Bool = true) async {
+    func load(force: Bool = false, scheduleSnapshots: Bool = false) async {
         await InvestmentDiagnostics.run("读取投资账本") {
             await readBook(force: force, scheduleSnapshots: scheduleSnapshots)
         }
@@ -203,8 +197,8 @@ final class InvestmentStore: ObservableObject {
     }
 
     func loadForSynchronization() async throws {
-        dailySnapshotTask?.cancel()
-        dailySnapshotRequestID = nil
+        updatePipeline.cancel()
+        forceLatestRequested = false
         snapshotUpdateStatus = nil
         lastServerReadSucceeded = false
         await load(force: true, scheduleSnapshots: false)
@@ -698,45 +692,8 @@ final class InvestmentStore: ObservableObject {
 
     private func scheduleDailySnapshots() {
         let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
-        dailySnapshotTask?.cancel()
-        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil else {
-            dailySnapshotTask = nil
-            dailySnapshotRequestID = nil
-            snapshotUpdateStatus = nil
-            return
-        }
-        let requestID = UUID()
-        dailySnapshotRequestID = requestID
-        snapshotUpdateStatus = "等待更新快照…"
-        dailySnapshotTask = Task { [weak self] in
-            defer {
-                if let self, self.dailySnapshotRequestID == requestID {
-                    self.snapshotUpdateStatus = nil
-                    self.dailySnapshotRequestID = nil
-                    self.dailySnapshotTask = nil
-                }
-            }
-            do {
-                guard let self else { return }
-                try await InvestmentDiagnostics.run("自动更新日终快照", independent: true) {
-                    try await Task.sleep(for: .milliseconds(300))
-                    guard self.book.needsDailySnapshots(through: end) || self.serverState?.dirtyFrom != nil else {
-                        HakoExecutionDiagnostics.record("跳过日终快照", detail: "已计算至昨天，且无待重算日期。")
-                        return
-                    }
-                    self.snapshotUpdateStatus = "正在补充快照行情…"
-                    try await self.refreshSnapshotHistory(fullHistory: false)
-                    try Task.checkCancellation()
-                    guard self.dailySnapshotRequestID == requestID else { throw CancellationError() }
-                    self.snapshotUpdateStatus = "正在计算并保存快照…"
-                    _ = try await self.saveDailySnapshots()
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                self?.snapshotSaveError = error.localizedDescription
-            }
-        }
+        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil else { return }
+        Task { [weak self] in await self?.refreshIfNeeded() }
     }
 
     func refreshCredentialStatus() {
@@ -965,34 +922,78 @@ final class InvestmentStore: ObservableObject {
     }
 
     func refreshIfNeeded(checkUnconfirmedRates: Bool = false) async {
-        let today = InvestmentBook.day()
-        let currencies = rateCurrencies
-        let previous = InvestmentBook.weekdayMarketDate(on: InvestmentBook.addDays(-1, to: today))
-        let unfinishedRates = checkUnconfirmedRates && book.earliest.map { $0 <= previous } == true &&
-            currencies.contains { currency in
-                !(book.fx[currency] ?? []).contains { $0.day == previous && $0.price > 0 && $0.isDailyClose == true }
+        await requestInvestmentUpdate()
+    }
+
+    private func requestInvestmentUpdate(forceLatest: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        discardExpiredSession()
+        forceLatestRequested = forceLatestRequested || forceLatest
+        let scope = dataCacheScope
+        let attempts = InvestmentRefreshAttempts()
+        await updatePipeline.run { [weak self] synchronize in
+            guard let self, scope == self.dataCacheScope else { return }
+            await InvestmentDiagnostics.run("顺序更新投资账本", independent: true) {
+                await self.runInvestmentUpdate(synchronize: synchronize, scope: scope, attempts: attempts)
             }
-        let publicIDs = publicQuoteIDs
-        let marketIDs = marketQuoteIDs
-        let fundDue = marketIDs.contains { book.asset($0)?.usesPublishedFundNAV == true }
-            && (lastFundNAVRefresh.map { Date.now.timeIntervalSince($0) >= 900 } ?? true)
-        let general = (configured || !currencies.isEmpty || !marketIDs.isEmpty)
-            && (fundDue || unfinishedRates || lastAutomaticRefresh != today || !currencies.isSubset(of: lastAutomaticCurrencies)
-                || !marketIDs.isSubset(of: lastAutomaticMarketQuotes))
-        let publicDue = !publicIDs.isEmpty && (!publicIDs.isSubset(of: lastAutomaticPublicQuotes)
-            || lastPublicQuoteRefresh.map { Date.now.timeIntervalSince($0) >= 300 } ?? true)
-        guard !refreshing else { return }
-        guard general || publicDue else {
-            return
         }
-        if general {
-            lastAutomaticRefresh = today
-            lastFundNAVRefresh = .now
-            lastAutomaticCurrencies = currencies
-            lastAutomaticMarketQuotes = marketIDs
+    }
+
+    private func runInvestmentUpdate(synchronize: Bool, scope: String, attempts: InvestmentRefreshAttempts) async {
+        let statusOwner = UUID()
+        updateStatusOwner = statusOwner
+        defer {
+            if updateStatusOwner == statusOwner { snapshotUpdateStatus = nil; updateStatusOwner = nil }
         }
-        await refresh(publicQuotesOnly: !general)
-        if Task.isCancelled, general { lastAutomaticRefresh = nil }
+        var failures: [String] = []
+        do {
+            try await InvestmentUpdatePipeline.runStages(synchronize: synchronize,
+                isCurrent: { scope == self.dataCacheScope },
+                progress: { self.snapshotUpdateStatus = $0 },
+                failure: { phase, error in
+                    let title = phase.progress ?? "同步投资账本"
+                    failures.append(title + "：" + error.localizedDescription)
+                    HakoExecutionDiagnostics.record(title, state: .failed,
+                        detail: HakoExecutionDiagnostics.failure(error) + "；保留缺口并继续后续阶段。")
+                }) { phase in
+                    switch phase {
+                    case .synchronize:
+                        await load(force: true, scheduleSnapshots: false)
+                        guard loaded else { throw InvestmentError.invalid(loadError ?? "账本尚未加载。") }
+                    case .history:
+                        _ = try await refreshQuotes(fullSnapshotHistory: false, includeHistoricalPlans: true,
+                            includeClosedMarkets: true, scheduleSnapshots: false, settlePlans: false, attempts: attempts)
+                        if quoteStatus.hasPrefix("部分行情不可用") { failures.append(quoteStatus) }
+                    case .plans:
+                        try await processDuePlans(scheduleSnapshots: false)
+                    case .snapshots:
+                        let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
+                        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil else { return }
+                        let key = "snapshots|\(serverState?.revision ?? -1)|\(end.timeIntervalSince1970)"
+                        guard attempts.begin(key) else { return }
+                        do { _ = try await saveDailySnapshots() }
+                        catch { snapshotSaveError = error.localizedDescription; throw error }
+                    case .latest:
+                        let force = forceLatestRequested
+                        forceLatestRequested = false
+                        let due = force || (lastAutomaticLatestRefresh.map { Date.now.timeIntervalSince($0) >= 300 } ?? true)
+                        guard due || !marketQuoteIDs.isSubset(of: lastAutomaticMarketQuotes)
+                            || !publicQuoteIDs.isSubset(of: lastAutomaticPublicQuotes) else { return }
+                        let updated = try await refreshQuotes(latestOnly: true, scheduleSnapshots: false,
+                            settlePlans: false, attempts: attempts)
+                        if updated {
+                            lastAutomaticLatestRefresh = .now
+                            lastAutomaticMarketQuotes = marketQuoteIDs
+                            lastAutomaticPublicQuotes = publicQuoteIDs
+                        }
+                        if quoteStatus.hasPrefix("部分行情不可用") { failures.append(quoteStatus) }
+                    case .presentation:
+                        try await publish(book, context: serverContext)
+                    }
+                }
+            if !failures.isEmpty { quoteStatus = Array(Set(failures)).sorted().joined(separator: "；") }
+        } catch is CancellationError { return }
+        catch { quoteStatus = error.localizedDescription }
     }
 
     func refreshSnapshotHistory(fullHistory: Bool = true, includePlans: Bool = false, recentDays: Int? = nil,
@@ -1127,31 +1128,37 @@ final class InvestmentStore: ObservableObject {
     }
 
     func refresh(publicQuotesOnly: Bool = false) async {
-        await load(force: true)
-        do {
-            try await refreshQuotes(publicQuotesOnly: publicQuotesOnly)
-            try await processDuePlans()
-        } catch is CancellationError { return }
-        catch { quoteStatus = error.localizedDescription }
+        await requestInvestmentUpdate(forceLatest: true)
     }
 
+    @discardableResult
     private func refreshQuotes(publicQuotesOnly: Bool = false, fullSnapshotHistory: Bool? = nil,
                                reuseDailyCryptoQuotes: Bool = false, includeHistoricalPlans: Bool = false,
                                historyNotBefore: Date? = nil,
-                               includeClosedMarkets: Bool = false,
-                               preview: ((InvestmentBook) -> Void)? = nil) async throws {
-        try await InvestmentDiagnostics.run("刷新并保存行情与汇率") {
+                               includeClosedMarkets: Bool = false, latestOnly: Bool = false,
+                               scheduleSnapshots: Bool = true, settlePlans: Bool = true,
+                               attempts: InvestmentRefreshAttempts? = nil,
+                               preview: ((InvestmentBook) -> Void)? = nil) async throws -> Bool {
+        return try await InvestmentDiagnostics.run("刷新并保存行情与汇率") {
             try await performQuoteRefresh(publicQuotesOnly: publicQuotesOnly, fullSnapshotHistory: fullSnapshotHistory,
                 reuseDailyCryptoQuotes: reuseDailyCryptoQuotes, includeHistoricalPlans: includeHistoricalPlans,
-                historyNotBefore: historyNotBefore, includeClosedMarkets: includeClosedMarkets, preview: preview)
+                historyNotBefore: historyNotBefore, includeClosedMarkets: includeClosedMarkets, latestOnly: latestOnly,
+                scheduleSnapshots: scheduleSnapshots, settlePlans: settlePlans, attempts: attempts, preview: preview)
         }
     }
 
     private func performQuoteRefresh(publicQuotesOnly: Bool, fullSnapshotHistory: Bool?,
                                      reuseDailyCryptoQuotes: Bool, includeHistoricalPlans: Bool,
-                                     historyNotBefore: Date?, includeClosedMarkets: Bool,
-                                     preview: ((InvestmentBook) -> Void)?) async throws {
-        guard loaded, !refreshing else { return }
+                                     historyNotBefore: Date?, includeClosedMarkets: Bool, latestOnly: Bool,
+                                     scheduleSnapshots: Bool, settlePlans: Bool, attempts: InvestmentRefreshAttempts?,
+                                     preview: ((InvestmentBook) -> Void)?) async throws -> Bool {
+        let waitingScope = dataCacheScope
+        try await InvestmentRefreshCoordinator.waitUntilIdle(
+            isBusy: { self.refreshing || self.loading || self.saving },
+            isCurrent: { waitingScope == self.dataCacheScope },
+            onReady: { self.refreshing = true })
+        defer { refreshing = false }
+        guard loaded else { throw InvestmentError.invalid("请先加载投资账本，再刷新行情。") }
         guard lastServerReadSucceeded else {
             throw InvestmentError.invalid("服务端暂不可用，继续使用本地行情与汇率；确认服务端缺失后才会查询行情接口。")
         }
@@ -1160,10 +1167,6 @@ final class InvestmentStore: ObservableObject {
         @MainActor @Sendable func checkRefresh() throws {
             try Task.checkCancellation()
             guard ledgerRevision == revision, scope == dataCacheScope else { throw CancellationError() }
-        }
-        refreshing = true
-        defer {
-            refreshing = false
         }
         do {
             let now = Date.now
@@ -1188,24 +1191,25 @@ final class InvestmentStore: ObservableObject {
                 try checkRefresh()
                 if let snapshotRequests, snapshotRequests.assets.isEmpty, snapshotRequests.rates.isEmpty {
                     HakoExecutionDiagnostics.record("历史估值数据已齐备", detail: "无需补查行情和汇率，可直接计算日终快照。")
-                    return
+                    return false
                 }
             }
             let keys = publicQuotesOnly ? [:] : self.keys()
             let currencies = publicQuotesOnly ? [] : rateCurrencies
             let publicIDs = snapshotRefresh ? [] : publicQuoteIDs
             guard !keys.isEmpty || !marketQuoteIDs.isEmpty || !currencies.isEmpty || !publicIDs.isEmpty else {
-                if publicQuotesOnly { return }
+                if publicQuotesOnly { return false }
                 quoteStatus = "请在投资记账设置中配置行情，或在标的详情录入报价。"
-                return
+                return false
             }
-            let refreshPublicHistory = !publicQuotesOnly || lastPublicHistoryDay != today
+            let refreshPublicHistory = !latestOnly
             let yearStart = InvestmentBook.addDays(-375, to: today)
             let start = min(yearStart, book.earliest ?? yearStart)
             let ids = snapshotRequests.map { Set($0.assets.keys) }
                 ?? Set(book.watched + book.accounts.flatMap(\.events).compactMap(\.assetID) + book.plans.compactMap(\.assetID))
             let provider = InvestmentQuoteProvider(calendars: quoteCalendars)
             let sourceBook = book
+            var successfulLatestRequests = 0
             let diskCache = self.diskCache
             let marketCache = try await HakoExecutionDiagnostics.measure("读取并索引本地行情缓存", success: {
                 "读取 1 份缓存；\($0.historyCount) 个查询区间、\($0.quoteCount) 条报价。后续标的和汇率共用此次读取。"
@@ -1250,8 +1254,9 @@ final class InvestmentStore: ObservableObject {
                     var observations = InvestmentBook.merge(saved, existing)
                     var checkedWindows: [ClosedRange<Date>] = []
                     var requestedWindows = 0
+                    var requestedLatest = false
                     // Account history starts at this asset's first trade. Watch-only assets need a recent quote.
-                    let requested = assetRequests?[asset.id] ?? [sourceBook.automaticQuoteWindow(for: asset.id, through: today)]
+                    let requested = latestOnly ? [] : (assetRequests?[asset.id] ?? [sourceBook.automaticQuoteWindow(for: asset.id, through: today)])
                     for originalRange in requested {
                         let end = asset.usesPublishedFundNAV ? min(originalRange.upperBound, asset.lastClosedMarketDay(at: now)) : originalRange.upperBound
                         guard originalRange.lowerBound <= end else { continue }
@@ -1265,6 +1270,8 @@ final class InvestmentStore: ObservableObject {
                         }
                         for request in InvestmentHistoryRange.quoteWindows(for: requests) {
                             try checkRefresh()
+                            let attempt = "history|\(key)|\(request.lowerBound.timeIntervalSince1970)|\(request.upperBound.timeIntervalSince1970)"
+                            guard attempts?.begin(attempt) ?? true else { continue }
                             do {
                                 let result: [InvestmentQuote]
                                 do {
@@ -1279,8 +1286,10 @@ final class InvestmentStore: ObservableObject {
                                 } catch InvestmentError.noMarketData(_) { result = [] }
                                 try checkRefresh()
                                 // Persist downloaded data before attempting any server write.
-                                try await diskCache.saveHistory(scope: scope, asset: asset, start: request.lowerBound,
-                                    end: request.upperBound, today: today, quotes: result)
+                                if let last = result.map(\.day).max(), last >= request.lowerBound {
+                                    try await diskCache.saveHistory(scope: scope, asset: asset, start: request.lowerBound,
+                                        end: min(last, request.upperBound), today: today, quotes: result)
+                                }
                                 quotes = InvestmentBook.merge(quotes, result)
                                 observations = InvestmentBook.merge(observations, result)
                                 checkedWindows.append(request)
@@ -1290,14 +1299,35 @@ final class InvestmentStore: ObservableObject {
                             }
                         }
                     }
+                    if !snapshotRefresh,
+                       provider.needsLatestQuote(for: asset, observations: observations, now: now)
+                        || (latestOnly && asset.usesEastmoneyMarketData),
+                       attempts?.begin("latest|" + asset.id.uuidString) ?? true {
+                        do {
+                            requestedLatest = true
+                            let quote = try await MarketAPIRequestContext.$reason.withValue("持仓与关注最新价暂估") {
+                                try await provider.latestQuote(for: asset, keys: keys, now: now)
+                            }
+                            try checkRefresh()
+                            try await diskCache.saveHistory(scope: scope, asset: asset, start: quote.day, end: quote.day,
+                                                            today: today, quotes: [quote])
+                            quotes = InvestmentBook.merge(quotes, [quote])
+                            successfulLatestRequests += 1
+                        } catch {
+                            try checkRefresh()
+                            errors.append(asset.displayCode + "（最新价：" + error.localizedDescription + "）")
+                        }
+                    }
                     try checkRefresh()
                     HakoExecutionDiagnostics.record("行情缓存结果 · " + asset.displayCode,
-                        detail: "本地报价 \(saved.count) 条；请求行情区间 \(requestedWindows) 个。0 个表示未调用行情接口。")
+                        detail: "本地报价 \(saved.count) 条；日线请求区间 \(requestedWindows) 个；最新价请求 \(requestedLatest ? 1 : 0) 次。")
                     return (asset.id, quotes, errors)
                 }
             }
             let publicAssets = publicIDs.compactMap { sourceBook.asset($0) }
-            let missingSpotAssets = publicAssets.filter { reusedCryptoQuotes[$0.id] == nil }
+            let missingSpotAssets = publicAssets.filter {
+                reusedCryptoQuotes[$0.id] == nil && (attempts?.begin("spot|" + $0.id.uuidString) ?? true)
+            }
             @MainActor @Sendable func readSpots() async throws -> [(UUID, InvestmentQuote?, String?)] {
                 try checkRefresh()
                 guard !missingSpotAssets.isEmpty else { return [] }
@@ -1310,6 +1340,7 @@ final class InvestmentStore: ObservableObject {
                         }
                         try checkRefresh()
                         try await diskCache.saveCryptoSpotQuote(scope: scope, asset: token, quote: quote, on: today)
+                        successfulLatestRequests += 1
                         return (token.id, Optional(quote), Optional<String>.none)
                     } catch {
                         try checkRefresh()
@@ -1320,7 +1351,7 @@ final class InvestmentStore: ObservableObject {
             @MainActor @Sendable func readCrypto() async throws -> [UUID: [InvestmentQuote]] {
                 guard refreshPublicHistory else { return [:] }
                 try checkRefresh()
-                let history = try await self.cryptoHistory(through: closedDay, provider: provider, missing: assetRequests)
+                let history = try await self.cryptoHistory(through: closedDay, provider: provider, missing: assetRequests, attempts: attempts)
                 try checkRefresh()
                 return history
             }
@@ -1338,7 +1369,7 @@ final class InvestmentStore: ObservableObject {
                     quotes = saved.filter { !known.contains($0.day) }
                     var observations = InvestmentBook.mergeExchangeRates(existing, saved)
                     var checkedWindows: [ClosedRange<Date>] = []
-                    for range in rateRequests?[currency] ?? [start...today] {
+                    for range in rateRequests?[currency] ?? [latestOnly ? today...today : start...today] {
                         let first = InvestmentBook.weekdayMarketDate(on: range.lowerBound)
                         let last = InvestmentBook.weekdayMarketDate(on: range.upperBound)
                         let missing = HakoExecutionDiagnostics.measure("行情缓存缺口 · " + currency.rawValue + "/CNY", success: {
@@ -1349,6 +1380,8 @@ final class InvestmentStore: ObservableObject {
                         }
                         for window in InvestmentHistoryRange.forexQuoteWindows(for: missing) {
                             try checkRefresh()
+                            let attempt = "rate|\(key)|\(window.lowerBound.timeIntervalSince1970)|\(window.upperBound.timeIntervalSince1970)"
+                            guard attempts?.begin(attempt) ?? true else { continue }
                             do {
                                 let values = try await HakoExecutionDiagnostics.measure("读取汇率 · Tushare Pro · " + currency.rawValue + "/CNY",
                                     success: InvestmentQuoteProvider.quoteSummary) {
@@ -1357,13 +1390,16 @@ final class InvestmentStore: ObservableObject {
                                     }
                                 }
                                 try checkRefresh()
-                                try await diskCache.saveMarketHistory(scope: scope, key: key, start: window.lowerBound,
-                                    end: window.upperBound, today: today, quotes: values)
+                                if let last = values.filter({ $0.isDailyClose == true }).map(\.day).max(), last >= window.lowerBound {
+                                    try await diskCache.saveMarketHistory(scope: scope, key: key, start: window.lowerBound,
+                                        end: min(last, window.upperBound), today: today, quotes: values)
+                                }
                                 let finalDays = Set(observations.filter { $0.price > 0 && $0.isDailyClose == true }.map(\.day))
                                 let added = values.filter { !finalDays.contains($0.day) }
                                 quotes = InvestmentBook.mergeExchangeRates(quotes, added)
                                 observations = InvestmentBook.mergeExchangeRates(observations, values)
                                 checkedWindows.append(window)
+                                if latestOnly && !values.isEmpty { successfulLatestRequests += 1 }
                             } catch {
                                 try checkRefresh()
                                 errors.append(currency.rawValue + "/CNY（" + error.localizedDescription + "）")
@@ -1417,13 +1453,13 @@ final class InvestmentStore: ObservableObject {
                 failures.append(contentsOf: errors)
             }
             try checkRefresh()
-            guard publicQuotesOnly || self.keys() == keys else { return }
+            guard publicQuotesOnly || self.keys() == keys else { throw CancellationError() }
             let apply: (inout InvestmentBook) -> Void = { draft in
                 HakoExecutionDiagnostics.measure("合并行情与汇率") {
                     for (id, values) in prices { draft.addQuotes(values, assetID: id) }
                     for (currency, values) in rates { draft.addExchangeRates(values, for: currency) }
                 }
-                if !snapshotRefresh {
+                if !snapshotRefresh && settlePlans {
                     let priorRuns = draft.planRuns
                     _ = HakoExecutionDiagnostics.measure("生成到期定投记录", success: { $0.message }) {
                         draft.runPlans(through: closedDay)
@@ -1435,19 +1471,14 @@ final class InvestmentStore: ObservableObject {
                 var draft = book
                 apply(&draft)
                 preview(draft)
-                return
+                return failures.isEmpty
             }
-            do { try await update(scheduleSnapshots: !snapshotRefresh, apply) }
+            do { try await update(scheduleSnapshots: scheduleSnapshots && !snapshotRefresh, apply) }
             catch {
                 try Task.checkCancellation()
                 guard scope == dataCacheScope else { throw CancellationError() }
                 try await publish(try await restoringMarketQuotes(in: book, scope: scope), context: authentication.requestContext)
                 throw InvestmentError.invalid("行情与汇率已保存本机，服务端同步失败：" + error.localizedDescription)
-            }
-            if refreshPublicHistory, !snapshotRefresh { lastPublicHistoryDay = today }
-            if !publicIDs.isEmpty {
-                lastPublicQuoteRefresh = .now
-                lastAutomaticPublicQuotes = publicIDs
             }
             if failures.isEmpty {
                 let sources = Set((Array(prices.values) + Array(rates.values)).compactMap { $0.last?.source })
@@ -1456,6 +1487,7 @@ final class InvestmentStore: ObservableObject {
             } else {
                 quoteStatus = "部分行情不可用 · " + Set(failures).sorted().joined(separator: "、")
             }
+            return failures.isEmpty && (latestOnly ? successfulLatestRequests > 0 : (!prices.values.allSatisfy(\.isEmpty) || !rates.isEmpty))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -1465,7 +1497,7 @@ final class InvestmentStore: ObservableObject {
     }
 
     private func cryptoHistory(through end: Date, provider: InvestmentQuoteProvider,
-                               missing: [UUID: [ClosedRange<Date>]]?) async throws -> [UUID: [InvestmentQuote]] {
+                               missing: [UUID: [ClosedRange<Date>]]?, attempts: InvestmentRefreshAttempts? = nil) async throws -> [UUID: [InvestmentQuote]] {
         let book = self.book
         let limit = InvestmentBook.addDays(-374, to: end)
         var firstDates: [UUID: Date] = [:]
@@ -1495,6 +1527,8 @@ final class InvestmentStore: ObservableObject {
             let (asset, range) = request
             try Task.checkCancellation()
             let (start, end) = (range.lowerBound, range.upperBound)
+            let key = "crypto|\(asset.id)|\(start.timeIntervalSince1970)|\(end.timeIntervalSince1970)"
+            guard attempts?.begin(key) ?? true else { return (asset.id, [InvestmentQuote]()) }
             var quotes: [InvestmentQuote] = []
             if asset.kind == .crypto {
                 let prices = try? await HakoExecutionDiagnostics.measure("读取历史行情 · Binance · " + asset.code,

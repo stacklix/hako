@@ -16,9 +16,14 @@ internal sealed record WorkshopRegistration(int ProtocolVersion, string[] Addres
 
     private static string[] AddressesOnLAN() => NetworkInterface.GetAllNetworkInterfaces()
         .Where(value => value.OperationalStatus == OperationalStatus.Up && value.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+        .Where(value => !IsRemoteNdis(value.Description))
         .OrderByDescending(value => value.GetIPProperties().GatewayAddresses.Any(gateway => IsPrivateIPv4(gateway.Address)))
         .SelectMany(value => value.GetIPProperties().UnicastAddresses)
         .Select(value => value.Address).Where(IsPrivateIPv4).Select(value => value.ToString()).Distinct().Take(16).ToArray();
+
+    internal static bool IsRemoteNdis(string description) =>
+        description.Contains("Remote NDIS", StringComparison.OrdinalIgnoreCase)
+        || description.Contains("RNDIS", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsPrivateIPv4(IPAddress address)
     {

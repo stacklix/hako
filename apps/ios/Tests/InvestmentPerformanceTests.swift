@@ -18,6 +18,7 @@ struct InvestmentPerformanceTests {
         try accountAndHoldingHistory()
         try transfersAndCurrencyChanges()
         try serverSnapshotGapsStayMissing()
+        try provisionalUSPricesOnlyChangeToday()
         try overdrawnLedgerRemainsVisible()
         benchmarkSharesThePortfolioBaseline()
         benchmarkClosesUseBeijingDates()
@@ -101,6 +102,30 @@ struct InvestmentPerformanceTests {
         let scoped = book.performanceHistory(accountID: account.id, from: day(1), through: day(4))
         precondition(scoped.samples[1].value == nil && scoped.samples[2].rate == nil)
     }
+    static func provisionalUSPricesOnlyChangeToday() throws {
+        let today = InvestmentBook.day(), prior = InvestmentBook.addDays(-1, to: InvestmentBook.day())
+        let opening = InvestmentBook.addDays(-5, to: today)
+        let account = InvestmentAccount(name: "美股暂估", currency: .usd, type: .securities)
+        var book = InvestmentBook(accounts: [account])
+        let id = try book.register(.init(name: "SPY", code: "SPY", market: "ARCX", kind: .etf, currency: .usd))
+        try book.post(.init(day: opening, kind: .deposit, amount: 1000), accountID: account.id)
+        try book.post(.init(day: opening, kind: .buy, assetID: id, quantity: 10, price: 100), accountID: account.id)
+        book.addExchangeRates([.init(day: opening, price: 1, isDailyClose: true)], for: .usd)
+        book.addQuotes([.init(day: opening, price: 100, source: "Twelve Data", isDailyClose: true),
+                        .init(day: prior, price: 110, source: "Twelve Data", isDailyClose: false)], assetID: id)
+        book.usesServerSnapshots = true
+        book.dailySnapshots = .init(through: prior, values: [prior: .init(value: 1000, gain: 0)], hasUSD: true)
+        equal(book.dailyGains(from: today, through: today)[today], 100,
+              "Today's provisional gain must use the latest price even when its US session is yesterday")
+        equal(book.dailyPortfolio(on: [prior])[prior]?.gain, 0, "Published historical snapshots must not change")
+        equal(book.portfolio(on: today, requiresDailyPrices: true)?.gain, 0,
+              "Snapshot calculation must continue excluding provisional US quotes")
+        book.addQuotes([.init(day: prior, price: 112, source: "Twelve Data", isDailyClose: true)], assetID: id)
+        book.addQuotes([.init(day: prior, price: 119, source: "Twelve Data", isDailyClose: false)], assetID: id)
+        equal(book.dailyGains(from: today, through: today)[today], 120,
+              "A confirmed daily close must supersede provisional prices for the same session")
+    }
+
     static func benchmarkSharesThePortfolioBaseline() {
         let samples = InvestmentPerformanceHistory.normalized([sample(1, 100, 0, 0),sample(2, 120, 20, 0),sample(3, 125, 25, 0)])
         let quotes: [InvestmentQuote] = [.init(day: day(1), price: 100, isDailyClose: true),

@@ -437,7 +437,8 @@ struct InvestmentQuoteProvider {
             guard let closed = InvestmentTradingCalendar.lastClosed(calendars, market: market, now: now) else {
                 throw InvestmentError.noMarketData("\(market) 交易日历待更新，暂不猜测报价日期。")
             }
-            if !InvestmentTradingCalendar.isOpen(calendars, market: market, now: now) {
+            if !InvestmentTradingCalendar.isOpen(calendars, market: market, now: now),
+               !asset.usesUSEquityClose, !(asset.usesTushareEquityData && !asset.isStockConnect) {
                 let quotes = try await history(asset: asset, start: InvestmentBook.addDays(-14, to: closed), through: closed, cached: nil, keys: keys, now: now)
                 guard let latest = quotes.last else { throw InvestmentError.noMarketData("最近交易日尚无已发布报价。") }
                 return latest
@@ -481,7 +482,17 @@ struct InvestmentQuoteProvider {
               day <= today, day >= InvestmentBook.addDays(-30, to: today) else {
             throw InvestmentError.invalid("最新报价的代码、市场、币种、日期或价格不匹配。")
         }
-        return markDailyCloses([.init(day: day, price: price, source: "Twelve Data")], asset: asset, now: now)[0]
+        // A latest-price response is provisional even after the session closes.
+        // Only the separately fetched daily series can confirm its final close.
+        return .init(day: day, price: price, source: "Twelve Data", isDailyClose: false)
+    }
+
+    func needsLatestQuote(for asset: InvestmentAsset, observations: [InvestmentQuote], now: Date) -> Bool {
+        guard let market = InvestmentTradingCalendar.market(for: asset),
+              asset.usesUSEquityClose || (asset.usesTushareEquityData && !asset.isStockConnect) else { return false }
+        if InvestmentTradingCalendar.isOpen(calendars, market: market, now: now) { return true }
+        guard let closed = InvestmentTradingCalendar.lastClosed(calendars, market: market, now: now) else { return false }
+        return !observations.contains { $0.day == closed && $0.price > 0 && $0.isDailyClose == true }
     }
 
     func watchQuotes(for asset: InvestmentAsset, keys: [InvestmentQuoteSource: String],
@@ -754,6 +765,31 @@ struct InvestmentQuoteProvider {
             rows[day] = (InvestmentQuote(day: day, price: price, source: InvestmentQuoteSource.tushare.title), published)
         }
         return try Self.valid(rows.values.map(\.quote), start: start, end: end)
+    }
+
+    func tushareBenchmarkHistory(_ benchmark: InvestmentBenchmark, from start: Date, through end: Date,
+                                 key: String, now: Date = .now) async throws -> [InvestmentQuote] {
+        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw InvestmentError.invalid("请先配置 Tushare Pro API Token，以查询\(benchmark.rawValue)比较基准。")
+        }
+        let api = benchmark.tushareAPI
+        let symbol = benchmark.symbol
+        let market = benchmark == .hs300 ? "CN_A" : "US"
+        let localDate = InvestmentTradingCalendar.formatter(market: market).string(from: now)
+        guard let localDay = InvestmentBook.snapshotDateFormatter().date(from: localDate) else {
+            throw InvestmentError.invalid("无法确定指数行情日期。")
+        }
+        let first = benchmark == .sp500 ? InvestmentBook.addDays(-1, to: start) : start
+        let requestedLast = benchmark == .sp500 ? InvestmentBook.addDays(-1, to: end) : end
+        let last = min(requestedLast, InvestmentBook.addDays(-1, to: localDay))
+        guard first <= last else { throw InvestmentError.noMarketData("比较基准日线尚未到获取时间。") }
+        let values = try await tushare(api: api, symbol: symbol, start: first, end: last, key: key)
+        let result = values.compactMap { quote -> InvestmentQuote? in
+            guard let day = benchmark.effectiveDay(session: quote.day, now: now), day >= start, day <= end else { return nil }
+            return .init(day: day, price: quote.price, source: "Tushare Pro · " + benchmark.rawValue, isDailyClose: true)
+        }
+        guard !result.isEmpty else { throw InvestmentError.noMarketData("\(benchmark.rawValue)在此区间暂无已发布指数日线。") }
+        return InvestmentBook.merge([], result)
     }
 
     private func tushareLatest(asset: InvestmentAsset, key: String, now: Date) async throws -> InvestmentQuote {

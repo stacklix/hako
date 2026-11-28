@@ -143,18 +143,20 @@ private struct HakoTokenEditor: View {
                         if validating { invalidateValidation() }
                         else { result = nil; onResult(nil); validating = true; validationRequest = UUID() }
                     } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             if validating { ProgressView() }
-                            Text(validating ? "取消验证" : "验证已保存的凭据")
+                            Text(validating ? "取消验证" : "验证")
                         }
                     }
-                    .buttonStyle(HakoActionButtonStyle(primary: false))
+                    .buttonStyle(HakoActionButtonStyle(primary: false, outlined: true))
                     .disabled(original == nil || hasChanges || values.values.contains(where: { $0.isEmpty }))
                     Text(hasChanges ? "请先保存修改，再验证。" : "仅运行子应用提供的只读验证；验证通过只代表本次检测接口可用。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .listRowInsets(EdgeInsets())
+                // Keep the button outline inside the grouped Form's rounded clipping boundary.
+                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 if let result {

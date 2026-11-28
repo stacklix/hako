@@ -79,7 +79,7 @@ struct InvestmentPresentation {
             do {
                 let ledger = try book.ledger(account, through: day, includeRows: true)
                 let previous = book.value(account, on: InvestmentBook.addDays(-1, to: day), requiresDailyPrices: true)
-                let daily = book.value(ledger, on: day, requiresDailyPrices: true)
+                let daily = book.value(ledger, on: day, requiresDailyPrices: day < InvestmentBook.day())
                 dailyValues[account.id] = daily
                 let holdings = book.sortedHoldingAssets(in: ledger, showsZeroPositions: true, on: day)
                 let allocation = holdings.map { asset in

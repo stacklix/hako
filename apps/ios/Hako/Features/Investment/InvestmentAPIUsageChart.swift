@@ -11,8 +11,7 @@ final class InvestmentAPIUsageState: ObservableObject {
     private var provider: MarketAPIProvider?
 
     // Owned by the credential page, not a Form row that disappears offscreen.
-    func observe(_ source: InvestmentQuoteSource) async {
-        let provider: MarketAPIProvider = source == .tushare ? .tushare : .twelveData
+    func observe(_ provider: MarketAPIProvider) async {
         if self.provider != provider {
             self.provider = provider
             snapshot = nil; error = nil; selectedHour = nil
@@ -44,7 +43,7 @@ final class InvestmentAPIUsageState: ObservableObject {
 }
 
 struct InvestmentAPIUsageChart: View {
-    let source: InvestmentQuoteSource
+    let provider: MarketAPIProvider
     @ObservedObject var usage: InvestmentAPIUsageState
 
     private var snapshot: MarketAPIUsageSnapshot? { usage.snapshot }
@@ -64,13 +63,21 @@ struct InvestmentAPIUsageChart: View {
                 Text("调用统计")
             } footer: {
                 Text("最近24个小时（含当前小时），按本机已完成的请求分别统计成功与失败，包含搜索、行情、汇率和连接测试；缓存命中不计入。网络、HTTP 和接口业务错误计为失败。")
-                if source == .twelveData { Text("Twelve Data 包含 Binance Stock 报价。") }
+                if provider == .twelveData { Text("Twelve Data 包含 Binance Stock 报价。") }
             }
-            if let snapshot, snapshot.failed > 0 {
+            if let snapshot {
                 Section {
-                    failureDetails(snapshot)
+                    if snapshot.failed > 0 {
+                        failureDetails(snapshot)
+                    } else {
+                        Text("最近24小时没有失败记录。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(.vertical, 8).investmentListRow()
+                    }
+                } header: {
+                    Text("失败详情")
                 } footer: {
-                    Text("HTTP 200 也可能包含接口业务错误。每个行情源独立保存最近24小时内最多200条失败详情。")
+                    Text("HTTP 200 也可能包含接口业务错误。每个渠道独立保存最近24小时内最多200条失败详情。")
                 }
             }
         }
@@ -109,7 +116,8 @@ struct InvestmentAPIUsageChart: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                Text("正在读取本机调用记录…").font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 180)
             }
         }
         .padding(.vertical, 8)
@@ -160,11 +168,24 @@ struct InvestmentAPIUsageChart: View {
             LabeledContent("接口", value: failure.endpoint)
             LabeledContent("HTTP 状态", value: failure.httpStatus.map(String.init) ?? "未收到响应")
             if let code = failure.code { LabeledContent("错误码", value: code) }
+            if let symbol = failure.symbol { LabeledContent("请求标的", value: symbol) }
+            if let exchange = failure.exchange { LabeledContent("交易所", value: exchange) }
+            if let range = failure.queryRange { LabeledContent("查询区间", value: range) }
+            if let reason = failure.reason { LabeledContent("触发原因", value: reason) }
             Text("错误信息").foregroundStyle(.secondary)
             Text(failure.message)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
+            if let body = failure.responseBody {
+                Text("响应正文").foregroundStyle(.secondary)
+                Text(body).font(.caption.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
             Button {
                 UIPasteboard.general.setItems([["public.utf8-plain-text": failure.diagnosticText]],
                                               options: [.localOnly: true])
@@ -223,11 +244,16 @@ struct InvestmentAPIUsageChart: View {
     }
 
     private func legend(_ title: String, count: Int, color: Color) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
-            Text("\(title) \(count) 次").font(.caption).monospacedDigit()
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(title).font(.caption).foregroundStyle(.secondary)
+            }
+            Text(count.formatted()).font(.title2.weight(.semibold)).monospacedDigit()
         }
+        .frame(minWidth: 72, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) \(count) 次")
     }
 
     private var chart: some View {
@@ -272,6 +298,6 @@ struct InvestmentAPIUsageChart: View {
         .chartYAxisLabel("次数")
         .chartXSelection(value: $usage.selectedHour)
         .frame(height: 180)
-        .accessibilityLabel(source.title + "最近24小时成功与失败调用次数")
+        .accessibilityLabel(provider.title + "最近24小时成功与失败调用次数")
     }
 }

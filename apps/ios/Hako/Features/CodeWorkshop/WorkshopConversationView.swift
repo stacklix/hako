@@ -711,7 +711,8 @@ struct WorkshopConversationView: View {
         let remaining = usage?.remainingFraction ?? 0
         return Circle().strokeBorder(HakoStyle.muted.opacity(0.25), lineWidth: 1.5)
             .overlay {
-                Circle().inset(by: 0.75).trim(from: 0, to: remaining)
+                // Deplete clockwise from twelve o'clock, matching the quota rings.
+                Circle().inset(by: 0.75).trim(from: 1 - remaining, to: 1)
                     .stroke((usage?.usedFraction ?? 0) >= 0.85 ? Color.orange : HakoStyle.muted, lineWidth: 1.5)
                     .rotationEffect(.degrees(-90))
             }
@@ -1078,7 +1079,7 @@ private struct WorkshopComposerView: View {
                     if input.text.isEmpty {
                         Text(conversation.composerPrediction?.text ?? "描述你的想法…")
                             .font(.body)
-                            .foregroundStyle(conversation.composerPrediction == nil ? Color(uiColor: .placeholderText) : HakoStyle.muted)
+                            .foregroundStyle(conversation.composerPrediction == nil ? Color(uiColor: .placeholderText) : HakoStyle.muted.opacity(0.6))
                             .padding(.vertical, 11).allowsHitTesting(false).accessibilityHidden(true)
                     }
                     WorkshopComposerTextEditor(input: input, snapshot: input.snapshot)

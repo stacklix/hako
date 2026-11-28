@@ -40,6 +40,14 @@ private final class UsageMockProtocol: URLProtocol, @unchecked Sendable {
             case "/tushare-error": body = #"{"code":2002,"msg":"permission denied","data":null}"#
             case "/tushare-ok": body = #"{"code":0,"data":{"fields":[],"items":[]}}"#
             case "/malformed": body = "not JSON"
+            case "/api/suggest/get": body = #"{"QuotationCodeTable":{"Status":0,"Data":[]}}"#
+            case "/api/qt/stock/get": body = #"{"rc":0,"data":{"f57":"600000","f107":1}}"#
+            case "/api/qt/stock/kline/get": body = #"{"rc":0,"data":{"code":"CU2612","market":113,"klines":[]}}"#
+            case "/f10/lsjz": body = #"{"ErrCode":0,"Data":{"FundType":"001","LSJZList":[]}}"#
+            case "/api/v3/exchangeInfo": body = #"{"symbols":[]}"#
+            case "/api/v3/ticker/price": body = #"{"symbol":"TRXUSDT","price":"0.30"}"#
+            case "/api/v3/klines": body = #"[[1795737600000,"0.30","0.31","0.29","0.30","100",1795823999999,"30",10,"50","15","0"]]"#
+            case "/bapi/asset/v2/public/asset/asset/get-all-asset": body = #"{"code":"000000","success":true,"data":[]}"#
             default: body = #"{"values":[]}"#
             }
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
@@ -56,6 +64,7 @@ private final class UsageMockProtocol: URLProtocol, @unchecked Sendable {
     }
     static func main() async throws {
         await requestReasonsStayTaskLocal()
+        try await publicChannelsUseTheirOwnResponses()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("usage.json")
@@ -171,9 +180,9 @@ private final class UsageMockProtocol: URLProtocol, @unchecked Sendable {
         let detail = MarketAPIUsage.failureDetail(for: query, response: response, data: body)
         let traced = request("api.twelvedata.com", "/time_series?symbol=AAPL&mic_code=XNMS&exchange=NASDAQ&start_date=2026-11-10&end_date=2026-11-24&apikey=" + key)
         let trace = MarketAPIUsage.failureDetail(for: traced, response: response, data: body, reason: "新增关注报价校验")
-        precondition(trace.message.contains("请求标的：AAPL") && trace.message.contains("2026-11-10 至 2026-11-24")
-            && trace.message.contains("交易所 MIC：XNMS") && trace.message.contains("交易所：NASDAQ")
-            && trace.message.contains("新增关注报价校验") && !trace.message.contains(key))
+        precondition(trace.symbol == "AAPL" && trace.queryRange == "2026-11-10 至 2026-11-24"
+            && trace.exchange == "XNMS · NASDAQ" && trace.reason == "新增关注报价校验" && !trace.message.contains(key))
+        precondition(trace.responseBody?.contains("Quota exceeded") == true && trace.responseBody?.contains(key) == false)
         await usage.record(query, outcome: .failed, failure: detail, at: now)
         var tushare = request("api.tushare.pro")
         tushare.httpMethod = "POST"
@@ -217,6 +226,83 @@ private final class UsageMockProtocol: URLProtocol, @unchecked Sendable {
             }
         }
         precondition(MarketAPIRequestContext.reason == nil, "Request context must not leak after its scope ends")
+    }
+
+    static func publicChannelsUseTheirOwnResponses() async throws {
+        precondition(InvestmentChannelCatalog.all.map(\.provider) == MarketAPIProvider.allCases,
+                     "Every recorded channel must have exactly one settings entry")
+        precondition(InvestmentChannelCatalog.all.allSatisfy { !$0.endpoints.isEmpty && !$0.coverage.isEmpty })
+        precondition(InvestmentChannelCatalog.all.filter { $0.credentialKey != nil }.map(\.provider) == [.tushare, .twelveData])
+        let catalogue = InvestmentChannelCatalog.all.first { $0.provider == .tushare }!
+        precondition(catalogue.endpoints.contains { $0.name == "index_daily" && $0.detail.contains("000300.SH") })
+        precondition(catalogue.endpoints.contains { $0.name == "index_global" && $0.detail.contains("SPX") })
+        for host in ["api.fund.eastmoney.com.evil.test", "data-api.binance.vision.evil.test", "not-eastmoney.com", "api.binance.com"] {
+            precondition(MarketAPIProvider.matching(host) == nil, "Unknown and account-auth hosts must not enter public-channel statistics")
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("public.json")
+        let usage = MarketAPIUsage(file: file)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [UsageMockProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let routes: [(String, String, MarketAPIProvider)] = [
+            ("searchapi.eastmoney.com", "/api/suggest/get", .eastmoney),
+            ("push2.eastmoney.com", "/api/qt/stock/get", .eastmoney),
+            ("push2his.eastmoney.com", "/api/qt/stock/kline/get", .eastmoney),
+            ("api.fund.eastmoney.com", "/f10/lsjz", .tiantianFund),
+            ("data-api.binance.vision", "/api/v3/exchangeInfo", .binance),
+            ("data-api.binance.vision", "/api/v3/ticker/price?symbol=TRXUSDT", .binance),
+            ("data-api.binance.vision", "/api/v3/klines", .binance),
+            ("www.binance.com", "/bapi/asset/v2/public/asset/asset/get-all-asset", .binance)
+        ]
+        for (host, path, provider) in routes {
+            precondition(MarketAPIProvider.matching(host.uppercased()) == provider)
+            _ = try await HTTPTransport.data(for: request(host, path), using: session, marketUsage: usage, marketGate: nil)
+        }
+        for (host, provider) in [("searchapi.eastmoney.com", MarketAPIProvider.eastmoney),
+                                 ("api.fund.eastmoney.com", .tiantianFund), ("data-api.binance.vision", .binance)] {
+            do {
+                _ = try await HTTPTransport.data(for: request(host, "/offline"), using: session, marketUsage: usage, marketGate: nil)
+                preconditionFailure("Network failures must propagate")
+            } catch is URLError { }
+            let result = try await usage.snapshot(for: provider)
+            precondition(result.failed == 1 && result.failures.count == 1 && result.failures[0].provider == provider)
+        }
+        let reopened = MarketAPIUsage(file: file)
+        let eastmoney = try await reopened.snapshot(for: .eastmoney)
+        let fund = try await reopened.snapshot(for: .tiantianFund)
+        let binance = try await reopened.snapshot(for: .binance)
+        precondition(eastmoney.succeeded == 3 && fund.succeeded == 1 && binance.succeeded == 4,
+                     "Public sources persist separately and Binance array responses are successful")
+        let failures: [(String, String, String)] = [
+            ("searchapi.eastmoney.com", "/api/suggest/get", #"{"QuotationCodeTable":{"Status":1,"Data":null}}"#),
+            ("push2his.eastmoney.com", "/api/qt/stock/kline/get", #"{"rc":1,"data":null}"#),
+            ("api.fund.eastmoney.com", "/f10/lsjz?fundCode=000001&startDate=2026-11-01&endDate=2026-11-27", #"{"ErrCode":1,"ErrMsg":"净值查询失败","Data":null}"#),
+            ("api.fund.eastmoney.com", "/f10/lsjz", #"{"ErrCode":0,"Data":{"FundType":"005","LSJZList":[]}}"#),
+            ("data-api.binance.vision", "/api/v3/ticker/price?symbol=TRXUSDT", #"{"code":-1121,"msg":"Invalid symbol."}"#),
+            ("data-api.binance.vision", "/api/v3/ticker/price?symbol=TRXUSDT", #"{"symbol":"OTHER","price":"1"}"#),
+            ("data-api.binance.vision", "/api/v3/klines", #"{"code":-1003,"msg":"Too many requests."}"#),
+            ("www.binance.com", "/bapi/asset/v2/public/asset/asset/get-all-asset", #"{"code":"001000","success":false,"data":[]}"#)
+        ]
+        for (host, path, payload) in failures {
+            let req = request(host, path)
+            let http = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            let data = Data(payload.utf8)
+            precondition(MarketAPIUsage.outcome(for: req, response: http, data: data) == .failed,
+                         "HTTP 200 business errors must be recorded as failures")
+            let detail = MarketAPIUsage.failureDetail(for: req, response: http, data: data)
+            precondition(detail.responseBody != nil)
+            if host == "api.fund.eastmoney.com", path.contains("fundCode") {
+                precondition(detail.code == "1" && detail.message == "净值查询失败" && detail.symbol == "000001")
+                precondition(detail.queryRange == "2026-11-01 至 2026-11-27" && detail.reason == "基金公布净值")
+                await usage.record(req, outcome: .failed, failure: detail)
+            }
+        }
+        let storedFund = try await MarketAPIUsage(file: file).snapshot(for: .tiantianFund)
+        precondition(storedFund.failures.first?.endpoint == "/f10/lsjz" && storedFund.failures.first?.responseBody?.contains("ErrCode") == true)
+        precondition(storedFund.failures.first?.diagnosticText.contains("天天基金") == true)
     }
 
     static func failureRetentionIsIndependent(directory: URL, now: Date) async throws {

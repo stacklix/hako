@@ -268,11 +268,11 @@ TRONSCAN 的公开区块接口可能对无效密钥仍返回数据，因此额�
 
 ## 子应用图标
 
-13 个首页子应用在自己的 `HakoApplicationModule` 入口声明 `icon: .asset("InvestmentIcon")`，无需图标 JSON 或 `metadataID`。图标 SVG 源文件保存在各自 `<Feature>Assets.xcassets/<Asset>.imageset/`。修改图形后运行 `python scripts/render-application-icons.py --renderer rsvg-convert`，将透明 PNG 更新到子应用的 `Icons/<Asset>Template@3x.png` 并一同提交。共享渲染器直接读取 PNG 文件，避免资源目录编译产生的不透明模板遮罩；不再从 `Assets.car` 加载这些首页图标。
+13 个首页子应用在自己的 `HakoApplicationModule` 入口声明 `icon: .asset("InvestmentIcon")`，无需图标 JSON 或 `metadataID`。图标 SVG 源文件保存在各自 `<Feature>Assets.xcassets/<Asset>.imageset/`。修改图形时更新该 SVG，构建工具负责生成 `Assets.car`；共享渲染器通过 `UIImage(named:)` 按资源名加载图标。
 
 图标统一采用 32×32 画布、2 单位线宽、圆端点和圆连接，不包含背景。主应用统一按模板渲染，继承动态前景色，适配浅色和深色模式。
 
-PNG 使用 96×96 像素的 3x 透明底图，包含源 SVG 的 SHA-256。验证检查图形覆盖率、透明像素、边缘和源文件指纹，避免只检查 SVG 结构却未发现运行时图片是实心方块。打包后应核对 13 个 PNG 已作为独立资源包含在 App 根目录。
+资源目录保留模板渲染声明及 SVG 原图。验证检查子应用资源名唯一、模板声明和图形结构；打包后应核对 CAR 的透明度标记，真机加载结果应保留原图的 alpha 通道。资源编译器需要正确处理透明和半透明位图，避免模板着色后出现实心方块。
 
 首页、子应用排序、应用通知及固定页面的默认应用图标统一使用 `HakoApplicationIcon`。青龙没有独立加载分支；未声明或资源缺失时显示统一占位图标。子应用自行提供的固定页面专用图标仍由原回调呈现。
 

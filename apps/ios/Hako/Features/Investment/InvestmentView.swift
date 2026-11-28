@@ -100,17 +100,15 @@ struct InvestmentView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await InvestmentDiagnostics.run("进入投资记账并自动更新") {
-                await store.load(force: true)
                 await store.refreshIfNeeded(checkUnconfirmedRates: true)
-                await store.settleDuePlans()
             }
         }
-        .onChange(of: store.refreshing ? nil : store.rateCurrencies) { _, currencies in
-            guard scenePhase == .active, currencies != nil else { return }
+        .onChange(of: store.rateCurrencies) { _, currencies in
+            guard scenePhase == .active else { return }
             Task { await store.refreshIfNeeded() }
         }
-        .onChange(of: store.refreshing ? nil : store.publicQuoteIDs) { _, assets in
-            guard scenePhase == .active, let assets, !assets.isEmpty else { return }
+        .onChange(of: store.publicQuoteIDs) { _, assets in
+            guard scenePhase == .active, !assets.isEmpty else { return }
             Task { await store.refreshIfNeeded() }
         }
         .onChange(of: store.visibleAccounts.map(\.id), initial: true) { _, ids in

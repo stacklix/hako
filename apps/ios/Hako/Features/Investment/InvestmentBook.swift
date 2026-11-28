@@ -1449,8 +1449,16 @@ struct InvestmentBook: Codable {
         let allowed = values.filter { $0.source != "手动录入" || assets[assetID]?.kind.supportsManualQuote == true }
         let updated = Self.merge(previous, allowed, allowZero: assets[assetID]?.kind == .insurance)
         quotes[assetID] = updated
-        if dailySnapshots != nil, let changed = Self.firstChangedQuoteDay(previous, updated) {
-            invalidateDailySnapshots(from: changed)
+        if dailySnapshots != nil, let asset = assets[assetID] {
+            func historical(_ quote: InvestmentQuote) -> Bool {
+                if asset.kind.isManual { return true }
+                if asset.usesUSEquityClose || asset.kind == .crypto { return quote.isDailyClose == true }
+                return quote.isDailyClose != false
+            }
+            if let changed = Self.firstChangedQuoteDay(previous.filter(historical), updated.filter(historical)) {
+                let valuationDay = asset.usesUSEquityClose ? Self.addDays(1, to: changed) : changed
+                invalidateDailySnapshots(from: valuationDay)
+            }
         }
     }
 

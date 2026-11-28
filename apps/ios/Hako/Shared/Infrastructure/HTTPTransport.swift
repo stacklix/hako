@@ -266,6 +266,9 @@ struct HTTPLogRedactor {
             + "\n查询参数：\n"+formatted(query)+"\n请求头：\n"+formatted(headers)
             + "\n请求正文：\n"+(request.httpBodyStream == nil ? contents : "[流式正文未读取，避免影响请求]"))
     }
+    mutating func responseBody(_ data: Data?, contentType: String?) -> String {
+        body(data, contentType: contentType)
+    }
     mutating func response(_ response:HTTPURLResponse,data:Data?) -> String {
         let headers=response.allHeaderFields.reduce(into:[String:Any]()) { $0[String(describing:$1.key)]=$1.value }
         collect(headers)

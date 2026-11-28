@@ -1726,8 +1726,12 @@ struct InvestmentBookTests {
         precondition(book.dailySnapshots?.values[friday]?.gain == 70)
         precondition(book.dailySnapshots?.values[saturday]?.value == 770 && book.dailySnapshots?.values[monday]?.value == 880)
 
+        book.addQuotes([.init(day: friday, price: 10, isDailyClose: false)], assetID: stock)
+        precondition(book.dailySnapshots?.values[friday]?.value == 770 && book.dailySnapshots?.values[saturday]?.value == 770,
+                     "Refreshing a provisional US quote must not invalidate saved historical snapshots")
         book.addQuotes([.init(day: friday, price: 7, isDailyClose: true)], assetID: stock)
-        precondition(book.dailySnapshots?.values[friday] == nil)
+        precondition(book.dailySnapshots?.values[friday]?.value == 770 && book.dailySnapshots?.values[saturday] == nil,
+                     "Friday's US close starts affecting the Saturday Beijing valuation")
         book.dailySnapshots = book.makeDailySnapshots(through: monday, rebuild: false)
         precondition(book.dailySnapshots?.values[saturday]?.value == 840)
         precondition(book.dailySnapshots?.values[monday]?.value == 960)

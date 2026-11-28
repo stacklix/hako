@@ -69,6 +69,7 @@ enum HakoApplications {
         case swissArmyKnife = "瑞士军刀"
 
         var id: Self { self }
+        var title: String { self == .swissArmyKnife ? "随手工具" : rawValue }
         private var module: HakoApplicationModule {
             guard let module = HakoApplications.modules.first(where: { $0.application == self }) else {
                 preconditionFailure("Application entry is not registered")

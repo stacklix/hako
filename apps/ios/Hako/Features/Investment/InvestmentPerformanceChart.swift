@@ -21,6 +21,7 @@ struct InvestmentPerformanceChart: View {
         let start: Date
         let end: Date
         let retry: Int
+        let credentialRevision: UUID
     }
     private struct Point: Identifiable {
         let day: Date
@@ -43,6 +44,7 @@ struct InvestmentPerformanceChart: View {
     @State private var benchmarkError: String?
     @State private var benchmarkLoading = false
     @State private var benchmarkRetry = 0
+    @State private var benchmarkCredentialRevision = UUID()
     @State private var chartDay: Date?
     @State private var loaded: Loaded?
 
@@ -61,7 +63,8 @@ struct InvestmentPerformanceChart: View {
         let points = chartPoints(history?.samples ?? [])
         let selected = chartDay.flatMap { day in points.min { abs($0.day.timeIntervalSince(day)) < abs($1.day.timeIntervalSince(day)) } } ?? points.last
         let reference = benchmark.returns(quotes: benchmarkQuotes, samples: history?.samples ?? [])
-        let benchmarkRequest = BenchmarkRequest(benchmark: benchmark, start: start, end: today, retry: benchmarkRetry)
+        let benchmarkRequest = BenchmarkRequest(benchmark: benchmark, start: start, end: today, retry: benchmarkRetry,
+                                               credentialRevision: benchmarkCredentialRevision)
         return InvestmentCard {
             HStack {
                 Text("投资趋势").font(.headline)
@@ -126,6 +129,7 @@ struct InvestmentPerformanceChart: View {
         .task(id: request) { await load(request) }
         .onChange(of: loaded?.request == request, initial: true) { _, complete in onLoadingChange(!complete) }
         .task(id: metric == .rate ? benchmarkRequest : nil) { if metric == .rate { await loadBenchmark(benchmarkRequest) } }
+        .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in benchmarkCredentialRevision = UUID() }
     }
 
     private func chartPoints(_ samples: [InvestmentPerformanceSample]) -> [Point] {
@@ -327,7 +331,9 @@ struct InvestmentPerformanceChart: View {
     private func loadBenchmark(_ request: BenchmarkRequest) async {
         benchmarkQuotes = []; benchmarkError = nil; benchmarkLoading = true
         do {
-            let quotes = try await InvestmentBenchmarkCache.shared.history(request.benchmark, from: request.start, through: request.end, refresh: request.retry > 0)
+            let key = try HakoTokens.read("tushare.token")
+            let quotes = try await InvestmentBenchmarkCache.shared.history(request.benchmark, from: request.start, through: request.end,
+                key: key, refresh: request.retry > 0)
             guard !Task.isCancelled else { return }
             benchmarkQuotes = quotes; benchmarkLoading = false
         } catch {

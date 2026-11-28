@@ -257,7 +257,7 @@ struct HomeView: View {
         HStack(spacing: 13) {
             HakoApplicationIcon(application: app)
             VStack(alignment: .leading, spacing: 4) {
-                Text(app.rawValue).font(.system(size: 16, weight: .semibold))
+                Text(app.title).font(.system(size: 16, weight: .semibold))
                 Text(app.subtitle).font(.system(size: 11)).foregroundStyle(HakoStyle.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
