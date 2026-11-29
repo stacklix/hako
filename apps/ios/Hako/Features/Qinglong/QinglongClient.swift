@@ -90,6 +90,7 @@ actor QinglongClient {
     func testConnection() async throws {
         do { _ = try await accessToken(selectRoute()) }
         catch is CancellationError { throw CancellationError() }
+        catch let failure as QinglongProxySetupFailure { throw QinglongFailure(message: failure.message) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法连接青龙，请检查所选代理、地址、网络与应用凭据。") }
     }
@@ -101,6 +102,7 @@ actor QinglongClient {
             selected = try await selectRoute()
             credential = try await accessToken(selected)
         } catch is CancellationError { throw CancellationError() }
+        catch let failure as QinglongProxySetupFailure { throw QinglongFailure(message: failure.message) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法准备青龙连接，请检查所选代理及主应用网络配置。") }
         try require(selected)
@@ -111,6 +113,7 @@ actor QinglongClient {
             request.httpBody = try JSONEncoder().encode(body)
         }
         do { return try await execute(request, path: path, selected: selected) }
+        catch let failure as QinglongProxySetupFailure { throw QinglongFailure(message: failure.message) }
         catch let failure as QinglongFailure {
             if failure.status == 401, selection == selected { token = nil; expiration = 0 }
             if method != "GET", failure.outcomeUnknown || failure.status == nil {
@@ -139,7 +142,8 @@ actor QinglongClient {
         do {
             try require(selected)
             var routed = request
-            if selected.route != .sora { routed.setValue(nil, forHTTPHeaderField: "X-Proxy") }
+            if selected.route == .sora { routed = try connection.soraRequest(request) }
+            else { routed.setValue(nil, forHTTPHeaderField: "X-Proxy") }
             let outgoing = routed, session = self.session, frp = self.frp, sora = self.sendSora
             let context = "青龙请求 ID：\(id)\n接口：\(interface.id)\n代理类型：\(selected.route.title)"
             // Metadata-only also propagates through the host FRP/Sora transports.
@@ -177,7 +181,8 @@ actor QinglongClient {
             outcome = failure.status == nil ? "响应格式异常" : "面板拒绝请求"
             throw failure
         } catch {
-            outcome = error is FRPHTTPUnavailable ? "未发送：FRP 会话不可用"
+            outcome = error is QinglongProxySetupFailure ? "未发送：Sora 转发目标未配置或无效"
+                : error is FRPHTTPUnavailable ? "未发送：FRP 会话不可用"
                 : error is CancellationError || (error as? URLError)?.code == .cancelled ? "已取消" : "传输失败"
             throw error
         }

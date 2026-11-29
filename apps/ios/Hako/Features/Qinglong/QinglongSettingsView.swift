@@ -86,8 +86,12 @@ struct QinglongConnectionEditor: View {
                     .frame(maxWidth: .infinity)
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                     .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                    if draft.proxy == .sora {
+                        QinglongTextField("Sora 转发目标（IP:端口，可选）", text: Binding(
+                            get: { draft.soraTarget ?? "" }, set: { draft.soraTarget = $0 }))
+                    }
                 } header: { Text("网络连接") } footer: {
-                    Text("可信 Wi-Fi 下直连，外网使用所选代理；代理失败不会自动直连。FRP 复用主应用“设置 → 网络配置 → FRP 配置”；Sora 使用主应用选择的 HTTP 代理 Agent。Sora 使用 IP 地址，域名访问可通过自定义 X-Proxy 指定目标 IP:端口；此请求头仅在 Sora 模式使用。")
+                    Text("可信 Wi-Fi 下直连，外网使用所选代理；代理失败不会自动直连。Sora 使用主应用选择的 Agent：转发目标填写该 Agent 能访问的 IP:端口；留空时使用已有 X-Proxy 请求头或面板地址中的 IP 和端口。FRP 复用主应用“设置 → 网络配置 → FRP 配置”，直接访问面板地址。")
                 }
                 Section {
                 Toggle("添加自定义请求头", isOn: $headersEnabled).font(.subheadline)

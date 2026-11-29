@@ -41,18 +41,7 @@ enum QinglongCredentials {
         #if os(iOS)
         return try QinglongClient(connection: connection, isLocal: { try await Self.hostIsLocal() },
             frp: AppServices.frpHTTP(), sendSora: { request in
-                var outgoing = request
-                if outgoing.value(forHTTPHeaderField: "X-Proxy") == nil {
-                    guard let url = request.url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                          let host = parts.host else { throw QinglongFailure(message: "青龙访问地址无效。") }
-                    let port = parts.port ?? (parts.scheme == "https" ? 443 : 80)
-                    let target = host + ":" + String(port)
-                    guard HakoHTTPProxy.validTarget(target) else {
-                        throw QinglongFailure(message: "Sora 代理需要 IP 访问地址；使用域名时，请通过自定义 X-Proxy 请求头指定目标 IP:端口。")
-                    }
-                    outgoing.setValue(target, forHTTPHeaderField: "X-Proxy")
-                }
-                return try await HakoProxyURLProtocol.forward(outgoing)
+                try await HakoProxyURLProtocol.forward(request)
             })
         #else
         throw QinglongFailure(message: "青龙主应用网络服务仅在 iOS 提供。")
@@ -94,6 +83,7 @@ enum QinglongCredentials {
     func save(_ draft: QinglongConnection) throws {
         var next = configuration
         let value = try draft.normalized()
+        if value.proxy == .sora { _ = try value.soraRequest(value.request(["auth", "token"])) }
         if let index = next.connections.firstIndex(where: { $0.id == value.id }) { next.connections[index] = value }
         else { next.connections.append(value) }
         next.selectedID = value.id

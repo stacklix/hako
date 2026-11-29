@@ -25,6 +25,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var headers: [QinglongHeader] = []
     var allowHTTP = false
     var proxyMode: QinglongProxyMode?
+    var soraTarget: String?
     var proxy: QinglongProxyMode {
         get { proxyMode ?? .sora }
         set { proxyMode = newValue }

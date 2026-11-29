@@ -68,6 +68,7 @@ private final class DirectPeer: URLProtocol, @unchecked Sendable {
 
 @main struct QinglongProxyTests {
     static func main() async throws {
+        try soraTargets()
         let priorLogIDs = Set(HakoLogStore.shared.snapshot().entries.map(\.id))
         let routes = Routes(), frp = ProxyPeer(), sora = ProxyPeer()
         let cache = QinglongRequestTimingStore(fileURL: nil)
@@ -117,6 +118,12 @@ private final class DirectPeer: URLProtocol, @unchecked Sendable {
         let unavailableSora = try QinglongClient(connection: connection, isLocal: { false }, frp: frp,
             sendSora: { _ in throw URLError(.cannotConnectToHost) }, session: session, timings: cache)
         do { _ = try await unavailableSora.call(["envs"]); fatalError("Sora failure fell back") } catch is QinglongFailure {}
+        var missingTarget = connection
+        missingTarget.headers.removeAll { $0.name.lowercased() == "x-proxy" }
+        let missingClient = try QinglongClient(connection: missingTarget, isLocal: { false }, frp: frp,
+            sendSora: { _ in fatalError("Invalid target reached the host bridge") }, session: session, timings: cache)
+        do { _ = try await missingClient.call(["envs"], method: "PUT", body: .fields(["value": "secret-script-content"])); fatalError("Missing target accepted") }
+        catch let failure as QinglongFailure { precondition(!failure.outcomeUnknown, "Local setup rejection is proven unsent") }
         await routes.setLocal(true)
         let directSora = try QinglongClient(connection: connection, isLocal: { await routes.isLocal() }, frp: frp,
             sendSora: { _ in fatalError("Trusted Wi-Fi used Sora") }, session: session, timings: cache)
@@ -126,6 +133,7 @@ private final class DirectPeer: URLProtocol, @unchecked Sendable {
         precondition(samples.contains { $0.route == .direct } && samples.contains { $0.route == .sora } && samples.contains { $0.route == .frp })
         precondition(samples.contains { $0.httpStatus == 200 && $0.replyCode == 403 && $0.outcome == "面板拒绝请求" })
         precondition(samples.contains { $0.httpStatus == nil && $0.outcome == "传输失败" })
+        precondition(samples.contains { $0.httpStatus == nil && $0.outcome == "未发送：Sora 转发目标未配置或无效" })
         let instances = QinglongRequestGroup.grouped(samples).first { $0.interface.id == "GET.crons.instances" }!
         precondition(instances.summary(for: .frp)?.count == 2 && instances.summary(for: .sora)?.count == 1)
         let text = String(decoding: try JSONEncoder().encode(samples), as: UTF8.self)
@@ -140,6 +148,40 @@ private final class DirectPeer: URLProtocol, @unchecked Sendable {
         precondition(check3)
         try await persistence(samples[0])
         print("Qinglong proxy tests passed: route selection, no fallback, authentication identity, concurrent auth, uncertain writes, safe grouping/logging, persistence and clear.")
+    }
+
+    private static func soraTargets() throws {
+        var connection = QinglongConnection(address: "https://panel.internal/panel", clientID: "test-id", clientSecret: "test-secret")
+        var request = try connection.request(["scripts"], method: "PUT")
+        request.httpBody = Data("sensitive-content".utf8)
+        request.setValue("Bearer secret-token", forHTTPHeaderField: "Authorization")
+        connection.soraTarget = " 192.168.0.2:5700 "
+        let prepared = try connection.soraRequest(request)
+        let parameters = try HakoHTTPProxy.parameters(prepared)
+        precondition(parameters["target"] as? String == "192.168.0.2:5700")
+        precondition(parameters["url"] as? String == request.url!.absoluteString && prepared.url == request.url)
+        precondition(prepared.httpBody == request.httpBody && prepared.httpMethod == request.httpMethod)
+        precondition(prepared.value(forHTTPHeaderField: "Authorization") == "Bearer secret-token")
+        request.setValue("10.0.0.2:5800", forHTTPHeaderField: "X-Proxy")
+        let preparedCheck1 = try connection.soraRequest(request).value(forHTTPHeaderField: "X-Proxy") == "192.168.0.2:5700"
+        precondition(preparedCheck1)
+        connection.soraTarget = nil
+        let preparedCheck2 = try connection.soraRequest(request).value(forHTTPHeaderField: "X-Proxy") == "10.0.0.2:5800"
+        precondition(preparedCheck2)
+        for (address, target) in [("http://192.168.0.2:5700", "192.168.0.2:5700"), ("http://10.0.0.2", "10.0.0.2:80"),
+                                  ("https://10.0.0.2", "10.0.0.2:443"), ("https://[fd00::2]:5700", "[fd00::2]:5700")] {
+            connection.address = address; connection.allowHTTP = true
+            let value = try connection.soraRequest(connection.request(["auth", "token"]))
+            precondition(value.value(forHTTPHeaderField: "X-Proxy") == target)
+            let preparedCheck3 = try HakoHTTPProxy.parameters(value)["target"] as? String == target
+            precondition(preparedCheck3)
+        }
+        connection.address = "https://panel.internal"
+        for target in ["panel.internal:5700", "http://192.168.0.2:5700", "192.168.0.2:0", "192.168.0.2:70000", "192.168.0.2:5700\r\nX-Test: x"] {
+            connection.soraTarget = target
+            do { _ = try connection.soraRequest(connection.request(["auth", "token"])); fatalError("Invalid target accepted") }
+            catch is QinglongProxySetupFailure {}
+        }
     }
 
     private static func persistence(_ sample: QinglongRequestSample) async throws {
