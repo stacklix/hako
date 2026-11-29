@@ -22,10 +22,10 @@ struct InvestmentProfitCalendarTests {
         var values: [Date: InvestmentValuation] = [:], cumulative: Decimal = 0, date = first
         while date <= last {
             cumulative += gains[date] ?? 0
-            values[date] = .init(value: 100 + cumulative, gain: cumulative)
+            values[date] = .init(value: 100 + cumulative, gain: cumulative, valueUSD: 100 + cumulative)
             date = InvestmentBook.addDays(1, to: date)
         }
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         book.usesServerSnapshots = true
         book.dailySnapshots = .init(through: last, values: values, hasUSD: true)
         return book
@@ -83,7 +83,7 @@ struct InvestmentProfitCalendarTests {
 
     static func emptyAndFuturePeriodsStayEmpty() {
         let today = day(2024, 11, 24)
-        let empty = InvestmentProfitCalendarData(book: InvestmentBook(), yearContaining: today, today: today)
+        let empty = InvestmentProfitCalendarData(book: InvestmentClosingPriceFixtures.book(), yearContaining: today, today: today)
         precondition(empty.months.count == 12 && empty.summary.gain == nil && empty.dailyGains.isEmpty)
         let future = InvestmentProfitCalendarData(book: fixture(from: today, through: today), yearContaining: day(2025, 1, 1), today: today)
         precondition(future.months.allSatisfy { $0.summary.expectedDays == 0 && $0.summary.gain == nil })
@@ -92,13 +92,20 @@ struct InvestmentProfitCalendarTests {
     static func cashFlowsDoNotBecomeMonthlyProfit() throws {
         let first = day(2024, 1, 1), secondMonth = day(2024, 2, 1), today = day(2024, 2, 2)
         let account = InvestmentAccount(name: "现金流测试", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let stock = try book.register(.init(name: "测试股票", code: "600000", market: "XSHG", kind: .stock, currency: .cny))
         try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: account.id)
         try book.post(.init(day: first, kind: .buy, assetID: stock, quantity: 10, price: 2), accountID: account.id)
         try book.post(.init(day: day(2024, 1, 20), kind: .withdrawal, amount: -50), accountID: account.id)
         try book.post(.init(day: secondMonth, kind: .deposit, amount: 200), accountID: account.id)
-        book.addQuotes([.init(day: first, price: 3, isDailyClose: true), .init(day: secondMonth, price: 4, isDailyClose: true)], assetID: stock)
+        var date = first
+        while date <= today {
+            book.addQuotes([.init(day: date, price: date < secondMonth ? 3 : 4, isDailyClose: true)], assetID: stock)
+            date = InvestmentBook.addDays(1, to: date)
+        }
+        book.fx[.usd] = [.init(day: first, price: 1, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: today, rebuild: true)
+        book.usesServerSnapshots = true
         let data = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
         precondition(data.months[0].summary.gain == 10 && data.months[1].summary.gain == 10 && data.summary.gain == 20)
         precondition(data.dailyGains[day(2024, 1, 20)] == 0 && data.dailyGains[secondMonth] == 10,

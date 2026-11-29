@@ -179,16 +179,16 @@ import Foundation
         precondition(scrolling.followsBottom, "A growing reply must not disable its own bottom anchor")
         precondition(scrolling.shouldFollowUpdates, "Initial estimated geometry must not disable the persistent bottom target")
         scrolling.observe(nearBottom: true)
-        scrolling.interacting(true)
+        scrolling.beginInteraction()
         precondition(!scrolling.shouldFollowUpdates, "Streaming updates must not interrupt a user's scroll gesture")
-        scrolling.interacting(false)
+        scrolling.endInteraction(atBottom: true)
         precondition(scrolling.followsBottom, "Touching a list at the bottom must not permanently disable following")
-        scrolling.interacting(true); scrolling.observe(nearBottom: false); scrolling.interacting(false)
+        scrolling.beginInteraction(); scrolling.observe(nearBottom: false); scrolling.endInteraction(atBottom: false)
         precondition(!scrolling.followsBottom, "Reading older messages must suspend following")
         precondition(!scrolling.shouldFollowUpdates)
         scrolling.observe(nearBottom: false)
         precondition(!scrolling.followsBottom)
-        scrolling.interacting(true); scrolling.observe(nearBottom: true); scrolling.interacting(false)
+        scrolling.beginInteraction(); scrolling.observe(nearBottom: true); scrolling.endInteraction(atBottom: true)
         precondition(scrolling.followsBottom, "Returning to the bottom must restore streaming response following")
         precondition(scrolling.shouldFollowUpdates)
         var layoutFollowing = ConversationScrollFollowing()
@@ -216,9 +216,9 @@ import Foundation
             "A later, separate overscroll still gets corrected")
         var readingNearBottom = ConversationScrollFollowing()
         _ = readingNearBottom.observe(layout(2400, 600, 2400))
-        readingNearBottom.interacting(true)
+        readingNearBottom.beginInteraction()
         _ = readingNearBottom.observe(layout(2400, 600, 2360))
-        readingNearBottom.interacting(false)
+        readingNearBottom.endInteraction(atBottom: false)
         precondition(!readingNearBottom.shouldFollowUpdates,
             "Reading even the last few lines must not be mistaken for returning to the bottom")
         precondition(!readingNearBottom.presentationUpdated { _ in true })
@@ -242,7 +242,7 @@ import Foundation
         precondition(!shortScroll.observe(layout(100, 900, 900)),
             "Short conversations must not repeatedly scroll to fill an empty viewport")
         sendingScroll.messageAppended("queued-message")
-        sendingScroll.interacting(true)
+        sendingScroll.beginInteraction()
         precondition(!sendingScroll.presentationUpdated { $0 == "queued-message" },
             "A rendered send must not interrupt a new user scroll gesture")
         precondition(layoutFollowing.observe(layout(2800, 600, 2400)),
@@ -251,18 +251,60 @@ import Foundation
         precondition(layoutFollowing.observe(layout(2800, 300, 2500)),
             "A smaller viewport must keep the latest message above the keyboard")
         precondition(!layoutFollowing.observe(layout(2800, 300, 2800)))
-        layoutFollowing.interacting(true)
+        layoutFollowing.beginInteraction()
         precondition(!layoutFollowing.observe(layout(2800, 300, 1800)))
         precondition(!layoutFollowing.observe(layout(3200, 300, 1800)), "Layout corrections must not interrupt a drag")
-        layoutFollowing.interacting(false)
+        layoutFollowing.endInteraction(atBottom: false)
         precondition(!layoutFollowing.observe(layout(3600, 300, 1800)), "Late content must preserve reading older messages")
         precondition(!layoutFollowing.observe(layout(3600, 300, 1700)), "Offset changes alone must not request another scroll")
-        layoutFollowing.interacting(true)
+        layoutFollowing.beginInteraction()
         precondition(!layoutFollowing.observe(layout(3600, 300, 3600)))
-        layoutFollowing.interacting(false)
+        layoutFollowing.endInteraction(atBottom: true)
         precondition(layoutFollowing.observe(layout(4000, 300, 3600)), "Returning to the bottom must resume layout following")
         layoutFollowing = ConversationScrollFollowing()
         precondition(layoutFollowing.observe(layout(4000, 600, 1700)), "Reopening a retained conversation starts at its latest message")
+
+        var delayedGeometry = ConversationScrollFollowing()
+        _ = delayedGeometry.observe(layout(2400, 600, 2400))
+        delayedGeometry.beginInteraction()
+        // Idle can arrive before the geometry observer reports the drag. Its
+        // own geometry must take precedence over the previous bottom reading.
+        delayedGeometry.endInteraction(atBottom: false)
+        _ = delayedGeometry.observe(layout(2400, 600, 1600))
+        precondition(!delayedGeometry.shouldFollowUpdates)
+        precondition(!delayedGeometry.presentationUpdated { _ in true },
+            "A late drag geometry callback must not let the next message scroll")
+        precondition(!delayedGeometry.observe(layout(2600, 600, 1600)))
+
+        var pausedReading = ConversationScrollFollowing()
+        _ = pausedReading.observe(layout(2400, 600, 2400))
+        pausedReading.beginInteraction()
+        _ = pausedReading.observe(layout(2400, 600, 1600))
+        pausedReading.endInteraction(atBottom: false)
+        for measured in [layout(1600, 600, 1600), layout(2600, 600, 1600),
+                         layout(100, 900, 900), layout(2600, 300, 1600),
+                         layout(2600, 600, 2900)] {
+            precondition(!pausedReading.observe(measured),
+                "Layout changes, short content and elastic offsets must not resume paused following")
+            precondition(!pausedReading.presentationUpdated { _ in true })
+            precondition(!pausedReading.shouldFollowUpdates)
+        }
+        pausedReading.endInteraction(atBottom: true)
+        precondition(!pausedReading.shouldFollowUpdates,
+            "A programmatic idle event without a user gesture must not resume following")
+        pausedReading.beginInteraction()
+        // The final geometry can also arrive before the observer when returning
+        // to the bottom; the idle snapshot must resume following in that case.
+        pausedReading.endInteraction(atBottom: true)
+        _ = pausedReading.observe(layout(2600, 600, 2600))
+        precondition(pausedReading.shouldFollowUpdates)
+        precondition(pausedReading.observe(layout(2800, 600, 2600)),
+            "User return to the bottom must restore streamed-message following")
+        pausedReading.beginInteraction()
+        pausedReading.endInteraction(atBottom: false)
+        pausedReading.messageAppended("explicit-send")
+        precondition(pausedReading.presentationUpdated { $0 == "explicit-send" },
+            "Explicit local sending must retain its intentional bottom jump")
         let queuedFirst = entry("queue-one", "Next request", kind: "followup", role: "user", state: "pending")
         let queuedSecond = entry("queue-two", "Another request", kind: "followup", role: "user", state: "queued")
         let beforeQueue = entry("before-queue", "Working")

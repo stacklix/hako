@@ -29,7 +29,8 @@ struct InvestmentProfitCalendarData: Sendable {
         let today = InvestmentBook.day(today)
         let year = calendar.dateInterval(of: .year, for: date)!
         start = year.start
-        let end = min(today, InvestmentBook.addDays(-1, to: year.end))
+        let last = book.dailySnapshots?.values[today]?.valueUSD != nil ? today : InvestmentBook.addDays(-1, to: today)
+        let end = min(last, InvestmentBook.addDays(-1, to: year.end))
         // One local replay for the entire year; changing the selected month/day
         // reuses these results and never starts a market data request.
         let gains = book.dailyGains(from: year.start, through: end)

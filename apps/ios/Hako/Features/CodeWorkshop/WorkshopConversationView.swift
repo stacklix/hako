@@ -446,9 +446,14 @@ struct WorkshopConversationView: View {
         .onReceive(WorkshopRuntime.shared.visibilityChanges) { _ in
             updateReadingLatest(scenePhase == .active && transcriptVisible && scrollFollowing.followsBottom)
         }
-        .onScrollPhaseChange { _, phase in
-            if phase == .tracking || phase == .interacting { scrollFollowing.interacting(true) }
-            else if phase == .idle { scrollFollowing.interacting(false) }
+        .onScrollPhaseChange { _, phase, context in
+            if phase == .tracking || phase == .interacting { scrollFollowing.beginInteraction() }
+            else if phase == .idle {
+                let geometry = context.geometry
+                let layout = ConversationScrollFollowing.Layout(contentHeight: geometry.contentSize.height,
+                    viewportHeight: geometry.visibleRect.height, visibleBottom: geometry.visibleRect.maxY)
+                scrollFollowing.endInteraction(atBottom: layout.atBottom)
+            }
         }
         .onChange(of: conversation.presentation.revision) { _, _ in
             followRenderedMessages()

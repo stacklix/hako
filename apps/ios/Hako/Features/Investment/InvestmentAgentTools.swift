@@ -40,9 +40,9 @@ enum InvestmentAgentTools {
         var values: [InvestmentServerRow]
         switch section {
         case "overview":
-            var row = ["date": formatter.string(from: asOf)]
+            var row = ["date": formatter.string(from: base.book.lastCompleteSnapshotDay(through: asOf) ?? asOf)]
             for currency in [InvestmentCurrency.cny, .usd] {
-                let valuation = base.book.portfolio(on: asOf, currency: currency)
+                let valuation = base.book.confirmedPortfolio(through: asOf, currency: currency)
                 row["value_" + currency.rawValue] = decimal(valuation?.value)
                 row["gain_" + currency.rawValue] = decimal(valuation?.gain)
             }
@@ -73,7 +73,7 @@ enum InvestmentAgentTools {
                     row["net_cost"] = decimal(position.netCost)
                     row["realized_gain"] = decimal(position.realized)
                     row["margin"] = decimal(position.margin)
-                    if holding.kind != .wealth { row["latest_quote"] = decimal(base.book.quote(id, on: asOf)?.price) }
+                    if holding.kind != .wealth { row["latest_quote"] = decimal(base.book.closingValuationBook(on: asOf).positionQuote(for: holding, on: asOf, requiresDailyPrices: true)?.price) }
                     values.append(row)
                 }
             }

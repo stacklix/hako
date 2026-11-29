@@ -261,6 +261,7 @@ struct InvestmentInstrumentIdentity: Hashable {
 }
 
 struct InvestmentAsset: Codable, Identifiable, Hashable {
+    var catalogKey: String { [kind.rawValue, currency.rawValue, market, code].joined(separator: "|") }
     var id = UUID()
     var instrumentID: String?
     var name: String
@@ -936,6 +937,12 @@ struct InvestmentBook: Codable {
     var balanceSheet: InvestmentBalanceLedger? = nil
     var dailySnapshots: InvestmentDailySnapshots? = nil
     var usesServerSnapshots = false
+    // Runtime valuation context supplied by the existing server/disk state.
+    // Calendars remain persisted only in InvestmentServerState, not a second cache.
+    var tradingCalendars: [InvestmentTradingCalendar] = []
+    private enum CodingKeys: String, CodingKey {
+        case accounts, assets, quotes, fx, watched, plans, planRuns, balanceSheet, dailySnapshots, usesServerSnapshots
+    }
 
     // Use one accounting day across the ledger and date-only market data.
     static var calendar: Calendar {
@@ -1496,16 +1503,19 @@ struct InvestmentBook: Codable {
         return days.values.sorted { $0.day < $1.day }
     }
 
-    func value(_ account: InvestmentAccount, on day: Date = Self.day(), requiresDailyPrices: Bool = false) -> InvestmentValuation? {
+    func value(_ account: InvestmentAccount, on day: Date = Self.day(), requiresDailyPrices: Bool = false,
+               allowsProvisionalUSBaseline: Bool = false) -> InvestmentValuation? {
         guard let ledger = try? ledger(account, through: day) else { return nil }
-        return value(ledger, on: day, requiresDailyPrices: requiresDailyPrices)
+        return value(ledger, on: day, requiresDailyPrices: requiresDailyPrices, allowsProvisionalUSBaseline: allowsProvisionalUSBaseline)
     }
 
-    func value(_ ledger: InvestmentLedger, on day: Date, requiresDailyPrices: Bool) -> InvestmentValuation? {
+    func value(_ ledger: InvestmentLedger, on day: Date, requiresDailyPrices: Bool,
+               allowsProvisionalUSBaseline: Bool = false) -> InvestmentValuation? {
         var equity = ledger.cash
         for (id, position) in ledger.positions where position.quantity > 0 {
             guard let asset = assets[id],
-                  let value = positionValue(position, asset: asset, on: day, requiresDailyPrices: requiresDailyPrices) else { return nil }
+                  let value = positionValue(position, asset: asset, on: day, requiresDailyPrices: requiresDailyPrices,
+                                            allowsProvisionalUSBaseline: allowsProvisionalUSBaseline) else { return nil }
             equity += value
         }
         return InvestmentValuation(value: equity, gain: equity - ledger.flows)
@@ -1529,19 +1539,21 @@ struct InvestmentBook: Codable {
     }
 
     func positionValue(_ position: InvestmentPosition, asset: InvestmentAsset, on day: Date = Self.day(),
-                       requiresDailyPrices: Bool = false) -> Decimal? {
+                       requiresDailyPrices: Bool = false, allowsProvisionalUSBaseline: Bool = false) -> Decimal? {
         if position.quantity == 0 { return 0 }
         if asset.kind.usesBalance { return position.depositBalance }
         if asset.kind == .future, requiresDailyPrices, position.settledDay == day, let price = position.settledPrice {
             return position.value(at: price, asset: asset)
         }
-        guard let quote = positionQuote(for: asset, on: day, requiresDailyPrices: requiresDailyPrices, position: position) else { return nil }
+        guard let quote = positionQuote(for: asset, on: day, requiresDailyPrices: requiresDailyPrices, position: position,
+                                        allowsProvisionalUSBaseline: allowsProvisionalUSBaseline) else { return nil }
         let value = position.value(at: quote.price, asset: asset)
         if !asset.isStockConnect { return value }
         return rateToCNY(.hkd, on: day, requiresDailyPrice: requiresDailyPrices).map { value * $0 }
     }
 
-    func positionQuote(for asset: InvestmentAsset, on day: Date, requiresDailyPrices: Bool, position: InvestmentPosition? = nil) -> InvestmentQuote? {
+    func positionQuote(for asset: InvestmentAsset, on day: Date, requiresDailyPrices: Bool, position: InvestmentPosition? = nil,
+                       allowsProvisionalUSBaseline: Bool = false) -> InvestmentQuote? {
         if asset.kind == .insurance, let withdrawalDay = position?.insuranceWithdrawalDay, withdrawalDay <= day {
             let manual = valuationQuote(quotes[asset.id], on: day, requiresDailyPrice: false, continuous: false)
             // A transaction's remaining value supersedes an earlier or same-day manual valuation.
@@ -1550,8 +1562,12 @@ struct InvestmentBook: Codable {
         }
         let continuous = asset.kind == .crypto
         let isMarketAsset = continuous || !asset.kind.isManual
-        if requiresDailyPrices, asset.usesUSEquityClose {
-            return usEquityQuote(quotes[asset.id], on: day)
+        if requiresDailyPrices, asset.kind == .stock || asset.kind == .etf {
+            guard let session = requiredClosingSession(for: asset, on: day) else { return nil }
+            return quotes[asset.id]?.last {
+                $0.day == session && $0.price > 0 && $0.source != "手动录入" &&
+                    ($0.isDailyClose == true || (asset.usesUSEquityClose && allowsProvisionalUSBaseline && $0.isDailyClose == false))
+            }
         }
         let quote = valuationQuote(quotes[asset.id], on: day,
                                    requiresDailyPrice: requiresDailyPrices && isMarketAsset, continuous: continuous)
@@ -1561,9 +1577,11 @@ struct InvestmentBook: Codable {
         return quote
     }
 
-    func portfolio(on day: Date, currency: InvestmentCurrency = .cny, requiresDailyPrices: Bool = false) -> InvestmentValuation? {
+    func portfolio(on day: Date, currency: InvestmentCurrency = .cny, requiresDailyPrices: Bool = false,
+                   allowsProvisionalUSBaseline: Bool = false) -> InvestmentValuation? {
         portfolio(on: day, currency: currency, requiresDailyPrices: requiresDailyPrices) { index in
-            value(accounts[index], on: day, requiresDailyPrices: requiresDailyPrices)
+            value(accounts[index], on: day, requiresDailyPrices: requiresDailyPrices,
+                  allowsProvisionalUSBaseline: allowsProvisionalUSBaseline)
         }
     }
 
@@ -1658,6 +1676,14 @@ struct InvestmentBook: Codable {
         return gains
     }
 
+    /// Live estimates are consumed exclusively by the overview's first card.
+    func provisionalDailyGain(on day: Date = Self.day()) -> Decimal? {
+        guard let earliest, day >= earliest, let current = portfolio(on: day) else { return nil }
+        let previous = Self.addDays(-1, to: day)
+        if previous < earliest { return current.gain }
+        return portfolio(on: previous, requiresDailyPrices: true, allowsProvisionalUSBaseline: true).map { current.gain - $0.gain }
+    }
+
     func convert(_ amount: Decimal, from source: InvestmentCurrency, to destination: InvestmentCurrency,
                  on day: Date = Self.day()) -> Decimal? {
         if source == destination || amount == 0 { return amount }
@@ -1676,13 +1702,12 @@ struct InvestmentBook: Codable {
         }
     }
 
-    private func usEquityQuote(_ quotes: [InvestmentQuote]?, on day: Date) -> InvestmentQuote? {
-        // A US trading session closes on the following Beijing day in both standard time and daylight time.
-        let sessionDay = Self.addDays(-1, to: day)
-        let market = quotes?.last { $0.day <= sessionDay && $0.source != "手动录入" && $0.isDailyClose == true }
-        let manual = quotes?.last { $0.day <= day && $0.source == "手动录入" }
-        if let manual, market.map({ manual.day >= Self.addDays(1, to: $0.day) }) ?? true { return manual }
-        return market
+    /// A final snapshot is valued at the end of its Beijing accounting day.
+    /// A missing calendar or the exact required close is a gap, never a fallback.
+    func requiredClosingSession(for asset: InvestmentAsset, on day: Date) -> Date? {
+        guard let market = InvestmentTradingCalendar.market(for: asset) else { return nil }
+        let boundary = Self.addDays(1, to: Self.day(day)).addingTimeInterval(-0.001)
+        return InvestmentTradingCalendar.lastClosed(tradingCalendars, market: market, now: boundary)
     }
 
     func rateToCNY(_ currency: InvestmentCurrency, on day: Date, requiresDailyPrice: Bool = false) -> Decimal? {
@@ -1977,12 +2002,12 @@ extension InvestmentBook {
         scoped.accounts = [account]
         var result: [InvestmentHoldingHistoryPoint] = []
         var segment = 0
-        scoped.visitDailyLedgers(on: dates.filter { $0 <= today }) { day, ledgers in
+        scoped.visitDailyLedgers(on: dates.filter { $0 <= today && ($0 < Self.day() || dailySnapshots?.accountValues?[accountID]?[$0]?.holdings != nil) }) { day, ledgers in
             guard let position = ledgers[0].positions[assetID] else {
                 result.append(.init(day: day, value: 0, segment: segment))
                 return
             }
-            guard let value = scoped.positionValue(position, asset: asset, on: day, requiresDailyPrices: day < today) else {
+            guard let value = scoped.positionValue(position, asset: asset, on: day, requiresDailyPrices: true) else {
                 segment += 1
                 return
             }
@@ -1999,12 +2024,12 @@ extension InvestmentBook {
         scoped.accounts = [account]
         var points: [InvestmentHoldingHistoryPoint] = []
         var segment = 0
-        scoped.visitDailyLedgers(on: dates.filter { $0 >= firstDay && $0 <= today }) { day, ledgers in
+        scoped.visitDailyLedgers(on: dates.filter { $0 >= firstDay && $0 <= today && ($0 < Self.day() || dailySnapshots?.accountValues?[accountID]?[$0]?.holdings != nil) }) { day, ledgers in
             guard let position = ledgers[0].positions[assetID],
                   let value = asset.historyUsesInvestment
                     ? Optional(position.netCost - position.realized)
                     : (asset.historyUsesAmount
-                        ? scoped.positionValue(position, asset: asset, on: day, requiresDailyPrices: day < today)
+                        ? scoped.positionValue(position, asset: asset, on: day, requiresDailyPrices: true)
                         : Optional(position.quantity)) else {
                 segment += 1
                 return

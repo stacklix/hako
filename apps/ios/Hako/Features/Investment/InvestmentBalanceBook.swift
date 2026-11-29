@@ -196,11 +196,11 @@ extension InvestmentBook {
     }
 
     func investmentBalance(_ account: InvestmentAccount, on day: Date) -> Decimal? {
-        value(account, on: day).flatMap { convert($0.value, from: account.currency, to: .cny, on: day) }
+        value(account, on: day, requiresDailyPrices: true).flatMap { convert($0.value, from: account.currency, to: .cny, on: day) }
     }
 
     func balanceSnapshot(on day: Date, today: Date = Self.day(), updatedAt: Date? = nil) -> InvestmentBalanceSnapshot {
-        let investment = day == today ? portfolio(on: day)?.value : historicalInvestment(on: day)
+        let investment = day == today ? dailyPortfolio(on: [day])[day]?.value : historicalInvestment(on: day)
         return makeBalanceSnapshot(on: day, investment: investment, updatedAt: updatedAt)
     }
 
@@ -211,13 +211,9 @@ extension InvestmentBook {
         guard days >= 0 else { return [] }
         let dates = (0...days).map { Self.addDays($0, to: start) }
         var investments = dailyPortfolio(on: dates.filter { $0 < today }).mapValues(\.value)
-        investments[today] = portfolio(on: today)?.value
+        investments[today] = dailySnapshots?.values[today]?.value
         let firstInvestment = [earliest, dailySnapshots?.values.keys.min()]
             .compactMap { $0 }.min()
-        let carryFrom = Self.calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
-        // Seed from outside the visible range, but never carry a snapshot from before November 1.
-        var previous = dailySnapshots?.values.filter { $0.key >= carryFrom && $0.key < start }
-            .max { $0.key < $1.key }.map { (day: $0.key, value: $0.value.value) }
         var segment = 0
         var points: [InvestmentBalanceTrendPoint] = []
         points.reserveCapacity(dates.count)
@@ -225,8 +221,7 @@ extension InvestmentBook {
             guard !Task.isCancelled else { return [] }
             let hadInvestment = firstInvestment.map { $0 <= date } ?? false
             let exact = investments[date].map { (day: date, value: $0) }
-            if date >= carryFrom, let exact { previous = exact }
-            let valuation = exact ?? (date >= carryFrom ? previous : nil)
+            let valuation = exact
             let investment = hadInvestment ? valuation?.value : 0
             let snapshot = makeBalanceSnapshot(on: date, investment: investment)
             if snapshot.net == nil { segment += 1 }
@@ -261,7 +256,7 @@ extension InvestmentBook {
             guard let record = account.latest(on: day) else { continue }
             updates[account.category] = max(updates[account.category] ?? record.recordedAt, record.recordedAt)
         }
-        if day == today, let earliest, earliest <= today, portfolio(on: today) != nil {
+        if day == today, let earliest, earliest <= today, dailySnapshots?.values[today] != nil {
             updates[.investments] = today
         } else {
             updates[.investments] = investmentMonthEndValues.keys.filter { $0 <= day }.max()

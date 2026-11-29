@@ -19,6 +19,7 @@ struct InvestmentPerformanceTests {
         try transfersAndCurrencyChanges()
         try serverSnapshotGapsStayMissing()
         try provisionalUSPricesOnlyChangeToday()
+        try oldProvisionalUSPricesDoNotRepeatToday()
         try overdrawnLedgerRemainsVisible()
         benchmarkSharesThePortfolioBaseline()
         benchmarkClosesUseBeijingDates()
@@ -52,7 +53,7 @@ struct InvestmentPerformanceTests {
     }
     static func accountAndHoldingHistory() throws {
         let account = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "股票", code: "600000.SH", market: "", kind: .stock, currency: .cny))
         try book.post(.init(day: day(1), kind: .deposit, amount: 1000), accountID: account.id)
         try book.post(.init(day: day(1), kind: .buy, assetID: id, quantity: 100, price: 5), accountID: account.id)
@@ -75,13 +76,13 @@ struct InvestmentPerformanceTests {
     static func transfersAndCurrencyChanges() throws {
         let first = InvestmentAccount(name: "一", currency: .cny, type: .securities)
         let second = InvestmentAccount(name: "二", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [first, second])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [first, second])
         try book.post(.init(day: day(1), kind: .deposit, amount: 1000), accountID: first.id)
         try book.transfer(from: first.id, to: second.id, amount: 400, remaining: 600, on: day(2))
         let history = book.performanceHistory(from: day(1), through: day(3))
         equal(history.samples.last?.value, 1000); equal(history.samples[1].flow, 0); equal(history.samples.last?.rate, 0)
         let usd = InvestmentAccount(name: "美元", currency: .usd, type: .securities)
-        var foreign = InvestmentBook(accounts: [usd])
+        var foreign = InvestmentClosingPriceFixtures.book(accounts: [usd])
         try foreign.post(.init(day: day(1), kind: .deposit, amount: 100), accountID: usd.id)
         foreign.fx[.usd] = [.init(day: day(1), price: 7, isDailyClose: true), .init(day: day(2), price: 8, isDailyClose: true)]
         let converted = foreign.performanceHistory(from: day(1), through: day(2))
@@ -91,10 +92,10 @@ struct InvestmentPerformanceTests {
     static func serverSnapshotGapsStayMissing() throws {
         let account = InvestmentAccount(name: "日终", currency: .cny, type: .securities)
         let empty = InvestmentAccount(name: "空账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account, empty])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account, empty])
         try book.post(.init(day: day(1), kind: .deposit, amount: 100), accountID: account.id)
         book.usesServerSnapshots = true
-        book.dailySnapshots = .init(through: day(3), values: [day(1): .init(value: 100, gain: 0), day(3): .init(value: 100, gain: 0)],
+        book.dailySnapshots = .init(through: day(3), values: [day(1): .init(value: 100, gain: 0, valueUSD: 100), day(3): .init(value: 100, gain: 0, valueUSD: 100)],
             accountValues: [account.id: [day(1): .init(cash: 100, holdings: 0, gain: 0), day(3): .init(cash: 100, holdings: 0, gain: 0)]])
         let history = book.performanceHistory(from: day(1), through: day(4))
         precondition(history.samples[1].value == nil && history.samples[2].rate == nil)
@@ -106,24 +107,53 @@ struct InvestmentPerformanceTests {
         let today = InvestmentBook.day(), prior = InvestmentBook.addDays(-1, to: InvestmentBook.day())
         let opening = InvestmentBook.addDays(-5, to: today)
         let account = InvestmentAccount(name: "美股暂估", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "SPY", code: "SPY", market: "ARCX", kind: .etf, currency: .usd))
         try book.post(.init(day: opening, kind: .deposit, amount: 1000), accountID: account.id)
         try book.post(.init(day: opening, kind: .buy, assetID: id, quantity: 10, price: 100), accountID: account.id)
         book.addExchangeRates([.init(day: opening, price: 1, isDailyClose: true)], for: .usd)
         book.addQuotes([.init(day: opening, price: 100, source: "Twelve Data", isDailyClose: true),
+                        .init(day: InvestmentBook.addDays(-2, to: today), price: 100, source: "Twelve Data", isDailyClose: true),
                         .init(day: prior, price: 110, source: "Twelve Data", isDailyClose: false)], assetID: id)
         book.usesServerSnapshots = true
-        book.dailySnapshots = .init(through: prior, values: [prior: .init(value: 1000, gain: 0)], hasUSD: true)
-        equal(book.dailyGains(from: today, through: today)[today], 100,
+        book.dailySnapshots = .init(through: prior, values: [prior: .init(value: 1000, gain: 0, valueUSD: 1000)], hasUSD: true)
+        equal(book.provisionalDailyGain(on: today), 100,
               "Today's provisional gain must use the latest price even when its US session is yesterday")
         equal(book.dailyPortfolio(on: [prior])[prior]?.gain, 0, "Published historical snapshots must not change")
-        equal(book.portfolio(on: today, requiresDailyPrices: true)?.gain, 0,
-              "Snapshot calculation must continue excluding provisional US quotes")
+        precondition(book.portfolio(on: today, requiresDailyPrices: true) == nil,
+                     "An unconfirmed required US close must leave a final snapshot gap")
         book.addQuotes([.init(day: prior, price: 112, source: "Twelve Data", isDailyClose: true)], assetID: id)
         book.addQuotes([.init(day: prior, price: 119, source: "Twelve Data", isDailyClose: false)], assetID: id)
-        equal(book.dailyGains(from: today, through: today)[today], 120,
+        equal(book.provisionalDailyGain(on: today), 120,
               "A confirmed daily close must supersede provisional prices for the same session")
+    }
+
+    static func oldProvisionalUSPricesDoNotRepeatToday() throws {
+        let today = InvestmentBook.day()
+        let previous = InvestmentBook.addDays(-1, to: today)
+        let session = InvestmentBook.addDays(-2, to: today)
+        let opening = InvestmentBook.addDays(-6, to: today)
+        let account = InvestmentAccount(name: "美股休市", currency: .usd, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let id = try book.register(.init(name: "SPYM", code: "SPYM", market: "XNMS", kind: .etf, currency: .usd))
+        try book.post(.init(day: opening, kind: .deposit, amount: 1000), accountID: account.id)
+        try book.post(.init(day: opening, kind: .buy, assetID: id, quantity: 10, price: 100), accountID: account.id)
+        book.addExchangeRates([.init(day: opening, price: 1, isDailyClose: true)], for: .usd)
+        book.addQuotes([.init(day: opening, price: 100, source: "Twelve Data", isDailyClose: true),
+                        .init(day: session, price: 110, source: "Twelve Data", isDailyClose: false)], assetID: id)
+        book.usesServerSnapshots = true
+        book.dailySnapshots = .init(through: previous, values: [previous: .init(value: 1000, gain: 0, valueUSD: 1000)], hasUSD: true)
+        equal(book.provisionalDailyGain(on: today), 0,
+              "An old provisional US quote must not repeat its gain on the following Beijing day")
+        let presentation = InvestmentPresentation(book: book)
+        equal(presentation.dailyAccountGains.first(where: { $0.id == account.id })?.gain, 0, "The account card must not repeat an old US session's gain")
+        equal(presentation.dailyGain, 0, "The portfolio card and account card must use the same daily baseline")
+        equal(book.value(book.accounts[0], on: today)?.gain, 100)
+        equal(book.value(book.accounts[0], on: previous, requiresDailyPrices: true, allowsProvisionalUSBaseline: true)?.gain, 100)
+        precondition(book.value(book.accounts[0], on: previous, requiresDailyPrices: true) == nil,
+                     "Historical snapshots must retain the exact required close gap")
+        equal(book.dailyPortfolio(on: [previous])[previous]?.gain, 0, "Saved history must remain unchanged")
+        precondition(book.quotes[id]?.last?.isDailyClose == false)
     }
 
     static func benchmarkSharesThePortfolioBaseline() {
@@ -136,7 +166,7 @@ struct InvestmentPerformanceTests {
     }
     static func overdrawnLedgerRemainsVisible() throws {
         let account = InvestmentAccount(name: "错误记录", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: day(1), kind: .deposit, amount: 100), accountID: account.id)
         book.accounts[0].events.append(.init(day: day(2), kind: .withdrawal, amount: -1000))
         let history = book.performanceHistory(from: day(1), through: day(4))

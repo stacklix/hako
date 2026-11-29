@@ -58,8 +58,8 @@ struct InvestmentView: View {
                 case .overview:
                     InvestmentOverview(book: store.book, bookVersion: store.bookVersion, presentation: store.presentation,
                                        showsArchived: store.showsArchived, insuranceGainBasis: store.insuranceGainBasis,
-                                       updateStatus: store.loading ? "正在同步投资账本…" : store.snapshotUpdateStatus ??
-                                        (store.snapshotWriteRunning ? "正在计算并保存快照…" : store.refreshing ? "正在更新行情…" : nil)) { id in
+                                       updateStatus: store.loading ? .init(stage: "同步账本") : store.snapshotUpdateStatus ??
+                                        (store.snapshotWriteRunning ? .init(stage: "计算历史快照") : store.refreshing ? .init(stage: "更新行情") : nil)) { id in
                         selectedAccount = id
                         tab = .accounts
                     }
@@ -230,7 +230,7 @@ struct InvestmentView: View {
     }
 
     private func watchRow(_ asset: InvestmentAsset) -> some View {
-        let latest = store.book.quote(asset.id)
+        let latest = store.book.closingValuationBook(on: InvestmentBook.day()).positionQuote(for: asset, on: InvestmentBook.day(), requiresDailyPrices: true)
         return InvestmentCard {
             HStack {
                 InvestmentTitle(asset.displayName, subtitle: asset.displayCode + " · " + asset.kindLabel)
@@ -246,7 +246,9 @@ struct InvestmentView: View {
             HStack(alignment: .top, spacing: 3) {
                 ForEach(InvestmentRange.watch) { range in
                     let base = latest.flatMap { quote in
-                        store.book.quote(asset.id, on: range.start(from: quote.day, earliest: nil))
+                        store.book.positionQuote(for: asset,
+                            on: InvestmentBook.addDays(asset.usesUSEquityClose ? 1 : 0, to: range.start(from: quote.day, earliest: nil)),
+                            requiresDailyPrices: true)
                     }
                     let change = latest.flatMap { quote in base.map { quote.price / $0.price - 1 } }
                     VStack(spacing: 4) {
@@ -280,7 +282,7 @@ struct InvestmentAccountView: View {
         InvestmentScroll {
             let prepared = store.presentation.accounts[account.id]
             if let ledger = prepared?.ledger {
-                summary(ledger, valuation: prepared?.value)
+                summary(prepared?.valuationLedger ?? ledger, valuation: prepared?.value)
             } else if let error = prepared?.error {
                 InvestmentCard { Text(error).foregroundStyle(.secondary) }
             }
@@ -300,7 +302,7 @@ struct InvestmentAccountView: View {
                     InvestmentPerformanceChart(book: book, bookVersion: store.bookVersion, accountID: account.id)
                     InvestmentCard {
                         InvestmentCurrentAllocation(details: prepared?.allocation ?? [], currency: account.currency,
-                                                    day: store.presentation.day, overview: false)
+                                                    day: prepared?.valuationDay ?? InvestmentBook.addDays(-1, to: InvestmentBook.day()), overview: false)
                     }
                 }
             case .transactions:
@@ -319,6 +321,8 @@ struct InvestmentAccountView: View {
             }
         }
     }
+
+    private var preparedValuationDay: Date? { store.presentation.accounts[account.id]?.valuationDay }
 
     private func summary(_ ledger: InvestmentLedger, valuation: InvestmentValuation?) -> some View {
         let currencies: [InvestmentCurrency] = switch account.currency {
@@ -344,11 +348,13 @@ struct InvestmentAccountView: View {
                 }
                 .padding(.top, -investmentCardInset)
                 .padding(.trailing, -investmentCardInset)
+                Text(valuation == nil ? "收盘估值待补齐" : preparedValuationDay.map { "收盘估值 · " + InvestmentText.date($0) } ?? "收盘估值待补齐")
+                    .font(.caption2).foregroundStyle(.secondary)
                 Text(InvestmentText.money(valuation?.value, account.currency))
                     .font(.title2.weight(.semibold))
                     .monospacedDigit()
                 ForEach(currencies) { currency in
-                    let amount = valuation.flatMap { book.convert($0.value, from: account.currency, to: currency) }
+                    let amount = valuation.flatMap { book.convert($0.value, from: account.currency, to: currency, on: preparedValuationDay ?? InvestmentBook.day()) }
                     Text("折合" + currency.title + " · " + InvestmentText.money(amount, currency))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
@@ -438,11 +444,12 @@ struct InvestmentAccountView: View {
                 }
                 ForEach(assets) { asset in
                     if let position = ledger.positions[asset.id] {
-                        let value = book.positionValue(position, asset: asset)
-                        let gain = value.map { $0 - position.netCost + position.realized }
-                        let rate = position.netCost > 0 ? value.map {
-                            ($0 - position.netCost + (asset.kind == .insurance ? position.realized : 0)) / position.netCost
-                        } : nil
+                        let closedPosition = store.presentation.accounts[account.id]?.valuationLedger?.positions[asset.id]
+                        let value = preparedValuationDay.flatMap { date in closedPosition.flatMap { book.positionValue($0, asset: asset, on: date, requiresDailyPrices: true) } }
+                        let gain = closedPosition.flatMap { p in value.map { $0 - p.netCost + p.realized } }
+                        let rate = closedPosition.flatMap { p in p.netCost > 0 ? value.map {
+                            ($0 - p.netCost + (asset.kind == .insurance ? p.realized : 0)) / p.netCost
+                        } : nil }
                         InvestmentLink(route: .asset(account.id, asset.id)) {
                             HStack(alignment: .top, spacing: 8) {
                                 VStack(alignment: .leading, spacing: 4) {

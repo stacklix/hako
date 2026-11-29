@@ -24,7 +24,6 @@ struct ConversationScrollFollowing {
 
     private(set) var followsBottom = true
     private var manualScroll = false
-    private var nearBottom = true
     private var layout: Layout?
     private var pendingMessageID: String?
     private var lastAlignment: Layout?
@@ -73,17 +72,21 @@ struct ConversationScrollFollowing {
     }
 
     mutating func observe(nearBottom: Bool) {
-        self.nearBottom = nearBottom
-        // Content can grow before its scroll anchor is applied. Only a user's
-        // scroll away from the bottom should turn off response following.
-        if manualScroll || nearBottom { followsBottom = nearBottom }
+        // Only user scrolling may change following. Lazy measurement, keyboard
+        // resizing and content shrinking can report an edge without user intent.
+        if manualScroll { followsBottom = nearBottom }
     }
 
-    mutating func interacting(_ active: Bool) {
-        if active { manualScroll = true; lastAlignment = nil }
-        else if manualScroll {
-            followsBottom = nearBottom
-            manualScroll = false
-        }
+    mutating func beginInteraction() {
+        manualScroll = true
+        lastAlignment = nil
+    }
+
+    mutating func endInteraction(atBottom: Bool) {
+        guard manualScroll else { return }
+        // The phase callback supplies its own current geometry. The latest
+        // geometry-observer value may still describe the start of this gesture.
+        followsBottom = atBottom
+        manualScroll = false
     }
 }

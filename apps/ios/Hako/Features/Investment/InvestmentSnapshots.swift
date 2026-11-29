@@ -107,6 +107,26 @@ struct InvestmentDailySnapshotReport {
 }
 
 extension InvestmentBook {
+    /// Recheck actual observations even when an older query covered this range.
+    func missingClosingSessions(for asset: InvestmentAsset, in window: ClosedRange<Date>,
+                                observations: [InvestmentQuote]) -> [ClosedRange<Date>] {
+        guard let market = InvestmentTradingCalendar.market(for: asset) else { return [] }
+        let known = Set(observations.filter {
+            $0.price > 0 && $0.isDailyClose == true && $0.source != "手动录入"
+        }.map(\.day))
+        let format = Self.snapshotDateFormatter()
+        var missing: [ClosedRange<Date>] = []
+        var day = window.lowerBound
+        while day <= window.upperBound {
+            if let sessions = InvestmentTradingCalendar.sessions(tradingCalendars, market: market, date: format.string(from: day)),
+               !sessions.isEmpty, !known.contains(day) {
+                Self.addQuoteWindow(day...day, to: &missing)
+            }
+            day = Self.addDays(1, to: day)
+        }
+        return missing
+    }
+
     static func snapshotDateFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -189,11 +209,45 @@ extension InvestmentBook {
                                              missingExamples: examples, missingUSD: saved.values.filter { $0.valueUSD == nil }.count)
     }
 
+    func lastCompleteSnapshotDay(through day: Date = Self.day(), accountID: UUID? = nil) -> Date? {
+        if let id = accountID {
+            return dailySnapshots?.accountValues?[id]?.filter {
+                $0.key <= day && $0.value.holdings != nil && $0.value.gain != nil
+            }.keys.max()
+        }
+        return dailySnapshots?.values.filter { $0.key <= day && $0.value.valueUSD != nil }.keys.max()
+    }
+
+    /// No new data/cache: a read-only view of existing final inputs at a named snapshot date.
+    func closingValuationBook(on day: Date) -> InvestmentBook {
+        var result = self
+        result.accounts = accounts.map { account in
+            var account = account
+            account.events = account.events.filter { $0.day <= day }
+            return account
+        }
+        result.quotes = quotes.mapValues { $0.filter { $0.day <= day && $0.isDailyClose != false } }
+        for asset in assets.values where asset.kind == .stock || asset.kind == .etf {
+            let required = requiredClosingSession(for: asset, on: day)
+            result.quotes[asset.id] = (quotes[asset.id] ?? []).filter {
+                $0.day == required && $0.isDailyClose == true && $0.source != "手动录入"
+            }
+        }
+        result.fx = fx.mapValues { $0.filter { $0.day <= day && $0.isDailyClose != false } }
+        return result
+    }
+
+    func confirmedPortfolio(through day: Date = Self.day(), currency: InvestmentCurrency = .cny) -> InvestmentValuation? {
+        guard let date = lastCompleteSnapshotDay(through: day) else { return nil }
+        return closingValuationBook(on: date).portfolio(on: date, currency: currency, requiresDailyPrices: true)
+    }
+
     func dailyPortfolio(on dates: [Date]) -> [Date: InvestmentValuation] {
         if usesServerSnapshots {
-            let today = Self.day()
-            var result = portfolioHistory(on: dates.filter { $0 >= today }, requiresDailyPrices: false)
-            for day in dates where day < today { result[day] = dailySnapshots?.values[day] }
+            var result: [Date: InvestmentValuation] = [:]
+            for day in dates {
+                if let value = dailySnapshots?.values[day], value.valueUSD != nil { result[day] = value }
+            }
             return result
         }
         guard let snapshots = dailySnapshots, let earliest else {
@@ -323,8 +377,13 @@ extension InvestmentBook {
             guard let asset = assets[id], !asset.kind.isManual,
                   positionQuote(for: asset, on: day, requiresDailyPrices: true) == nil else { return }
             // The session closing on this Beijing day may be Friday in New York.
+            if asset.kind == .stock || asset.kind == .etf {
+                guard let session = requiredClosingSession(for: asset, on: day) else { return }
+                Self.addQuoteWindow(session...session, to: &requests.assets[id, default: []])
+                return
+            }
             let continuous = asset.kind == .crypto
-            let marketDay = asset.usesUSEquityClose ? Self.addDays(-1, to: day) : day
+            let marketDay = day
             let first = continuous ? marketDay : Self.weekdayMarketDate(on: marketDay)
             let last = asset.usesUSEquityClose ? first : marketDay
             Self.addQuoteWindow(first...last, to: &requests.assets[id, default: []])

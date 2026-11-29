@@ -43,7 +43,7 @@ struct InvestmentProfitCalendar: View {
             } else {
                 Color.clear.frame(height: 300)
             }
-            Text("按人民币汇总每日盈亏，资金进出不计入收益。当前月份含今日暂估；缺少完整估值时显示「—」。")
+            Text("按人民币汇总每日盈亏，资金进出不计入收益。不含今日盘中暂估；缺少完整估值时显示「—」。")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .zIndex(showsViews ? 30 : 0)
@@ -190,8 +190,7 @@ struct InvestmentProfitCalendar: View {
                     .foregroundStyle(InvestmentText.tint(month.summary.gain))
             }
             if let last = month.summary.last {
-                Text("截至" + InvestmentText.date(last) + " · \(month.summary.recordedDays)个完整记录日" +
-                     (last == today && month.summary.gain != nil ? " · 含今日暂估" : ""))
+                Text("截至" + InvestmentText.date(last) + " · \(month.summary.recordedDays)个完整记录日")
                     .font(.caption2).foregroundStyle(.secondary)
             } else {
                 Text("暂无账本记录").font(.caption2).foregroundStyle(.secondary)
@@ -213,11 +212,11 @@ struct InvestmentProfitCalendar: View {
     private func dayDetail(_ gain: Decimal?) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Text(InvestmentText.date(selectedDay) + (selectedDay == today ? " · 暂估盈亏" : " · 当日盈亏"))
+                Text(InvestmentText.date(selectedDay) + " · 当日盈亏")
                 Spacer(minLength: 4)
                 Text(amount(gain)).foregroundStyle(InvestmentText.tint(gain)).monospacedDigit()
             }.font(.caption)
-            if gain == nil { Text("缺少日行情、汇率或账本记录").font(.caption2).foregroundStyle(.secondary) }
+            if gain == nil { Text("待补齐正式收盘价、汇率或快照").font(.caption2).foregroundStyle(.secondary) }
         }
     }
 

@@ -111,7 +111,7 @@ struct InvestmentAgentTests {
     private static func toolFollowUpsKeepTheOriginalCheck() throws {
         func record(_ action: [String: String], missing: Bool = false) -> InvestmentAgentToolCall {
             let call = LanguageModelCall(id: "same-provider-id", name: missing ? "inspect_entry_form" : "propose_changes", arguments: ["actions": [action]])
-            var value = InvestmentAgentToolCall(call: call, book: InvestmentBook())
+            var value = InvestmentAgentToolCall(call: call, book: InvestmentClosingPriceFixtures.book())
             value.finish(result: missing ? #"{"forms":[{"operation":"开空","missing":["成交价"]}]}"#
                          : #"{"status":"pending_user_confirmation","summary":"1 笔交易"}"#, elapsed: 0.1)
             return value
@@ -211,7 +211,7 @@ struct InvestmentAgentTests {
         let other = InvestmentAgentConversationFile(url: directory.appendingPathComponent("other.plist"))
         let empty = try file.load()
         precondition(empty == nil)
-        let proposal = try InvestmentAgentProposal(base: snapshot(InvestmentBook()), actions: [
+        let proposal = try InvestmentAgentProposal(base: snapshot(InvestmentClosingPriceFixtures.book()), actions: [
             .init(kind: .addAccount, values: ["name": "测试账户", "currency": "CNY", "account_type": "securities"])
         ])
         let messages: [InvestmentAgentConversation.Message] = [
@@ -276,7 +276,7 @@ struct InvestmentAgentTests {
         precondition(restored.messages.first?.id == receipt.id && restored.messages.first?.text == receipt.text)
         precondition(restored.messages.first?.html?.fragment == receipt.html?.fragment)
 
-        let named = try InvestmentAgentProposal(base: snapshot(InvestmentBook()), actions: [
+        let named = try InvestmentAgentProposal(base: snapshot(InvestmentClosingPriceFixtures.book()), actions: [
             .init(kind: .addAccount, values: ["name": "<script>example</script>&账户", "currency": "CNY", "account_type": "securities"])
         ])
         let escaped = InvestmentAgentConversation.Message.recorded(named)
@@ -358,7 +358,7 @@ struct InvestmentAgentTests {
     }
 
     private static func proposedTransferIncludesBothSidesWithoutChangingBook() throws {
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         let source = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
         let target = InvestmentAccount(name: "人民币账户", currency: .cny, type: .securities)
         book.accounts = [source, target]
@@ -385,7 +385,7 @@ struct InvestmentAgentTests {
 
     private static func fractionalCryptoQuantityKeepsUserInput() throws {
         let account = InvestmentAccount(name: "Crypto", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let btc = try book.register(.init(name: "Bitcoin", code: "BTC", market: "", kind: .crypto, currency: .usd))
         let action = InvestmentAgentAction(kind: .addEvent, values: ["account_id": account.id.uuidString,
             "asset_id": btc.uuidString, "date": InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.day()),
@@ -464,7 +464,7 @@ struct InvestmentAgentTests {
     private static func nativeEditorUsesTheBalanceBeforeItsEntry() throws {
         let account = InvestmentAccount(name: "余额测试", currency: .usd, type: .securities)
         let target = InvestmentAccount(name: "划转目标", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account, target])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account, target])
         let date = InvestmentEditorDraft.day.string(from: InvestmentBook.day())
         try book.post(.init(day: InvestmentBook.day(), kind: .deposit, amount: 100), accountID: account.id)
         let actions: [InvestmentAgentAction] = [
@@ -488,7 +488,7 @@ struct InvestmentAgentTests {
         let account = InvestmentAccount(name: "定投周期", currency: .cny, type: .securities)
         let first = InvestmentBook.calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
         for frequency in InvestmentPlanFrequency.allCases {
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             var values = ["account_id": account.id.uuidString, "plan_type": "deposit", "amount": "100",
                           "frequency": frequency.rawValue, "enabled": "true"]
             if frequency != .daily { values["schedule_day"] = frequency == .monthly ? "31" : "1" }
@@ -502,7 +502,7 @@ struct InvestmentAgentTests {
             precondition(book.plans[0].schedule == plan.schedule && book.plans[0].nextDay == plan.nextDay)
             precondition(book.plans[0].amount == 200 && book.plans.count == 1)
         }
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try InvestmentAgentAction(kind: .plan, values: ["account_id": account.id.uuidString, "plan_type": "deposit", "amount": "100",
             "frequency": "monthly", "schedule_day": "8", "enabled": "true"]).apply(to: &book, today: first)
         let changed = InvestmentAgentAction(kind: .plan, values: ["plan_id": book.plans[0].id.uuidString, "frequency": "biweekly"])
@@ -519,7 +519,7 @@ struct InvestmentAgentTests {
 
     private static func nativeEditorPreservesPlanIdentityAndCanClearItsAsset() throws {
         let account = InvestmentAccount(name: "定投测试", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = InvestmentAsset(name: "Example", code: "TEST", market: "US", kind: .stock, currency: .usd)
         _ = try book.register(asset)
         let plan = InvestmentAgentAction(kind: .plan, values: ["account_id": account.id.uuidString,
@@ -553,7 +553,7 @@ struct InvestmentAgentTests {
 
     private static func nativeEditorKeepsOptionalValuationInTheSamePreview() throws {
         let account = InvestmentAccount(name: "保险", currency: .hkd, type: .insurance)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let date = InvestmentEditorDraft.day.string(from: InvestmentBook.day())
         try book.post(.init(day: InvestmentBook.day(), kind: .deposit, amount: 100), accountID: account.id)
         let actions: [InvestmentAgentAction] = [
@@ -580,7 +580,7 @@ struct InvestmentAgentTests {
     }
 
     private static func proposalRetainsCashImpactAndAutomaticallyAddedDeposit() throws {
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         let account = InvestmentAccount(name: "测试证券", currency: .usd, type: .securities)
         book.accounts = [account]
         let asset = InvestmentAsset(name: "Example", code: "TEST", market: "US", kind: .stock, currency: .usd)
@@ -615,7 +615,7 @@ struct InvestmentAgentTests {
     private static func insuranceWithdrawalsUseOptionalCashValue() throws {
         for currency in [InvestmentCurrency.cny, .hkd] {
             let owner = InvestmentAccount(name: "保险", currency: currency, type: .insurance)
-            var book = InvestmentBook(accounts: [owner])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
             let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: currency))
             let day = InvestmentBook.day()
             try book.post(.init(day: day, kind: .opening, assetID: id, quantity: 1, price: 10_000), accountID: owner.id)
@@ -648,7 +648,7 @@ struct InvestmentAgentTests {
 
     private static func premiumEditUsesBackfilledSameDayCash() throws {
         let owner = InvestmentAccount(name: "保险", currency: .cny, type: .insurance)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: .cny))
         let day = InvestmentBook.day()
         try book.post(.init(day: day, kind: .deposit, amount: 110_000), accountID: owner.id)
@@ -669,7 +669,7 @@ struct InvestmentAgentTests {
     private static func insuranceFormsAndPreviewsFollowPolicyCurrency() throws {
         for currency in [InvestmentCurrency.cny, .hkd] {
             let owner = InvestmentAccount(name: "保险账户", currency: currency, type: .insurance)
-            var book = InvestmentBook(accounts: [owner])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
             let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: currency))
             let date = InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.day())
             let opening = InvestmentAgentAction(kind: .addEvent, values: ["account_id": owner.id.uuidString, "asset_id": id.uuidString,
@@ -723,7 +723,7 @@ struct InvestmentAgentTests {
 
     private static func stockDraft() throws -> (InvestmentAgentSnapshot, [InvestmentAgentAction]) {
         let account = InvestmentAccount(name: "证券账户", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let token = try book.register(.init(name: "已有持仓", code: "TRX", market: "XNAS", kind: .stock, currency: .usd))
         let day = InvestmentBook.day()
         try book.post(.init(day: day, kind: .deposit, amount: 10000), accountID: account.id)
@@ -798,7 +798,7 @@ struct InvestmentAgentTests {
         for (kind, currency, code, market) in examples {
             let account = InvestmentAccount(name: "单价校验", currency: currency == .hkd ? .cny : currency,
                                             type: kind == .crypto ? .crypto : kind == .fund ? .fundWealth : .securities)
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             let id = try book.register(.init(name: code, code: code, market: market, kind: kind, currency: currency))
             try book.post(.init(day: day, kind: .deposit, amount: 10000), accountID: account.id)
             var buy = InvestmentAgentAction(kind: .addEvent, values: ["account_id": account.id.uuidString,
@@ -845,7 +845,7 @@ struct InvestmentAgentTests {
         }
         for kind in [InvestmentKind.wealth, .insurance] {
             let account = InvestmentAccount(name: "金额校验", currency: .cny, type: kind == .insurance ? .insurance : .fundWealth)
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             let id = try book.register(.init(name: "金额产品", code: "PRODUCT", market: "", kind: kind, currency: .cny))
             try book.post(.init(day: day, kind: .deposit, amount: 100), accountID: account.id)
             let buy = InvestmentAgentAction(kind: .addEvent, values: ["account_id": account.id.uuidString,
@@ -859,7 +859,7 @@ struct InvestmentAgentTests {
         let day = InvestmentBook.day()
         let date = InvestmentBook.snapshotDateFormatter().string(from: day)
         let account = InvestmentAccount(name: "证券", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = try book.register(.init(name: "Example", code: "EX", market: "US", kind: .stock, currency: .usd))
         try book.post(.init(day: day, kind: .deposit, amount: 1000), accountID: account.id)
         try book.post(.init(day: day, kind: .buy, assetID: asset, quantity: 10, price: 10), accountID: account.id)
@@ -883,7 +883,7 @@ struct InvestmentAgentTests {
     private static func cashBalanceUsesAdjustment() throws {
         for type in [InvestmentAccountType.securities, .crypto] {
             let account = InvestmentAccount(name: "余额核对", currency: .usd, type: type)
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             let day = InvestmentBook.day()
             try book.post(.init(day: day, kind: .deposit, amount: 100), accountID: account.id)
             let action = InvestmentAgentAction(kind: .cashBalance, values: ["account_id": account.id.uuidString,
@@ -897,7 +897,7 @@ struct InvestmentAgentTests {
 
     private static func termDepositsAndPlansFollowPageForms() throws {
         let account = InvestmentAccount(name: "存款", currency: .cny, type: .deposits)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let day = InvestmentBook.day()
         let date = InvestmentBook.snapshotDateFormatter().string(from: day)
         let maturity = InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.addDays(365, to: day))
@@ -930,7 +930,7 @@ struct InvestmentAgentTests {
         let day = InvestmentBook.day()
         let source = InvestmentAccount(name: "美元", currency: .usd, type: .crypto)
         let target = InvestmentAccount(name: "人民币", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [source, target])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [source, target])
         try book.post(.init(day: day, kind: .deposit, amount: 1000), accountID: source.id)
         try book.transfer(from: source.id, to: target.id, amount: 20, remaining: 980, received: 140, on: day)
         let outgoing = book.accounts[0].events.last!
@@ -959,7 +959,7 @@ struct InvestmentAgentTests {
 
     private static func wealthActionsUseAmountsAndBalances() throws {
         let account = InvestmentAccount(name: "理财余额", currency: .cny, type: .fundWealth)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let day = InvestmentBook.day()
         let date = InvestmentEditorDraft.day.string(from: day)
         let id = try book.register(.init(name: "理财产品", code: "PRODUCT", market: "", kind: .wealth, currency: .cny))
@@ -993,7 +993,7 @@ struct InvestmentAgentTests {
     }
 
     private static func cryptoSpotQuotesRequireMarketData() throws {
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         let day = InvestmentBook.day()
         let date = InvestmentEditorDraft.day.string(from: day)
         let spot = try book.register(.init(name: "TRON", code: "TRX", market: "", kind: .crypto, currency: .usd))
@@ -1023,7 +1023,7 @@ struct InvestmentAgentTests {
 
     private static func snapshotPreviewIncludesFetchedInputs() throws {
         let account = InvestmentAccount(name: "快照", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let day = InvestmentBook.addDays(-1, to: InvestmentBook.day())
         let asset = try book.register(.init(name: "Example", code: "600000.SH", market: "SH", kind: .stock, currency: .cny))
         try book.post(.init(day: day, kind: .deposit, amount: 1000), accountID: account.id)

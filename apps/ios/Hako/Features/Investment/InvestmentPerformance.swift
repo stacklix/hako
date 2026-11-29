@@ -92,10 +92,11 @@ extension InvestmentBook {
         var dates: [Date] = []
         var date = start
         while date <= today, !Task.isCancelled { dates.append(date); date = Self.addDays(1, to: date) }
+        dates.removeAll { $0 >= Self.day() && dailySnapshots?.values[$0] == nil }
         var scoped = self
         if let target { scoped.accounts = [target] }
         let accountStarts = scoped.accounts.map(\.earliest)
-        let portfolio = accountID == nil ? dailyPortfolio(on: dates.filter { $0 < today }) : [:]
+        let portfolio = accountID == nil ? dailyPortfolio(on: dates) : [:]
         let assetIDs = target.map { account in
             Set(account.events.filter { $0.day <= today }.compactMap(\.assetID)).sorted { $0.uuidString < $1.uuidString }
         } ?? []
@@ -112,12 +113,12 @@ extension InvestmentBook {
                 let native: InvestmentValuation?
                 if accountStarts[index].map({ day < $0 }) ?? true {
                     native = .init(value: 0, gain: 0)
-                } else if day < today, usesServerSnapshots {
+                } else if usesServerSnapshots {
                     native = dailySnapshots?.accountValues?[account.id]?[day].flatMap { saved in
                         saved.holdings.flatMap { holdings in saved.gain.map { InvestmentValuation(value: saved.cash + holdings, gain: $0) } }
                     }
                 } else {
-                    native = scoped.value(ledger, on: day, requiresDailyPrices: day < today)
+                    native = scoped.value(ledger, on: day, requiresDailyPrices: true)
                 }
                 nativeValues.append(native)
                 let change = previousFlows[account.id].map { ledger.flows - $0 } ?? 0
@@ -131,7 +132,7 @@ extension InvestmentBook {
                 }
             }
             let valuation = target != nil ? nativeValues.first.flatMap { $0 }
-                : (day == today ? self.portfolio(on: day) : portfolio[day])
+                : portfolio[day]
             samples.append(.init(day: day, value: valuation?.value, gain: valuation?.gain, flow: totalFlow))
             if target != nil, let ledger = ledgers.first {
                 var invested: Decimal = 0
@@ -142,7 +143,7 @@ extension InvestmentBook {
                     invested += net
                     let flow = previousPositionNet[key].map { net - $0 } ?? 0
                     previousPositionNet[key] = net
-                    let value = self.asset(id).flatMap { scoped.positionValue(position, asset: $0, on: day, requiresDailyPrices: day < today) }
+                    let value = self.asset(id).flatMap { scoped.positionValue(position, asset: $0, on: day, requiresDailyPrices: true) }
                     categorySamples[key, default: []].append(.init(day: day, value: value, gain: value.map { $0 - net }, flow: flow))
                 }
                 let net = ledger.flows - invested
@@ -177,8 +178,8 @@ extension InvestmentBook {
     private func performanceConvert(_ amount: Decimal, from source: InvestmentCurrency, to destination: InvestmentCurrency,
                                     on day: Date, today: Date) -> Decimal? {
         if amount == 0 || source == destination { return amount }
-        guard let sourceRate = rateToCNY(source, on: day, requiresDailyPrice: day < today),
-              let destinationRate = rateToCNY(destination, on: day, requiresDailyPrice: day < today) else { return nil }
+        guard let sourceRate = rateToCNY(source, on: day, requiresDailyPrice: true),
+              let destinationRate = rateToCNY(destination, on: day, requiresDailyPrice: true) else { return nil }
         return amount * sourceRate / destinationRate
     }
 }

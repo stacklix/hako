@@ -51,10 +51,28 @@ struct InvestmentRefreshCoordinatorTests {
         } }
         for task in overlapping { try await task.value }
         precondition(requests == 4)
+        progressTracksConcurrentSymbols()
         try await coalescesPendingRequests()
         try await failedHistoryStillUpdatesLatest()
         try await cancelledStagesDoNotAdvanceFreshness()
         print("Investment refresh coordination: queued latest prices, cancellation and login-scope isolation passed")
+    }
+
+    @MainActor
+    static func progressTracksConcurrentSymbols() {
+        var text: String?
+        let progress = InvestmentRefreshProgress { text = $0?.text }
+        progress.setStage("补充历史行情")
+        let first = progress.begin("SPYM")
+        let second = progress.begin("QQQM")
+        precondition(text == "补充历史行情 QQQM、SPYM中..")
+        progress.end(second)
+        precondition(text == "补充历史行情 SPYM中..")
+        progress.setStage("处理定投")
+        progress.end(first)
+        precondition(text == "处理定投中..", "A late completion must not overwrite the next stage")
+        progress.setStage(nil)
+        precondition(text == nil)
     }
 
     @MainActor
@@ -102,7 +120,7 @@ struct InvestmentRefreshCoordinatorTests {
         precondition(stages == InvestmentUpdatePipeline.Stage.allCases)
         precondition(failed == [.history, .snapshots] && freshnessRecorded,
                      "History/provider/snapshot failures must not prevent current prices and today's presentation")
-        precondition(progress == ["补充历史行情", "处理定投", "计算历史快照", "更新最新报价"])
+        precondition(progress == ["同步账本", "补充历史行情", "处理定投", "计算历史快照", "更新最新报价", "更新今日暂估盈亏"])
     }
 
     @MainActor

@@ -20,7 +20,7 @@ private final class ReadCounter: @unchecked Sendable {
         try accountTransactionsIncludeAllHistory()
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         for index in 0..<6 {
             var account = InvestmentAccount(name: "账户\(index)", currency: .cny, type: .securities)
             let asset = InvestmentAsset(name: "持仓\(index)", code: String(format: "%06d.SZ", index + 1),
@@ -33,6 +33,7 @@ private final class ReadCounter: @unchecked Sendable {
                             .init(day: today, price: 2, isDailyClose: true)], assetID: asset.id)
         }
         book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
         let start = Date()
         for _ in 0..<10 {
             for account in book.accounts {
@@ -50,20 +51,20 @@ private final class ReadCounter: @unchecked Sendable {
         for account in book.accounts {
             let ledger = try book.ledger(account)
             precondition(prepared.accounts[account.id]?.ledger?.cash == ledger.cash)
-            precondition(prepared.accounts[account.id]?.value?.value == book.value(account)?.value)
+            precondition(prepared.accounts[account.id]?.value?.value == book.value(account, on: yesterday, requiresDailyPrices: true)?.value)
             precondition(prepared.accounts[account.id]?.holdings.map(\.id)
                          == book.sortedHoldingAssets(in: ledger, showsZeroPositions: true).map(\.id))
         }
         precondition(prepared.total?.value == book.portfolio(on: today)?.value)
         precondition(prepared.dollars == book.portfolio(on: today, currency: .usd)?.value)
-        precondition(prepared.dailyGain == book.dailyGains(from: today, through: today)[today])
+        precondition(prepared.dailyGain == book.provisionalDailyGain(on: today))
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = InvestmentDiskCache(directory: directory)
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        let state = InvestmentServerState(generation: 1, revision: 1, tables: tables)
+        let state = InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables)
         try await cache.save(state, scope: "presentation")
         let first = book.assets.values.first!
         try await cache.saveHistory(scope: "presentation", asset: first, start: yesterday, end: today, today: today,
@@ -120,7 +121,7 @@ private final class ReadCounter: @unchecked Sendable {
     static func accountTransactionsIncludeAllHistory() throws {
         let today = InvestmentBook.day()
         let earlier = InvestmentBook.addDays(-10, to: today)
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         let asset = InvestmentAsset(name: "已清仓", code: "600000.SH", market: "XSHG", kind: .stock, currency: .cny)
         book.assets[asset.id] = asset
         let opening = InvestmentEvent(day: earlier, kind: .opening, assetID: asset.id, quantity: 10, price: 2)
@@ -161,7 +162,7 @@ private final class ReadCounter: @unchecked Sendable {
     static func dailyAccountGainRanking() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         func add(_ name: String, currency: InvestmentCurrency = .cny, gain: Decimal?, deposit: Decimal = 0) throws -> UUID {
             let type: InvestmentAccountType = currency == .cny ? .fundWealth : currency == .usd ? .crypto : .insurance
             let kind: InvestmentKind = currency == .cny ? .fund : currency == .usd ? .crypto : .insurance
@@ -199,13 +200,13 @@ private final class ReadCounter: @unchecked Sendable {
         precondition(rows.first { $0.id == empty.id }?.gain == 0 && rows.first { $0.id == empty.id }?.rate == nil)
         precondition(rows.first { $0.id == missing }?.gain == nil && rows.first { $0.id == missing }?.rate == nil)
         precondition(rows.first { $0.id == missingFX }?.gain == 99 && rows.first { $0.id == missingFX }?.gainCNY == nil)
-        for row in rows { precondition(row.gain == prepared.accounts[row.id]?.dailyGain) }
+        for row in rows { precondition(prepared.accounts[row.id]?.dailyGain == nil, "Live daily estimates must stay out of account detail valuations") }
     }
 
     static func accountAnalysisUsesCurrentValuations() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         func add(_ name: String, currency: InvestmentCurrency, price: Decimal) throws -> UUID {
             let account = InvestmentAccount(name: name, currency: currency, type: .securities)
             book.accounts.append(account)
@@ -213,7 +214,9 @@ private final class ReadCounter: @unchecked Sendable {
             let asset = try book.register(.init(name: name, code: code, market: currency == .usd ? "XNAS" : "XSHE",
                                                 kind: .stock, currency: currency))
             try book.post(.init(day: yesterday, kind: .opening, assetID: asset, quantity: 10, price: 10), accountID: account.id)
-            book.addQuotes([.init(day: today, price: price, isDailyClose: false)], assetID: asset)
+            book.addQuotes([.init(day: currency == .usd ? InvestmentBook.addDays(-2, to: today) : yesterday,
+                                  price: price, isDailyClose: true),
+                            .init(day: today, price: price, isDailyClose: false)], assetID: asset)
             return account.id
         }
         let profit = try add("美元盈利", currency: .usd, price: 12)
@@ -221,7 +224,8 @@ private final class ReadCounter: @unchecked Sendable {
         let empty = InvestmentAccount(name: "空账户", currency: .cny, type: .securities)
         book.accounts.append(empty)
         book.accounts[1].archivedAt = today
-        book.fx[.usd] = [.init(day: today, price: 7, isDailyClose: false)]
+        book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true), .init(day: today, price: 7, isDailyClose: false)]
+        book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
         let original = try InvestmentServerRecords().encode(book, revision: 1)
         let view = InvestmentPresentation(book: book, day: today)
         let rows = view.accountAnalysis
@@ -261,10 +265,12 @@ private final class ReadCounter: @unchecked Sendable {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         let records = InvestmentServerRecords()
-        func check(_ book: InvestmentBook, cashValueGain: Decimal?, premiumGain: Decimal?) throws {
+        func check(_ input: InvestmentBook, cashValueGain: Decimal?, premiumGain: Decimal?) throws {
+            var book = input
+            book.dailySnapshots = book.makeDailySnapshots(through: today, rebuild: true)
             let stored = try records.encode(book, revision: 1)
             let value = book.portfolio(on: today)?.value
-            let daily = book.dailyGains(from: today, through: today)[today]
+            let daily = book.provisionalDailyGain(on: today)
             let view = InvestmentPresentation(book: book, day: today)
             precondition(view.historicalGain(insuranceBasis: .cashValue) == cashValueGain)
             precondition(view.historicalGain(insuranceBasis: .paidPremiums) == premiumGain)
@@ -280,7 +286,7 @@ private final class ReadCounter: @unchecked Sendable {
         }
         for currency in [InvestmentCurrency.cny, .hkd] {
             let owner = InvestmentAccount(name: "保险", currency: currency, type: .insurance)
-            var book = InvestmentBook(accounts: [owner])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
             let rate: Decimal = currency == .cny ? 1 : Decimal(string: "0.9")!
             if currency == .hkd { book.fx[.hkd] = [.init(day: yesterday, price: rate, isDailyClose: true)] }
             let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: currency))
@@ -301,7 +307,7 @@ private final class ReadCounter: @unchecked Sendable {
             }
         }
         let owner = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "股票", code: "000001.SZ", market: "XSHE", kind: .stock, currency: .cny))
         try book.post(.init(day: yesterday, kind: .opening, assetID: id, quantity: 10, price: 10), accountID: owner.id)
         book.addQuotes([.init(day: yesterday, price: 20, isDailyClose: true)], assetID: id)
@@ -314,7 +320,7 @@ private final class ReadCounter: @unchecked Sendable {
         try check(book, cashValueGain: -1_900, premiumGain: 100)
         book.quotes[id] = nil
         try check(book, cashValueGain: nil, premiumGain: nil)
-        try check(InvestmentBook(), cashValueGain: 0, premiumGain: 0)
+        try check(InvestmentClosingPriceFixtures.book(), cashValueGain: 0, premiumGain: 0)
     }
 
     static func allocationUsesCurrentValues() throws {
@@ -322,7 +328,7 @@ private final class ReadCounter: @unchecked Sendable {
         let yesterday = InvestmentBook.addDays(-1, to: today)
         let owner = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
         let foreign = InvestmentAccount(name: "美元", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [owner, foreign])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner, foreign])
         let id = try book.register(.init(name: "股票", code: "000001.SZ", market: "XSHE", kind: .stock, currency: .cny))
         try book.post(.init(day: yesterday, kind: .opening, assetID: id, quantity: 2, price: 10), accountID: owner.id)
         try book.post(.init(day: yesterday, kind: .deposit, amount: 20), accountID: owner.id)
@@ -331,20 +337,21 @@ private final class ReadCounter: @unchecked Sendable {
                         .init(day: today, price: 20, isDailyClose: false)], assetID: id)
         book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true),
                          .init(day: today, price: 8, isDailyClose: false)]
+        book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
         let current = InvestmentPresentation(book: book, day: today)
         precondition(current.day == today)
-        precondition(current.allocation.first { $0.id == owner.id.uuidString }?.value == 60)
-        precondition(current.allocation.first { $0.id == foreign.id.uuidString }?.value == 80,
-                     "Overview allocation converts current balances using the current available rate")
+        precondition(current.allocation.first { $0.id == owner.id.uuidString }?.value == 40)
+        precondition(current.allocation.first { $0.id == foreign.id.uuidString }?.value == 70,
+                     "Allocation uses the confirmed snapshot date and final FX")
         let holdings = current.accounts[owner.id]!.allocation
-        precondition(holdings.first { $0.id == id.uuidString }?.value == 40 && holdings.first { $0.id == "cash" }?.value == 20)
+        precondition(holdings.first { $0.id == id.uuidString }?.value == 20 && holdings.first { $0.id == "cash" }?.value == 20)
         precondition(holdings.compactMap(\.value).reduce(0, +) == current.accounts[owner.id]?.value?.value)
         precondition(book.value(book.accounts[0], on: yesterday)?.value == 40,
                      "Historical trend values remain distinct from current allocation")
         book.addQuotes([.init(day: today, price: 30, isDailyClose: false)], assetID: id)
         let refreshed = InvestmentPresentation(book: book, day: today)
-        precondition(refreshed.allocation.first { $0.id == owner.id.uuidString }?.value == 80,
-                     "Allocation refreshes when latest valuations change without loading trend history")
+        precondition(refreshed.allocation.first { $0.id == owner.id.uuidString }?.value == 40,
+                     "Changing live prices must not change confirmed allocations")
         book.quotes[id] = nil
         book.fx[.usd] = nil
         let missing = InvestmentPresentation(book: book, day: today)

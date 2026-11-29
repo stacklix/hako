@@ -61,7 +61,7 @@ struct InvestmentBookTests {
         try holdingHistoryTracksQuantitiesAndAmounts()
         try dailyGainsCarryForwardMarketPrices()
         try firstServerSnapshotUsesZeroOpeningGain()
-        try allAssetPricesCarryAcrossConsecutiveGaps()
+        try nonEquityPricesCarryAcrossConsecutiveGaps()
         try portfolioHistoryMatchesIndividualValuations()
         try dailySnapshotsUseBeijingCloseAndDatedRates()
         try accountSnapshotsStartWithEachAccountsFirstEvent()
@@ -96,7 +96,7 @@ struct InvestmentBookTests {
     }
 
     static func holdingsSortByMarketValue() {
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         var ledger = InvestmentLedger()
         func holding(_ code: String, quantity: Decimal, price: Decimal?, market: String = "", currency: InvestmentCurrency = .cny) -> UUID {
             let asset = InvestmentAsset(name: code, code: code, market: market, kind: .stock, currency: currency)
@@ -159,13 +159,13 @@ struct InvestmentBookTests {
         precondition(InvestmentPrecision.display(Decimal(string: "123.0012")!) == "123.00")
         precondition(InvestmentPrecision.display(7, exchangeRate: true) == "7.0000")
         let account = InvestmentAccount(name: "精度测试", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: date(1), kind: .deposit, amount: 1000), accountID: account.id)
         book.addExchangeRates([.init(day: date(1), price: Decimal(string: "7.1235")!, isDailyClose: true)], for: .usd)
         book.dailySnapshots = book.makeDailySnapshots(through: date(2), rebuild: true)
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        let restored = try records.decode(.init(generation: 1, revision: 1, through: records.day.string(from: date(2)), tables: tables))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, through: records.day.string(from: date(2)), tables: tables))
         precondition(!restored.inspectData(through: date(3)).issues.contains { $0.title == "快照与当前账本不一致" })
         var draft = book
         try draft.post(.init(day: date(2), kind: .adjustment, amount: Decimal(string: "12.3456")!), accountID: account.id)
@@ -186,14 +186,14 @@ struct InvestmentBookTests {
                 let asset = InvestmentAsset(name: "精度测试", code: "TEST", market: "", kind: kind, currency: .usd)
                 let event = InvestmentEvent(day: date(1), kind: .opening, assetID: asset.id, quantity: 1, price: price)
                 let account = InvestmentAccount(name: "精度测试", currency: .usd, events: [event], type: .securities)
-                var book = InvestmentBook(accounts: [account])
+                var book = InvestmentClosingPriceFixtures.book(accounts: [account])
                 book.assets[asset.id] = asset
                 book.quotes[asset.id] = [.init(day: date(1), price: price, isDailyClose: true)]
-                try records.validateEventInputs(book, comparedTo: InvestmentBook())
+                try records.validateEventInputs(book, comparedTo: InvestmentClosingPriceFixtures.book())
                 let encoded = try records.encode(book, revision: 1)
                 precondition(encoded["investment_events"]?.first?["unit_price"] == text)
                 precondition(encoded["market_daily_prices"]?.first?["price"] == text)
-                let restored = try records.decode(.init(generation: 1, revision: 1, tables: encoded))
+                let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: encoded))
                 precondition(restored.accounts[0].events[0].price == price)
             }
         }
@@ -215,7 +215,7 @@ struct InvestmentBookTests {
         precondition(InvestmentPrecision.exactInput("0.1234567890123456789012345678901234567890123456789") == nil,
                      "Unsupported input precision must be rejected rather than truncated")
         let account = InvestmentAccount(name: "加密投机", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let btc = try book.register(.init(name: "Bitcoin", code: "BTC", market: "", kind: .crypto, currency: .usd))
         let quantity = Decimal(string: "0.058")!
         let purchase = InvestmentEvent(day: date(1), kind: .buy, assetID: btc, quantity: quantity, price: 71504)
@@ -224,11 +224,11 @@ struct InvestmentBookTests {
         let tables = try records.encode(book, revision: 1)
         precondition(tables["investment_events"]?.first { $0["event_type"] == "buy" }?["quantity"] == "0.058")
         precondition(tables["investment_events"]?.first { $0["event_type"] == "deposit" }?["amount"] == "4147.23")
-        let restored = try records.decode(.init(generation: 1, revision: 1, tables: tables))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         let ledger = try restored.ledger(restored.accounts[0])
         precondition(ledger.cash == 0 && ledger.positions[btc]?.quantity == quantity)
         precondition(ledger.positions[btc]?.netCost == Decimal(string: "4147.23")!)
-        try records.validateLedgers(tables, comparedTo: try records.encode(InvestmentBook(), revision: 1))
+        try records.validateLedgers(tables, comparedTo: try records.encode(InvestmentClosingPriceFixtures.book(), revision: 1))
         var sold = restored
         try sold.post(.init(day: date(2), kind: .sell, assetID: btc, quantity: quantity, price: 71504), accountID: account.id)
         let soldLedger = try sold.ledger(sold.accounts[0])
@@ -248,12 +248,12 @@ struct InvestmentBookTests {
         precondition(correctedLedger.cash == 0)
         // Historical token quantities must retain their original precision on serialization.
         for value in ["0.00000001", "0.0012345678", "1.123456789012345678"] {
-            var draft = InvestmentBook(accounts: [account])
+            var draft = InvestmentClosingPriceFixtures.book(accounts: [account])
             draft.assets[btc] = book.asset(btc)
             let units = Decimal(string: value)!
             draft.accounts[0].events = [.init(day: date(1), kind: .opening, assetID: btc, quantity: units, price: 100)]
             let encoded = try records.encode(draft, revision: 1)
-            let reopened = try records.decode(.init(generation: 1, revision: 1, tables: encoded))
+            let reopened = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: encoded))
             precondition(reopened.accounts[0].events[0].quantity == units)
             var editedHistory = reopened
             let original = reopened.accounts[0].events[0]
@@ -264,7 +264,7 @@ struct InvestmentBookTests {
             precondition(editedHistory.accounts[0].events[0].quantity == units,
                          "Editing another field must preserve an unchanged historical quantity")
         }
-        var insufficient = InvestmentBook(accounts: [account])
+        var insufficient = InvestmentClosingPriceFixtures.book(accounts: [account])
         insufficient.assets[btc] = book.asset(btc)
         try insufficient.post(.init(day: date(1), kind: .deposit, amount: 4000), accountID: account.id)
         do { try insufficient.post(purchase, accountID: account.id); preconditionFailure("An actual cash shortfall must be rejected") }
@@ -282,7 +282,7 @@ struct InvestmentBookTests {
             (.crypto, .usd, "BTC", "BINANCE")
         ] {
             let account = InvestmentAccount(name: "小数股数", currency: currency, type: kind == .crypto ? .crypto : kind == .fund ? .fundWealth : .securities)
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             let id = try book.register(.init(name: code, code: code, market: market, kind: kind, currency: currency))
             let price = Decimal(string: "137.36")!
             try book.post(.init(day: date(1), kind: .buy, assetID: id, quantity: Decimal(string: "5.711")!, price: price),
@@ -301,7 +301,7 @@ struct InvestmentBookTests {
             precondition(ledger.positions[id]?.quantity == Decimal(string: "4.999") && ledger.cash == Decimal(string: "97.80"))
 
             let encoded = try records.encode(book, revision: 1)
-            let saved = try records.decode(.init(generation: 1, revision: 1, tables: encoded))
+            let saved = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: encoded))
             precondition(saved.accounts[0].events.first(where: { $0.kind == .buy })?.quantity == Decimal(string: "5.711"))
             precondition(saved.accounts[0].events.last?.quantity == Decimal(string: "0.712"))
             let savedLedger = try saved.ledger(saved.accounts[0])
@@ -331,7 +331,7 @@ struct InvestmentBookTests {
                     preconditionFailure("Server-bound input validation must reject excess quantity precision")
                 } catch InvestmentError.invalid { }
             }
-            var opening = InvestmentBook(accounts: [account], assets: book.assets)
+            var opening = InvestmentClosingPriceFixtures.book(accounts: [account], assets: book.assets)
             try opening.post(.init(day: date(1), kind: .opening, assetID: id, quantity: Decimal(string: "0.001")!, price: price),
                              accountID: account.id)
             let openingLedger = try opening.ledger(opening.accounts[0])
@@ -347,7 +347,7 @@ struct InvestmentBookTests {
         try InvestmentKind.crypto.validateTradeQuantity(Decimal(string: "0.001")!, currency: .usd)
 
         let account = InvestmentAccount(name: "美股定投", currency: .usd, type: .securities)
-        var planned = InvestmentBook(accounts: [account])
+        var planned = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try planned.register(.init(name: "SPCX", code: "SPCX", market: "XNMS", kind: .stock, currency: .usd))
         let amount: Decimal = 100
         try planned.post(.init(day: date(1), kind: .deposit, amount: amount), accountID: account.id)
@@ -362,7 +362,7 @@ struct InvestmentBookTests {
 
     static func threePlaceSpotBalancesPreserveHistoricalPrecision() throws {
         let account = InvestmentAccount(name: "历史现货", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "Bitcoin", code: "BTC", market: "BINANCE", kind: .crypto, currency: .usd))
         let original = InvestmentEvent(day: date(1), kind: .opening, assetID: id,
                                        quantity: Decimal(string: "0.12345678")!, price: 1)
@@ -389,21 +389,21 @@ struct InvestmentBookTests {
             } catch InvestmentError.invalid(let message) { precondition(message.contains("3 位小数")) }
         }
         let records = InvestmentServerRecords()
-        let saved = try records.decode(.init(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
+        let saved = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
         let savedLedger = try saved.ledger(saved.accounts[0])
         precondition(saved.accounts[0].events[0].quantity == original.quantity && savedLedger.positions[id]?.quantity == Decimal(string: "0.126"))
     }
 
     static func serializedLedgerValidationBlocksInvalidWrites() throws {
         let account = InvestmentAccount(name: "现金校验", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let btc = try book.register(.init(name: "Bitcoin", code: "BTC", market: "", kind: .crypto, currency: .usd))
         try book.post(.init(day: date(1), kind: .deposit, amount: Decimal(string: "1000.05")!), accountID: account.id)
         let records = InvestmentServerRecords()
         let previous = try records.encode(book, revision: 1)
         // The input price is rounded on write: validate the serialized price, not only the form draft.
         try book.post(.init(day: date(1), kind: .buy, assetID: btc, quantity: 1000, price: Decimal(string: "1.00005")!), accountID: account.id)
-        do { try records.validateEventInputs(book, comparedTo: try records.decode(.init(generation: 1, revision: 1, tables: previous))); preconditionFailure("User price precision must be rejected without rounding") }
+        do { try records.validateEventInputs(book, comparedTo: try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: previous))); preconditionFailure("User price precision must be rejected without rounding") }
         catch InvestmentError.invalid {}
         let next = try records.encode(book, revision: 1)
         do { try records.validateLedgers(next, comparedTo: previous); preconditionFailure("The normalized price would overdraw cash") }
@@ -414,7 +414,7 @@ struct InvestmentBookTests {
 
     static func ledgerAndDilutedCost() throws {
         let account = InvestmentAccount(name: "银河证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = try book.register(InvestmentAsset(name: "测试", code: "600000", market: "XSHG", kind: .stock, currency: .cny))
         let first = date(1), second = date(2), third = date(3)
         try book.post(.init(day: first, kind: .deposit, amount: 1000), accountID: account.id)
@@ -439,7 +439,7 @@ struct InvestmentBookTests {
 
     static func firstPurchaseRequiresCash() throws {
         let account = InvestmentAccount(name: "证券账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "测试", code: "600000", market: "XSHG", kind: .stock, currency: .cny))
         let day = date(1)
         let purchase = InvestmentEvent(day: day, kind: .buy, assetID: id, quantity: 10, price: 10)
@@ -457,7 +457,7 @@ struct InvestmentBookTests {
 
     static func purchasesCanAutomaticallyFundFullCashAmount() throws {
         let account = InvestmentAccount(name: "证券账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "测试", code: "600000", market: "", kind: .stock, currency: .cny))
         let day = date(1)
         try book.post(.init(day: day, kind: .buy, assetID: id, quantity: 10, price: 10, fee: 5),
@@ -480,7 +480,7 @@ struct InvestmentBookTests {
         precondition(backdated.cash == 0 && backdated.positions[id]?.netCost == 255,
                      "A backdated funded purchase must leave cash available for later recorded withdrawals")
         let records = InvestmentServerRecords()
-        let restored = try records.decode(.init(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
         let restoredLedger = try restored.ledger(restored.accounts[0], through: date(2))
         precondition(restoredLedger.cash == 0)
 
@@ -498,7 +498,7 @@ struct InvestmentBookTests {
     static func insurancePurchasesPreserveExistingCashWhenAutomaticallyFunded() throws {
         for currency in [InvestmentCurrency.cny, .hkd] {
             let owner = InvestmentAccount(name: "保险", currency: currency, type: .insurance)
-            var book = InvestmentBook(accounts: [owner])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
             let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: currency))
             try book.post(.init(day: date(1), kind: .deposit, amount: 5_000), accountID: owner.id)
             for premium in [Decimal(1_000), Decimal(2_000)] {
@@ -518,7 +518,7 @@ struct InvestmentBookTests {
 
     static func tradingFeesAffectCashAndDilutedCost() throws {
         let account = InvestmentAccount(name: "证券账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "测试", code: "600000", market: "", kind: .stock, currency: .cny))
         let day = date(1)
         let buy = InvestmentEvent(day: day, kind: .buy, assetID: id, quantity: 100, price: 10, fee: 5)
@@ -545,7 +545,7 @@ struct InvestmentBookTests {
 
     static func futuresFeesStaySeparateFromMargin() throws {
         let account = InvestmentAccount(name: "期货账户", currency: .cny, type: .futures)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "测试合约", code: "CU1811.SHF", market: "", kind: .future, currency: .cny, multiplier: 10))
         let day = date(1)
         try book.post(.init(day: day, kind: .deposit, amount: 200), accountID: account.id)
@@ -573,7 +573,7 @@ struct InvestmentBookTests {
 
     static func stockDistributionsKeepPurchaseCost() throws {
         let account = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let stock = try book.register(.init(name: "股票", code: "600000", market: "", kind: .stock, currency: .cny))
         let purchase = date(1), distribution = date(2)
         try book.post(.init(day: purchase, kind: .deposit, amount: 100), accountID: account.id)
@@ -600,7 +600,7 @@ struct InvestmentBookTests {
              .init(name: "QQQ", code: "QQQ", market: "", kind: .etf, currency: .usd)),
         ]
         for (account, asset) in cases {
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             let assetID = try book.register(asset)
             let purchase = date(1), distribution = date(2)
             try book.post(.init(day: purchase, kind: .deposit, amount: 100), accountID: account.id)
@@ -620,7 +620,7 @@ struct InvestmentBookTests {
 
     static func spotBalanceAdjustmentsUseTokenQuantity() throws {
         let account = InvestmentAccount(name: "加密货币", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let token = try book.register(.init(name: "Ether", code: "ETH", market: "", kind: .crypto, currency: .usd))
         let purchase = date(1), reward = date(2)
         try book.post(.init(day: purchase, kind: .deposit, amount: 2000), accountID: account.id)
@@ -640,7 +640,7 @@ struct InvestmentBookTests {
         let end = date(7), first = InvestmentBook.addDays(-9, to: end)
         let old = InvestmentBook.addDays(-30, to: end)
         let account = InvestmentAccount(name: "长期定投", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "Bitcoin", code: "BTC", market: "BINANCE", kind: .crypto, currency: .usd))
         try book.post(.init(day: old, kind: .deposit, amount: 100), accountID: account.id)
         try book.post(.init(day: old, kind: .buy, assetID: id, quantity: 1, price: 50), accountID: account.id)
@@ -674,7 +674,7 @@ struct InvestmentBookTests {
         let yesterday = InvestmentBook.addDays(-1, to: today)
         let first = InvestmentBook.addDays(-10, to: today)
         let account = InvestmentAccount(name: "收盘补数", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         for asset in [mainland, hongKong, us, crypto] {
             book.assets[asset.id] = asset
             // A pending first purchase also needs its just-closed session, without executing the plan.
@@ -719,7 +719,7 @@ struct InvestmentBookTests {
     static func historicalPlansUseClosedPricesAndKeepCashFlows() throws {
         let first = date(1), end = date(2), today = date(3)
         let account = InvestmentAccount(name: "历史定投", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "ETF", code: "510300", market: "XSHG", kind: .etf, currency: .cny))
         let daily = try InvestmentPlanSchedule(frequency: .daily, day: 0)
         book.plans = [
@@ -736,7 +736,7 @@ struct InvestmentBookTests {
         precondition(fundingRequests.assets.isEmpty && fundingRequests.rates[.usd] == [first...end],
                      "A first deposit needs snapshot FX even without positions or prior transactions")
         let usAccount = InvestmentAccount(name: "美股定投", currency: .usd, type: .securities)
-        var usBook = InvestmentBook(accounts: [usAccount])
+        var usBook = InvestmentClosingPriceFixtures.book(accounts: [usAccount])
         let usID = try usBook.register(.init(name: "Apple", code: "AAPL", market: "NASDAQ", kind: .stock, currency: .usd))
         usBook.plans = [.init(accountID: usAccount.id, assetID: usID, amount: 50, schedule: daily, nextDay: first)]
         let usRequests = usBook.historicalMarketDataRequests(through: end, fullHistory: false, includePlans: true)
@@ -762,14 +762,14 @@ struct InvestmentBookTests {
         precondition(events.allSatisfy { $0.day <= end } && book.plans.allSatisfy { $0.nextDay == today })
         precondition(book.planRuns.filter { $0.status == "skipped" }.count == 1, "Provisional historical prices cannot execute a buy")
         precondition(!book.runPlans(through: end), "Reruns cannot duplicate flows")
-        var current = InvestmentBook(accounts: [account])
+        var current = InvestmentClosingPriceFixtures.book(accounts: [account])
         current.plans = [.init(accountID: account.id, amount: 100, schedule: daily, nextDay: InvestmentBook.day())]
         precondition(!current.runPlans() && current.accounts[0].events.isEmpty, "Default execution must defer today's plans")
     }
 
     static func plansUseCashInExecutionOrder() throws {
         let account = InvestmentAccount(name: "定投账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = try book.register(InvestmentAsset(name: "测试ETF", code: "510300", market: "XSHG", kind: .etf, currency: .cny))
         let first = date(1), second = date(2), third = date(3)
         book.plans = [
@@ -794,7 +794,7 @@ struct InvestmentBookTests {
         let first = InvestmentAccount(name: "证券账户", currency: .cny, type: .securities)
         let second = InvestmentAccount(name: "养老金", currency: .cny, type: .fundWealth)
         let empty = InvestmentAccount(name: "无定投账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [first, second, empty])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [first, second, empty])
         let schedule = try InvestmentPlanSchedule(frequency: .monthly, day: 1)
         let deposit = InvestmentPlan(accountID: first.id, amount: 100, schedule: schedule, nextDay: InvestmentBook.day())
         let buy = InvestmentPlan(accountID: second.id, assetID: UUID(), amount: 200, schedule: schedule,
@@ -843,7 +843,7 @@ struct InvestmentBookTests {
     static func planPeriodsCatchUpOnceAndRoundTrip() throws {
         let monday = InvestmentBook.calendar.date(from: DateComponents(year: 2026, month: 11, day: 2))!
         let account = InvestmentAccount(name: "周期测试", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let daily = InvestmentPlan(accountID: account.id, amount: 10, schedule: try .init(frequency: .daily, day: 0), nextDay: monday)
         let weekly = InvestmentPlan(accountID: account.id, amount: 100, schedule: try .init(frequency: .weekly, day: 1), nextDay: monday)
         let biweekly = InvestmentPlan(accountID: account.id, amount: 1000, schedule: try .init(frequency: .biweekly, day: 1), nextDay: monday)
@@ -867,11 +867,11 @@ struct InvestmentBookTests {
         precondition(!book.planReport(since: previousRuns).hasResults)
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        let restored = try records.decode(.init(generation: 1, revision: 1, tables: tables))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         precondition(restored.plans == book.plans && restored.planRuns.count == book.planRuns.count)
         precondition(tables["investment_plans"]?.allSatisfy { $0["month_day"] == nil && $0["frequency"] != nil } == true)
 
-        var waiting = InvestmentBook(accounts: [account])
+        var waiting = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = try waiting.register(.init(name: "报价等待", code: "510300", market: "XSHG", kind: .etf, currency: .cny))
         waiting.plans = [.init(accountID: account.id, assetID: asset, amount: 100,
                               schedule: try .init(frequency: .daily, day: 0), nextDay: monday)]
@@ -892,7 +892,7 @@ struct InvestmentBookTests {
     static func balanceSheetKeepsDatedBalancesAndUsesInvestmentValuation() throws {
         let account = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
         let first = date(1), second = date(2), third = date(3)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let oldLedger = try JSONEncoder().encode(book)
         book = try JSONDecoder().decode(InvestmentBook.self, from: oldLedger)
         precondition(book.balanceSheet == nil)
@@ -917,7 +917,7 @@ struct InvestmentBookTests {
         precondition(after.liabilities == 0 && after.net == 1000)
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        let confirmed = try records.decode(InvestmentServerState(generation: 1, revision: 1, tables: tables))
+        let confirmed = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         let liability = confirmed.balanceSheet?.accounts.first { $0.category == .liabilities }
         precondition(liability?.latest(on: first)?.amount == 500)
         precondition(liability?.latest(on: InvestmentBook.addDays(-1, to: first)) == nil)
@@ -938,9 +938,9 @@ struct InvestmentBookTests {
         let accountID = ledger.accounts[0].id
         try ledger.update(accountID, amount: 120, at: second)
         try ledger.update(accountID, amount: 180, at: third.addingTimeInterval(3600))
-        var book = InvestmentBook()
+        var book = InvestmentClosingPriceFixtures.book()
         book.balanceSheet = ledger
-        book.dailySnapshots = .init(through: end, values: [end: .init(value: 800, gain: 0)])
+        book.dailySnapshots = .init(through: end, values: [end: .init(value: 800, gain: 0, valueUSD: 800)])
 
         let recent = book.balanceChanges(through: end, limit: 1, filter: .account(accountID))
         precondition(recent.count == 1 && recent[0].after == 180)
@@ -962,7 +962,7 @@ struct InvestmentBookTests {
         book.balanceSheet = ledger
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        let saved = try records.decode(InvestmentServerState(generation: 1, revision: 1, tables: tables))
+        let saved = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         precondition(saved.balanceSnapshot(on: second).manual[.cash] == 150)
         let remaining = saved.balanceChanges(through: end, limit: 10, filter: .account(accountID))
         precondition(remaining.map(\.after) == [150, 100])
@@ -973,12 +973,12 @@ struct InvestmentBookTests {
     static func investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth() throws {
         let first = date(1), close = date(31), next = InvestmentBook.addDays(1, to: close)
         let account = InvestmentAccount(name: "投资", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: account.id)
-        book.dailySnapshots = .init(through: close, values: [close: .init(value: 120, gain: 20)])
+        book.dailySnapshots = .init(through: close, values: [close: .init(value: 120, gain: 20, valueUSD: 120)])
         precondition(book.balanceSnapshot(on: close, today: next).investment == 120)
         precondition(book.investmentMonthEndValues == [close: 120])
-        book.dailySnapshots?.values[close] = .init(value: 150, gain: 50)
+        book.dailySnapshots?.values[close] = .init(value: 150, gain: 50, valueUSD: 150)
         precondition(book.balanceSnapshot(on: close, today: next).investment == 150,
                      "Monthly views must read the canonical daily snapshot instead of frozen duplicates")
         precondition(book.balanceChanges(through: next, limit: 10, filter: .investment).map(\.after) == [150])
@@ -990,7 +990,7 @@ struct InvestmentBookTests {
     static func balanceTrendUsesEveryDailySnapshotBeforeFirstMonthClose() throws {
         let account = InvestmentAccount(name: "趋势测试", currency: .cny, type: .securities)
         let first = date(10), second = date(11), today = date(12)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: account.id)
         try book.post(.init(day: today, kind: .deposit, amount: 100), accountID: account.id)
         var manual = InvestmentBalanceLedger()
@@ -998,7 +998,7 @@ struct InvestmentBookTests {
         try manual.add("负债", category: .liabilities, amount: 200, at: first)
         book.balanceSheet = manual
         book.dailySnapshots = InvestmentDailySnapshots(through: second, values: [
-            first: .init(value: 100, gain: 0), second: .init(value: 120, gain: 20)
+            first: .init(value: 100, gain: 0, valueUSD: 100), second: .init(value: 120, gain: 20, valueUSD: 120)
         ])
         book.usesServerSnapshots = true
 
@@ -1006,9 +1006,9 @@ struct InvestmentBookTests {
         precondition(book.balanceSnapshot(on: first, today: today).net == nil)
         let points = book.balanceTrend(from: first, through: today)
         precondition(points.map(\.id) == [first, second, today])
-        precondition(points.map { $0.snapshot.investment } == [100, 120, 200])
-        precondition(points.map { $0.snapshot.net } == [200, 220, 300])
-        precondition(Set(points.map(\.segment)).count == 1)
+        precondition(points.map { $0.snapshot.investment } == [100, 120, nil])
+        precondition(points.map { $0.snapshot.net } == [200, 220, nil])
+        precondition(Set(points.map(\.segment)).count == 2)
         precondition(book.balanceTrend(from: second, through: today).map(\.id) == [second, today])
         precondition(book.balanceTrend(from: today, through: today).count == 1)
         precondition(book.balanceTrend(from: today, through: first).isEmpty)
@@ -1017,23 +1017,23 @@ struct InvestmentBookTests {
     static func balanceTrendKeepsMissingDaysAndManualBalances() throws {
         let first = date(10), second = date(11), third = date(12), fourth = date(13), today = date(14)
         let account = InvestmentAccount(name: "趋势缺口测试", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: first, kind: .deposit, amount: 150), accountID: account.id)
         var manual = InvestmentBalanceLedger()
         try manual.add("流动资金", category: .cash, amount: 50, at: date(9))
         try manual.add("负债", category: .liabilities, amount: 200, at: date(9))
         book.balanceSheet = manual
         book.dailySnapshots = InvestmentDailySnapshots(through: fourth, values: [
-            first: .init(value: 100, gain: 0), third: .init(value: 140, gain: 40)
+            first: .init(value: 100, gain: 0, valueUSD: 100), third: .init(value: 140, gain: 40, valueUSD: 140)
         ])
         book.usesServerSnapshots = true
         let points = book.balanceTrend(from: date(9), through: today)
         precondition(points.map(\.id) == [date(9), first, second, third, fourth, today])
-        precondition(points.map { $0.snapshot.net } == [-150, -50, nil, -10, nil, 0])
+        precondition(points.map { $0.snapshot.net } == [-150, -50, nil, -10, nil, nil])
         precondition(points[1].segment != points[3].segment && points[3].segment != points[5].segment)
         precondition(points[2].snapshot.liabilities == 200 && points[4].snapshot.assets == nil)
 
-        var manualOnly = InvestmentBook()
+        var manualOnly = InvestmentClosingPriceFixtures.book()
         manualOnly.usesServerSnapshots = true
         manualOnly.balanceSheet = manual
         let balances = manualOnly.balanceTrend(from: first, through: today)
@@ -1046,7 +1046,7 @@ struct InvestmentBookTests {
         let third = InvestmentBook.addDays(2, to: first), fourth = InvestmentBook.addDays(3, to: first)
         let fifth = InvestmentBook.addDays(4, to: first), today = InvestmentBook.addDays(5, to: first)
         let account = InvestmentAccount(name: "快照沿用", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: before, kind: .deposit, amount: 500), accountID: account.id)
         var manual = InvestmentBalanceLedger()
         try manual.add("流动资金", category: .cash, amount: 50, at: first)
@@ -1054,28 +1054,28 @@ struct InvestmentBookTests {
         try manual.add("负债", category: .liabilities, amount: 40, at: first)
         book.balanceSheet = manual
         book.dailySnapshots = InvestmentDailySnapshots(through: fifth, values: [
-            before: .init(value: 90, gain: 0), first: .init(value: 100, gain: 0), fourth: .init(value: 140, gain: 0)
+            before: .init(value: 90, gain: 0, valueUSD: 90), first: .init(value: 100, gain: 0, valueUSD: 100), fourth: .init(value: 140, gain: 0, valueUSD: 140)
         ])
         book.usesServerSnapshots = true
 
         let points = book.balanceTrend(from: first, through: today)
-        precondition(points.map { $0.snapshot.investment } == [100, 100, 100, 140, 140, 500])
-        precondition(points.map { $0.snapshot.net } == [110, 110, 140, 180, 180, 540])
-        precondition(points.map(\.investmentSnapshotDay) == [first, first, first, fourth, fourth, today])
-        precondition(Set(points.map(\.segment)).count == 1)
+        precondition(points.map { $0.snapshot.investment } == [100, nil, nil, 140, nil, nil])
+        precondition(points.map { $0.snapshot.net } == [110, nil, nil, 180, nil, nil])
+        precondition(points.map(\.investmentSnapshotDay) == [first, nil, nil, fourth, nil, nil])
+        precondition(Set(points.map(\.segment)).count > 1)
         let trimmed = book.balanceTrend(from: third, through: today)
-        precondition(trimmed.first?.snapshot.investment == 100 && trimmed.first?.investmentSnapshotDay == first)
+        precondition(trimmed.first?.snapshot.investment == nil && trimmed.first?.investmentSnapshotDay == nil)
         precondition(book.dailyPortfolio(on: [second, third, fifth]).isEmpty)
         precondition(book.dailySnapshots?.values.count == 3 && book.dailySnapshots?.values[second] == nil)
 
         let foreign = InvestmentAccount(name: "今日估值缺失", currency: .usd, type: .securities)
-        var missingToday = InvestmentBook(accounts: [foreign])
+        var missingToday = InvestmentClosingPriceFixtures.book(accounts: [foreign])
         try missingToday.post(.init(day: first, kind: .deposit, amount: 100), accountID: foreign.id)
-        missingToday.dailySnapshots = InvestmentDailySnapshots(through: fifth, values: [first: .init(value: 700, gain: 0)])
+        missingToday.dailySnapshots = InvestmentDailySnapshots(through: fifth, values: [first: .init(value: 700, gain: 0, valueUSD: 700)])
         missingToday.usesServerSnapshots = true
         precondition(missingToday.portfolio(on: today) == nil)
         let carriedToday = missingToday.balanceTrend(from: today, through: today).first
-        precondition(carriedToday?.snapshot.investment == 700 && carriedToday?.investmentSnapshotDay == first)
+        precondition(carriedToday?.snapshot.investment == nil && carriedToday?.investmentSnapshotDay == nil)
     }
 
     static func balanceTrendStopsCarryAtNovemberFirst() throws {
@@ -1084,25 +1084,25 @@ struct InvestmentBookTests {
         let fifth = InvestmentBook.addDays(4, to: first), sixth = InvestmentBook.addDays(5, to: first)
         let today = InvestmentBook.addDays(6, to: first)
         let account = InvestmentAccount(name: "快照回溯边界", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: before, kind: .deposit, amount: 500), accountID: account.id)
         book.dailySnapshots = InvestmentDailySnapshots(through: sixth, values: [
-            before: .init(value: 90, gain: 0), third: .init(value: 0, gain: 0), fifth: .init(value: -20, gain: 0)
+            before: .init(value: 90, gain: 0, valueUSD: 90), third: .init(value: 0, gain: 0, valueUSD: 0), fifth: .init(value: -20, gain: 0, valueUSD: -20)
         ])
         book.usesServerSnapshots = true
         let points = book.balanceTrend(from: before, through: today)
-        precondition(points.map { $0.snapshot.investment } == [90, nil, nil, 0, 0, -20, -20, 500])
+        precondition(points.map { $0.snapshot.investment } == [90, nil, nil, 0, nil, -20, nil, nil])
         precondition(points[1].investmentSnapshotDay == nil && points[2].investmentSnapshotDay == nil)
         precondition(points[0].segment != points[3].segment)
-        precondition(points[3].segment == points[6].segment)
-        precondition(points[4].investmentSnapshotDay == third && points[6].investmentSnapshotDay == fifth)
-        precondition(points[6].snapshot.assets == 0 && points[6].snapshot.liabilities == 20 && points[6].snapshot.net == -20)
+        precondition(points[3].segment != points[6].segment)
+        precondition(points[4].investmentSnapshotDay == nil && points[6].investmentSnapshotDay == nil)
+        precondition(points[6].snapshot.assets == nil && points[6].snapshot.liabilities == 0 && points[6].snapshot.net == nil)
         precondition(book.balanceTrend(from: first, through: today).first?.snapshot.investment == nil)
     }
 
     static func currencyConversionRequiresQuote() throws {
         let account = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let day = date(1)
         try book.post(.init(day: day, kind: .deposit, amount: 100), accountID: account.id)
         precondition(book.portfolio(on: day) == nil)
@@ -1128,7 +1128,7 @@ struct InvestmentBookTests {
     static func accountCurrencyRestrictsEntries() throws {
         let usd = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
         let hkd = InvestmentAccount(name: "港元账户", currency: .hkd, type: .insurance)
-        var book = InvestmentBook(accounts: [usd, hkd])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [usd, hkd])
         let day = date(1)
 
         for (account, code, venue, kind) in [
@@ -1186,7 +1186,7 @@ struct InvestmentBookTests {
 
     static func insuranceKeepsOnePolicyPosition() throws {
         let account = InvestmentAccount(name: "保险账户", currency: .hkd, type: .insurance)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = InvestmentAsset(name: "测试保单", code: "POLICY-A", market: "", kind: .insurance, currency: .hkd)
         let id = try book.register(asset)
         try book.post(.init(day: date(1), kind: .opening, assetID: id, quantity: 1, price: 100), accountID: account.id)
@@ -1202,7 +1202,7 @@ struct InvestmentBookTests {
 
     static func insurancePremiumTitlesFollowPaymentOrder() throws {
         let owner = InvestmentAccount(name: "保险", currency: .cny, type: .insurance)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let policy = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: .cny))
         try book.post(.init(day: date(1), kind: .deposit, amount: 300), accountID: owner.id)
         try book.post(.init(day: date(1), kind: .buy, assetID: policy, quantity: 1, price: 100), accountID: owner.id)
@@ -1219,7 +1219,7 @@ struct InvestmentBookTests {
     static func increasingPremiumUsesOnlyAdditionalCash() throws {
         for currency in [InvestmentCurrency.cny, .hkd] {
             let owner = InvestmentAccount(name: "保险", currency: currency, type: .insurance)
-            var book = InvestmentBook(accounts: [owner])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
             let policy = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: currency))
             try book.post(.init(day: date(1), kind: .deposit, amount: 110_000), accountID: owner.id)
             try book.post(.init(day: date(1), kind: .buy, assetID: policy, quantity: 1, price: 110_000), accountID: owner.id)
@@ -1255,7 +1255,7 @@ struct InvestmentBookTests {
     static func renminbiInsuranceCountsCashValueAndRoundTrips() throws {
         let cny = InvestmentAccount(name: "人民币保险", currency: .cny, type: .insurance)
         let hkd = InvestmentAccount(name: "港币保险", currency: .hkd, type: .insurance)
-        var book = InvestmentBook(accounts: [cny, hkd])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [cny, hkd])
         let policy = try book.register(.init(name: "人民币保单", code: "POLICY-CNY", market: "", kind: .insurance, currency: .cny))
         let hkPolicy = try book.register(.init(name: "港币保单", code: "POLICY-HKD", market: "", kind: .insurance, currency: .hkd))
         try book.post(.init(day: date(1), kind: .opening, assetID: policy, quantity: 1, price: 10_000), accountID: cny.id)
@@ -1279,7 +1279,7 @@ struct InvestmentBookTests {
         precondition(book.value(book.accounts[0], on: date(4))?.gain == -2_500)
         precondition(book.profitHistory(accountID: cny.id, assetID: policy, on: (1...4).map(date), today: date(4)).map(\.value) == [-2_000, -3_000, -12_000, -2_500])
         let records = InvestmentServerRecords()
-        let restored = try records.decode(InvestmentServerState(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
         precondition(restored.accounts[0].currency == .cny && restored.accounts[0].type == .insurance)
         precondition(restored.value(restored.accounts[0], on: date(4))?.gain == -2_500)
     }
@@ -1287,7 +1287,7 @@ struct InvestmentBookTests {
     static func insuranceWithdrawalsKeepPolicyAndMoveCash() throws {
         for currency in [InvestmentCurrency.cny, .hkd] {
             let owner = InvestmentAccount(name: "保险", currency: currency, type: .insurance)
-            var book = InvestmentBook(accounts: [owner])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
             let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: currency))
             try book.post(.init(day: date(1), kind: .opening, assetID: id, quantity: 1, price: 10_000), accountID: owner.id)
             book.addQuotes([.init(day: date(1), price: 8_000), .init(day: date(2), price: 8_100)], assetID: id)
@@ -1307,7 +1307,7 @@ struct InvestmentBookTests {
             precondition(book.value(book.accounts[0], on: date(3))?.gain == -1_700)
             precondition(book.value(book.accounts[0], on: date(2))?.gain == -2_000)
             let records = InvestmentServerRecords()
-            let restored = try records.decode(InvestmentServerState(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
+            let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
             precondition(restored.accounts[0].events.contains { $0.kind == .insuranceWithdrawal && $0.settledAmount == nil })
             precondition(restored.value(restored.accounts[0], on: date(2))?.gain == -2_000)
             let savedFirst = try require(book.accounts[0].events.first { $0.id == first.id })
@@ -1336,7 +1336,7 @@ struct InvestmentBookTests {
 
     static func insuranceWithdrawalsAllowMissingValues() throws {
         let owner = InvestmentAccount(name: "保险", currency: .cny, type: .insurance)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: .cny))
         try book.post(.init(day: date(1), kind: .opening, assetID: id, quantity: 1, price: 10_000), accountID: owner.id)
         let withdrawal = InvestmentEvent(day: date(2), kind: .insuranceWithdrawal, assetID: id, amount: 1_000)
@@ -1365,7 +1365,7 @@ struct InvestmentBookTests {
 
     static func insuranceDefaultsToZeroAndAuditsAllProblems() throws {
         let owner = InvestmentAccount(name: "保险", currency: .cny, type: .insurance)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "保单", code: "POLICY", market: "", kind: .insurance, currency: .cny))
         try book.post(.init(day: date(1), kind: .opening, assetID: id, quantity: 1, price: 10_000), accountID: owner.id)
         precondition(book.portfolio(on: date(1), requiresDailyPrices: true)?.value == 0)
@@ -1397,7 +1397,7 @@ struct InvestmentBookTests {
                      "Missing prices must not hide missing conversion rates")
         precondition(book.dailySnapshots?.values.count == savedCount, "Inspection must not modify snapshots")
 
-        var healthy = InvestmentBook(accounts: [owner])
+        var healthy = InvestmentClosingPriceFixtures.book(accounts: [owner])
         try healthy.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: owner.id)
         healthy.addExchangeRates([.init(day: date(1), price: 7), .init(day: date(2), price: 7)], for: .usd)
         healthy.dailySnapshots = healthy.makeDailySnapshots(through: date(2), rebuild: true)
@@ -1409,7 +1409,7 @@ struct InvestmentBookTests {
     static func stockConnectSettlesInRenminbi() throws {
         let cny = InvestmentAccount(name: "人民币账户", currency: .cny, type: .securities)
         let hkd = InvestmentAccount(name: "港元账户", currency: .hkd, type: .insurance)
-        var book = InvestmentBook(accounts: [cny, hkd])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [cny, hkd])
         precondition(InvestmentAsset.stockConnectCode("700") == "00700.HK")
         precondition(InvestmentAsset.stockConnectCode("0700.hk") == "00700.HK")
         precondition(InvestmentAsset.stockConnectCode("80700.HK") == nil)
@@ -1482,7 +1482,7 @@ struct InvestmentBookTests {
 
     static func fundWealthAccountsKeepBothKindsAndRoundTrip() throws {
         let account = InvestmentAccount(name: "基金理财", currency: .cny, type: .fundWealth)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let fund = try book.register(.init(name: "场外基金", code: "110022.OF", market: "OF", kind: .fund, currency: .cny))
         let wealth = try book.register(.init(name: "银行理财", code: "理财", market: "", kind: .wealth, currency: .cny))
         try book.post(.init(day: date(1), kind: .deposit, amount: 1000), accountID: account.id)
@@ -1493,7 +1493,7 @@ struct InvestmentBookTests {
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
         precondition(tables["investment_accounts"]?.first?["account_type"] == "fund_wealth")
-        let saved = try records.decode(.init(generation: 1, revision: 1, tables: tables))
+        let saved = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         precondition(saved.accounts.count == 1 && saved.accounts[0].type == .fundWealth)
         let ledger = try saved.ledger(saved.accounts[0], through: date(2))
         precondition(ledger.cash == 500 && ledger.positions[fund]?.quantity == 100 && ledger.positions[wealth]?.depositBalance == 330)
@@ -1506,7 +1506,7 @@ struct InvestmentBookTests {
         let bank = InvestmentAccount(name: "银行", currency: .cny, type: .deposits)
         let broker = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
         let foreign = InvestmentAccount(name: "美元", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [bank, broker, foreign])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [bank, broker, foreign])
         let first = date(1), second = date(2)
         try book.post(.init(day: first, kind: .deposit, amount: 1000), accountID: bank.id)
         do {
@@ -1532,7 +1532,7 @@ struct InvestmentBookTests {
 
     static func depositsUseRecordedBalancesAndCashMovements() throws {
         let account = InvestmentAccount(name: "存款", currency: .cny, type: .deposits)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let first = date(1), adjustment = date(2), interest = date(3), withdrawal = date(4), maturity = date(5)
         let asset = InvestmentAsset(name: "大额存单", code: "UNIQUE", market: "", kind: .certificate, currency: .cny,
                                     depositTerms: .init(annualRate: Decimal(string: "0.02")!, maturity: maturity))
@@ -1556,7 +1556,7 @@ struct InvestmentBookTests {
 
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        var reloaded = try records.decode(InvestmentServerState(generation: 1, revision: 1, tables: tables))
+        var reloaded = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         precondition(reloaded.asset(id)?.depositTerms == asset.depositTerms)
         precondition(reloaded.portfolio(on: withdrawal)?.gain == 5)
         let original = reloaded.accounts[0].events.first { $0.kind == .adjustment }!
@@ -1569,18 +1569,18 @@ struct InvestmentBookTests {
 
     static func firstServerSnapshotUsesZeroOpeningGain() throws {
         let account = InvestmentAccount(name: "首日", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let stock = try book.register(.init(name: "首日持仓", code: "600000", market: "", kind: .stock, currency: .cny))
         try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: account.id)
         try book.post(.init(day: date(1), kind: .buy, assetID: stock, quantity: 10, price: 2), accountID: account.id)
-        book.addQuotes([.init(day: date(1), price: 3)], assetID: stock)
+        book.addQuotes((1...3).map { .init(day: date($0), price: 3, isDailyClose: true) }, assetID: stock)
         book.fx[.usd] = [.init(day: date(1), price: 7)]
         book.dailySnapshots = book.makeDailySnapshots(through: date(3), rebuild: true)
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
         let firstRow = tables["investment_daily_snapshots"]!.first { $0["snapshot_date"] == InvestmentBook.snapshotDateFormatter().string(from: date(1)) }!
         precondition(firstRow["daily_gain_cny"] == "10", "First saved day uses zero cumulative gain before the ledger started")
-        var restored = try records.decode(.init(generation: 1, revision: 1, through: records.day.string(from: date(3)), tables: tables))
+        var restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, through: records.day.string(from: date(3)), tables: tables))
         let gains = restored.dailyGains(from: date(1), through: date(3))
         precondition(gains[date(1)] == 10 && gains[date(2)] == 0 && gains[date(3)] == 0,
                      "Server snapshot mode must show the first day's actual gain without a nonexistent prior snapshot")
@@ -1598,7 +1598,7 @@ struct InvestmentBookTests {
         precondition(missingInspection.snapshotDays == 1 && missingInspection.latestSnapshotDay == date(1)
                      && missingInspection.missingSnapshotDays == 1,
                      "Snapshot summary must expose an actual gap even when through is up to date")
-        let emptyInspection = InvestmentBook().inspectData(through: date(3))
+        let emptyInspection = InvestmentClosingPriceFixtures.book().inspectData(through: date(3))
         precondition(emptyInspection.snapshotDays == 0 && emptyInspection.latestSnapshotDay == nil
                      && emptyInspection.missingSnapshotDays == 0)
         restored.dailySnapshots?.values.removeValue(forKey: date(1))
@@ -1612,17 +1612,21 @@ struct InvestmentBookTests {
         let sunday = InvestmentBook.addDays(2, to: friday)
         let monday = InvestmentBook.addDays(3, to: friday)
         let stockAccount = InvestmentAccount(name: "股票", currency: .cny, type: .securities)
-        var stocks = InvestmentBook(accounts: [stockAccount])
+        var stocks = InvestmentClosingPriceFixtures.book(accounts: [stockAccount])
         let stock = try stocks.register(.init(name: "测试股票", code: "600000", market: "", kind: .stock, currency: .cny))
         try stocks.post(.init(day: friday, kind: .deposit, amount: 100), accountID: stockAccount.id)
         try stocks.post(.init(day: friday, kind: .buy, assetID: stock, quantity: 10, price: 2), accountID: stockAccount.id)
-        stocks.addQuotes([.init(day: friday, price: 3)], assetID: stock)
+        for index in stocks.tradingCalendars.indices where stocks.tradingCalendars[index].market == "CN_A" {
+            stocks.tradingCalendars[index].sessionOverrides[InvestmentBook.snapshotDateFormatter().string(from: saturday)] = []
+            stocks.tradingCalendars[index].sessionOverrides[InvestmentBook.snapshotDateFormatter().string(from: sunday)] = []
+        }
+        stocks.addQuotes([.init(day: friday, price: 3, isDailyClose: true)], assetID: stock)
         let stockGains = stocks.dailyGains(from: friday, through: monday)
         precondition(stockGains[friday] == 10 && stockGains[saturday] == 0 && stockGains[sunday] == 0)
-        precondition(stockGains[monday] == 0)
+        precondition(stockGains[monday] == nil, "A trading day with no final close must stay missing")
 
         let cryptoAccount = InvestmentAccount(name: "现货", currency: .usd, type: .crypto)
-        var crypto = InvestmentBook(accounts: [cryptoAccount])
+        var crypto = InvestmentClosingPriceFixtures.book(accounts: [cryptoAccount])
         let token = try crypto.register(.init(name: "TRON", code: "TRX", market: "", kind: .crypto, currency: .usd))
         try crypto.post(.init(day: friday, kind: .deposit, amount: 100), accountID: cryptoAccount.id)
         try crypto.post(.init(day: friday, kind: .buy, assetID: token, quantity: 10, price: 2), accountID: cryptoAccount.id)
@@ -1638,13 +1642,13 @@ struct InvestmentBookTests {
         precondition(completed[friday] == 70 && completed[saturday] == 70 && completed[sunday] == 70)
     }
 
-    static func allAssetPricesCarryAcrossConsecutiveGaps() throws {
+    static func nonEquityPricesCarryAcrossConsecutiveGaps() throws {
         let first = InvestmentBook.calendar.date(from: DateComponents(year: 2024, month: 12, day: 24))!
         let next = InvestmentBook.calendar.date(from: DateComponents(year: 2025, month: 1, day: 15))!
         let gap = InvestmentBook.addDays(-1, to: next)
-        for kind in [InvestmentKind.stock, .fund, .etf, .option, .future, .crypto, .insurance] {
+        for kind in [InvestmentKind.fund, .option, .future, .crypto, .insurance] {
             let asset = InvestmentAsset(name: kind.title, code: "TEST", market: "", kind: kind, currency: .cny)
-            var book = InvestmentBook(assets: [asset.id: asset])
+            var book = InvestmentClosingPriceFixtures.book(assets: [asset.id: asset])
             book.addQuotes([.init(day: first, price: 10, isDailyClose: true),
                             .init(day: next, price: 20, isDailyClose: true)], assetID: asset.id)
             precondition(book.positionQuote(for: asset, on: gap, requiresDailyPrices: true)?.price == 10,
@@ -1663,19 +1667,19 @@ struct InvestmentBookTests {
                          "Carrying a price must not synthesize a final observation")
         }
         let us = InvestmentAsset(name: "US", code: "AAPL", market: "", kind: .stock, currency: .usd)
-        let book = InvestmentBook(assets: [us.id: us], quotes: [us.id: [
+        let book = InvestmentClosingPriceFixtures.book(assets: [us.id: us], quotes: [us.id: [
             .init(day: first, price: 10, isDailyClose: true), .init(day: next, price: 20, isDailyClose: true)
         ]])
         precondition(book.positionQuote(for: us, on: first, requiresDailyPrices: true) == nil)
-        precondition(book.positionQuote(for: us, on: next, requiresDailyPrices: true)?.price == 10,
-                     "A US session close becomes effective on the following Beijing date")
+        precondition(book.positionQuote(for: us, on: next, requiresDailyPrices: true) == nil,
+                     "An absent required US session must never carry an older observation")
         precondition(book.positionQuote(for: us, on: InvestmentBook.addDays(1, to: next), requiresDailyPrices: true)?.price == 20)
     }
 
     static func portfolioHistoryMatchesIndividualValuations() throws {
         let cny = InvestmentAccount(name: "境内", currency: .cny, type: .securities)
         let usd = InvestmentAccount(name: "境外", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [cny, usd])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [cny, usd])
         let stock = try book.register(.init(name: "测试股票", code: "600000", market: "", kind: .stock, currency: .cny))
         try book.post(.init(day: date(2), kind: .deposit, amount: 100), accountID: cny.id)
         try book.post(.init(day: date(2), kind: .buy, assetID: stock, quantity: 10, price: 5), accountID: cny.id)
@@ -1714,20 +1718,24 @@ struct InvestmentBookTests {
         let saturday = InvestmentBook.addDays(2, to: thursday)
         let monday = InvestmentBook.addDays(4, to: thursday)
         let usd = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [usd])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [usd])
         let stock = try book.register(.init(name: "美股", code: "AAPL", market: "", kind: .stock, currency: .usd))
         try book.post(.init(day: friday, kind: .deposit, amount: 100), accountID: usd.id)
         try book.post(.init(day: friday, kind: .buy, assetID: stock, quantity: 10, price: 5), accountID: usd.id)
+        for index in book.tradingCalendars.indices where book.tradingCalendars[index].market == "US" {
+            book.tradingCalendars[index].sessionOverrides[InvestmentBook.snapshotDateFormatter().string(from: saturday)] = []
+            book.tradingCalendars[index].sessionOverrides[InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.addDays(1, to: saturday))] = []
+        }
         book.addExchangeRates([.init(day: friday, price: 7), .init(day: monday, price: 8)], for: .usd)
         book.addQuotes([.init(day: thursday, price: 6, isDailyClose: true),
                         .init(day: friday, price: 9, isDailyClose: false)], assetID: stock)
         book.dailySnapshots = book.makeDailySnapshots(through: monday, rebuild: true)
         precondition(book.dailySnapshots?.values[friday]?.value == 770)
         precondition(book.dailySnapshots?.values[friday]?.gain == 70)
-        precondition(book.dailySnapshots?.values[saturday]?.value == 770 && book.dailySnapshots?.values[monday]?.value == 880)
+        precondition(book.dailySnapshots?.values[saturday] == nil && book.dailySnapshots?.values[monday] == nil)
 
         book.addQuotes([.init(day: friday, price: 10, isDailyClose: false)], assetID: stock)
-        precondition(book.dailySnapshots?.values[friday]?.value == 770 && book.dailySnapshots?.values[saturday]?.value == 770,
+        precondition(book.dailySnapshots?.values[friday]?.value == 770 && book.dailySnapshots?.values[saturday] == nil,
                      "Refreshing a provisional US quote must not invalidate saved historical snapshots")
         book.addQuotes([.init(day: friday, price: 7, isDailyClose: true)], assetID: stock)
         precondition(book.dailySnapshots?.values[friday]?.value == 770 && book.dailySnapshots?.values[saturday] == nil,
@@ -1766,7 +1774,7 @@ struct InvestmentBookTests {
         }
         let a = InvestmentAsset(name: "QQQM", code: "QQQM", market: "IEXG", kind: .etf, currency: .usd)
         let b = InvestmentAsset(name: "QQQM", code: "QQQM", market: "XNMS", kind: .etf, currency: .usd)
-        var book = InvestmentBook(); book.assets = [a.id: a, b.id: b]
+        var book = InvestmentClosingPriceFixtures.book(); book.assets = [a.id: a, b.id: b]
         let day = InvestmentBook.snapshotDateFormatter().date(from: "2026-11-20")!
         book.addQuotes([.init(day: day, price: 100, source: "one", isDailyClose: false)], assetID: a.id)
         book.addQuotes([.init(day: day, price: 101, source: "two", isDailyClose: true)], assetID: b.id)
@@ -1774,7 +1782,7 @@ struct InvestmentBookTests {
         let encoded = try records.encode(book, revision: 1)
         precondition(encoded["market_instruments"]?.count == 1 && encoded["market_daily_prices"]?.count == 1)
         precondition(encoded["market_daily_prices"]?.first?["price"] == "101")
-        let decoded = try records.decode(.init(generation: 1, revision: 1, tables: encoded))
+        let decoded = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: encoded))
         precondition(decoded.assets[a.id]?.market == "IEXG" && decoded.assets[b.id]?.market == "XNMS")
         precondition(decoded.assets[a.id]?.instrumentID == decoded.assets[b.id]?.instrumentID)
         let shared = try records.sharedQuotes(for: b, in: .init(generation: 1, revision: 1, tables: encoded))
@@ -1782,11 +1790,11 @@ struct InvestmentBookTests {
             "Another ledger can reuse the global price using its canonical identity")
         var mixed = encoded
         mixed["market_daily_prices", default: []].append(["instrument_id": a.marketInstrument.id, "session_date": "2026-11-20", "price_type": "nav", "price": "999", "source": "other", "is_final": "1"])
-        let filtered = try records.decode(.init(generation: 1, revision: 1, tables: mixed))
+        let filtered = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: mixed))
         precondition(filtered.quotes[a.id]?.last?.price == 101, "Each asset must select its own price type")
         let connect = InvestmentAsset(name: "腾讯", code: "00700.HK", market: "HK_CONNECT", kind: .stock, currency: .hkd)
         book.assets[connect.id] = connect
-        let restored = try records.decode(.init(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: records.encode(book, revision: 1)))
         precondition(restored.assets[connect.id]?.isStockConnect == true && restored.assets[connect.id]?.settlementCurrency == .cny)
     }
 
@@ -1794,7 +1802,7 @@ struct InvestmentBookTests {
         let yesterday = InvestmentBook.snapshotDateFormatter().date(from: "2026-11-24")!
         let priorDay = InvestmentBook.addDays(-1, to: yesterday)
         let account = InvestmentAccount(name: "USD", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: priorDay, kind: .deposit, amount: 100), accountID: account.id)
         let prior = InvestmentQuote(day: priorDay, price: 7, source: "old", isDailyClose: true)
         let provisional = InvestmentQuote(day: yesterday, price: 7, source: "old", isDailyClose: false)
@@ -1823,7 +1831,7 @@ struct InvestmentBookTests {
         let next = InvestmentBook.calendar.date(from: DateComponents(year: 2025, month: 1, day: 2))!
         let end = InvestmentBook.addDays(1, to: next)
         let account = InvestmentAccount(name: "港币", currency: .hkd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: account.id)
         book.addExchangeRates([.init(day: first, price: 1), .init(day: next, price: 2)], for: .hkd)
         book.addExchangeRates([.init(day: first, price: 5)], for: .usd)
@@ -1859,7 +1867,7 @@ struct InvestmentBookTests {
         let late = InvestmentAccount(name: "晚开始", currency: .cny, type: .securities)
         let empty = InvestmentAccount(name: "尚未记账", currency: .cny, type: .securities)
         let future = InvestmentAccount(name: "未来开始", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [early, late, empty, future])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [early, late, empty, future])
         try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: early.id)
         try book.post(.init(day: date(3), kind: .deposit, amount: 200), accountID: late.id)
         try book.post(.init(day: date(8), kind: .deposit, amount: 300), accountID: future.id)
@@ -1880,7 +1888,7 @@ struct InvestmentBookTests {
         let originalRows = try encodedAccounts(book)
         precondition(originalRows.count == 6)
         let earlyRows = originalRows.filter { $0["account_id"] == early.id.uuidString }
-        let restored = try records.decode(.init(generation: 1, revision: 1,
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1,
             through: records.day.string(from: date(4)), tables: records.encode(book, revision: 1)))
         precondition(restored.dailySnapshots?.accountValues?[late.id]?.keys.min() == date(3))
         precondition(!restored.inspectData(through: date(4)).issues.contains { $0.title == "账户快照超出记账范围" })
@@ -1922,7 +1930,7 @@ struct InvestmentBookTests {
 
     static func changingHistoricalEntriesInvalidatesOnlyTheAffectedDays() throws {
         let account = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: account.id)
         try book.post(.init(day: date(3), kind: .adjustment, amount: 30), accountID: account.id)
         let first = try require(book.account(account.id)?.events.first)
@@ -1958,7 +1966,7 @@ struct InvestmentBookTests {
     static func changingTransfersIsAtomic() throws {
         let source = InvestmentAccount(name: "人民币", currency: .cny, type: .securities)
         let target = InvestmentAccount(name: "美元", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [source, target])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [source, target])
         try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: source.id)
         try book.transfer(from: source.id, to: target.id, amount: 70, remaining: 30, received: 10, on: date(2))
         let incoming = try require(book.account(target.id)?.events.first)
@@ -1986,18 +1994,22 @@ struct InvestmentBookTests {
         let saturday = InvestmentBook.addDays(-2, to: monday)
         let tuesday = InvestmentBook.addDays(1, to: monday)
         let account = InvestmentAccount(name: "美元", currency: .usd, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "测试", code: "AAPL", market: "", kind: .stock, currency: .usd))
         try book.post(.init(day: saturday, kind: .deposit, amount: 100), accountID: account.id)
         try book.post(.init(day: saturday, kind: .buy, assetID: id, quantity: 1, price: 100), accountID: account.id)
+        for index in book.tradingCalendars.indices where book.tradingCalendars[index].market == "US" {
+            book.tradingCalendars[index].sessionOverrides[InvestmentBook.snapshotDateFormatter().string(from: saturday)] = []
+            book.tradingCalendars[index].sessionOverrides[InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.addDays(1, to: saturday))] = []
+        }
         let historyStart = InvestmentBook.addDays(-30, to: friday)
         let missing = book.missingDailyMarketData(in: historyStart...tuesday)
         precondition(missing.assets[id] == [friday...friday, monday...monday])
         precondition(missing.rates[.usd] == [friday...tuesday])
         book.addQuotes([.init(day: friday, price: 100, isDailyClose: true),
                         .init(day: monday, price: 110, isDailyClose: false)], assetID: id)
-        precondition(book.missingDailyMarketData(in: monday...tuesday).assets.isEmpty,
-                     "An earlier close must remain usable past a provisional quote and a missing session")
+        precondition(book.missingDailyMarketData(in: monday...tuesday).assets[id] == [monday...monday],
+                     "A provisional Monday must leave Tuesday's exact required US close pending")
         book.addQuotes([.init(day: monday, price: 110, isDailyClose: true)], assetID: id)
         book.addExchangeRates([.init(day: friday, price: 7), .init(day: monday, price: 7), .init(day: tuesday, price: 7)], for: .usd)
         let complete = book.missingDailyMarketData(in: historyStart...tuesday)
@@ -2008,7 +2020,7 @@ struct InvestmentBookTests {
 
     static func serverRoundTripPreservesShortFuturesAndSnapshots() throws {
         let account = InvestmentAccount(name: "期货", currency: .cny, type: .futures)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let long = InvestmentAsset(name: "沪铜", code: "CU2612.SHF", market: "SHFE", kind: .future,
                                    currency: .cny, multiplier: 5, contractSide: .long)
         var short = long
@@ -2029,7 +2041,7 @@ struct InvestmentBookTests {
         let tables = try records.encode(book, revision: 3)
         precondition(tables["market_derivative_specs"]?.count == 1)
         precondition(tables["investment_derivative_event_details"]?.contains { $0["trade_action"] == "open_short" } == true)
-        let state = InvestmentServerState(generation: 4, revision: 3, through: records.day.string(from: date(3)), tables: tables)
+        let state = InvestmentClosingPriceFixtures.state(generation: 4, revision: 3, through: records.day.string(from: date(3)), tables: tables)
         let restored = try records.decode(state)
         precondition(restored.usesServerSnapshots)
         precondition(restored.assets[shortID]?.contractSide == .short)
@@ -2039,7 +2051,7 @@ struct InvestmentBookTests {
 
     static func archivesOnlyEmptyAccountsAndPreservesHistory() throws {
         let account = InvestmentAccount(name: "可归档", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = InvestmentAsset(name: "股票", code: "600000", market: "XSHG", kind: .stock, currency: .cny)
         let id = try book.register(asset)
         try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: account.id)
@@ -2063,7 +2075,7 @@ struct InvestmentBookTests {
         catch is InvestmentError { }
         let records = InvestmentServerRecords()
         let tables = try records.encode(book, revision: 1)
-        var restored = try records.decode(.init(generation: 1, revision: 1, tables: tables))
+        var restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         precondition(restored.accounts[0].archivedAt == date(3))
         let roundTrip = try records.encode(restored, revision: 1)
         precondition(roundTrip["investment_events"] == tables["investment_events"])
@@ -2075,7 +2087,7 @@ struct InvestmentBookTests {
     static func deletesOnlyTheSelectedHoldingAndItsRecords() throws {
         let left = InvestmentAccount(name: "左", currency: .cny, type: .securities)
         let right = InvestmentAccount(name: "右", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [left, right])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [left, right])
         let id = try book.register(.init(name: "共享标的", code: "600000", market: "XSHG", kind: .stock, currency: .cny))
         for account in [left, right] {
             try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: account.id)
@@ -2104,7 +2116,7 @@ struct InvestmentBookTests {
     static func deletesAccountsAndPairedTransfersAtomically() throws {
         let source = InvestmentAccount(name: "来源", currency: .cny, type: .securities)
         let target = InvestmentAccount(name: "目标", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [source, target])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [source, target])
         try book.post(.init(day: date(1), kind: .deposit, amount: 100), accountID: source.id)
         try book.transfer(from: source.id, to: target.id, amount: 50, remaining: 50, on: date(2))
         try book.post(.init(day: date(3), kind: .withdrawal, amount: -40), accountID: target.id)
@@ -2123,7 +2135,7 @@ struct InvestmentBookTests {
 
     static func deletesUnreferencedRegistrationsAndTheirQuotes() throws {
         let account = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let used = try book.register(.init(name: "持仓标的", code: "600000", market: "XSHG", kind: .stock, currency: .cny))
         let planned = try book.register(.init(name: "定投标的", code: "600001", market: "XSHG", kind: .stock, currency: .cny))
         let unrelated = try book.register(.init(name: "独立登记", code: "600002", market: "XSHG", kind: .stock, currency: .cny))
@@ -2143,14 +2155,14 @@ struct InvestmentBookTests {
         let records = InvestmentServerRecords()
         let rows = try records.encode(book, revision: 2)
         precondition(rows["investment_assets"]?.count == 1 && rows["market_instruments"]?.count == 1 && rows["market_daily_prices"]?.count == 1)
-        let restored = try records.decode(.init(generation: 1, revision: 2, tables: rows))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 2, tables: rows))
         precondition(restored.asset(unrelated) != nil && restored.accounts.isEmpty)
     }
 
     static func deletionPreservesPlanReferences() throws {
         let owner = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
         let other = InvestmentAccount(name: "另一账户", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [owner, other])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner, other])
         let id = try book.register(.init(name: "测试", code: "600000", market: "SH", kind: .stock, currency: .cny))
         try book.post(.init(day: date(1), kind: .buy, assetID: id, quantity: 10, price: 1), accountID: owner.id, autoFundCash: true)
         book.plans = [.init(accountID: other.id, assetID: id, amount: 10, schedule: try .init(frequency: .monthly, day: 1), nextDay: date(3), enabled: false)]
@@ -2160,7 +2172,7 @@ struct InvestmentBookTests {
 
     static func genericBalancesSeparateValuationFromCashFlows() throws {
         let owner = InvestmentAccount(name: "Binance", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "策略账户", code: UUID().uuidString, market: "", kind: .generic, currency: .usd))
         precondition(owner.kinds == [.crypto, .generic])
         try book.post(.init(day: date(1), kind: .buy, assetID: id, quantity: 1, price: 10000, settledAmount: 10400), accountID: owner.id, autoFundCash: true)
@@ -2186,14 +2198,14 @@ struct InvestmentBookTests {
         let tables = try records.encode(book, revision: 1)
         precondition(tables["market_instruments"]?.isEmpty == true)
         precondition(tables["investment_assets"]?.first?["asset_type"] == "generic")
-        let restored = try records.decode(.init(generation: 1, revision: 1, tables: tables))
+        let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
         precondition(restored.value(restored.accounts[0], on: date(7))?.gain == 900)
         precondition(!restored.assets[id]!.kind.supportsPlan && !restored.assets[id]!.kind.requiresCatalog)
     }
 
     static func genericBalancesValidateAndReplayHistory() throws {
         let owner = InvestmentAccount(name: "通用", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "策略", code: UUID().uuidString, market: "", kind: .generic, currency: .usd))
         let repeated = try book.register(.init(name: "策略", code: UUID().uuidString, market: "", kind: .generic, currency: .usd))
         precondition(id == repeated)
@@ -2224,7 +2236,7 @@ struct InvestmentBookTests {
     static func holdingHistoryTracksQuantitiesAndAmounts() throws {
         let account = InvestmentAccount(name: "持仓", currency: .usd, type: .crypto)
         let other = InvestmentAccount(name: "另一账户", currency: .usd, type: .crypto)
-        var book = InvestmentBook(accounts: [account, other])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account, other])
         let token = try book.register(.init(name: "TRON", code: "TRX", market: "", kind: .crypto, currency: .usd))
         try book.post(.init(day: date(1), kind: .opening, assetID: token, quantity: 2, price: 10), accountID: account.id)
         try book.post(.init(day: date(1), kind: .opening, assetID: token, quantity: 99, price: 10), accountID: other.id)
@@ -2246,7 +2258,7 @@ struct InvestmentBookTests {
         precondition(closed.first?.value == 0, "Closing a holding must show zero without requiring a quote")
 
         let cash = InvestmentAccount(name: "手工资产", currency: .usd, type: .crypto)
-        var manual = InvestmentBook(accounts: [cash])
+        var manual = InvestmentClosingPriceFixtures.book(accounts: [cash])
         let balance = try manual.register(.init(name: "余额", code: "BALANCE", market: "", kind: .generic, currency: .usd))
         try manual.post(.init(day: date(1), kind: .opening, assetID: balance, quantity: 1, price: 100), accountID: cash.id)
         try manual.post(.init(day: date(2), kind: .adjustment, assetID: balance, settledAmount: 150), accountID: cash.id)
@@ -2256,7 +2268,7 @@ struct InvestmentBookTests {
 
     static func deletedAndRecreatedHoldingsInvalidateSnapshotsWithoutCache() throws {
         let owner = InvestmentAccount(name: "重建持仓", currency: .usd, type: .crypto)
-        var original = InvestmentBook(accounts: [owner])
+        var original = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try original.register(.init(name: "TRON", code: "TRX", market: "", kind: .crypto, currency: .usd))
         try original.post(.init(day: date(1), kind: .opening, assetID: id, quantity: 10, price: 1), accountID: owner.id)
         original.addQuotes((1...4).map { .init(day: date($0), price: 1, isDailyClose: true) }, assetID: id)
@@ -2286,7 +2298,7 @@ struct InvestmentBookTests {
         precondition(stale.dailySnapshots?.values[date(2)]?.value == 280)
         let records = InvestmentServerRecords()
         let tables = try records.encode(recreated, revision: 3)
-        let loaded = try records.decode(.init(generation: 3, revision: 3, through: records.day.string(from: date(4)), tables: tables))
+        let loaded = try records.decode(InvestmentClosingPriceFixtures.state(generation: 3, revision: 3, through: records.day.string(from: date(4)), tables: tables))
         precondition(loaded.dailySnapshots?.values[date(2)]?.value == 280)
         var moved = recreated
         let event = try require(moved.account(owner.id)?.events.first)
@@ -2299,7 +2311,7 @@ struct InvestmentBookTests {
     static func fundAndWealthHistoryTracksNetInvestment() throws {
         for kind in [InvestmentKind.fund, .wealth] {
             let account = InvestmentAccount(name: kind.rawValue, currency: .cny, type: .fundWealth)
-            var book = InvestmentBook(accounts: [account])
+            var book = InvestmentClosingPriceFixtures.book(accounts: [account])
             let id = try book.register(.init(name: "投入测试", code: "000001", market: "", kind: kind, currency: .cny))
             try book.post(.init(day: date(1), kind: .deposit, amount: 1000), accountID: account.id)
             if kind == .wealth {
@@ -2327,7 +2339,7 @@ struct InvestmentBookTests {
 
     static func wealthUsesAmountsAndReportedBalances() throws {
         let account = InvestmentAccount(name: "理财余额", currency: .cny, type: .fundWealth)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let id = try book.register(.init(name: "银行理财", code: "PRODUCT", market: "", kind: .wealth, currency: .cny))
         try book.post(.init(day: date(1), kind: .deposit, amount: 1000), accountID: account.id)
         try book.post(.init(day: date(1), kind: .buy, assetID: id, quantity: 1, price: 500, settledAmount: 500), accountID: account.id)
@@ -2356,7 +2368,7 @@ struct InvestmentBookTests {
     static func manualQuotesAreLimitedToInsurance() throws {
         for kind in InvestmentKind.allCases { precondition(kind.supportsManualQuote == (kind == .insurance)) }
         for (kind, code) in [(InvestmentKind.stock, "600036"), (.etf, "510300"), (.fund, "110022.OF"), (.future, "RB2701.SHF"), (.option, "10012189.SH"), (.wealth, "PRODUCT")] {
-            var book = InvestmentBook()
+            var book = InvestmentClosingPriceFixtures.book()
             let id = try book.register(.init(name: "自动行情", code: code, market: "", kind: kind, currency: .cny))
             book.addQuotes([.init(day: date(1), price: 10, source: "东方财富", isDailyClose: true)], assetID: id)
             book.addQuotes([.init(day: date(1), price: 99, source: "手动录入")], assetID: id)
@@ -2371,8 +2383,8 @@ struct InvestmentBookTests {
             accounts[index].events = [.init(day: date(1), kind: .deposit, amount: Decimal(index + 1))]
         }
         let records = InvestmentServerRecords()
-        let original = try records.decode(.init(generation: 1, revision: 1,
-            tables: records.encode(InvestmentBook(accounts: accounts), revision: 1)))
+        let original = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1,
+            tables: records.encode(InvestmentClosingPriceFixtures.book(accounts: accounts), revision: 1)))
         var book = original
         let orders = [[0, 3, 2], [2, 0, 3], [3, 2, 0]]
         for order in orders {
@@ -2383,7 +2395,7 @@ struct InvestmentBookTests {
             precondition(book.snapshotInputChange(comparedTo: original) == nil, "Reordering cannot dirty financial snapshots")
             var tables = try records.encode(book, revision: 1)
             if let rows = tables["investment_accounts"] { tables["investment_accounts"] = Array(rows.reversed()) }
-            let restored = try records.decode(.init(generation: 1, revision: 1, tables: tables))
+            let restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: tables))
             precondition(restored.accounts.map(\.id) == book.accounts.map(\.id),
                          "Saving and decoding unordered server rows must keep the requested account order")
             for account in restored.accounts {

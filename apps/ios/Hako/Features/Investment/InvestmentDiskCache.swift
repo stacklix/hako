@@ -73,6 +73,9 @@ struct InvestmentCachedRow: Identifiable, Hashable {
     }
     func displayValue(for field: String) -> String {
         guard let raw = fields[field] else { return "—" }
+        if field == "status", InvestmentServerRecords.snapshotTables.contains(table), ["missing", "partial"].contains(raw) {
+            return "待补齐"
+        }
         guard ["amount", "quantity", "unit_price", "fee", "settled_amount", "annual_rate", "margin_delta",
                "price", "rate", "value", "contract_multiplier", "total_cny", "total_usd",
                "cumulative_gain_cny", "daily_gain_cny", "cash_native", "holdings_native", "gain_native"].contains(field),
@@ -114,8 +117,21 @@ actor InvestmentDiskCache {
         var quoteCount: Int { histories.values.reduce(0) { $0 + $1.reduce(0) { $0 + $1.quotes.count } } }
 
         func marketQuotes(key: String) -> [InvestmentQuote] {
-            let quotes = histories[key, default: []].flatMap(\.quotes)
+            let quotes = (histories[key, default: []] + histories["latest|" + key, default: []]).flatMap(\.quotes)
             return key.hasPrefix("fx|") ? InvestmentBook.mergeExchangeRates([], quotes) : InvestmentBook.merge([], quotes)
+        }
+        func assetQuotes(_ asset: InvestmentAsset) -> [InvestmentQuote] {
+            InvestmentBook.merge(marketQuotes(key: InvestmentDiskCache.historyKey(asset)),
+                                 marketQuotes(key: InvestmentDiskCache.latestKey(asset)))
+        }
+        func recentQuote(key: String, now: Date) -> InvestmentQuote? {
+            guard !incomplete else { return nil }
+            return histories[key, default: []].filter {
+                let age = now.timeIntervalSince($0.checkedDay)
+                return age >= 0 && age < 300
+            }.sorted { $0.checkedDay > $1.checkedDay }.lazy.compactMap {
+                $0.quotes.last { $0.price.isFinite && $0.price > 0 && $0.source != "手动录入" }
+            }.first
         }
         func missingWindows(key: String, start: Date, end: Date, today: Date,
                             observations: [InvestmentQuote], additionalCoverage: [ClosedRange<Date>] = [],
@@ -160,10 +176,10 @@ actor InvestmentDiskCache {
             guard asset.kind == .crypto else { return nil }
             let today = InvestmentBook.day(day)
             if let quote = histories[InvestmentDiskCache.cryptoSpotKey(asset), default: []]
-                .last(where: { $0.checkedDay == today })?.quotes
+                .last(where: { InvestmentBook.day($0.checkedDay) == today })?.quotes
                 .last(where: { InvestmentDiskCache.validCryptoSpot($0, through: today) }) { return quote }
             if let quote = histories[InvestmentDiskCache.historyKey(asset), default: []]
-                .filter({ $0.checkedDay == today }).flatMap(\.quotes)
+                .filter({ InvestmentBook.day($0.checkedDay) == today }).flatMap(\.quotes)
                 .last(where: { $0.day == today && InvestmentDiskCache.validCryptoSpot($0, through: today) }) { return quote }
             return observations.last { $0.day == today && InvestmentDiskCache.validCryptoSpot($0, through: today) }
         }
@@ -216,14 +232,15 @@ actor InvestmentDiskCache {
     }
     private func restoreMarketQuotes(in source: InvestmentBook, cached: Entry) -> InvestmentBook {
         let histories = Dictionary(grouping: cached.histories, by: \.key)
+        let market = MarketReadSnapshot(histories: histories, incomplete: cached.incomplete)
         var restored = source
         for asset in source.assets.values where !asset.kind.isManual {
-            let saved = histories[Self.historyKey(asset), default: []].flatMap(\.quotes)
+            let saved = market.assetQuotes(asset)
             let known = Set((source.quotes[asset.id] ?? []).filter { $0.price > 0 && $0.isDailyClose != false }.map(\.day))
             if !saved.isEmpty { restored.addQuotes(saved.filter { !known.contains($0.day) }, assetID: asset.id) }
         }
         for currency in InvestmentCurrency.allCases where currency != .cny {
-            let saved = histories[Self.rateKey(currency), default: []].flatMap(\.quotes)
+            let saved = market.marketQuotes(key: Self.rateKey(currency))
             let known = Set((source.fx[currency] ?? []).filter { $0.price > 0 && $0.isDailyClose == true }.map(\.day))
             if !saved.isEmpty { restored.addExchangeRates(saved.filter { !known.contains($0.day) }, for: currency) }
         }
@@ -259,7 +276,7 @@ actor InvestmentDiskCache {
         entry.histories = []
         try persist(entry, scope: scope)
     }
-    private static func cryptoSpotKey(_ asset: InvestmentAsset) -> String {
+    static func cryptoSpotKey(_ asset: InvestmentAsset) -> String {
         "crypto-spot|" + [asset.kind.rawValue, asset.currency.rawValue, asset.market, asset.code].joined(separator: "|")
     }
     private static func validCryptoSpot(_ quote: InvestmentQuote, through day: Date) -> Bool {
@@ -277,7 +294,13 @@ actor InvestmentDiskCache {
         }
         // This records the successful fetch day without claiming historical close coverage.
         try saveMarketHistory(scope: scope, key: Self.cryptoSpotKey(asset), start: quote.day, end: quote.day,
-                              today: today, quotes: [quote])
+                              today: day, quotes: [quote])
+    }
+    static func latestKey(_ asset: InvestmentAsset) -> String { "latest|" + asset.catalogKey }
+    static func latestRateKey(_ currency: InvestmentCurrency) -> String { "latest|" + rateKey(currency) }
+    func saveLatestQuote(scope: String, asset: InvestmentAsset, quote: InvestmentQuote, fetchedAt: Date) throws {
+        try saveMarketHistory(scope: scope, key: Self.latestKey(asset), start: quote.day, end: quote.day,
+                              today: fetchedAt, quotes: [quote])
     }
     static func historyKey(_ asset: InvestmentAsset) -> String {
         [asset.id.uuidString, asset.code, asset.market, asset.currency.rawValue, asset.kind.rawValue].joined(separator: "|")

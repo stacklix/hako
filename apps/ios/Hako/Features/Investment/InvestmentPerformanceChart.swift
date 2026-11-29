@@ -63,7 +63,8 @@ struct InvestmentPerformanceChart: View {
         let points = chartPoints(history?.samples ?? [])
         let selected = chartDay.flatMap { day in points.min { abs($0.day.timeIntervalSince(day)) < abs($1.day.timeIntervalSince(day)) } } ?? points.last
         let reference = benchmark.returns(quotes: benchmarkQuotes, samples: history?.samples ?? [])
-        let benchmarkRequest = BenchmarkRequest(benchmark: benchmark, start: start, end: today, retry: benchmarkRetry,
+        let confirmedEnd = book.lastCompleteSnapshotDay(through: today, accountID: accountID) ?? InvestmentBook.addDays(-1, to: today)
+        let benchmarkRequest = BenchmarkRequest(benchmark: benchmark, start: start, end: confirmedEnd, retry: benchmarkRetry,
                                                credentialRevision: benchmarkCredentialRevision)
         return InvestmentCard {
             HStack {
@@ -75,7 +76,7 @@ struct InvestmentPerformanceChart: View {
             InvestmentChartTabs(title: "走势图类型", options: Metric.allCases, selection: $metric) { $0.rawValue }
             if metric == .rate { comparisonLegend }
             if let selected, let history {
-                chart(points, reference: reference, selected: selected, start: start, end: today)
+                chart(points, reference: reference, selected: selected, start: start, end: history.samples.last(where: { $0.value != nil })?.day ?? today)
                 readout(selected, currency: history.currency, today: today)
                 if metric == .rate { comparisonReadout(selected, reference: reference) }
             } else if history == nil {
@@ -161,7 +162,7 @@ struct InvestmentPerformanceChart: View {
 
     private func readout(_ selected: Point, currency: InvestmentCurrency, today: Date) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(InvestmentText.date(selected.day) + (selected.day == today ? " · 暂估" : "")).foregroundStyle(.secondary)
+            Text(InvestmentText.date(selected.day)).foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Text("组合 " + (metric == .rate ? InvestmentText.percent(selected.value) : InvestmentText.money(selected.value, currency, signed: metric == .gain)))
                 .foregroundStyle(metric == .value ? Color.primary : InvestmentTrendStyle.tint(selected.value))
@@ -329,6 +330,10 @@ struct InvestmentPerformanceChart: View {
     }
 
     private func loadBenchmark(_ request: BenchmarkRequest) async {
+        guard request.start <= request.end else {
+            benchmarkQuotes = []; benchmarkError = nil; benchmarkLoading = false
+            return
+        }
         benchmarkQuotes = []; benchmarkError = nil; benchmarkLoading = true
         do {
             let key = try HakoTokens.read("tushare.token")

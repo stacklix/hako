@@ -13,6 +13,7 @@ private final class MarketReadCounter: @unchecked Sendable {
 
 @main struct InvestmentDiskCacheTests {
     static func main() async throws {
+        try await recentMarketQuotesExpireAfterFiveMinutes()
         try await publishedFundNAVRetriesAfterDelay()
         try await provisionalFXRefreshesDespiteCoverage()
         try await dailyCryptoSpotReuse()
@@ -101,6 +102,60 @@ private final class MarketReadCounter: @unchecked Sendable {
         print("Investment disk cache: persistence, precision, scope isolation, range coverage, eviction and server fallback passed")
     }
 
+
+    static func recentMarketQuotesExpireAfterFiveMinutes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fetched = ISO8601DateFormatter().date(from: "2026-11-28T15:59:30Z")!
+        let session = InvestmentBook.addDays(-1, to: InvestmentBook.day(fetched))
+        let asset = InvestmentAsset(name: "ETF", code: "SPYM", market: "XNMS", kind: .etf, currency: .usd)
+        let other = InvestmentAsset(name: "Other", code: "QQQM", market: "XNMS", kind: .etf, currency: .usd)
+        let quote = InvestmentQuote(day: session, price: 12, source: "Twelve Data", isDailyClose: false)
+        let cache = InvestmentDiskCache(directory: directory)
+        try await cache.saveLatestQuote(scope: "recent", asset: asset, quote: quote, fetchedAt: fetched)
+        let restarted = InvestmentDiskCache(directory: directory)
+        let read = try await restarted.marketReadSnapshot(scope: "recent")
+        let key = InvestmentDiskCache.latestKey(asset)
+        precondition(read.recentQuote(key: key, now: fetched.addingTimeInterval(299))?.price == 12,
+                     "Opening a new view or restarting the store must reuse a fresh quote, including across Beijing midnight")
+        precondition(read.recentQuote(key: key, now: fetched.addingTimeInterval(300)) == nil,
+                     "The five-minute boundary must expire exactly")
+        precondition(read.recentQuote(key: key, now: fetched.addingTimeInterval(-1)) == nil,
+                     "Future cache timestamps must not be trusted")
+        precondition(read.recentQuote(key: InvestmentDiskCache.latestKey(other), now: fetched) == nil,
+                     "One symbol's cache cannot suppress requests for another symbol")
+        var sameSymbol = asset
+        sameSymbol.id = UUID()
+        precondition(read.recentQuote(key: InvestmentDiskCache.latestKey(sameSymbol), now: fetched)?.price == 12,
+                     "The same instrument in another account shares the recent market response")
+        let isolated = try await restarted.marketReadSnapshot(scope: "other")
+        precondition(isolated.recentQuote(key: key, now: fetched) == nil)
+        let restored = try await restarted.restoringMarketQuotes(in: InvestmentBook(assets: [asset.id: asset]), scope: "recent")
+        precondition(restored.quotes[asset.id]?.last?.price == 12 && restored.quotes[asset.id]?.last?.isDailyClose == false,
+                     "Reused quotes must preserve their provisional status")
+        let gaps = read.missingWindows(key: InvestmentDiskCache.historyKey(asset), start: session, end: session,
+            today: InvestmentBook.day(fetched), observations: read.assetQuotes(asset), requiredClose: session)
+        precondition(gaps == [session...session], "A fresh latest quote must not cache away a missing final daily close")
+        try await cache.saveMarketHistory(scope: "empty", key: key, start: session, end: session, today: fetched, quotes: [])
+        let empty = try await cache.marketReadSnapshot(scope: "empty")
+        precondition(empty.recentQuote(key: key, now: fetched) == nil, "Empty/error results must not become fresh market data")
+        try await cache.saveMarketHistory(scope: "rates", key: InvestmentDiskCache.latestRateKey(.usd),
+            start: session, end: session, today: fetched, quotes: [.init(day: session, price: 7, isDailyClose: true)])
+        let rates = try await restarted.marketReadSnapshot(scope: "rates")
+        precondition(rates.recentQuote(key: InvestmentDiskCache.latestRateKey(.usd), now: fetched.addingTimeInterval(299))?.price == 7)
+        precondition(rates.marketQuotes(key: InvestmentDiskCache.rateKey(.usd)).last?.price == 7)
+        let crypto = InvestmentAsset(name: "Bitcoin", code: "BTC", market: "Binance", kind: .crypto, currency: .usd)
+        try await cache.saveCryptoSpotQuote(scope: "recent", asset: crypto,
+            quote: .init(day: InvestmentBook.day(fetched), price: 100, source: "Binance", isDailyClose: false), on: fetched)
+        let spot = try await restarted.marketReadSnapshot(scope: "recent")
+        precondition(spot.recentQuote(key: InvestmentDiskCache.cryptoSpotKey(crypto), now: fetched.addingTimeInterval(299))?.price == 100)
+        precondition(spot.recentQuote(key: InvestmentDiskCache.cryptoSpotKey(crypto), now: fetched.addingTimeInterval(300)) == nil)
+        try await cache.saveLatestQuote(scope: "recent", asset: asset,
+            quote: .init(day: InvestmentBook.day(fetched), price: 13, source: "Twelve Data", isDailyClose: false), fetchedAt: fetched.addingTimeInterval(301))
+        let renewed = try await restarted.marketReadSnapshot(scope: "recent")
+        precondition(renewed.recentQuote(key: key, now: fetched.addingTimeInterval(302))?.price == 13,
+                     "A successful request replaces the expired quote and starts its own five-minute lifetime")
+    }
 
     static func publishedFundNAVRetriesAfterDelay() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -39,7 +39,7 @@ import Foundation
         let b = InvestmentAccount(name: "B", currency: .cny, type: .securities)
         var archived = InvestmentAccount(name: "已归档", currency: .cny, type: .securities)
         archived.archivedAt = day("2026-11-01")
-        var book = InvestmentBook(accounts: [a, b, archived])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [a, b, archived])
         try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: a.id)
         try book.post(.init(day: day("2026-11-02"), kind: .deposit, amount: 200), accountID: b.id)
         // Historical data of archived accounts still participates in total snapshots.
@@ -48,7 +48,7 @@ import Foundation
         book.dailySnapshots = book.makeDailySnapshots(through: end, rebuild: true)
         book.accounts[0].events[0].amount = 150
         book.accounts[1].events[0].amount = 250
-        var state = InvestmentServerState(generation: 1, revision: 2, dirtyFrom: "2026-10-30", through: "2026-11-03",
+        var state = InvestmentClosingPriceFixtures.state(generation: 1, revision: 2, dirtyFrom: "2026-10-30", through: "2026-11-03",
             tables: try records.encode(book, revision: 1))
         let october = first...day("2026-10-31")
         var computed = try records.decode(state)
@@ -75,7 +75,7 @@ import Foundation
         let totalOctober = InvestmentSnapshotBatch(window: october, accountID: nil, completedThrough: october.upperBound)
         try apply(prepare(resumed, state: state, batch: totalOctober, dirty: "2026-11-01"), dirty: "2026-11-01", to: &state)
         let confirmed = try records.decode(state)
-        precondition(confirmed.snapshotBatchStart(state: state, through: end, rebuild: true) == day("2026-11-01"))
+        precondition(confirmed.snapshotBatchStart(state: state, through: end, rebuild: true) == first)
         var changedInputs = state
         changedInputs.revision += 1
         precondition(confirmed.snapshotBatchStart(state: changedInputs, through: end, rebuild: true) == first,
@@ -107,11 +107,11 @@ import Foundation
 
     static func obsoleteRowsAndEmptyLedgersCanBeRemoved() throws {
         let account = InvestmentAccount(name: "Changed start", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         try book.post(.init(day: day("2026-11-02"), kind: .deposit, amount: 10), accountID: account.id)
         book.fx[.usd] = [.init(day: day("2026-11-01"), price: 7, isDailyClose: true)]
         book.dailySnapshots = book.makeDailySnapshots(through: day("2026-11-03"), rebuild: true)
-        var state = InvestmentServerState(generation: 1, revision: 1, through: "2026-11-03", tables: try records.encode(book, revision: 1))
+        var state = InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, through: "2026-11-03", tables: try records.encode(book, revision: 1))
         state.tables["investment_account_daily_snapshots", default: []].append([
             "account_id": account.id.uuidString, "snapshot_date": "2026-10-31", "cash_native": "0", "holdings_native": "0", "gain_native": "0", "status": "complete"])
         precondition(book.snapshotBatchStart(state: state, through: day("2026-11-03"), rebuild: true) == day("2026-10-31"))
@@ -120,7 +120,7 @@ import Foundation
         precondition(clean.delta[batch.table]?.deletes.count == 1)
         precondition(clean.delta[batch.table]?.upserts.isEmpty == true)
         try apply(clean, dirty: "2026-10-31", to: &state)
-        let empty = InvestmentBook()
+        let empty = InvestmentClosingPriceFixtures.book()
         precondition(empty.snapshotBatchStart(state: state, through: day("2026-11-03"), rebuild: true) == day("2026-11-02"))
         precondition(empty.snapshotBatchAccountIDs(in: day("2026-11-01")...day("2026-11-30"), state: state) == [account.id])
     }
@@ -128,7 +128,7 @@ import Foundation
     static func monthBoundaryDailyGainKeepsUnroundedAnchor() throws {
         let first = day("2026-03-30"), octoberEnd = day("2026-03-31"), novemberStart = day("2026-04-01")
         let account = InvestmentAccount(name: "Fractional gain", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = try book.register(.init(name: "Stock", code: "600000.SH", market: "XSHG", kind: .stock, currency: .cny))
         try book.post(.init(day: first, kind: .opening, assetID: asset, quantity: 1, price: 1), accountID: account.id)
         book.addQuotes([.init(day: first, price: 1, isDailyClose: true),
@@ -139,7 +139,7 @@ import Foundation
         continuous.dailySnapshots = continuous.makeDailySnapshots(through: novemberStart, rebuild: true)
         let full = try records.encode(continuous, revision: 1)
         book.dailySnapshots = book.makeDailySnapshots(through: octoberEnd, rebuild: true)
-        let state = InvestmentServerState(generation: 1, revision: 1, through: "2026-03-31", tables: try records.encode(book, revision: 1))
+        let state = InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, through: "2026-03-31", tables: try records.encode(book, revision: 1))
         var resumed = try records.decode(state)
         precondition(resumed.dailySnapshots?.values[octoberEnd]?.gain == Decimal(string: "1.01"))
         resumed.invalidateDailySnapshots(from: resumed.snapshotCalculationStart(forMonthStarting: novemberStart))
@@ -154,11 +154,11 @@ import Foundation
     static func previewInputsCommitSeparatelyFromSnapshotBatches() throws {
         let first = day("2026-03-30"), end = day("2026-04-01")
         let account = InvestmentAccount(name: "Approved snapshot preview", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [account])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let asset = try book.register(.init(name: "Stock", code: "600000.SH", market: "XSHG", kind: .stock, currency: .cny))
         try book.post(.init(day: first, kind: .opening, assetID: asset, quantity: 1, price: 1), accountID: account.id)
         book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true)]
-        let state = InvestmentServerState(generation: 1, revision: 1, tables: try records.encode(book, revision: 1))
+        let state = InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, tables: try records.encode(book, revision: 1))
         let source = try records.decode(state)
         var preview = source
         preview.addQuotes([.init(day: first, price: 2, source: "Fetched for preview", isDailyClose: true)], assetID: asset)

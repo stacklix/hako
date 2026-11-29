@@ -457,13 +457,14 @@ struct InvestmentServerRecords {
     // decoded inputs instead of reparsing thousands of prices and FX observations.
     func updatingSnapshots(_ state: InvestmentServerState, in source: InvestmentBook) throws -> InvestmentBook {
         var book = source
+        book.tradingCalendars = state.calendars ?? []
         book.usesServerSnapshots = true
         book.dailySnapshots = nil
         if let through = state.through.flatMap(day.date(from:)) {
             var values: [Date: InvestmentValuation] = [:]
             var accountValues: [UUID: [Date: InvestmentAccountDay]] = [:]
             for row in (state.tables["investment_daily_snapshots"] ?? []) {
-                guard let total = decimal(row["total_cny"]), let gain = decimal(row["cumulative_gain_cny"]),
+                guard row["status"] != "missing", let total = decimal(row["total_cny"]), let gain = decimal(row["cumulative_gain_cny"]),
                       try date(row, "snapshot_date") <= through else { continue }
                 values[try date(row, "snapshot_date")] = InvestmentValuation(value: total, gain: gain, valueUSD: decimal(row["total_usd"]))
             }
@@ -471,7 +472,8 @@ struct InvestmentServerRecords {
                 guard let cash = decimal(row["cash_native"]), try date(row, "snapshot_date") <= through else { continue }
                 let id = try uuid(row, "account_id")
                 accountValues[id, default: [:]][try date(row, "snapshot_date")] = InvestmentAccountDay(
-                    cash: cash, holdings: decimal(row["holdings_native"]), gain: decimal(row["gain_native"]))
+                    cash: cash, holdings: row["status"] == "complete" ? decimal(row["holdings_native"]) : nil,
+                    gain: row["status"] == "complete" ? decimal(row["gain_native"]) : nil)
             }
             book.dailySnapshots = InvestmentDailySnapshots(through: through, values: values, hasUSD: true, accountValues: accountValues)
         }

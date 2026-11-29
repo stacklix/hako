@@ -28,7 +28,8 @@ final class InvestmentUpdatePipeline {
             case .plans: return "处理定投"
             case .snapshots: return "计算历史快照"
             case .latest: return "更新最新报价"
-            default: return nil
+            case .synchronize: return "同步账本"
+            case .presentation: return "更新今日暂估盈亏"
             }
         }
     }
@@ -95,4 +96,42 @@ final class InvestmentUpdatePipeline {
 final class InvestmentRefreshAttempts {
     private var keys = Set<String>()
     func begin(_ key: String) -> Bool { keys.insert(key).inserted }
+}
+
+struct InvestmentRefreshStatus: Equatable, Sendable {
+    let stage: String
+    var detail: String? = nil
+    var text: String { stage + (detail.map { " " + $0 } ?? "") + "中.." }
+}
+
+@MainActor
+final class InvestmentRefreshProgress {
+    private var stage: String?
+    private var items: [UUID: String] = [:]
+    private let changed: (InvestmentRefreshStatus?) -> Void
+    init(changed: @escaping (InvestmentRefreshStatus?) -> Void) { self.changed = changed }
+
+    func setStage(_ title: String?) {
+        stage = title
+        items = [:]
+        publish()
+    }
+    func begin(_ name: String) -> UUID? {
+        guard stage != nil else { return nil }
+        let id = UUID()
+        items[id] = name
+        publish()
+        return id
+    }
+    func end(_ id: UUID?) {
+        guard let id, items.removeValue(forKey: id) != nil else { return }
+        publish()
+    }
+    private func publish() {
+        guard let stage else { changed(nil); return }
+        let names = Set(items.values).sorted()
+        var detail = names.prefix(3).joined(separator: "、")
+        if names.count > 3 { detail += "等\(names.count)项" }
+        changed(.init(stage: stage, detail: detail.isEmpty ? nil : detail))
+    }
 }

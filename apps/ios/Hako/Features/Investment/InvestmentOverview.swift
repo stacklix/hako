@@ -27,7 +27,7 @@ struct InvestmentOverview: View {
     let presentation: InvestmentPresentation
     var showsArchived = false
     var insuranceGainBasis: InvestmentInsuranceGainBasis = .cashValue
-    var updateStatus: String?
+    var updateStatus: InvestmentRefreshStatus?
     let openAccount: (UUID) -> Void
     @State private var accountsExpanded = false
     @State private var trendLoading = true
@@ -41,7 +41,7 @@ struct InvestmentOverview: View {
             InvestmentPerformanceChart(book: book, bookVersion: bookVersion, onLoadingChange: { trendLoading = $0 })
             InvestmentCard {
                 InvestmentAccountAnalysis(rows: presentation.accountAnalysis.filter { showsArchived || !$0.isArchived },
-                                          day: presentation.day)
+                                          day: presentation.confirmedDay ?? InvestmentBook.addDays(-1, to: today))
             }
             InvestmentProfitCalendar(book: book, bookVersion: bookVersion, onLoadingChange: { calendarLoading = $0 })
         }
@@ -79,15 +79,20 @@ struct InvestmentOverview: View {
         let dayGain = presentation.dailyGain
         let dollars = presentation.dollars
         let historicalGain = presentation.historicalGain(insuranceBasis: insuranceGainBasis)
-        let status = updateStatus ?? (trendLoading ? "正在更新投资趋势…" : calendarLoading ? "正在汇总盈亏月历…" : nil)
+        let status = updateStatus ?? (trendLoading ? .init(stage: "更新投资趋势") : calendarLoading ? .init(stage: "汇总盈亏月历") : nil)
+        var progressText = AttributedString(status?.text ?? "更新完成")
+        if let detail = status?.detail, let range = progressText.range(of: detail) {
+            progressText[range].foregroundColor = .accentColor
+        }
         return InvestmentCard {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("总资产 · CNY").font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
-                    Text(status ?? "更新完成").font(.caption2)
+                    Text(progressText).font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(2, reservesSpace: true).minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.trailing)
                         .opacity(status == nil ? 0 : 1)
                         .accessibilityHidden(status == nil)
                 }

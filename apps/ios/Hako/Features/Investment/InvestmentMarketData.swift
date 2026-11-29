@@ -4,8 +4,6 @@ import FoundationNetworking
 #endif
 
 extension InvestmentAsset {
-    var catalogKey: String { [kind.rawValue, currency.rawValue, market, code].joined(separator: "|") }
-
     func validateCatalogIdentity(_ listed: InvestmentAsset) throws {
         guard kind == listed.kind, currency == listed.currency, code == listed.code, market == listed.market else {
             throw InvestmentError.invalid("请从对应市场的目录中选择标的，不能手工填写代码或交易所。")

@@ -231,14 +231,22 @@ struct InvestmentHoldingView: View {
     private func positionCard(_ position: InvestmentPosition) -> some View {
         let insurance = asset.kind == .insurance
         let termDeposit = asset.kind.isTermDeposit
-        let quote = store.book.positionQuote(for: asset, on: InvestmentBook.day(), requiresDailyPrices: false, position: position)
-        let value = store.book.positionValue(position, asset: asset)
-        let gain = value.map { $0 - position.netCost + position.realized }
-        let rate = position.netCost > 0 ? value.map { ($0 - position.netCost + (insurance ? position.realized : 0)) / position.netCost } : nil
-        let sinceEntry = position.lastEntry.flatMap { entry in quote.map { ($0.price / entry - 1) * asset.priceDirection } }
+        let prepared = store.presentation.accounts[account.id]
+        let closedPosition = prepared?.valuationLedger?.positions[asset.id]
+        let quote = prepared?.valuationDay.flatMap { date in closedPosition.flatMap {
+            store.book.positionQuote(for: asset, on: date, requiresDailyPrices: true, position: $0)
+        } }
+        let value = prepared?.valuationDay.flatMap { date in closedPosition.flatMap {
+            store.book.positionValue($0, asset: asset, on: date, requiresDailyPrices: true)
+        } }
+        let gain = closedPosition.flatMap { p in value.map { $0 - p.netCost + p.realized } }
+        let rate = closedPosition.flatMap { p in p.netCost > 0 ? value.map { ($0 - p.netCost + (insurance ? p.realized : 0)) / p.netCost } : nil }
+        let sinceEntry = closedPosition?.lastEntry.flatMap { entry in quote.map { ($0.price / entry - 1) * asset.priceDirection } }
         return InvestmentCard {
             let description = "\(asset.kindLabel) · \(InvestmentText.number(position.quantity)) \(asset.historyUnit)"
             InvestmentTitle("持仓概况", subtitle: asset.kind.usesBalance ? asset.kindLabel : asset.displayCode + " · " + description)
+            Text(value == nil ? "收盘快照待补齐" : prepared?.valuationDay.map { "收盘估值 · " + InvestmentText.date($0) } ?? "收盘快照待补齐")
+                .font(.caption2).foregroundStyle(.secondary)
             InvestmentMetric(title: asset.kind == .wealth ? "理财余额" : asset.kind == .generic ? "标的余额" : (termDeposit ? "存款余额" : (insurance ? "保单现金价值" : "持仓估值")),
                              value: InvestmentText.money(value, account.currency), prominent: true)
             HStack(alignment: .top) {
@@ -813,8 +821,7 @@ private struct InvestmentSnapshotSettings: View {
         error = nil
         defer { recalculating = false }
         do {
-            try await store.refreshSnapshotHistory()
-            report = try await store.saveDailySnapshots(rebuild: true)
+            report = try await store.recalculateHistoricalSnapshots()
         } catch is CancellationError {
             return
         } catch {
