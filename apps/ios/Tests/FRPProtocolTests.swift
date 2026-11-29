@@ -282,7 +282,12 @@ private final class FRPStartFailureStream: FRPStream, @unchecked Sendable {
         let count = await engine.activeTunnelCount()
         precondition(count == 0 && visitorStream.isClosed, "probe leak")
         // The scripted peer withholds the next pong; control loss tears down the whole session.
-        try await Task.sleep(for: .seconds(0.3))
+        // Wait for the failure condition rather than assuming CI schedules the
+        // heartbeat and its timeout within a fixed 300 ms sleep.
+        let heartbeatDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await engine.status.loggedIn, ContinuousClock.now < heartbeatDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let failed = await engine.status
         precondition(!failed.loggedIn && failed.failure != nil && ctl.isClosed, "heartbeat timeout wasn't fatal")
 
