@@ -7,6 +7,7 @@ struct RouterSettingsView: View {
     @State private var original = RouterConnection()
     @State private var error: String?
     @State private var removing = false
+    @State private var showingTimings = false
 
     var body: some View {
         SettingsSheet(title: "路由器连接设置", hasChanges: draft != original, isBusy: store.busy,
@@ -14,15 +15,19 @@ struct RouterSettingsView: View {
                       onSave: connect, saveAccessibilityLabel: "验证并保存路由器连接") {
             Form {
                 Section {
-                    LabeledContent("连接方式", value: "自动选择")
+                    LabeledContent("连接方式", value: "直接访问")
                     if let route = store.route { LabeledContent("当前链路", value: route.title) }
                 } footer: {
-                    Text("根据主应用的网络环境自动选择：内网直连，外网经 Sora 和家中在线的 Agent 访问。请在主应用“设置 → 网络配置”登记家中 Wi-Fi，并在“HTTP 代理”中选择 Agent；此处始终填写路由器的局域网地址。")
+                    Text("可信 Wi-Fi 下使用内网地址，其他网络使用公网地址；未填内网地址时使用公网地址。连接失败不会切换地址。")
                 }
                 Section {
-                    RouterField(title: "路由器 IPv4 地址") {
-                        TextField("192.168.0.1", text: $draft.address).keyboardType(.decimalPad)
-                            .accessibilityLabel("路由器 IPv4 地址")
+                    RouterField(title: "公网访问地址") {
+                        TextField("https://router.example.com", text: $draft.address).keyboardType(.URL)
+                            .accessibilityLabel("路由器公网访问地址")
+                    }
+                    RouterField(title: "内网访问地址（可选）") {
+                        TextField("http://192.168.0.1", text: Binding(get: { draft.localAddress ?? "" }, set: { draft.localAddress = $0 })).keyboardType(.URL)
+                            .accessibilityLabel("路由器内网访问地址")
                     }
                     RouterField(title: "管理员密码") {
                         SecureField("路由器管理页面的登录密码", text: $draft.password)
@@ -30,7 +35,15 @@ struct RouterSettingsView: View {
                     }
                 } header: { Text("TP-LINK · TL-XDR5480 易展 Turbo 版") }
                 footer: {
-                    Text("密码保存在本机系统钥匙串。代理时登录数据与响应经 Sora 和所选 Agent 转发；路由器侧使用 HTTP。验证成功后保存配置。")
+                    Text("两个地址应指向同一台路由器，填写完整 HTTP/HTTPS 地址。共用管理员密码，密码保存在本机 Keychain；两个地址分别登录并自动获取 stok。保存时仅验证当前网络选中的地址。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。HTTPS 沿用系统证书验证。")
+                }
+                Section {
+                    Button { showingTimings = true } label: {
+                        Label("请求耗时对比", systemImage: "chart.bar.xaxis")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 }
                 if let error = error ?? store.configurationError { Section { Text(error).foregroundStyle(.orange) } }
                 Section {
@@ -64,6 +77,7 @@ struct RouterSettingsView: View {
         .onAppear {
             draft = store.connection ?? RouterConnection(); original = draft
         }
+        .sheet(isPresented: $showingTimings) { RouterRequestTimingsView() }
         .alert("移除已保存的连接？", isPresented: $removing) {
             Button("取消", role: .cancel) { }
             Button("移除", role: .destructive) {

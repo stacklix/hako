@@ -27,9 +27,6 @@ public sealed class AgentConnection : IAsyncDisposable
     private readonly SemaphoreSlim writing = new(1, 1);
     private CancellationTokenSource? lifetime;
     private Task? running;
-    private Task? proxyRunning;
-    private volatile bool proxyOnline;
-    private readonly SemaphoreSlim moduleGate = new(1, 1);
     private readonly Func<CancellationToken, Task>? openWorkshop;
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     public AgentConnection(SystemMetrics metrics, CodexUsage? codexUsage = null, string? dataDirectory = null)
@@ -40,6 +37,8 @@ public sealed class AgentConnection : IAsyncDisposable
     }
     internal AgentConnection(IAgentDispatcher dispatcher, Func<CancellationToken, Task>? openWorkshop = null)
     { this.dispatcher = dispatcher; this.openWorkshop = openWorkshop; }
+
+    internal static object ModuleManifest(object? workshop) => new { workshop };
 
     public async Task StartAsync(AgentSettings settings)
     {
@@ -53,8 +52,6 @@ public sealed class AgentConnection : IAsyncDisposable
         if (lifetime is null) { CompatibilityWarning = null; SetStatus("disconnected", "未连接"); return; }
         await lifetime.CancelAsync();
         if (running is not null) { try { await running; } catch (OperationCanceledException) { } }
-        if (proxyRunning is not null) { try { await proxyRunning; } catch (OperationCanceledException) { } proxyRunning = null; }
-        proxyOnline = false;
         lifetime.Dispose(); lifetime = null;
         CompatibilityWarning = null;
         SetStatus("disconnected", "未连接");
@@ -96,7 +93,7 @@ public sealed class AgentConnection : IAsyncDisposable
                     using var rsa = RSA.Create(); rsa.ImportFromPem(settings.PrivateKey);
                     var keyId = AgentSettings.KeyId(rsa);
                     var registration = WorkshopRegistration.Snapshot(settings.DirectPort);
-                    var modules = new { workshop = openWorkshop is null ? null : new { version = 1, lan = new { addresses = registration.Addresses, port = registration.Port } }, proxy = new { version = 1 } };
+                    var modules = ModuleManifest(openWorkshop is null ? null : new { version = 1, lan = new { addresses = registration.Addresses, port = registration.Port } });
                     await SendAsync(socket, new { type = "hello", version = ProtocolVersion, username = settings.Username, keyId, capabilities = dispatcher.Capabilities, modules, sshTunnel = true }, authTimeout.Token);
                     using var challenge = await ReceiveAsync(socket, authTimeout.Token);
                     if (challenge.RootElement.GetProperty("type").GetString() != "challenge") throw new AuthenticationException("服务端未提供认证挑战。");
@@ -278,19 +275,10 @@ public sealed class AgentConnection : IAsyncDisposable
             var module = name.GetString();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(8));
-            if (module == "proxy")
-            {
-                await moduleGate.WaitAsync(deadline.Token);
-                try {
-                    if (proxyRunning is null || proxyRunning.IsCompleted)
-                        proxyRunning = HttpProxyConnection.RunAsync(settings, lifetime!.Token, online => proxyOnline = online);
-                } finally { moduleGate.Release(); }
-                while (!proxyOnline) await Task.Delay(50, deadline.Token);
-            }
-            else if (module == "workshop" && openWorkshop is not null) await openWorkshop(deadline.Token);
+            if (module == "workshop" && openWorkshop is not null) await openWorkshop(deadline.Token);
             else throw new AgentActionException("unsupported_module", "设备不支持此模块或版本。");
             token.ThrowIfCancellationRequested();
-            var path = module == "proxy" ? "/ws/proxy/client/" + Status.AgentId : "/ws/workshop/client";
+            var path = "/ws/workshop/client";
             response = new { type = "module_response", id, result = new { module, version = 1, path } };
         }
         catch (AgentActionException e) { response = new { type = "module_response", id, error = new { code = e.Code, message = e.Message } }; }

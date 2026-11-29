@@ -63,8 +63,6 @@ type Server struct {
 	mux                 *http.ServeMux
 	mu                  sync.Mutex
 	agentHub            agent.Hub
-	proxyHub            agent.Hub
-	proxyRequests       chan struct{}
 	streamMu            sync.Mutex
 	streams             map[string]*binaryStream
 	workshopHub         workshop.Hub
@@ -113,7 +111,6 @@ func New(config Config) (*Server, error) {
 	}
 	s := &Server{config: config, store: st, mux: http.NewServeMux(), limits: map[string]bucket{}, requests: make(chan struct{}, 32), workshopRequests: make(chan struct{}, 32), adminSessions: map[string]adminSession{}, adminLogins: map[string]*adminLoginRequest{}}
 	s.trustedProxies = proxies
-	s.proxyRequests = make(chan struct{}, 32)
 	diagnosticPath := ""
 	if config.Database != "" && config.Database != ":memory:" {
 		diagnosticPath = config.Database + ".workshop-diagnostics.jsonl"
@@ -176,7 +173,6 @@ func New(config Config) (*Server, error) {
 	s.consoleRoutes()
 	s.accessLogRoutes()
 	s.agentRoutes()
-	s.proxyRoutes()
 	s.workshopRoutes()
 	s.notificationRoutes()
 	if s.investment, err = openInvestmentDB(config.Database); err != nil {
@@ -239,7 +235,6 @@ func (s *Server) Close() error {
 		notificationErr = s.notifications.Close()
 	}
 	s.agentHub.Close()
-	s.proxyHub.Close()
 	s.workshopHub.Close()
 	s.commandHub.Close()
 	var investmentErr error

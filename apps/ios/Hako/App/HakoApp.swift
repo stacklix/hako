@@ -18,6 +18,8 @@ import SwiftUI
                 .preferredColorScheme(appearance.colorScheme)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     HakoHangDiagnostics.shared.setActive(phase == .active)
+                    if phase == .background { FRPService.shared.enteredBackground() }
+                    if phase == .active { FRPService.shared.enteredForeground() }
                     if phase == .active {
                         Task {
                             let cloud = HakoCloudSettings.shared

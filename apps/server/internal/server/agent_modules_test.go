@@ -12,8 +12,8 @@ import (
 
 func TestAgentUnifiedModuleManifest(t *testing.T) {
 	f := newFixture(t, true)
-	manifest := json.RawMessage(`{"workshop":{"version":1,"lan":{"addresses":["192.168.0.10"],"port":8005}},"proxy":{"version":1},"future":{"opaque":true}}`)
-	ws := f.connectChannelMetadata("PC", false, false, []agent.Capability{{Name: "query.fixture", Version: 7}}, 4, false, manifest)
+	manifest := json.RawMessage(`{"workshop":{"version":1,"lan":{"addresses":["192.168.0.10"],"port":8005}},"future":{"opaque":true}}`)
+	ws := f.connectChannelMetadata("PC", false, false, []agent.Capability{{Name: "query.fixture", Version: 7}}, 4, manifest)
 	verify := func() {
 		status, data := f.call("GET", "/api/v1/agents", nil, f.tokens.AccessToken)
 		var reply struct {
@@ -32,9 +32,7 @@ func TestAgentUnifiedModuleManifest(t *testing.T) {
 	}
 	verify()
 	// An unopened module must still be discoverable, including while offline.
-	if proxy, _ := f.s.proxyHub.Lookup("PC"); proxy != nil {
-		t.Fatal("discovery started a proxy")
-	}
+
 	_ = ws.Close()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

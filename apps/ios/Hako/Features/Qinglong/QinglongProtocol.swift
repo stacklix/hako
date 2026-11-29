@@ -24,6 +24,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var clientSecret = ""
     var headers: [QinglongHeader] = []
     var allowHTTP = false
+    var localAddress: String?
 
     func normalized() throws -> Self {
         var result = self
@@ -33,19 +34,10 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         guard !result.name.isEmpty, !result.clientID.isEmpty, !result.clientSecret.isEmpty else {
             throw QinglongFailure(message: "请填写连接名称、Client ID 和 Client Secret。")
         }
-        guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil,
-              !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
-            throw QinglongFailure(message: "请输入有效的面板地址，不含账号、密码、查询参数或片段。")
-        }
-        guard scheme != "http" || allowHTTP else { throw QinglongFailure(message: "使用 HTTP 时请开启不加密连接。") }
-        url.scheme = scheme
-        while url.path.hasSuffix("/") { url.path.removeLast() }
-        if url.path.hasSuffix("/open") { url.path.removeLast(5) }
-        guard let base = url.url else { throw QinglongFailure(message: "面板地址无效。") }
-        result.address = base.absoluteString
+        result.address = try normalizeAddress(address)
+        if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result.localAddress = try normalizeAddress(localAddress)
+        } else { result.localAddress = nil }
         let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
         let reserved = Set(["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"])
         var seen = Set<String>()
@@ -61,6 +53,22 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
             result.headers.append(header)
         }
         return result
+    }
+
+    private func normalizeAddress(_ address: String) throws -> String {
+        guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil,
+              !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw QinglongFailure(message: "请输入有效的面板地址，不含账号、密码、查询参数或片段。")
+        }
+        guard scheme != "http" || allowHTTP else { throw QinglongFailure(message: "使用 HTTP 时请开启不加密连接。") }
+        url.scheme = scheme
+        while url.path.hasSuffix("/") { url.path.removeLast() }
+        if url.path.hasSuffix("/open") { url.path.removeLast(5) }
+        guard let base = url.url else { throw QinglongFailure(message: "面板地址无效。") }
+        return base.absoluteString
     }
 
     func request(_ path: [String], query: [URLQueryItem] = [], method: String = "GET") throws -> URLRequest {

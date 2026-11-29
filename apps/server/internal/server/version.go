@@ -3,9 +3,9 @@ package server
 import "net/http"
 
 const (
-	releaseVersion      = "0.9.6"
-	minimumIOSVersion   = "0.9.0"
-	minimumAgentVersion = "1.5.10"
+	releaseVersion      = "0.10.0"
+	minimumIOSVersion   = "0.10.0"
+	minimumAgentVersion = "1.6.0"
 )
 
 func serverVersion(w http.ResponseWriter, _ *http.Request) {

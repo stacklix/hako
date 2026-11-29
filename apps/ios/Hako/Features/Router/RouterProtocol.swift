@@ -7,23 +7,79 @@ struct RouterFailure: LocalizedError, Sendable {
     static let incompatible = Self(message: "路由器返回的数据格式不受支持，请核对型号和固件。")
 }
 
-struct RouterConnection: Codable, Equatable, Sendable {
-    var address = "192.168.0.1"
-    var password = ""
+enum RouterLoginSession {
+    enum Failure: String, Error, Sendable {
+        case missing = "缺少 stok 字段"
+        case type = "stok 不是字符串"
+        case empty = "stok 解码后为空"
+        case length = "stok 超过会话长度上限"
+        case encoding = "stok 的百分号编码或 UTF-8 无效"
+    }
 
-    func normalized() throws -> Self {
-        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let ip = RouterAddress.ipv4(address), RouterAddress.isPrivate(ip), !password.isEmpty,
-              password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
-            throw RouterFailure(message: "请填写局域网 IPv4 地址及有效的管理员密码。")
-        }
-        return Self(address: address, password: password)
+    static func decode(_ value: Any?) throws -> String {
+        guard let value else { throw Failure.missing }
+        guard let raw = value as? String else { throw Failure.type }
+        // Bound work before decoding; the session is an opaque UTF-8 string,
+        // never a header or an unescaped URL path. Do not impose an ASCII alphabet.
+        guard raw.utf8.count <= 36_864 else { throw Failure.length }
+        // Target firmware: slpParseJSON's reviver decodes string values (keeping
+        // the original on failure), then $.auth explicitly decodes stok again.
+        let parsed = raw.removingPercentEncoding ?? raw
+        guard let token = parsed.removingPercentEncoding else { throw Failure.encoding }
+        guard !token.isEmpty else { throw Failure.empty }
+        guard token.utf8.count <= 4_096 else { throw Failure.length }
+        return token
+    }
+
+    static func metadata(_ value: Any?) -> String {
+        guard let value else { return "JSON 类型：缺失" }
+        if let raw = value as? String { return "JSON 类型：字符串；原始 UTF-8 字节数：\(raw.utf8.count)" }
+        let type = value is NSNull ? "null" : value is [String: Any] ? "对象" : value is [Any] ? "数组" : value is NSNumber ? "数字或布尔值" : "其他"
+        return "JSON 类型：\(type)"
     }
 }
 
-enum RouterRoute: String, CaseIterable, Sendable {
-    case direct, sora
-    var title: String { self == .direct ? "局域网直连" : "Sora 代理" }
+struct RouterConnection: Codable, Equatable, Sendable {
+    var address = ""
+    var password = ""
+    var localAddress: String?
+    func normalized() throws -> Self {
+        guard !password.isEmpty, password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
+            throw RouterFailure(message: "请填写有效的路由器管理员密码。")
+        }
+        var result = self
+        result.address = try Self.normalizeAddress(address)
+        if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result.localAddress = try Self.normalizeAddress(localAddress)
+        } else { result.localAddress = nil }
+        return result
+    }
+    private static func normalizeAddress(_ address: String) throws -> String {
+        guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil,
+              !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw RouterFailure(message: "请填写完整的路由器 HTTP/HTTPS 访问地址，不含账号、查询参数或片段。")
+        }
+        url.scheme = scheme
+        while url.path.hasSuffix("/") { url.path.removeLast() }
+        guard let value = url.url else { throw RouterFailure(message: "路由器访问地址无效。") }
+        return value.absoluteString
+    }
+}
+
+enum RouterRoute: String, Codable, CaseIterable, Sendable {
+    case direct, local, internet, frp, sora
+    var title: String {
+        switch self {
+        case .direct: "直接访问"
+        case .local: "内网直连"
+        case .internet: "公网直连"
+        case .frp: "FRP / SOCKS5（历史）"
+        case .sora: "Sora（历史）"
+        }
+    }
 }
 
 enum RouterAddress {
@@ -190,6 +246,8 @@ struct RouterSnapshot: Equatable, Sendable {
         }
     }
 }
+
+
 
 enum RouterPassword {
     // TL-XDR5480 web UI's orgAuthPwd/securityEncode protocol, using JavaScript UTF-16 units.

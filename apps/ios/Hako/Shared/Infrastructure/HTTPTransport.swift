@@ -13,16 +13,38 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sen
 enum HTTPTransport {
     static let shared = makeSession()
     static let logSource = TaskLocal<HakoLogSource?>(wrappedValue: nil)
+    static let metadataOnly = TaskLocal<Bool>(wrappedValue: false)
     static let logContext = TaskLocal<String?>(wrappedValue: nil)
+
+    enum TransportFailure: LocalizedError {
+        case removedProxy
+        var errorDescription: String? { "Sora HTTP 代理已移除，请移除 X-Proxy 请求头；需要内网代理时使用 FRP。" }
+    }
+    private static func requireSupportedTransport(_ request: URLRequest) throws {
+        guard request.value(forHTTPHeaderField: "X-Proxy") == nil else { throw TransportFailure.removedProxy }
+    }
 
     static func isTaskCancellation(_ error: Error, taskCancelled: Bool = Task.isCancelled) -> Bool {
         taskCancelled || error is CancellationError
+    }
+
+    // Explicitly selected transports keep common redaction/logging without invoking route selection.
+    static func routedData(for request: URLRequest, source: HakoLogSource = .hako, secrets: [String] = [],
+                           send: @Sendable () async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
+        var logRequest = request
+        logRequest.httpBody = nil
+        return try await perform(logRequest, source: source, secrets: secrets, requestBodyBytes: request.httpBody?.count,
+                                 body: { _, _ in nil }) {
+            try Task.checkCancellation()
+            return try await send()
+        }
     }
 
     static func data(for request: URLRequest, using session: URLSession = shared,
                      source: HakoLogSource = .hako, secrets: [String] = [],
                      logBody: Bool = true, logErrorBody: Bool = false, marketUsage: MarketAPIUsage? = .shared,
                      marketGate: MarketAPIRequestGate? = .shared) async throws -> (Data, URLResponse) {
+        try requireSupportedTransport(request)
         var preparedLogRequest = request
         if !logBody { preparedLogRequest.httpBody = nil }
         let logRequest = preparedLogRequest
@@ -36,16 +58,7 @@ enum HTTPTransport {
                 try Task.checkCancellation()
                 let started = Date.now
                 do {
-                    let result: (Data, URLResponse)
-                    #if os(iOS)
-                    if HakoProxyURLProtocol.canInit(with: request) {
-                        result = try await HakoProxyURLProtocol.forward(request)
-                    } else {
-                        result = try await session.data(for: request)
-                    }
-                    #else
-                    result = try await session.data(for: request)
-                    #endif
+                    let result = try await session.data(for: request)
                     if marketUsage != nil, MarketAPIProvider.matching(request.url?.host) != nil {
                         let outcome = MarketAPIUsage.outcome(for: request, response: result.1, data: result.0)
                         let failure = outcome == .failed ? MarketAPIUsage.failureDetail(for: request,
@@ -73,7 +86,8 @@ enum HTTPTransport {
 
     static func download(for request: URLRequest, using session: URLSession,
                          source: HakoLogSource, secrets: [String] = []) async throws -> (URL, URLResponse) {
-        try await perform(request, source: source, secrets: secrets, body: { file, _ in
+        try requireSupportedTransport(request)
+        return try await perform(request, source: source, secrets: secrets, body: { file, _ in
             guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= HTTPLogRedactor.bodyLimit else { return nil }
             return try? Data(contentsOf: file)
@@ -101,6 +115,19 @@ enum HTTPTransport {
     private static func record(_ request: URLRequest, source: HakoLogSource, secrets: [String],
                                started: ContinuousClock.Instant, requestBodyBytes: Int? = nil, response: HTTPURLResponse? = nil,
                                data: Data? = nil, error: Error? = nil) {
+        if metadataOnly.get() {
+            let duration = started.duration(to: .now).components
+            let elapsed = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            let level: HakoLogLevel = cancelled ? .warning : error != nil || (response?.statusCode ?? 0) >= 400 ? .error : .info
+            let detail = (logContext.get().map { $0 + "\n" } ?? "")
+                + "HTTP 状态：\(response.map { String($0.statusCode) } ?? "无响应")\n耗时："
+                + String(format: "%.1f ms", elapsed)
+                + (error.map { "\n传输错误码：\(($0 as NSError).code)" } ?? "")
+            HakoLogStore.shared.append(source: logSource.get() ?? source, level: level,
+                message: "API 请求耗时", detail: detail, fullDetail: true)
+            return
+        }
         var redactor = HTTPLogRedactor(request: request, secrets: secrets)
         let responseDetail = response.map { redactor.response($0, data: data) } ?? "未收到 HTTP 响应"
         let status = response.map { String($0.statusCode) } ?? "无响应"
@@ -121,9 +148,6 @@ enum HTTPTransport {
     static func makeSession(requestTimeout: TimeInterval = 60, resourceTimeout: TimeInterval = 604800,
                             delegate: (any URLSessionDelegate)? = nil, useSystemProxy: Bool = true) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-#if os(iOS)
-        config.protocolClasses = [HakoProxyURLProtocol.self] + (config.protocolClasses ?? [])
-#endif
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCache = nil

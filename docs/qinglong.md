@@ -78,6 +78,8 @@ Cron 按青龙面板自身的时区解释；任务状态使用接口实际的运
 
 ## 接口与边界
 
+青龙分别配置公网访问地址和可选的内网访问地址。主应用登记的可信 Wi-Fi 下使用内网地址，其他网络使用公网地址；未填内网地址时使用公网地址。两个地址应指向同一面板，共用 Client ID、Client Secret 和自定义请求头，HTTP 地址仍需显式允许。鉴权与对应 API 请求固定使用同一地址，Token 和进行中的鉴权按地址隔离缓存，连接失败不会尝试另一个地址，也不自动使用主应用 FRP。测试连接只验证当前网络选中的地址。Sora HTTP 代理已移除，携带旧 `X-Proxy` 控制头的请求在发送前明确拒绝。
+
 使用 [青龙官方 OpenAPI](https://qinglong.online/api/index)：`GET /open/auth/token` 交换令牌，令牌按 `expiration` 秒级时间戳缓存在内存。401 清空缓存，下次显式请求重新获取；每个响应同时检查 HTTP 状态与业务 `code`。所有请求禁用 Cookie、磁盘缓存和自动重定向。网络错误、5xx 或响应异常的写请求不自动重试，提示先核对远端状态。
 
 脚本调试接口 `PUT /open/scripts/run` 必须提交实际 `content`，省略会执行空内容。应用先读取已保存版本再提交，编辑器中的未保存草稿不参与运行。该接口在同目录使用临时脚本，不等同于运行原定时任务；目前不接入其面板 WebSocket 调试输出，提示在面板查看。定时任务执行及日志通过任务页操作。
@@ -94,7 +96,7 @@ Cron 按青龙面板自身的时区解释；任务状态使用接口实际的运
 
 ```sh
 cd apps/ios
-swiftc Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Tests/QinglongTests.swift -o /tmp/hako-qinglong-tests
+swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Tests/QinglongTests.swift -o /tmp/hako-qinglong-tests
 /tmp/hako-qinglong-tests
 ```
 

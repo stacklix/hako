@@ -41,15 +41,16 @@ enum RouterCredentials {
     init(client: (any RouterAccess)? = nil) { self.client = client; loaded = client != nil }
     private static func makeClient(_ connection: RouterConnection) throws -> RouterClient {
         try RouterClient(connection: connection, isLocal: {
-            try await Self.hostIsLocal()
+            try await Self.trustedNetwork()
         })
     }
-    private static func hostIsLocal() async throws -> Bool {
+    private static func trustedNetwork() async throws -> Bool {
         let network = LocalNetworkService.shared
         await network.refresh()
         try Task.checkCancellation()
         return network.isLocal
     }
+    var accessAddress: String { (route == .local ? connection?.localAddress : connection?.address) ?? "" }
     var writable: Bool { client != nil && fresh && !busy && !pending }
     var bindingsWritable: Bool { writable && snapshot?.routerMode == true }
     func value(_ resource: RouterResource) -> RouterJSON { resources[resource] ?? .null }
@@ -59,8 +60,10 @@ enum RouterCredentials {
         guard !loaded else { return }
         do {
             let value = try RouterCredentials.load()
-            client = try value.map { try Self.makeClient($0) }
-            connection = value; loaded = true; configurationError = nil
+            connection = value
+            do { client = try value.map { try Self.makeClient($0) }; message = nil }
+            catch { client = nil; message = "请在路由器设置更新访问地址和管理员密码。" }
+            loaded = true; configurationError = nil
         } catch { configurationError = "无法读取路由器配置，请解锁后重试。原有配置未改动。" }
     }
 
@@ -152,8 +155,10 @@ enum RouterCredentials {
                 deviceSpeedError = nil
             }
         } catch {
+            let currentRoute = await client.currentRoute()
             guard !Task.isCancelled, ticket == revision, !busy, !pending,
                   (includeDevices ? updated : resourceDates[.wan]) == previousDate else { return }
+            route = currentRoute
             if includeDevices { deviceSpeedError = error.localizedDescription }
             else {
                 errors[.wan] = error.localizedDescription

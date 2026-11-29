@@ -27,7 +27,7 @@ import Foundation
     static func open(_ module: String, agentID: String) async throws -> Module {
         let agents = try await list()
         guard let agent = agents.first(where: { $0.id == agentID }), agent.online else { throw HakoError(message: "所选 Agent 当前离线。") }
-        guard module == "workshop" && agent.supportsWorkshop || module == "proxy" && agent.supportsProxy else {
+        guard module == "workshop" && agent.supportsWorkshop else {
             throw HakoError(message: "所选 Agent 不支持此模块。")
         }
         let context = AuthenticatedServerService.shared.requestContext
@@ -38,7 +38,7 @@ import Foundation
         case .failure(let error): throw error
         case .result(let result): ready = result
         }
-        let path = module == "proxy" ? "/ws/proxy/client/" + agentID : "/ws/workshop/client"
+        let path = "/ws/workshop/client"
         guard ready.module == module, ready.version == 1, ready.path == path else { throw URLError(.badServerResponse) }
         return ready
     }

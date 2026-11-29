@@ -14,7 +14,7 @@ struct HakoApplicationModule {
 }
 
 @MainActor final class HakoApplicationRegistration {
-    enum Setting: Hashable { case agents, httpProxy, webhooks }
+    enum Setting: Hashable { case agents, webhooks }
     var shortcuts: [@MainActor (HakoShortcutRegistry) -> Void] = []
     var notifications: [@MainActor (ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) -> Void] = []
     var pins: [@MainActor (HakoPinRegistry) -> Void] = []

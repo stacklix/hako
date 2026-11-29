@@ -67,9 +67,12 @@ struct QinglongConnectionEditor: View {
         QinglongSheet("连接设置", disabled: testing || store.busy, embedded: embedded, save: save) {
             Section {
             QinglongTextField("连接名称", text: $draft.name)
-            QinglongTextField("面板访问地址", text: $draft.address, keyboard: .URL)
+            QinglongTextField("公网访问地址", text: $draft.address, keyboard: .URL)
+            QinglongTextField("内网访问地址（可选）", text: Binding(get: { draft.localAddress ?? "" }, set: { draft.localAddress = $0 }), keyboard: .URL)
             QinglongTextField("Client ID", text: $draft.clientID)
             QinglongTextField("Client Secret", text: $draft.clientSecret, secure: true)
+            } footer: {
+                Text("两个地址应指向同一青龙面板并共用应用凭据。可信 Wi-Fi 下使用内网地址，其他网络使用公网地址；未填内网地址时使用公网地址。连接失败不会切换地址。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。")
             }
             Section {
             Toggle("添加自定义请求头", isOn: $headersEnabled).font(.subheadline)
@@ -84,7 +87,7 @@ struct QinglongConnectionEditor: View {
                 }
                 Button("添加另一条请求头", systemImage: "plus") { draft.headers.append(QinglongHeader()) }.buttonStyle(QinglongInlineButtonStyle())
             }
-            if draft.address.lowercased().hasPrefix("http://") { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
+            if [draft.address, draft.localAddress ?? ""].contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") }) { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
             }
             Section {
                 HStack(spacing: 12) {
@@ -133,8 +136,8 @@ struct QinglongConnectionEditor: View {
             defer { testing = false }
             do {
                 var value = draft; if !headersEnabled { value.headers = [] }
-                let api = try QinglongClient(connection: value); try await api.testConnection()
-                testResult = "连接成功，应用凭据有效。"
+                let api = try QinglongStore.makeClient(value); try await api.testConnection()
+                testResult = "当前网络连接成功，应用凭据有效；另一地址尚未验证。"
             } catch { self.error = error.localizedDescription }
         }
     }

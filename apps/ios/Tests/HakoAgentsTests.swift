@@ -23,7 +23,7 @@ enum HakoLogSource { case devices }
         let module = body!["module"] as! String, id = agentID!
         Self.openings.append((module, id))
         return try JSONSerialization.data(withJSONObject: ["result": ["module": module, "version": 1,
-            "path": Self.responsePath ?? (module == "proxy" ? "/ws/proxy/client/" + id : "/ws/workshop/client")]])
+            "path": Self.responsePath ?? "/ws/workshop/client"]])
     }
 }
 
@@ -32,24 +32,22 @@ enum HakoLogSource { case devices }
         let client = AgentRequestSocket.self
         let service = ConsoleAgentModules.Service(version: 1, lan: nil)
         client.agents = [
-            .init(modules: .init(workshop: service, proxy: nil), id: "WORK", name: "Workshop", online: true, lastSeen: "", capabilities: []),
-            .init(modules: .init(workshop: nil, proxy: service), id: "PROXY", name: "Proxy", online: true, lastSeen: "", capabilities: []),
-            .init(modules: .init(workshop: service, proxy: service), id: "OFF", name: "Offline", online: false, lastSeen: "", capabilities: [])
+            .init(modules: .init(workshop: service), id: "WORK", name: "Workshop", online: true, lastSeen: "", capabilities: []),
+            .init(modules: .init(workshop: nil), id: "PROXY", name: "Proxy", online: true, lastSeen: "", capabilities: []),
+            .init(modules: .init(workshop: service), id: "OFF", name: "Offline", online: false, lastSeen: "", capabilities: [])
         ]
         let all = try await HakoAgents.list()
         precondition(all.count == 3 && client.fetches == 1)
         precondition(all.filter(\.supportsWorkshop).map(\.id) == ["WORK", "OFF"])
-        precondition(all.filter(\.supportsProxy).map(\.id) == ["PROXY", "OFF"])
         _ = try await HakoAgents.list()
         precondition(client.fetches == 1)
         _ = try await HakoAgents.open("workshop", agentID: "WORK")
-        _ = try await HakoAgents.open("proxy", agentID: "PROXY")
-        precondition(client.openings.count == 2 && client.openings[0].1 == "WORK" && client.openings[1].1 == "PROXY")
+        precondition(client.openings.count == 1 && client.openings[0].1 == "WORK")
         do { _ = try await HakoAgents.open("proxy", agentID: "WORK"); preconditionFailure("Unsupported module was opened") } catch { }
         do { _ = try await HakoAgents.open("proxy", agentID: "OFF"); preconditionFailure("Offline module was opened") } catch { }
-        precondition(client.openings.count == 2)
+        precondition(client.openings.count == 1)
         client.responsePath = "https://untrusted.invalid/ws"
-        do { _ = try await HakoAgents.open("proxy", agentID: "PROXY"); preconditionFailure("Untrusted module destination accepted") } catch { }
+        do { _ = try await HakoAgents.open("workshop", agentID: "WORK"); preconditionFailure("Untrusted module destination accepted") } catch { }
         AuthenticatedServerService.shared.logoutPending = true
         do { _ = try await HakoAgents.list(); preconditionFailure("Logged-out catalog returned") } catch { }
         print("PASS: one shared catalog, independent child filters/selections, declared support while offline, module readiness and destination validation.")

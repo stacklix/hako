@@ -87,7 +87,7 @@ struct RouterView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(page == .overview ? "路由器" : page.rawValue).font(.largeTitle.bold())
-                Text(store.value(.hardware)["device_info"]["info"]["device_model"].text.isEmpty ? "TP-LINK · \(store.connection?.address ?? "192.168.0.1")" : store.value(.hardware)["device_info"]["info"]["device_model"].text)
+                Text(store.value(.hardware)["device_info"]["info"]["device_model"].text.isEmpty ? "TP-LINK · \(store.accessAddress)" : store.value(.hardware)["device_info"]["info"]["device_model"].text)
                     .font(.caption).foregroundStyle(RouterStyle.muted)
                 if store.connection != nil {
                     Text(store.route?.title ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
@@ -192,7 +192,7 @@ struct RouterView: View {
             RouterSection(title: "局域网") {
                 RouterPanel {
                     RouterMenuRow(title: "IP/MAC 绑定", symbol: "link", value: "\(store.snapshot?.bindings.count ?? 0) 条") { screen = .bindings }
-                    menu("DHCP 与 LAN", symbol: "list.bullet.rectangle", subtitle: store.connection?.address ?? "", resource: .dhcp)
+                    menu("DHCP 与 LAN", symbol: "list.bullet.rectangle", subtitle: store.accessAddress, resource: .dhcp)
                     menu("IPv6 与互联网", symbol: "network", resource: .wan)
                     menu("易展 Mesh", symbol: "point.3.connected.trianglepath.dotted", resource: .mesh, last: true)
                 }

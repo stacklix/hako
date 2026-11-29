@@ -44,7 +44,6 @@ struct EditAgentSheet: View {
                     Section("支持能力") {
                         LabeledContent("Agent 命令", value: currentAgent.capabilities == nil ? "未声明" : currentAgent.supportsCommands ? "支持" : "不支持")
                         LabeledContent("代码工坊", value: currentAgent.modules == nil ? "未声明" : currentAgent.supportsWorkshop ? "支持" : "不支持")
-                        LabeledContent("HTTP 代理", value: currentAgent.modules == nil ? "未声明" : currentAgent.supportsProxy ? "支持" : "不支持")
                     }
                     if let commands = currentAgent.capabilities, !commands.isEmpty {
                         Section("Agent 命令列表") {

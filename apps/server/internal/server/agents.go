@@ -17,16 +17,7 @@ import (
 )
 
 func (s *Server) agentSocket(w http.ResponseWriter, r *http.Request) {
-	s.deviceSocket(w, r, &s.agentHub, false)
-}
-
-func (s *Server) proxySocket(w http.ResponseWriter, r *http.Request) {
-	s.deviceSocket(w, r, &s.proxyHub, true)
-}
-
-// Proxy and device commands share trust, but have separate sockets, hubs,
-// request budgets and challenge domains. Payloads remain opaque to Sora.
-func (s *Server) deviceSocket(w http.ResponseWriter, r *http.Request, hub *agent.Hub, proxy bool) {
+	hub := &s.agentHub
 	if !s.allow("ws:"+r.URL.Path, 30, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
@@ -69,15 +60,8 @@ func (s *Server) deviceSocket(w http.ResponseWriter, r *http.Request, hub *agent
 		return
 	}
 	domain := "hako-agent-auth/v4\n"
-	if proxy {
-		domain = "hako-proxy-auth/v1\n"
-		hello.Capabilities = nil
-		hello.SSHTunnel = false
-	}
 	c := agent.NewConnection(ws, hello.Capabilities, hello.SSHTunnel, randomToken)
-	if !proxy {
-		c.SetModules(hello.Modules)
-	}
+	c.SetModules(hello.Modules)
 	payload := []byte(domain + s.config.PublicURL + "\n" + hello.Username + "\n" + hello.KeyID + "\n" + randomToken())
 	if c.Send(map[string]any{"type": "challenge", "payload": base64.StdEncoding.EncodeToString(payload)}) != nil {
 		return
@@ -111,12 +95,12 @@ func (s *Server) deviceSocket(w http.ResponseWriter, r *http.Request, hub *agent
 	next := *s.registry.Load()
 	next.Agents = append([]AgentConfig{}, next.Agents...)
 	for i := range next.Agents {
-		if !proxy && next.Agents[i].ID == configured.ID {
+		if next.Agents[i].ID == configured.ID {
 			next.Agents[i].Capabilities = c.Capabilities()
 			next.Agents[i].Modules = c.Modules()
 		}
 	}
-	if !proxy && s.saveRegistry(&next) != nil {
+	if s.saveRegistry(&next) != nil {
 		s.registryMu.Unlock()
 		return
 	}

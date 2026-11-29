@@ -16,72 +16,86 @@ protocol RouterAccess: Sendable {
 }
 
 actor RouterClient: RouterAccess {
-    private let connection: RouterConnection
-    private var route: RouterRoute?
+    private let internet: RouterEndpointClient
+    private let local: RouterEndpointClient?
     private let isLocal: @Sendable () async throws -> Bool
-    private let session: URLSession
-    private let ownsSession: Bool
-    private var token: String?
-    private var authentication: Task<String, Error>?
+    private var route: RouterRoute?
 
-    init(connection: RouterConnection, isLocal: @escaping @Sendable () async throws -> Bool,
-         session: URLSession? = nil) throws {
-        self.connection = try connection.normalized()
+    init(connection: RouterConnection, session: URLSession? = nil, timings: RouterRequestTimingStore = .shared,
+         isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
+        let value = try connection.normalized()
         self.isLocal = isLocal
-        self.session = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 25, useSystemProxy: false)
-        ownsSession = session == nil
+        internet = try RouterEndpointClient(connection: value, session: session, timings: timings, route: .internet)
+        if let address = value.localAddress {
+            var localConnection = value; localConnection.address = address
+            local = try RouterEndpointClient(connection: localConnection, session: session, timings: timings, route: .local)
+        } else { local = nil }
     }
-    deinit { if ownsSession { session.invalidateAndCancel() } }
 
     func currentRoute() -> RouterRoute? { route }
-
-    private func selectRoute() async throws {
-        // The host owns network classification. The child only selects transport.
-        let local = try await isLocal()
+    private func endpoint() async throws -> RouterEndpointClient {
+        let trusted = try await isLocal()
         try Task.checkCancellation()
-        let next: RouterRoute = local ? .direct : .sora
-        if next != route { token = nil }
-        route = next
+        if trusted, let local { route = .local; return local }
+        route = .internet; return internet
     }
+    // Choose once for the whole operation, including prerequisite reads and writes.
+    // Each endpoint owns its own login task and stok; failure never switches targets.
+    func read() async throws -> RouterSnapshot { try await endpoint().read() }
+    func read(_ resource: RouterResource) async throws -> RouterJSON { try await endpoint().read(resource) }
+    func save(_ draft: RouterBindingDraft, replacing original: RouterBinding?) async throws { try await endpoint().save(draft, replacing: original) }
+    func remove(_ binding: RouterBinding) async throws { try await endpoint().remove(binding) }
+    func changeDevice(_ device: RouterDevice, change: RouterDeviceChange) async throws { try await endpoint().changeDevice(device, change: change) }
+    func apply(_ change: RouterConfigurationChange) async throws { try await endpoint().apply(change) }
+    func wake(mac: String) async throws { try await endpoint().wake(mac: mac) }
+    func reboot() async throws { try await endpoint().reboot() }
+}
 
+private actor RouterEndpointClient {
+    private let connection: RouterConnection
+    private let session: URLSession
+    private let timings: RouterRequestTimingStore
+    private let ownsSession: Bool
+    private let route: RouterRoute
+    private var token: String?
+    private var authentication: Task<String, Error>?
+    private static let expired = "路由器会话已过期，请刷新后重新登录。"
+    init(connection: RouterConnection, session: URLSession?, timings: RouterRequestTimingStore, route: RouterRoute) throws {
+        self.route = route
+        self.connection = try connection.normalized(); self.timings = timings; ownsSession = session == nil
+        self.session = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 25, useSystemProxy: false)
+    }
+    deinit { authentication?.cancel(); if ownsSession { session.invalidateAndCancel() } }
     private func login() async throws -> String {
-        if route == nil { try await selectRoute() }
+        try Task.checkCancellation()
         if let token { return token }
         if let authentication { return try await authentication.value }
         let task = Task { () throws -> String in
-            let response = try await post(["method": "do", "login": ["password": RouterPassword.encode(connection.password)]], token: nil)
-            guard let raw = response["stok"] as? String, let token = raw.removingPercentEncoding,
-                  !token.isEmpty, token.count <= 512,
-                  token.utf8.allSatisfy({ (33...126).contains($0) }) else {
-                let field = response["stok"] == nil ? "缺失" : (response["stok"] as? String)?.isEmpty == true ? "为空" : "格式无效"
+            let response = try await post(["method": "do", "login": ["password": RouterPassword.encode(connection.password)]], token: nil, interface: .login)
+            do { return try RouterLoginSession.decode(response["stok"]) }
+            catch let failure as RouterLoginSession.Failure {
                 HakoLog.record(.hako, .error, "路由器登录未返回有效会话",
-                    detail: "响应码：0\n会话字段：\(field)\n传输：\(route?.title ?? "未选择")")
-                throw RouterFailure(message: "路由器已响应，但没有返回可用登录会话。请刷新重试。")
+                    detail: "响应码：0\n会话字段：\(failure.rawValue)\n\(RouterLoginSession.metadata(response["stok"]))")
+                throw RouterFailure(message: "路由器已响应，但没有返回可用登录会话（\(failure.rawValue)）。")
             }
-            return token
         }
         authentication = task
         defer { authentication = nil }
-        let value = try await task.value
-        token = value
-        return value
+        let result = try await task.value
+        try Task.checkCancellation()
+        token = result; return result
     }
-
     func read() async throws -> RouterSnapshot {
-        try await selectRoute()
-        // Only reads may reauthenticate/retry. Mutations are sent once.
         do { return try await snapshot() }
         catch let error as RouterFailure where error.message == Self.expired {
-            token = nil
-            return try await snapshot()
+            token = nil; return try await snapshot()
         }
     }
     private func snapshot() async throws -> RouterSnapshot {
-        let token = try await login()
-        return try RouterSnapshot(await post([
+        try RouterSnapshot(await post([
             "method": "get", "hosts_info": ["table": ["online_host", "offline_host", "blocked_host"]],
             "ip_mac_bind": ["table": "user_bind"], "network": ["name": "lan"], "system": ["name": "sys_mode"]
-        ], token: token))
+        ], token: try await login(), interface: .snapshot))
     }
 
     func save(_ draft: RouterBindingDraft, replacing original: RouterBinding?) async throws {
@@ -98,7 +112,7 @@ actor RouterClient: RouterAccess {
         } else {
             body = ["method": "add", "ip_mac_bind": ["table": "user_bind", "name": current.nextBindingName, "para": fields]]
         }
-        _ = try await post(body, token: try await login(), mutation: true)
+        _ = try await post(body, token: try await login(), interface: original == nil ? .bindingAdd : .bindingSet, mutation: true)
     }
 
     func remove(_ binding: RouterBinding) async throws {
@@ -107,11 +121,10 @@ actor RouterClient: RouterAccess {
         guard current.bindings.contains(binding), RouterSnapshot.validSection(binding.id) else {
             throw RouterFailure(message: "此绑定已在路由器上改变，请刷新列表后重新操作。")
         }
-        _ = try await post(["method": "delete", "ip_mac_bind": ["name": [binding.id]]], token: try await login(), mutation: true)
+        _ = try await post(["method": "delete", "ip_mac_bind": ["name": [binding.id]]], token: try await login(), interface: .bindingDelete, mutation: true)
     }
 
     func read(_ resource: RouterResource) async throws -> RouterJSON {
-        try await selectRoute()
         var body = resource.query; body["method"] = resource.method
         do { return try await resourceData(resource, body: body) }
         catch let error as RouterFailure where error.message == Self.expired {
@@ -120,7 +133,7 @@ actor RouterClient: RouterAccess {
         }
     }
     private func resourceData(_ resource: RouterResource, body: [String: Any]) async throws -> RouterJSON {
-        let data = try RouterJSON(await post(body, token: try await login()))
+        let data = try RouterJSON(await post(body, token: try await login(), interface: .read(resource)))
         try resource.validate(data)
         return data
     }
@@ -135,71 +148,98 @@ actor RouterClient: RouterAccess {
         if case .limit = change {
             let capabilities = try await read(.capabilities)["function"]["new_module_spec"]
             if capabilities["hnat"].enabled {
-                let acceleration = try await post(["method": "get", "hnat": ["name": "main"]], token: try await login())
+                let acceleration = try await post(["method": "get", "hnat": ["name": "main"]], token: try await login(), interface: .acceleration)
                 if try RouterJSON(acceleration)["hnat"]["main"]["enable"].enabled {
                     throw RouterFailure(message: "当前已开启硬件加速，请在路由器中核对加速与限速设置后重试。")
                 }
             }
         }
         let (action, fields) = try change.fields(for: current)
-        _ = try await post(["method": "do", "hosts_info": [action: fields]], token: try await login(), mutation: true)
+        _ = try await post(["method": "do", "hosts_info": [action: fields]], token: try await login(), interface: .device(action), mutation: true)
     }
 
     func apply(_ change: RouterConfigurationChange) async throws {
         let snapshot = try await read()
         let current = try await read(change.resource)
         let payload = try change.payload(current: current, snapshot: snapshot)
-        _ = try await post(payload, token: try await login(), mutation: true)
+        _ = try await post(payload, token: try await login(), interface: .write(change), mutation: true)
     }
 
     func wake(mac: String) async throws {
         let value = try RouterAddress.mac(mac)
         _ = try await read()
-        _ = try await post(["method": "do", "wake_on_lan": ["wake_device": [["key": ["mac": value]]]]], token: try await login(), mutation: true)
+        _ = try await post(["method": "do", "wake_on_lan": ["wake_device": [["key": ["mac": value]]]]], token: try await login(), interface: .wake, mutation: true)
     }
     func reboot() async throws {
         _ = try await read()
-        _ = try await post(["method": "do", "system": ["reboot": NSNull()]], token: try await login(), mutation: true)
+        _ = try await post(["method": "do", "system": ["reboot": NSNull()]], token: try await login(), interface: .reboot, mutation: true)
         token = nil
     }
 
-    private static let expired = "路由器会话已过期，请刷新后重新操作。"
-    private func post(_ body: [String: Any], token: String?, mutation: Bool = false) async throws -> [String: Any] {
+    private func post(_ body: [String: Any], token: String?, interface: RouterRequestInterface, mutation: Bool = false) async throws -> [String: Any] {
+        try Task.checkCancellation()
         let escapedToken = token.map(Self.escapeComponent) ?? ""
         let path = token.map { _ in "/stok=\(escapedToken)/ds" } ?? "/"
-        guard let url = URL(string: "http://\(connection.address)\(path)") else { throw RouterFailure.incompatible }
+        guard let url = URL(string: connection.address + path) else { throw RouterFailure.incompatible }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("http://\(connection.address)/", forHTTPHeaderField: "Referer")
-        if route == .sora { request.setValue("\(connection.address):80", forHTTPHeaderField: "X-Proxy") }
+        request.setValue("\(connection.address)/", forHTTPHeaderField: "Referer")
         request.httpBody = try JSONSerialization.data(withJSONObject: Self.encodeStrings(body))
+        let started = ContinuousClock.now
+        let requestID = UUID().uuidString
+        let modules = body.keys.filter { $0 != "method" }.sorted().joined(separator: ", ")
+        var httpStatus: Int?, replyCode: Int?
+        var outcome = "未发送"
+        var logLevel = HakoLogLevel.error
+        defer {
+            let duration = started.duration(to: .now).components
+            let elapsed = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+            timings.record(RouterRequestSample(id: requestID, time: .now, interface: interface, route: route,
+                milliseconds: elapsed, httpStatus: httpStatus, replyCode: replyCode, outcome: outcome))
+            HakoLog.record(.hako, logLevel, "路由器请求 · \(interface.title) · \(route.title)",
+                detail: "请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)\n耗时：\(String(format: "%.1f ms", elapsed))\nHTTP 状态：\(httpStatus.map(String.init) ?? "无响应")\n路由器响应码：\(replyCode.map(String.init) ?? "未取得")\n结果：\(outcome)\n范围：单次 HTTP 调用至完整响应或失败，不含此前单独的登录请求。")
+        }
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await HTTPTransport.data(for: request, using: session,
-                secrets: [connection.password, RouterPassword.encode(connection.password), token ?? "", escapedToken], logBody: false)
-        } catch {
-            if mutation { throw RouterFailure(message: "请求已发送但未确认结果，请刷新核对路由器状态，勿重复提交。", outcomeUnknown: true) }
-            if route == .sora {
-                let detail = HTTPLogRedactor(request: request, secrets: [connection.password,
-                    RouterPassword.encode(connection.password), token ?? "", escapedToken]).text(error.localizedDescription)
-                throw RouterFailure(message: "Sora 代理连接失败：\(detail)\n请确认已登录 Sora，并在主应用“设置 → HTTP 代理”选择可访问路由器的在线 Agent。")
+            let secrets = [connection.password, RouterPassword.encode(connection.password), token ?? "", escapedToken]
+            let outgoing = request
+            (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)") {
+                try await HTTPTransport.metadataOnly.withValue(true) {
+                    try await HTTPTransport.data(for: outgoing, using: session, secrets: secrets, logBody: false)
+                }
             }
-            throw RouterFailure(message: "无法连接路由器，请确认已接入同一局域网，并允许 Hako 访问本地网络。")
+            httpStatus = (response as? HTTPURLResponse)?.statusCode
+            outcome = "收到响应"
+            try Task.checkCancellation()
+        } catch {
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            outcome = cancelled ? "已取消" : "传输失败"
+            if cancelled { logLevel = .warning }
+            if mutation {
+                outcome = "写入结果待核对：传输中断或取消"
+                throw RouterFailure(message: "请求已发送但未确认结果，请刷新核对路由器状态，勿重复提交。", outcomeUnknown: true)
+            }
+            if cancelled { throw error }
+            throw RouterFailure(message: "无法连接路由器，请核对访问地址及当前网络。")
         }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 4 * 1024 * 1024,
               let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let code = result["error_code"] as? Int else {
+            outcome = "响应格式异常"
             throw RouterFailure(message: "路由器响应异常，请刷新核对当前状态。", outcomeUnknown: mutation)
         }
+        replyCode = code
         guard code == 0 else {
+            outcome = "路由器拒绝请求"
             if code == -40401, token != nil { self.token = nil; throw RouterFailure(message: Self.expired) }
             if token == nil {
                 throw RouterFailure(message: "管理员登录失败（\(code)），请检查密码；若已锁定，请稍后再试。")
             }
             throw RouterFailure(message: "路由器拒绝请求（\(code)），请刷新核对固件支持情况。")
         }
+        logLevel = .info
         return result
     }
 
