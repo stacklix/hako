@@ -42,7 +42,19 @@ enum RouterLoginSession {
 struct RouterConnection: Codable, Equatable, Sendable {
     var address = ""
     var password = ""
+    var localAddress: String?
     func normalized() throws -> Self {
+        guard !password.isEmpty, password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
+            throw RouterFailure(message: "请填写有效的路由器管理员密码。")
+        }
+        var result = self
+        result.address = try Self.normalizeAddress(address)
+        if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result.localAddress = try Self.normalizeAddress(localAddress)
+        } else { result.localAddress = nil }
+        return result
+    }
+    private static func normalizeAddress(_ address: String) throws -> String {
         guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
@@ -50,21 +62,20 @@ struct RouterConnection: Codable, Equatable, Sendable {
               !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
             throw RouterFailure(message: "请填写完整的路由器 HTTP/HTTPS 访问地址，不含账号、查询参数或片段。")
         }
-        guard !password.isEmpty, password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
-            throw RouterFailure(message: "请填写有效的路由器管理员密码。")
-        }
         url.scheme = scheme
         while url.path.hasSuffix("/") { url.path.removeLast() }
         guard let value = url.url else { throw RouterFailure(message: "路由器访问地址无效。") }
-        return Self(address: value.absoluteString, password: password)
+        return value.absoluteString
     }
 }
 
 enum RouterRoute: String, Codable, CaseIterable, Sendable {
-    case direct, frp, sora
+    case direct, local, internet, frp, sora
     var title: String {
         switch self {
         case .direct: "直接访问"
+        case .local: "内网直连"
+        case .internet: "公网直连"
         case .frp: "FRP / SOCKS5（历史）"
         case .sora: "Sora（历史）"
         }

@@ -3,6 +3,13 @@ import Foundation
 import FoundationNetworking
 #endif
 
+private final class QinglongTestNetwork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var local = false
+    func set(_ value: Bool) { lock.lock(); defer { lock.unlock() }; local = value }
+    func value() -> Bool { lock.lock(); defer { lock.unlock() }; return local }
+}
+
 private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     static var handler: ((URLRequest) throws -> (Int, String))?
@@ -50,6 +57,60 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
 }
 
 @main struct QinglongTests {
+    static func dualAddressAccess() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [QinglongMockProtocol.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        let network = QinglongTestNetwork()
+        let connection = QinglongConnection(address: "https://panel.example.com/public/", clientID: "demo", clientSecret: "private-secret", allowHTTP: true, localAddress: "http://192.168.0.2:5700/local/open/")
+        let normalized = try connection.normalized()
+        precondition(normalized.localAddress == "http://192.168.0.2:5700/local")
+        let restored = try JSONDecoder().decode(QinglongConnection.self, from: JSONEncoder().encode(normalized))
+        precondition(restored == normalized)
+        var invalid = connection; invalid.allowHTTP = false
+        do { _ = try invalid.normalized(); fatalError("Local HTTP requires consent") } catch is QinglongFailure {}
+        invalid = connection; invalid.localAddress = "https://example.com/?token=secret"
+        do { _ = try invalid.normalized(); fatalError("Invalid local URL accepted") } catch is QinglongFailure {}
+        let client = try QinglongClient(connection: connection, session: session, isLocal: { network.value() })
+        var logins: [String: Int] = [:], calls: [String] = []
+        QinglongMockProtocol.respond { request in
+            let host = request.url!.host!, local = host == "192.168.0.2"
+            calls.append(host)
+            precondition(request.value(forHTTPHeaderField: "X-Proxy") == nil)
+            let prefix = local ? "/local/open/" : "/public/open/"
+            precondition(request.url!.path.hasPrefix(prefix))
+            if request.url!.path.hasSuffix("auth/token") {
+                logins[host, default: 0] += 1
+                network.set(!local)
+                return (200, "{\"code\":200,\"data\":{\"token\":\"token-\(host)\",\"expiration\":9999999999}}")
+            }
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer token-" + host, "Token must match the selected address")
+            return (200, "{\"code\":200,\"data\":[]}")
+        }
+        _ = try await client.call(["envs"])
+        precondition(calls == ["panel.example.com", "panel.example.com"], "Pin auth/API through network changes")
+        _ = try await client.call(["envs"])
+        precondition(Array(calls.suffix(2)) == ["192.168.0.2", "192.168.0.2"])
+        _ = try await client.call(["envs"])
+        network.set(true); _ = try await client.call(["envs"], method: "PUT", body: .array([]))
+        precondition(logins == ["panel.example.com": 1, "192.168.0.2": 1])
+        let before = calls.count
+        QinglongMockProtocol.respond { request in calls.append(request.url!.host!); throw URLError(.cannotConnectToHost) }
+        do { _ = try await client.call(["envs"], method: "PUT", body: .array([])); fatalError("Expected uncertain write") }
+        catch let failure as QinglongFailure { precondition(failure.outcomeUnknown) }
+        precondition(calls.count == before + 1 && calls.last == "192.168.0.2", "Never retry writes on the other address")
+        let unavailable = try QinglongClient(connection: connection, session: session, isLocal: { throw CancellationError() })
+        do { _ = try await unavailable.call(["envs"]); fatalError("Expected cancellation before dispatch") } catch is CancellationError {}
+        precondition(calls.count == before + 1)
+        var publicOnly = connection; publicOnly.localAddress = nil
+        let single = try QinglongClient(connection: publicOnly, session: session, isLocal: { true })
+        QinglongMockProtocol.respond { request in
+            precondition(request.url!.host == "panel.example.com")
+            return (200, "{\"code\":200,\"data\":{\"token\":\"public-only\",\"expiration\":9999999999}}")
+        }
+        try await single.testConnection()
+        let logs = HakoLogStore.shared.snapshot().entries.map(\.text).joined()
+        precondition(!logs.contains("private-secret") && !logs.contains("token-panel.example.com") && !logs.contains("token-192.168.0.2"))
+    }
     @MainActor static func refreshHandoff() async {
         func waitUntil(_ condition: () -> Bool) async {
             for _ in 0..<10_000 {
@@ -110,6 +171,7 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
     }
     static func main() async throws {
         await refreshHandoff()
+        try await dualAddressAccess()
         let decoder = JSONDecoder()
         func json(_ value: String) throws -> QinglongJSON { try decoder.decode(QinglongJSON.self, from: Data(value.utf8)) }
         func reject(_ connection: QinglongConnection) {

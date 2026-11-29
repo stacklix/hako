@@ -122,7 +122,7 @@ struct RouterResourceView: View {
     }
     private var mesh: some View {
         Group {
-            Section("主路由") { RouterFact(title: "管理地址", value: store.connection?.address ?? ""); RouterFact(title: "状态", value: store.fresh ? "已连接" : "待刷新") }
+            Section("主路由") { RouterFact(title: "管理地址", value: store.accessAddress); RouterFact(title: "状态", value: store.fresh ? "已连接" : "待刷新") }
             Section("子路由") {
                 ForEach(data["hyfi"]["connected_ext"].rows, id: \.0) { key, node in
                     VStack(alignment: .leading, spacing: 6) {
@@ -138,7 +138,7 @@ struct RouterResourceView: View {
     private var dhcp: some View {
         Group {
             Section("LAN 与地址分配") {
-                RouterFact(title: "管理地址", value: store.connection?.address ?? "")
+                RouterFact(title: "管理地址", value: store.accessAddress)
                 RouterFact(title: "DHCP", value: data["dhcpd"]["udhcpd"]["enable"].enabled ? "已开启" : "已关闭")
                 RouterFact(title: "地址池起点", value: data["dhcpd"]["udhcpd"]["pool_start"].text)
                 RouterFact(title: "地址池终点", value: data["dhcpd"]["udhcpd"]["pool_end"].text)

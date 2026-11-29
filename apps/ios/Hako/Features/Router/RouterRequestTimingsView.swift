@@ -11,7 +11,7 @@ struct RouterRequestTimingsView: View {
         SettingsSheet(title: "请求耗时对比") {
             List {
                 Section {
-                    Text("按具体接口归类，当前请求直接使用配置的管理地址。FRP / SOCKS5 和 Sora 样本仅为历史对照，不表示当前可选连接方式。")
+                    Text("按具体接口归类，区分公网直连和内网直连。FRP / SOCKS5 和 Sora 样本仅为历史对照，不表示当前可选连接方式。")
                         .font(.footnote).foregroundStyle(.secondary)
                     Text("最近 \(samples.count) 次请求 · 最多保留 \(RouterRequestTimingStore.capacity) 次")
                         .font(.footnote).foregroundStyle(.secondary)

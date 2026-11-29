@@ -7,21 +7,32 @@ actor QinglongClient {
     let connection: QinglongConnection
     private let session: URLSession
     private let ownsSession: Bool
-    private var token: String?
-    private var expiration: TimeInterval = 0
-    private var authentication: Task<(String, TimeInterval), Error>?
+    private let isLocal: @Sendable () async throws -> Bool
+    private var tokens: [String: (value: String, expiration: TimeInterval)] = [:]
+    private var authentications: [String: Task<(String, TimeInterval), Error>] = [:]
 
-    init(connection: QinglongConnection, session: URLSession? = nil) throws {
+    init(connection: QinglongConnection, session: URLSession? = nil,
+         isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
         self.connection = try connection.normalized()
+        self.isLocal = isLocal
         ownsSession = session == nil
         self.session = session ?? HTTPTransport.makeSession(requestTimeout: 30, resourceTimeout: 60)
     }
-    deinit { if ownsSession { session.invalidateAndCancel() } }
+    deinit { for task in authentications.values { task.cancel() }; if ownsSession { session.invalidateAndCancel() } }
 
-    private func accessToken() async throws -> String {
-        if let token, expiration > Date().timeIntervalSince1970 + 60 { return token }
-        if let authentication { return try await authentication.value.0 }
-        let connection = self.connection, session = self.session
+    private func selectedConnection() async throws -> QinglongConnection {
+        let trusted = try await isLocal()
+        try Task.checkCancellation()
+        var value = connection
+        if trusted, let localAddress = connection.localAddress { value.address = localAddress }
+        return value
+    }
+
+    private func accessToken(for connection: QinglongConnection) async throws -> String {
+        let address = connection.address
+        if let token = tokens[address], token.expiration > Date().timeIntervalSince1970 + 60 { return token.value }
+        if let authentication = authentications[address] { return try await authentication.value.0 }
+        let session = self.session
         let task = Task<(String, TimeInterval), Error> {
             let request = try connection.request(["auth", "token"], query: [
                 URLQueryItem(name: "client_id", value: connection.clientID),
@@ -37,16 +48,16 @@ actor QinglongClient {
             }
             return (token, TimeInterval(expiry))
         }
-        authentication = task
+        authentications[address] = task
         do {
             let result = try await task.value
-            token = result.0; expiration = result.1; authentication = nil
+            tokens[address] = (result.0, result.1); authentications[address] = nil
             return result.0
-        } catch { authentication = nil; throw error }
+        } catch { authentications[address] = nil; throw error }
     }
 
     func testConnection() async throws {
-        do { _ = try await accessToken() }
+        do { _ = try await accessToken(for: selectedConnection()) }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法连接青龙，请检查地址、网络与应用凭据。") }
@@ -54,8 +65,10 @@ actor QinglongClient {
 
     func call(_ path: [String], query: [URLQueryItem] = [], method: String = "GET", body: QinglongJSON? = nil) async throws -> QinglongJSON {
         try Task.checkCancellation()
+        // Pin authentication and API dispatch to one address for this request.
+        let connection = try await selectedConnection()
         let credential: String
-        do { credential = try await accessToken() }
+        do { credential = try await accessToken(for: connection) }
         catch is CancellationError { throw CancellationError() }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
@@ -80,7 +93,7 @@ actor QinglongClient {
         } catch let failure as HTTPTransport.TransportFailure {
             throw QinglongFailure(message: failure.localizedDescription)
         } catch let failure as QinglongFailure {
-            if failure.status == 401 { token = nil; expiration = 0 }
+            if failure.status == 401 { tokens[connection.address] = nil }
             HakoLog.record(.qinglong, .warning, "青龙请求被拒绝", detail: "\(method) \(path.first ?? "") · \(failure.status ?? 0)")
             if method != "GET", failure.outcomeUnknown || failure.status == nil {
                 throw QinglongFailure(message: "操作结果未确认，请先刷新远端状态后再操作。", status: failure.status, outcomeUnknown: true)

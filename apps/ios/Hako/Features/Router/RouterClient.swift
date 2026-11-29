@@ -16,19 +16,56 @@ protocol RouterAccess: Sendable {
 }
 
 actor RouterClient: RouterAccess {
+    private let internet: RouterEndpointClient
+    private let local: RouterEndpointClient?
+    private let isLocal: @Sendable () async throws -> Bool
+    private var route: RouterRoute?
+
+    init(connection: RouterConnection, session: URLSession? = nil, timings: RouterRequestTimingStore = .shared,
+         isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
+        let value = try connection.normalized()
+        self.isLocal = isLocal
+        internet = try RouterEndpointClient(connection: value, session: session, timings: timings, route: .internet)
+        if let address = value.localAddress {
+            var localConnection = value; localConnection.address = address
+            local = try RouterEndpointClient(connection: localConnection, session: session, timings: timings, route: .local)
+        } else { local = nil }
+    }
+
+    func currentRoute() -> RouterRoute? { route }
+    private func endpoint() async throws -> RouterEndpointClient {
+        let trusted = try await isLocal()
+        try Task.checkCancellation()
+        if trusted, let local { route = .local; return local }
+        route = .internet; return internet
+    }
+    // Choose once for the whole operation, including prerequisite reads and writes.
+    // Each endpoint owns its own login task and stok; failure never switches targets.
+    func read() async throws -> RouterSnapshot { try await endpoint().read() }
+    func read(_ resource: RouterResource) async throws -> RouterJSON { try await endpoint().read(resource) }
+    func save(_ draft: RouterBindingDraft, replacing original: RouterBinding?) async throws { try await endpoint().save(draft, replacing: original) }
+    func remove(_ binding: RouterBinding) async throws { try await endpoint().remove(binding) }
+    func changeDevice(_ device: RouterDevice, change: RouterDeviceChange) async throws { try await endpoint().changeDevice(device, change: change) }
+    func apply(_ change: RouterConfigurationChange) async throws { try await endpoint().apply(change) }
+    func wake(mac: String) async throws { try await endpoint().wake(mac: mac) }
+    func reboot() async throws { try await endpoint().reboot() }
+}
+
+private actor RouterEndpointClient {
     private let connection: RouterConnection
     private let session: URLSession
     private let timings: RouterRequestTimingStore
     private let ownsSession: Bool
+    private let route: RouterRoute
     private var token: String?
     private var authentication: Task<String, Error>?
     private static let expired = "路由器会话已过期，请刷新后重新登录。"
-    init(connection: RouterConnection, session: URLSession? = nil, timings: RouterRequestTimingStore = .shared) throws {
+    init(connection: RouterConnection, session: URLSession?, timings: RouterRequestTimingStore, route: RouterRoute) throws {
+        self.route = route
         self.connection = try connection.normalized(); self.timings = timings; ownsSession = session == nil
         self.session = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 25, useSystemProxy: false)
     }
     deinit { authentication?.cancel(); if ownsSession { session.invalidateAndCancel() } }
-    func currentRoute() -> RouterRoute? { .direct }
     private func login() async throws -> String {
         try Task.checkCancellation()
         if let token { return token }
@@ -159,16 +196,16 @@ actor RouterClient: RouterAccess {
         defer {
             let duration = started.duration(to: .now).components
             let elapsed = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
-            timings.record(RouterRequestSample(id: requestID, time: .now, interface: interface, route: .direct,
+            timings.record(RouterRequestSample(id: requestID, time: .now, interface: interface, route: route,
                 milliseconds: elapsed, httpStatus: httpStatus, replyCode: replyCode, outcome: outcome))
-            HakoLog.record(.hako, logLevel, "路由器请求 · \(interface.title) · \(RouterRoute.direct.title)",
-                detail: "请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(RouterRoute.direct.title)\n模块：\(modules)\n耗时：\(String(format: "%.1f ms", elapsed))\nHTTP 状态：\(httpStatus.map(String.init) ?? "无响应")\n路由器响应码：\(replyCode.map(String.init) ?? "未取得")\n结果：\(outcome)\n范围：单次 HTTP 调用至完整响应或失败，不含此前单独的登录请求。")
+            HakoLog.record(.hako, logLevel, "路由器请求 · \(interface.title) · \(route.title)",
+                detail: "请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)\n耗时：\(String(format: "%.1f ms", elapsed))\nHTTP 状态：\(httpStatus.map(String.init) ?? "无响应")\n路由器响应码：\(replyCode.map(String.init) ?? "未取得")\n结果：\(outcome)\n范围：单次 HTTP 调用至完整响应或失败，不含此前单独的登录请求。")
         }
         let data: Data, response: URLResponse
         do {
             let secrets = [connection.password, RouterPassword.encode(connection.password), token ?? "", escapedToken]
             let outgoing = request
-            (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(RouterRoute.direct.title)\n模块：\(modules)") {
+            (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)") {
                 try await HTTPTransport.metadataOnly.withValue(true) {
                     try await HTTPTransport.data(for: outgoing, using: session, secrets: secrets, logBody: false)
                 }

@@ -37,13 +37,25 @@ enum QinglongCredentials {
     private var loaded = false
     var connection: QinglongConnection? { configuration.connections.first { $0.id == configuration.selectedID } }
 
+    static func makeClient(_ connection: QinglongConnection) throws -> QinglongClient {
+        try QinglongClient(connection: connection, isLocal: {
+            try await Self.trustedNetwork()
+        })
+    }
+    private static func trustedNetwork() async throws -> Bool {
+        let network = LocalNetworkService.shared
+        await network.refresh()
+        try Task.checkCancellation()
+        return network.isLocal
+    }
+
     func load() {
         guard !loaded else { return }
         do {
             let saved = try QinglongCredentials.load()
             configuration = saved
             if connection == nil { configuration.selectedID = saved.connections.first?.id }
-            api = try connection.map { try QinglongClient(connection: $0) }
+            api = try connection.map { try Self.makeClient($0) }
             loaded = true; configurationError = nil
         } catch { configurationError = "无法读取青龙连接，请解锁设备后重试。原配置未改动。" }
     }
@@ -52,7 +64,7 @@ enum QinglongCredentials {
         guard !busy else { throw QinglongFailure(message: "请等待当前操作结束后切换连接。") }
         guard configurationError == nil else { throw QinglongFailure(message: "请先重新读取原有连接，避免覆盖尚未成功读取的配置。") }
         let connection = configuration.connections.first { $0.id == configuration.selectedID }
-        let next = try connection.map { try QinglongClient(connection: $0) }
+        let next = try connection.map { try Self.makeClient($0) }
         try QinglongCredentials.save(configuration)
         self.configuration = configuration; api = next; loaded = true; configurationError = nil
         refreshes.invalidate()

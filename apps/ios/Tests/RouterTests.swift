@@ -4,6 +4,13 @@ import FoundationNetworking
 #endif
 private enum RouterTestTimings { static let store = RouterRequestTimingStore(fileURL: nil) }
 
+private final class RouterTestNetwork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var local = false
+    func set(_ value: Bool) { lock.lock(); defer { lock.unlock() }; local = value }
+    func value() -> Bool { lock.lock(); defer { lock.unlock() }; return local }
+}
+
 private final class RouterMockProtocol: URLProtocol {
     nonisolated(unsafe) static var handle: ((URLRequest) throws -> (Int, Data))?
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -188,7 +195,8 @@ private final class RouterMockProtocol: URLProtocol {
         assert(RouterPort.all(portData).first?.rate == "1 Gbps · 全双工")
 
         try await directPublicAccess()
-        print("Router public URL, password login/stok renewal, no proxy, single-dispatch writes, parsing, historical timings and redaction passed")
+        try await dualAddressAccess()
+        print("Router public/private selection, pinned operations, isolated sessions, password login/stok renewal, no proxy, single-dispatch writes, parsing, historical timings and redaction passed")
     }
     static func directPublicAccess() async throws {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
@@ -234,9 +242,58 @@ private final class RouterMockProtocol: URLProtocol {
         precondition(reads == before + 1)
         let logs = HakoLogStore.shared.snapshot().entries.map(\.text).joined()
         for secret in [token, escaped, RouterPassword.encode("admin"), "private-server-error"] { precondition(!logs.contains(secret)) }
-        let route = await client.currentRoute(); precondition(route == .direct)
+        let route = await client.currentRoute(); precondition(route == .internet)
         let samples = await RouterTestTimings.store.snapshot()
-        precondition(samples.contains { $0.interface == .login && $0.route == .direct })
+        precondition(samples.contains { $0.interface == .login && $0.route == .internet })
+    }
+    static func dualAddressAccess() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        let network = RouterTestNetwork()
+        let connection = RouterConnection(address: "https://router.example.com:9443/public/", password: "admin", localAddress: "http://192.168.0.1/local/")
+        let normalized = try connection.normalized()
+        precondition(normalized.localAddress == "http://192.168.0.1/local")
+        let roundTrip = try JSONDecoder().decode(RouterConnection.self, from: JSONEncoder().encode(normalized))
+        precondition(roundTrip == normalized)
+        var invalid = connection; invalid.localAddress = "https://u:p@example.com"
+        expectFailure { _ = try invalid.normalized() }
+        let client = try RouterClient(connection: connection, session: session, timings: RouterTestTimings.store, isLocal: { network.value() })
+        var logins: [String: Int] = [:], calls: [String] = []
+        RouterMockProtocol.handle = { request in
+            let host = request.url!.host!, local = host == "192.168.0.1"
+            calls.append(host)
+            let base = local ? "http://192.168.0.1/local/" : "https://router.example.com:9443/public/"
+            precondition(request.value(forHTTPHeaderField: "Referer") == base)
+            let body = try JSONSerialization.jsonObject(with: RouterMockProtocol.body(request)) as! [String: Any]
+            if body["login"] != nil {
+                logins[host, default: 0] += 1
+                precondition(request.url!.absoluteString == base)
+                // A network change during login cannot move this operation's API/write.
+                network.set(!local)
+                return (200, Data("{\"error_code\":0,\"stok\":\"session-\(host)\"}".utf8))
+            }
+            precondition(request.url!.absoluteString.hasPrefix(base + "stok=session-" + host + "/ds"))
+            return (200, try JSONSerialization.data(withJSONObject: fixture()))
+        }
+        _ = try await client.read()
+        precondition(calls == ["router.example.com", "router.example.com"])
+        _ = try await client.read()
+        precondition(Array(calls.suffix(2)) == ["192.168.0.1", "192.168.0.1"])
+        _ = try await client.read()
+        network.set(true); try await client.reboot()
+        precondition(logins == ["router.example.com": 1, "192.168.0.1": 1], "Keep separate reusable sessions for both addresses")
+        let before = calls.count
+        RouterMockProtocol.handle = { request in calls.append(request.url!.host!); throw URLError(.cannotConnectToHost) }
+        do { _ = try await client.read(); fatalError("Expected local connection failure") } catch is RouterFailure {}
+        precondition(calls.count == before + 1 && calls.last == "192.168.0.1", "Never fall back to the public address")
+        let route = await client.currentRoute(); precondition(route == .local)
+        let single = try RouterClient(connection: RouterConnection(address: "https://router.example.com", password: "admin"), session: session, isLocal: { true })
+        RouterMockProtocol.handle = { request in
+            precondition(request.url!.host == "router.example.com")
+            var response = fixture(); response["stok"] = "single"
+            return (200, try JSONSerialization.data(withJSONObject: response))
+        }
+        _ = try await single.read()
     }
     static func tryValue<T>(_ body: () throws -> T) -> T { try! body() }
 }

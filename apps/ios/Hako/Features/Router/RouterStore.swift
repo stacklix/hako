@@ -40,8 +40,17 @@ enum RouterCredentials {
 
     init(client: (any RouterAccess)? = nil) { self.client = client; loaded = client != nil }
     private static func makeClient(_ connection: RouterConnection) throws -> RouterClient {
-        try RouterClient(connection: connection)
+        try RouterClient(connection: connection, isLocal: {
+            try await Self.trustedNetwork()
+        })
     }
+    private static func trustedNetwork() async throws -> Bool {
+        let network = LocalNetworkService.shared
+        await network.refresh()
+        try Task.checkCancellation()
+        return network.isLocal
+    }
+    var accessAddress: String { (route == .local ? connection?.localAddress : connection?.address) ?? "" }
     var writable: Bool { client != nil && fresh && !busy && !pending }
     var bindingsWritable: Bool { writable && snapshot?.routerMode == true }
     func value(_ resource: RouterResource) -> RouterJSON { resources[resource] ?? .null }
