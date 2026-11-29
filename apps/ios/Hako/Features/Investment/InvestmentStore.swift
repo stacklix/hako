@@ -1297,8 +1297,8 @@ final class InvestmentStore: ObservableObject {
                         let end = asset.usesPublishedFundNAV ? min(originalRange.upperBound, asset.lastClosedMarketDay(at: now)) : originalRange.upperBound
                         guard originalRange.lowerBound <= end else { continue }
                         let range = originalRange.lowerBound...end
-                        let requests = HakoExecutionDiagnostics.measure("行情缓存缺口 · " + asset.displayCode, success: {
-                            "发现 \($0.count) 个缺口；没有缺口时不调用行情接口。"
+                        let requests: [ClosedRange<Date>] = HakoExecutionDiagnostics.measure("行情缓存缺口 · " + asset.displayCode, success: { (windows: [ClosedRange<Date>]) in
+                            "发现 \(windows.count) 个缺口；没有缺口时不调用行情接口。"
                         }) {
                             if snapshotRefresh, asset.kind == .stock || asset.kind == .etf {
                                 return sourceBook.missingClosingSessions(for: asset, in: range, observations: observations)

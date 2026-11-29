@@ -48,7 +48,7 @@ import Foundation
 
     static func profitIncludesSalesFeesDividendsAndBonusShares() throws {
         let owner = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
-        var book = InvestmentBook(accounts: [owner])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
         let id = try book.register(.init(name: "股票", code: "600000", market: "XSHG", kind: .stock, currency: .cny))
         try book.post(.init(day: day(1), kind: .opening, assetID: id, quantity: 10, price: 10), accountID: owner.id)
         let opening = book.accounts[0].events.last!
@@ -80,7 +80,7 @@ import Foundation
     static func profitKeepsGapsAndUsesSettlementCurrency() throws {
         let owner = InvestmentAccount(name: "港股通", currency: .cny, type: .securities)
         let other = InvestmentAccount(name: "另一账户", currency: .usd, events: [.init(day: day(1), kind: .dividend, assetID: UUID(), amount: 1)], type: .crypto)
-        var book = InvestmentBook(accounts: [owner, other])
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner, other])
         let id = try book.register(.init(name: "腾讯", code: "00700.HK", market: InvestmentAsset.stockConnectMarket, kind: .stock, currency: .hkd))
         try book.post(.init(day: day(1), kind: .opening, assetID: id, quantity: 10, price: 10, settledAmount: 90), accountID: owner.id)
         book.addQuotes((1...3).map { .init(day: day($0), price: $0 == 3 ? 12 : 10, isDailyClose: true) }, assetID: id)
@@ -92,8 +92,9 @@ import Foundation
         book.fx[.hkd] = (1...3).map { .init(day: day($0), price: 1, isDailyClose: true) }
         book.quotes[id] = [.init(day: day(1), price: 10, isDailyClose: true), .init(day: day(3), price: 12, isDailyClose: true)]
         let missingPrice = book.profitHistory(accountID: owner.id, assetID: id, on: [day(1), day(2), day(3)], today: day(4))
-        precondition(missingPrice.map(\.day) == [day(1), day(2), day(3)] && missingPrice.map(\.value) == [10, 10, 30])
-        precondition(Set(missingPrice.map(\.segment)).count == 1)
+        precondition(missingPrice.map(\.day) == [day(1), day(3)] && missingPrice.map(\.value) == [10, 30],
+                     "A missing session close must leave a gap instead of carrying an earlier stock price")
+        precondition(Set(missingPrice.map(\.segment)).count == 2)
         book.quotes[id] = [.init(day: day(3), price: 12, isDailyClose: true)]
         let noEarlierPrice = book.profitHistory(accountID: owner.id, assetID: id, on: [day(1), day(2), day(3)], today: day(4))
         precondition(noEarlierPrice.map(\.day) == [day(3)], "Future prices must not fill earlier gaps")
