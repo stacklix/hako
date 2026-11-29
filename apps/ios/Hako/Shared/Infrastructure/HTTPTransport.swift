@@ -13,10 +13,23 @@ final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sen
 enum HTTPTransport {
     static let shared = makeSession()
     static let logSource = TaskLocal<HakoLogSource?>(wrappedValue: nil)
+    static let metadataOnly = TaskLocal<Bool>(wrappedValue: false)
     static let logContext = TaskLocal<String?>(wrappedValue: nil)
 
     static func isTaskCancellation(_ error: Error, taskCancelled: Bool = Task.isCancelled) -> Bool {
         taskCancelled || error is CancellationError
+    }
+
+    // Explicitly selected transports keep common redaction/logging without invoking route selection.
+    static func routedData(for request: URLRequest, source: HakoLogSource = .hako, secrets: [String] = [],
+                           send: @Sendable () async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
+        var logRequest = request
+        logRequest.httpBody = nil
+        return try await perform(logRequest, source: source, secrets: secrets, requestBodyBytes: request.httpBody?.count,
+                                 body: { _, _ in nil }) {
+            try Task.checkCancellation()
+            return try await send()
+        }
     }
 
     static func data(for request: URLRequest, using session: URLSession = shared,
@@ -101,6 +114,19 @@ enum HTTPTransport {
     private static func record(_ request: URLRequest, source: HakoLogSource, secrets: [String],
                                started: ContinuousClock.Instant, requestBodyBytes: Int? = nil, response: HTTPURLResponse? = nil,
                                data: Data? = nil, error: Error? = nil) {
+        if metadataOnly.get() {
+            let duration = started.duration(to: .now).components
+            let elapsed = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            let level: HakoLogLevel = cancelled ? .warning : error != nil || (response?.statusCode ?? 0) >= 400 ? .error : .info
+            let detail = (logContext.get().map { $0 + "\n" } ?? "")
+                + "HTTP 状态：\(response.map { String($0.statusCode) } ?? "无响应")\n耗时："
+                + String(format: "%.1f ms", elapsed)
+                + (error.map { "\n传输错误码：\(($0 as NSError).code)" } ?? "")
+            HakoLogStore.shared.append(source: logSource.get() ?? source, level: level,
+                message: "API 请求耗时", detail: detail, fullDetail: true)
+            return
+        }
         var redactor = HTTPLogRedactor(request: request, secrets: secrets)
         let responseDetail = response.map { redactor.response($0, data: data) } ?? "未收到 HTTP 响应"
         let status = response.map { String($0.statusCode) } ?? "无响应"

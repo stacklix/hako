@@ -42,7 +42,7 @@ enum RouterCredentials {
     private static func makeClient(_ connection: RouterConnection) throws -> RouterClient {
         try RouterClient(connection: connection, isLocal: {
             try await Self.hostIsLocal()
-        })
+        }, frp: AppServices.frpHTTP())
     }
     private static func hostIsLocal() async throws -> Bool {
         let network = LocalNetworkService.shared
@@ -152,8 +152,10 @@ enum RouterCredentials {
                 deviceSpeedError = nil
             }
         } catch {
+            let currentRoute = await client.currentRoute()
             guard !Task.isCancelled, ticket == revision, !busy, !pending,
                   (includeDevices ? updated : resourceDates[.wan]) == previousDate else { return }
+            route = currentRoute
             if includeDevices { deviceSpeedError = error.localizedDescription }
             else {
                 errors[.wan] = error.localizedDescription

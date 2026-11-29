@@ -2,9 +2,17 @@
 
 Hako iOS 的「管理面板 → 路由器」管理 TP-LINK 路由器，首个适配目标为 TL-XDR5480 易展 Turbo 版。连接地址与管理员密码在右上角滑杆设置中填写；验证成功后使用独立系统钥匙串命名空间保存。
 
-连接方式自动选择，无需手动切换。每次刷新核心状态或配置写入前的状态检查，通过共享 `LocalNetworkService` 刷新并读取主应用的 `isLocal`：内网直连，否则走 [Sora HTTP 代理](http-proxy.md)。网络环境完全由主应用「设置 → 网络配置」中登记的 Wi-Fi 和现有网络服务判断，路由器子应用不另行探测主页、SSID 或网络接口。未识别 Wi-Fi、外网及未登记 Wi-Fi 均使用代理。切换链路会清除内存会话并重新登录，页头显示实际使用的连接方式。
+路由器右上角设置中的「公网代理」可选择 **FRP / SOCKS5** 或 **Sora**，验证后与地址、管理员密码一同保存在钥匙串。现有未选择代理项的连接沿用 FRP；切换代理会创建新客户端并重新登录，验证失败保留原保存配置。每次刷新核心状态或配置写入前的状态检查，通过共享 `LocalNetworkService` 读取主应用的 `isLocal`：可信 Wi-Fi 下直连，其他网络使用所选公网代理。网络环境由主应用判定，子应用不另行探测主页、SSID 或网络接口。页头显示实际使用的链路，代理失败不切换到另一代理或直连。
 
-外网使用前先登录 Sora，在主应用「设置 → HTTP 代理」选择家中在线且能访问路由器的 Agent。路由器地址仍为 `192.168.0.1` 等私有地址，HTTP 端口为 80，链路为手机 → Sora → Agent → 路由器。所有登录、查询、写入及回查复用相同代理机制；代理失败时明确报错，不自动回退直连。写请求不跨链路自动重发；需要核对结果时由用户刷新，重新判断连接。无需将路由器管理端口开放到公网。
+选择 FRP 时，先在主应用「设置 → 网络配置 → FRP 配置」保存配置；公网操作按需建立或复用连接，并通过 STCP/SOCKS5 验证后继续路由器登录，并发调用共享连接尝试。路由器地址仍为 `192.168.0.1` 等私有地址，HTTP 端口为 80。链路为专用 URLSession → 本机回环 → frps → 内网 frpc SOCKS5 插件 → 路由器。FRP 请求不携带 Sora 控制头，已开始的操作绑定原 FRP 会话，不在中途重连或重发；进入后台释放连接，前台新操作按需重建。
+
+选择 Sora 时，使用主应用现有登录与「设置 → HTTP 代理」所选 Agent，经宿主 HTTP 转发接口访问原始路由器地址，不读取 FRP 配置或建立 FRP 连接。Sora 的 Agent 和 FRP 的被访问端都须能访问该路由器地址。两种模式均保持原始 URL、Host、Referer 和请求正文，子应用不读取宿主的代理凭据。写请求不跨链路自动重发，无需将路由器管理端口开放到公网。
+
+## 请求耗时对比
+
+右上角设置 → **请求耗时对比**，按登录、设备/绑定快照、WAN 状态等逻辑接口分组，每组并列展示 FRP / SOCKS5、Sora、局域网直连的次数、有 HTTP 响应次数、平均、最近、最小和最大耗时，可展开最近 10 次请求。读取和写入分开分组；分类使用固定接口 ID，不使用含会话的 URL、设备地址、MAC 或请求参数。最近 1000 条脱敏样本保存在本机缓存，可点击页面右上角垃圾桶确认清空；清空期间按钮不可用，同时清空 FRP 分阶段缓存，不删除原始日志或修改连接配置。
+
+每次 HTTP 登录、查询、写入及回查都生成一条「路由器请求 · 接口 · 代理」日志，带关联 ID、固定接口 ID、代理类型、耗时、HTTP 状态、路由器响应码与结果；原始 HTTP 日志也带相同关联 ID 和代理类型。失败、取消和无响应同样记录，不记录密码、stok、请求/响应正文或代理凭据。耗时从该 HTTP 调用开始到完整响应或失败，包含 Sora 转发和检查过程，不包含首次 FRP 建连；首次 FRP 建连看 FRP 诊断。平均值包括失败和取消；有 HTTP 响应不代表登录或业务操作成功。对比时使用相同接口和网络环境，确认页头实际链路；可信 Wi-Fi 的直连样本单独统计，不混入代理结果。 FRP 的 STCP、SOCKS5 方法/鉴权、CONNECT 与目标首字节分项可直接打开同页“FRP 分阶段明细”（另存最近 200 条）。原始日志仍在“设置 → 工具 → 日志”的“FRP 分阶段耗时”；用系统耗时日志中的本机客户端端口和时间关联。预建立通道在请求前完成远端鉴权，不表示路由器 HTTP 连接被复用。
 
 ## 页面与功能
 
@@ -17,7 +25,7 @@ Hako iOS 的「管理面板 → 路由器」管理 TP-LINK 路由器，首个适
 
 ## 实时速率
 
-概览页在前台约每秒单独读取 WAN 状态，更新当前下载、上传速率及速率更新时间；不重复读取设备和绑定列表，不切换整页读取状态。离开概览、打开子页面或设置、进入后台后停止轮询。请求顺序执行，较慢的代理连接会降低实际刷新频率；读取失败保留上次数据并显示错误，延长至每 5 秒重试。初次连接未成功或操作结果待核对时不自动读取；后台读取不会解除待核对的写入状态。每次只读查询重新采用主应用判定的网络类型，局域网与 Sora 路由切换后重新登录，不因代理失败回退直连。
+概览页在前台约每秒单独读取 WAN 状态，更新当前下载、上传速率及速率更新时间；不重复读取设备和绑定列表，不切换整页读取状态。离开概览、打开子页面或设置、进入后台后停止轮询。请求顺序执行，较慢的 FRP 连接会降低实际刷新频率；读取失败保留上次数据并显示错误，延长至每 5 秒重试。初次连接未成功或操作结果待核对时不自动读取；后台读取不会解除待核对的写入状态。每次只读查询重新采用主应用判定的网络类型，局域网与 FRP 路由切换后重新登录，不因 FRP 失败回退直连。
 
 设备列表页也在前台约每秒刷新设备快照，更新每台设备的上下行速度、在线状态和绑定标记，保留当前搜索条件、在线/离线/禁用筛选及稳定的 MAC 行标识。该轮询与概览轮询共用单请求保护，切换页签后只读取当前页所需数据；打开设备详情或其他 Sheet、离开路由器页和进入后台时停止。失败保留上次列表并展示错误，放慢至每 5 秒重试，不触发整页加载状态。
 
@@ -33,17 +41,17 @@ Hako iOS 的「管理面板 → 路由器」管理 TP-LINK 路由器，首个适
 
 协议依据目标设备原厂网页脚本和已安装插件源码，包括登录与数据请求、IP/MAC 绑定、访客网络、无线定时、端口转发、网络唤醒、定时清理及 UPnP。
 
-`POST /` 使用 `method=do` 与 `login.password` 登录；密码按固件 `orgAuthPwd/securityEncode` 编码。后续访问 `/stok=<会话>/ds`。会话可能包含符号，须按 `encodeURIComponent` 编码为路径组件；请求 JSON 中的字符串值也采用同一编码规则。
+`POST /` 使用 `method=do` 与 `login.password` 登录；密码按固件 `orgAuthPwd/securityEncode` 编码。根据目标设备 `jquery-1.10.1.js` 的 `slpParseJSON` 与 `auth`，登录响应先经过 JSON 字符串百分号解码，再对 `stok` 显式解码一次；会话是不透明 UTF-8 字符串，不额外限定 ASCII 字母表。后续访问 `/stok=<会话>/ds`，按 `encodeURIComponent` 重新编码为单独路径组件，不把解码后的符号、空格或 Unicode 直接拼接进 URL；请求 JSON 中的字符串值也采用同一编码规则。原始会话字段最多 36864 个 UTF-8 字节，解码后最多 4096 字节，防止异常响应生成超长请求。
 
-路由器侧 HTTP 协议未加密，仅接受私有 IPv4 地址，禁用系统代理与 HTTP 重定向。直连由手机访问；Sora 模式通过显式 `X-Proxy` 请求头交给共享传输层，由所选 Agent 访问。密码保存在本机钥匙串，代理模式下登录数据、会话与路由器响应经 Sora 和 Agent 转发。HTTP 日志隐藏请求和响应正文，同时隐藏原始及编码后的会话值；通用代理封装同样不记录正文。
+路由器侧 HTTP 协议未加密，仅接受私有 IPv4 地址，禁用 HTTP 重定向。直连会话禁用系统代理；FRP 模式使用宿主提供的专用 SOCKS5 URLSession，禁止代理失败直连。Sora 模式通过宿主解释控制头后转发，控制头不发给路由器。所有模式均使用宿主 HTTP 日志脱敏策略，隐藏请求和响应正文及会话值；子应用不读取代理凭据、不管理 visitor 生命周期。
 
-登录响应必须同时返回成功码与有效会话；只有 error_code=0 不能视为登录成功。缺少会话时提示刷新重试，诊断仅记录响应码、会话字段是否缺失/为空/无效及传输方式，不记录密码、会话值或完整正文。目标固件对空 JSON 请求也可能返回 error_code=0，因此缺少会话不能直接判定为固件不兼容。
+登录响应必须同时返回成功码与有效会话；只有 error_code=0 不能视为登录成功。错误提示分别说明字段缺失、非字符串、空值、百分号编码或 UTF-8 无效及长度超限；诊断只记录该原因、JSON 类型、原始字节数和传输方式，不记录密码、会话值或完整正文，也不自动重复登录。目标固件对空 JSON 请求也可能返回 error_code=0，因此缺少会话不能直接判定为固件不兼容。双层编码、Unicode 与符号的会话路径，以及异常会话拒绝和脱敏均有模拟回归测试；这不代表本次真实登录故障已在硬件上复现或修复验收。
 
 2026-11-22 已使用原生 Swift 客户端在目标固件 `1.0.45 Build 251103 Rel.43783` 验证登录、核心设备/绑定查询和 19 项只读资源，均成功。本轮验证没有修改真实配置，没有发送唤醒或重启请求。写入格式、模式限制、冲突校验、超时不重发、会话过期及日志脱敏通过模拟响应测试；写入尚未进行真实设备端到端验证。
 
 从 `apps/ios` 执行：
 
 ```sh
-swiftc Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterClient.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift -o /tmp/hako-router-tests
+swiftc Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestTimings.swift Hako/Features/Router/RouterClient.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift -o /tmp/hako-router-tests
 /tmp/hako-router-tests
 ```

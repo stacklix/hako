@@ -7,9 +7,47 @@ struct RouterFailure: LocalizedError, Sendable {
     static let incompatible = Self(message: "路由器返回的数据格式不受支持，请核对型号和固件。")
 }
 
+enum RouterLoginSession {
+    enum Failure: String, Error, Sendable {
+        case missing = "缺少 stok 字段"
+        case type = "stok 不是字符串"
+        case empty = "stok 解码后为空"
+        case length = "stok 超过会话长度上限"
+        case encoding = "stok 的百分号编码或 UTF-8 无效"
+    }
+
+    static func decode(_ value: Any?) throws -> String {
+        guard let value else { throw Failure.missing }
+        guard let raw = value as? String else { throw Failure.type }
+        // Bound work before decoding; the session is an opaque UTF-8 string,
+        // never a header or an unescaped URL path. Do not impose an ASCII alphabet.
+        guard raw.utf8.count <= 36_864 else { throw Failure.length }
+        // Target firmware: slpParseJSON's reviver decodes string values (keeping
+        // the original on failure), then $.auth explicitly decodes stok again.
+        let parsed = raw.removingPercentEncoding ?? raw
+        guard let token = parsed.removingPercentEncoding else { throw Failure.encoding }
+        guard !token.isEmpty else { throw Failure.empty }
+        guard token.utf8.count <= 4_096 else { throw Failure.length }
+        return token
+    }
+
+    static func metadata(_ value: Any?) -> String {
+        guard let value else { return "JSON 类型：缺失" }
+        if let raw = value as? String { return "JSON 类型：字符串；原始 UTF-8 字节数：\(raw.utf8.count)" }
+        let type = value is NSNull ? "null" : value is [String: Any] ? "对象" : value is [Any] ? "数组" : value is NSNumber ? "数字或布尔值" : "其他"
+        return "JSON 类型：\(type)"
+    }
+}
+
 struct RouterConnection: Codable, Equatable, Sendable {
     var address = "192.168.0.1"
     var password = ""
+    var proxyMode: RouterProxyMode?
+    // An existing saved connection keeps its current FRP route until selected otherwise.
+    var proxy: RouterProxyMode {
+        get { proxyMode ?? .frp }
+        set { proxyMode = newValue }
+    }
 
     func normalized() throws -> Self {
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -17,13 +55,26 @@ struct RouterConnection: Codable, Equatable, Sendable {
               password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
             throw RouterFailure(message: "请填写局域网 IPv4 地址及有效的管理员密码。")
         }
-        return Self(address: address, password: password)
+        return Self(address: address, password: password, proxyMode: proxyMode)
     }
 }
 
-enum RouterRoute: String, CaseIterable, Sendable {
-    case direct, sora
-    var title: String { self == .direct ? "局域网直连" : "Sora 代理" }
+enum RouterProxyMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case frp, sora
+    var id: String { rawValue }
+    var title: String { self == .frp ? "FRP / SOCKS5" : "Sora" }
+    var route: RouterRoute { self == .frp ? .frp : .sora }
+}
+
+enum RouterRoute: String, Codable, CaseIterable, Sendable {
+    case direct, frp, sora
+    var title: String {
+        switch self {
+        case .direct: "局域网直连"
+        case .frp: "FRP / SOCKS5"
+        case .sora: "Sora"
+        }
+    }
 }
 
 enum RouterAddress {

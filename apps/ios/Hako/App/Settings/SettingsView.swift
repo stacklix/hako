@@ -133,15 +133,21 @@ struct SettingsView: View {
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
-            Section("网络") {
+            Section("网络配置") {
                 Button { sheet = .httpProxy } label: {
                     settingsEntry("HTTP 代理", systemImage: "arrow.triangle.branch")
                 }
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 LabeledContent("网络检测", value: network.isLocal ? "当前在局域网" : "当前在外网或未识别 Wi-Fi")
-                NavigationLink { NetworkSettingsView() } label: {
-                    LabeledContent("网络配置", value: network.currentSSID ?? "Wi-Fi 与网络环境")
+                NavigationLink { TrustedWiFiSettingsView() } label: {
+                    LabeledContent("可信 Wi-Fi 登记", value: network.currentSSID ?? "Wi-Fi 与网络环境")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                NavigationLink { FRPSettingsView() } label: {
+                    Label("FRP 配置", systemImage: "network")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }

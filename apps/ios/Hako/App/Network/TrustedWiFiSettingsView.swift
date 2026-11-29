@@ -1,7 +1,7 @@
 import SwiftUI
 import CoreLocation
 
-struct NetworkSettingsView: View {
+struct TrustedWiFiSettingsView: View {
     @ObservedObject private var network = AppNetworkService.shared
     @StateObject private var location = NetworkLocationAuthorization()
     @Environment(\.scenePhase) private var scenePhase
@@ -20,7 +20,7 @@ struct NetworkSettingsView: View {
                     adding = true; location.requestIfNeeded()
                 } label: {
                     HStack {
-                        Label("添加当前 Wi-Fi", systemImage: "plus.circle")
+                        Label("登记当前 Wi-Fi", systemImage: "plus.circle")
                         Spacer()
                         if adding { ProgressView() }
                     }
@@ -28,7 +28,7 @@ struct NetworkSettingsView: View {
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }.alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
             Section {
-                if network.ssids.isEmpty { Text("尚未登记 Wi-Fi").foregroundStyle(.secondary) }
+                if network.ssids.isEmpty { Text("尚未登记可信 Wi-Fi").foregroundStyle(.secondary) }
                 ForEach(Array(network.ssids.enumerated()), id: \.offset) { _, ssid in
                     HStack {
                         Label(ssid, systemImage: "wifi")
@@ -38,19 +38,19 @@ struct NetworkSettingsView: View {
                             draft.removeAll { $0.utf8.elementsEqual(ssid.utf8) }
                             do { try network.save(ssids: draft) } catch { self.error = error.localizedDescription }
                         } label: { Image(systemName: "trash").foregroundStyle(.red).frame(width: 44, height: 44) }
-                            .buttonStyle(.borderless).accessibilityLabel("移除内网 Wi-Fi \(ssid)")
+                            .buttonStyle(.borderless).accessibilityLabel("移除可信 Wi-Fi \(ssid)")
                     }.alignmentGuide(.listRowSeparatorLeading) { _ in 0 }.alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 }
-            } header: { Text("内网 Wi-Fi") } footer: {
-                Text("只有连接到已登记的 Wi-Fi，子应用才会使用配置的局域网地址。")
+            } header: { Text("可信 Wi-Fi") } footer: {
+                Text("连接到可信 Wi-Fi 时，子应用使用已配置的局域网地址。")
             }
         }
-        .navigationTitle("网络配置").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("可信 Wi-Fi 登记").navigationBarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden).background(HakoStyle.background)
         .task(id: scenePhase == .active) { if scenePhase == .active { await network.refresh() } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { adding = false } }
         .task(id: canAdd) { if canAdd { await addCurrentWiFi() } }
-        .alert("网络配置", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert("可信 Wi-Fi 登记", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
     }
@@ -63,10 +63,10 @@ struct NetworkSettingsView: View {
         await network.refresh()
         guard !Task.isCancelled else { return }
         guard network.usesWiFi, let ssid = network.currentSSID, !ssid.isEmpty else {
-            error = "未能读取 Wi-Fi 名称，请连接内网 Wi-Fi 后重试。"; return
+            error = "未能读取 Wi-Fi 名称，请连接需要信任的 Wi-Fi 后重试。"; return
         }
         guard !network.ssids.contains(where: { $0.utf8.elementsEqual(ssid.utf8) }) else {
-            error = "当前 Wi-Fi 已在内网列表中。"; return
+            error = "当前 Wi-Fi 已在可信列表中。"; return
         }
         var draft = network.ssids; draft.append(ssid)
         do { try network.save(ssids: draft) } catch { self.error = error.localizedDescription }

@@ -7,6 +7,7 @@ struct RouterSettingsView: View {
     @State private var original = RouterConnection()
     @State private var error: String?
     @State private var removing = false
+    @State private var showingTimings = false
 
     var body: some View {
         SettingsSheet(title: "路由器连接设置", hasChanges: draft != original, isBusy: store.busy,
@@ -15,9 +16,16 @@ struct RouterSettingsView: View {
             Form {
                 Section {
                     LabeledContent("连接方式", value: "自动选择")
+                    Picker("公网代理", selection: $draft.proxy) {
+                        ForEach(RouterProxyMode.allCases) { mode in Text(mode.title).tag(mode) }
+                    }
+                        .accessibilityLabel("路由器公网代理类型")
+                        .frame(maxWidth: .infinity)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                     if let route = store.route { LabeledContent("当前链路", value: route.title) }
                 } footer: {
-                    Text("根据主应用的网络环境自动选择：内网直连，外网经 Sora 和家中在线的 Agent 访问。请在主应用“设置 → 网络配置”登记家中 Wi-Fi，并在“HTTP 代理”中选择 Agent；此处始终填写路由器的局域网地址。")
+                    Text("可信 Wi-Fi 下直连，公网使用所选代理。FRP / SOCKS5 使用“设置 → 网络配置 → FRP 配置”；Sora 使用“设置 → HTTP 代理”中所选 Agent。代理失败会报错，不自动切换。")
                 }
                 Section {
                     RouterField(title: "路由器 IPv4 地址") {
@@ -30,7 +38,15 @@ struct RouterSettingsView: View {
                     }
                 } header: { Text("TP-LINK · TL-XDR5480 易展 Turbo 版") }
                 footer: {
-                    Text("密码保存在本机系统钥匙串。代理时登录数据与响应经 Sora 和所选 Agent 转发；路由器侧使用 HTTP。验证成功后保存配置。")
+                    Text("密码与代理选择保存在本机系统钥匙串。始终填写路由器的局域网地址和管理员密码，代理端须能访问此地址。验证成功后保存配置。每次登录、查询和写入均在日志记录代理类型与耗时，可搜索“路由器请求”进行对比。")
+                }
+                Section {
+                    Button { showingTimings = true } label: {
+                        Label("请求耗时对比", systemImage: "chart.bar.xaxis")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 }
                 if let error = error ?? store.configurationError { Section { Text(error).foregroundStyle(.orange) } }
                 Section {
@@ -64,6 +80,7 @@ struct RouterSettingsView: View {
         .onAppear {
             draft = store.connection ?? RouterConnection(); original = draft
         }
+        .sheet(isPresented: $showingTimings) { RouterRequestTimingsView() }
         .alert("移除已保存的连接？", isPresented: $removing) {
             Button("取消", role: .cancel) { }
             Button("移除", role: .destructive) {

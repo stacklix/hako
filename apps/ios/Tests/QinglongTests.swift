@@ -49,6 +49,12 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
     func release() { continuation?.resume(); continuation = nil }
 }
 
+private actor QinglongTestFRP: FRPHTTPAccess {
+    func prepareConnection() throws -> UUID { fatalError("Unexpected FRP prepare") }
+    func connectionID() throws -> UUID { fatalError("Unexpected FRP identity") }
+    func data(for request: URLRequest, connectionID: UUID, secrets: [String]) throws -> (Data, URLResponse) { fatalError("Unexpected FRP data") }
+}
+
 @main struct QinglongTests {
     @MainActor static func refreshHandoff() async {
         func waitUntil(_ condition: () -> Bool) async {
@@ -148,7 +154,7 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [QinglongMockProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let client = try QinglongClient(connection: connection, session: session)
+        let client = try QinglongClient(connection: connection, isLocal: { true }, frp: QinglongTestFRP(), sendSora: { _ in fatalError("Unexpected Sora") }, session: session)
         var tokenRequests = 0, listRequests = 0
         QinglongMockProtocol.respond { request in
             precondition(request.value(forHTTPHeaderField: "X-Service") == "qinglong")

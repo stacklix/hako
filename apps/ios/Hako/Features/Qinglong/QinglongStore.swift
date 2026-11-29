@@ -37,13 +37,43 @@ enum QinglongCredentials {
     private var loaded = false
     var connection: QinglongConnection? { configuration.connections.first { $0.id == configuration.selectedID } }
 
+    static func makeClient(_ connection: QinglongConnection) throws -> QinglongClient {
+        #if os(iOS)
+        return try QinglongClient(connection: connection, isLocal: { try await Self.hostIsLocal() },
+            frp: AppServices.frpHTTP(), sendSora: { request in
+                var outgoing = request
+                if outgoing.value(forHTTPHeaderField: "X-Proxy") == nil {
+                    guard let url = request.url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                          let host = parts.host else { throw QinglongFailure(message: "青龙访问地址无效。") }
+                    let port = parts.port ?? (parts.scheme == "https" ? 443 : 80)
+                    let target = host + ":" + String(port)
+                    guard HakoHTTPProxy.validTarget(target) else {
+                        throw QinglongFailure(message: "Sora 代理需要 IP 访问地址；使用域名时，请通过自定义 X-Proxy 请求头指定目标 IP:端口。")
+                    }
+                    outgoing.setValue(target, forHTTPHeaderField: "X-Proxy")
+                }
+                return try await HakoProxyURLProtocol.forward(outgoing)
+            })
+        #else
+        throw QinglongFailure(message: "青龙主应用网络服务仅在 iOS 提供。")
+        #endif
+    }
+    #if os(iOS)
+    private static func hostIsLocal() async throws -> Bool {
+        let network = LocalNetworkService.shared
+        await network.refresh()
+        try Task.checkCancellation()
+        return network.isLocal
+    }
+    #endif
+
     func load() {
         guard !loaded else { return }
         do {
             let saved = try QinglongCredentials.load()
             configuration = saved
             if connection == nil { configuration.selectedID = saved.connections.first?.id }
-            api = try connection.map { try QinglongClient(connection: $0) }
+            api = try connection.map { try Self.makeClient($0) }
             loaded = true; configurationError = nil
         } catch { configurationError = "无法读取青龙连接，请解锁设备后重试。原配置未改动。" }
     }
@@ -52,7 +82,7 @@ enum QinglongCredentials {
         guard !busy else { throw QinglongFailure(message: "请等待当前操作结束后切换连接。") }
         guard configurationError == nil else { throw QinglongFailure(message: "请先重新读取原有连接，避免覆盖尚未成功读取的配置。") }
         let connection = configuration.connections.first { $0.id == configuration.selectedID }
-        let next = try connection.map { try QinglongClient(connection: $0) }
+        let next = try connection.map { try Self.makeClient($0) }
         try QinglongCredentials.save(configuration)
         self.configuration = configuration; api = next; loaded = true; configurationError = nil
         refreshes.invalidate()
