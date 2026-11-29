@@ -30,7 +30,9 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
         let listBody = containersBody
         lock.unlock()
         guard automatic else { return }
-        if path.hasSuffix("/projects") {
+        if request.request.httpMethod == "PATCH" && path.hasSuffix("/projects/missing-env/workspace") {
+            request.complete(#"{"success":true,"data":{"message":"Project workspace updated successfully"}}"#)
+        } else if path.hasSuffix("/projects") {
             request.complete(#"{"success":true,"data":[{"id":"missing-env","name":"no-env","path":"/projects/no-env"}]}"#)
         } else if path.hasSuffix("/projects/missing-env/compose") {
             request.complete(#"{"success":true,"data":{"id":"missing-env","name":"no-env","composeContent":"services: {}","composeFileName":"compose.yaml"}}"#)
