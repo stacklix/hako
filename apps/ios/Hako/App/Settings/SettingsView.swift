@@ -33,7 +33,7 @@ struct SettingsView: View {
         }
     }
     private enum SheetRoute: String, Identifiable {
-        case server, scanner, applications, github, languageModel, cloud, dataBackup, httpProxy, agents, webhooks, tokens
+        case server, scanner, applications, github, languageModel, cloud, dataBackup, agents, webhooks, tokens
         var id: String { rawValue }
     }
     @Environment(\.openURL) private var openURL
@@ -134,11 +134,6 @@ struct SettingsView: View {
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
             Section("网络配置") {
-                Button { sheet = .httpProxy } label: {
-                    settingsEntry("HTTP 代理", systemImage: "arrow.triangle.branch")
-                }
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 LabeledContent("网络检测", value: network.isLocal ? "当前在局域网" : "当前在外网或未识别 Wi-Fi")
                 NavigationLink { TrustedWiFiSettingsView() } label: {
                     LabeledContent("可信 Wi-Fi 登记", value: network.currentSSID ?? "Wi-Fi 与网络环境")
@@ -227,7 +222,6 @@ struct SettingsView: View {
                 case .tokens: HakoTokensView()
                 case .cloud: HakoCloudSettingsView()
                 case .dataBackup: HakoDataBackupSettings()
-                case .httpProxy: HakoApplications.httpProxySettings()
                 case .agents: HakoApplications.agentSettings()
                 case .webhooks:
                     SettingsSheet(title: "通知Webhooks") { HakoApplications.webhookSettings() }

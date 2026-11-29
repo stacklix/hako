@@ -15,22 +15,15 @@ struct RouterSettingsView: View {
                       onSave: connect, saveAccessibilityLabel: "验证并保存路由器连接") {
             Form {
                 Section {
-                    LabeledContent("连接方式", value: "自动选择")
-                    Picker("公网代理", selection: $draft.proxy) {
-                        ForEach(RouterProxyMode.allCases) { mode in Text(mode.title).tag(mode) }
-                    }
-                        .accessibilityLabel("路由器公网代理类型")
-                        .frame(maxWidth: .infinity)
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                    LabeledContent("连接方式", value: "直接访问")
                     if let route = store.route { LabeledContent("当前链路", value: route.title) }
                 } footer: {
-                    Text("可信 Wi-Fi 下直连，公网使用所选代理。FRP / SOCKS5 使用“设置 → 网络配置 → FRP 配置”；Sora 使用“设置 → HTTP 代理”中所选 Agent。代理失败会报错，不自动切换。")
+                    Text("使用配置的 HTTP/HTTPS 地址直接访问；保持管理员密码登录，不经过 Sora 或自动启用 FRP。")
                 }
                 Section {
-                    RouterField(title: "路由器 IPv4 地址") {
-                        TextField("192.168.0.1", text: $draft.address).keyboardType(.decimalPad)
-                            .accessibilityLabel("路由器 IPv4 地址")
+                    RouterField(title: "路由器访问地址") {
+                        TextField("https://router.example.com", text: $draft.address).keyboardType(.URL)
+                            .accessibilityLabel("路由器访问地址")
                     }
                     RouterField(title: "管理员密码") {
                         SecureField("路由器管理页面的登录密码", text: $draft.password)
@@ -38,7 +31,7 @@ struct RouterSettingsView: View {
                     }
                 } header: { Text("TP-LINK · TL-XDR5480 易展 Turbo 版") }
                 footer: {
-                    Text("密码与代理选择保存在本机系统钥匙串。始终填写路由器的局域网地址和管理员密码，代理端须能访问此地址。验证成功后保存配置。每次登录、查询和写入均在日志记录代理类型与耗时，可搜索“路由器请求”进行对比。")
+                    Text("填写完整访问地址和路由器管理员密码。密码保存在本机 Keychain；登录后自动获取 stok，会话过期时只对读取重新登录，写入不会自动重试。HTTPS 沿用系统证书验证。")
                 }
                 Section {
                     Button { showingTimings = true } label: {

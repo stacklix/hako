@@ -10,7 +10,6 @@ struct ConsoleAgent: Codable, Identifiable {
     let capabilities: [ConsoleAgentCapability]?
     var supportsCommands: Bool { capabilities?.isEmpty == false }
     var supportsWorkshop: Bool { modules?.workshop?.version == 1 }
-    var supportsProxy: Bool { modules?.proxy?.version == 1 }
 }
 struct ConsoleAgentModules: Codable {
     struct Service: Codable {
@@ -19,7 +18,6 @@ struct ConsoleAgentModules: Codable {
         let lan: LAN?
     }
     let workshop: Service?
-    let proxy: Service?
 }
 struct ConsoleAgentCapability: Codable, Identifiable {
     let name: String

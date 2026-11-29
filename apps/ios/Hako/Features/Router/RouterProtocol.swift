@@ -40,39 +40,33 @@ enum RouterLoginSession {
 }
 
 struct RouterConnection: Codable, Equatable, Sendable {
-    var address = "192.168.0.1"
+    var address = ""
     var password = ""
-    var proxyMode: RouterProxyMode?
-    // An existing saved connection keeps its current FRP route until selected otherwise.
-    var proxy: RouterProxyMode {
-        get { proxyMode ?? .frp }
-        set { proxyMode = newValue }
-    }
-
     func normalized() throws -> Self {
-        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let ip = RouterAddress.ipv4(address), RouterAddress.isPrivate(ip), !password.isEmpty,
-              password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
-            throw RouterFailure(message: "请填写局域网 IPv4 地址及有效的管理员密码。")
+        guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil,
+              !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw RouterFailure(message: "请填写完整的路由器 HTTP/HTTPS 访问地址，不含账号、查询参数或片段。")
         }
-        return Self(address: address, password: password, proxyMode: proxyMode)
+        guard !password.isEmpty, password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
+            throw RouterFailure(message: "请填写有效的路由器管理员密码。")
+        }
+        url.scheme = scheme
+        while url.path.hasSuffix("/") { url.path.removeLast() }
+        guard let value = url.url else { throw RouterFailure(message: "路由器访问地址无效。") }
+        return Self(address: value.absoluteString, password: password)
     }
-}
-
-enum RouterProxyMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case frp, sora
-    var id: String { rawValue }
-    var title: String { self == .frp ? "FRP / SOCKS5" : "Sora" }
-    var route: RouterRoute { self == .frp ? .frp : .sora }
 }
 
 enum RouterRoute: String, Codable, CaseIterable, Sendable {
     case direct, frp, sora
     var title: String {
         switch self {
-        case .direct: "局域网直连"
-        case .frp: "FRP / SOCKS5"
-        case .sora: "Sora"
+        case .direct: "直接访问"
+        case .frp: "FRP / SOCKS5（历史）"
+        case .sora: "Sora（历史）"
         }
     }
 }
@@ -241,6 +235,8 @@ struct RouterSnapshot: Equatable, Sendable {
         }
     }
 }
+
+
 
 enum RouterPassword {
     // TL-XDR5480 web UI's orgAuthPwd/securityEncode protocol, using JavaScript UTF-16 units.

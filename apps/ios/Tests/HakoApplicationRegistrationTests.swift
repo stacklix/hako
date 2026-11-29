@@ -26,7 +26,7 @@ import CryptoKit
         let cloud = HakoCloudSettings()
         HakoApplications.registerBackupScopes(in: cloud)
         precondition(cloud.scopes == ["workshop", "qinglong", "investment"])
-        _ = HakoApplications.agentSettings(); _ = HakoApplications.httpProxySettings(); _ = HakoApplications.webhookSettings()
+        _ = HakoApplications.agentSettings(); _ = HakoApplications.webhookSettings()
         let definitions = try HakoTokenMetadata.load(declarations: HakoApplications.credentialDeclarations)
         try verifyExistingRecords(definitions)
         precondition(definitions.count == 6)

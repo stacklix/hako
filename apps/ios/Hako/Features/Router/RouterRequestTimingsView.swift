@@ -11,14 +11,14 @@ struct RouterRequestTimingsView: View {
         SettingsSheet(title: "请求耗时对比") {
             List {
                 Section {
-                    Text("按具体接口归类，同一接口分别统计 FRP / SOCKS5、Sora 和局域网直连。切换代理后执行相同操作，再刷新本页比较。")
+                    Text("按具体接口归类，当前请求直接使用配置的管理地址。FRP / SOCKS5 和 Sora 样本仅为历史对照，不表示当前可选连接方式。")
                         .font(.footnote).foregroundStyle(.secondary)
                     Text("最近 \(samples.count) 次请求 · 最多保留 \(RouterRequestTimingStore.capacity) 次")
                         .font(.footnote).foregroundStyle(.secondary)
                     Button(loading ? "正在刷新…" : "刷新统计") { Task { await reload() } }
                         .buttonStyle(HakoActionButtonStyle(primary: false)).disabled(loading)
                 } footer: {
-                    Text("平均值包含失败及取消；有响应次数不代表登录或业务操作成功。计时从单次 HTTP 调用到完整响应或失败，包含 Sora 转发过程，不含首次 FRP 建连。历史仅存在本机缓存；原始日志另行保留。FRP 分阶段明细见“设置 → 工具 → 日志”的“FRP 分阶段耗时”，可用系统指标中的本机客户端端口关联。")
+                    Text("平均值包含失败及取消；有响应次数不代表登录或业务操作成功。计时从单次 HTTP 调用到完整响应或失败，不含此前单独的登录请求。历史仅存在本机缓存；原始日志另行保留。FRP 分阶段明细见“设置 → 工具 → 日志”的“FRP 分阶段耗时”，可用系统指标中的本机客户端端口关联。")
                 }
                 Section {
                     Button { showingFRPTimings = true } label: {

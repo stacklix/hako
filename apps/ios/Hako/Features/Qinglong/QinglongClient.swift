@@ -47,6 +47,7 @@ actor QinglongClient {
 
     func testConnection() async throws {
         do { _ = try await accessToken() }
+        catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法连接青龙，请检查地址、网络与应用凭据。") }
     }
@@ -56,6 +57,7 @@ actor QinglongClient {
         let credential: String
         do { credential = try await accessToken() }
         catch is CancellationError { throw CancellationError() }
+        catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法获取青龙访问令牌，请检查地址、网络和应用凭据。") }
         try Task.checkCancellation()
@@ -75,6 +77,8 @@ actor QinglongClient {
             try Task.checkCancellation()
             HakoLog.record(.qinglong, "青龙请求完成", detail: "\(method) \(path.first ?? "") · \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             return root
+        } catch let failure as HTTPTransport.TransportFailure {
+            throw QinglongFailure(message: failure.localizedDescription)
         } catch let failure as QinglongFailure {
             if failure.status == 401 { token = nil; expiration = 0 }
             HakoLog.record(.qinglong, .warning, "青龙请求被拒绝", detail: "\(method) \(path.first ?? "") · \(failure.status ?? 0)")

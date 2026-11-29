@@ -138,7 +138,7 @@ struct RouterResourceView: View {
     private var dhcp: some View {
         Group {
             Section("LAN 与地址分配") {
-                RouterFact(title: "LAN 地址", value: store.connection?.address ?? "")
+                RouterFact(title: "管理地址", value: store.connection?.address ?? "")
                 RouterFact(title: "DHCP", value: data["dhcpd"]["udhcpd"]["enable"].enabled ? "已开启" : "已关闭")
                 RouterFact(title: "地址池起点", value: data["dhcpd"]["udhcpd"]["pool_start"].text)
                 RouterFact(title: "地址池终点", value: data["dhcpd"]["udhcpd"]["pool_end"].text)

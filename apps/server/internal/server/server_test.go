@@ -382,15 +382,12 @@ func (f *fixture) connectAgentFeatures(id string, wrongKey, sshTunnel bool, meth
 }
 
 func (f *fixture) connectAgentMetadata(id string, wrongKey, sshTunnel bool, metadata, version any) *websocket.Conn {
-	return f.connectChannelMetadata(id, wrongKey, sshTunnel, metadata, version, false)
+	return f.connectChannelMetadata(id, wrongKey, sshTunnel, metadata, version)
 }
 
-func (f *fixture) connectChannelMetadata(id string, wrongKey, sshTunnel bool, metadata, version any, proxy bool, modules ...any) *websocket.Conn {
+func (f *fixture) connectChannelMetadata(id string, wrongKey, sshTunnel bool, metadata, version any, modules ...any) *websocket.Conn {
 	f.t.Helper()
 	hub, path, domain := &f.s.agentHub, "/ws/agent", "hako-agent-auth/v4\n"
-	if proxy {
-		hub, path, domain = &f.s.proxyHub, "/ws/proxy/agent", "hako-proxy-auth/v1\n"
-	}
 	previous, _ := hub.Lookup(id)
 	dialer := websocket.Dialer{TLSClientConfig: f.http.Client().Transport.(*http.Transport).TLSClientConfig}
 	ws, _, err := dialer.Dial("wss"+strings.TrimPrefix(f.http.URL, "https")+path, nil)

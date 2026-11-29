@@ -72,7 +72,6 @@ func (s *Server) saveAgentUpdate(id string, request agentUpdate) agentAPIReply {
 		// Hold registryMu until old connections are removed so a newly authenticated
 		// connection cannot be mistaken for one using the revoked key.
 		s.agentHub.Remove(id)
-		s.proxyHub.Remove(id)
 		s.workshopHub.Remove(id)
 	}
 	return agentDetailReply(updated)

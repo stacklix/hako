@@ -16,6 +16,14 @@ enum HTTPTransport {
     static let metadataOnly = TaskLocal<Bool>(wrappedValue: false)
     static let logContext = TaskLocal<String?>(wrappedValue: nil)
 
+    enum TransportFailure: LocalizedError {
+        case removedProxy
+        var errorDescription: String? { "Sora HTTP 代理已移除，请移除 X-Proxy 请求头；需要内网代理时使用 FRP。" }
+    }
+    private static func requireSupportedTransport(_ request: URLRequest) throws {
+        guard request.value(forHTTPHeaderField: "X-Proxy") == nil else { throw TransportFailure.removedProxy }
+    }
+
     static func isTaskCancellation(_ error: Error, taskCancelled: Bool = Task.isCancelled) -> Bool {
         taskCancelled || error is CancellationError
     }
@@ -36,6 +44,7 @@ enum HTTPTransport {
                      source: HakoLogSource = .hako, secrets: [String] = [],
                      logBody: Bool = true, logErrorBody: Bool = false, marketUsage: MarketAPIUsage? = .shared,
                      marketGate: MarketAPIRequestGate? = .shared) async throws -> (Data, URLResponse) {
+        try requireSupportedTransport(request)
         var preparedLogRequest = request
         if !logBody { preparedLogRequest.httpBody = nil }
         let logRequest = preparedLogRequest
@@ -49,16 +58,7 @@ enum HTTPTransport {
                 try Task.checkCancellation()
                 let started = Date.now
                 do {
-                    let result: (Data, URLResponse)
-                    #if os(iOS)
-                    if HakoProxyURLProtocol.canInit(with: request) {
-                        result = try await HakoProxyURLProtocol.forward(request)
-                    } else {
-                        result = try await session.data(for: request)
-                    }
-                    #else
-                    result = try await session.data(for: request)
-                    #endif
+                    let result = try await session.data(for: request)
                     if marketUsage != nil, MarketAPIProvider.matching(request.url?.host) != nil {
                         let outcome = MarketAPIUsage.outcome(for: request, response: result.1, data: result.0)
                         let failure = outcome == .failed ? MarketAPIUsage.failureDetail(for: request,
@@ -86,7 +86,8 @@ enum HTTPTransport {
 
     static func download(for request: URLRequest, using session: URLSession,
                          source: HakoLogSource, secrets: [String] = []) async throws -> (URL, URLResponse) {
-        try await perform(request, source: source, secrets: secrets, body: { file, _ in
+        try requireSupportedTransport(request)
+        return try await perform(request, source: source, secrets: secrets, body: { file, _ in
             guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= HTTPLogRedactor.bodyLimit else { return nil }
             return try? Data(contentsOf: file)
@@ -147,9 +148,6 @@ enum HTTPTransport {
     static func makeSession(requestTimeout: TimeInterval = 60, resourceTimeout: TimeInterval = 604800,
                             delegate: (any URLSessionDelegate)? = nil, useSystemProxy: Bool = true) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-#if os(iOS)
-        config.protocolClasses = [HakoProxyURLProtocol.self] + (config.protocolClasses ?? [])
-#endif
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCache = nil

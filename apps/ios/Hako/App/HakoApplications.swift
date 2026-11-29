@@ -17,7 +17,6 @@ enum HakoApplications {
             StockTradeApplicationModule.module,
             SportsApplicationModule.module,
             UsageApplicationModule.module,
-            HTTPProxyApplicationModule.module,
             NotificationManagementApplicationModule.module
         ]
         let applications = modules.compactMap(\.application)
@@ -46,7 +45,6 @@ enum HakoApplications {
     }()
     @MainActor static var credentialValidators: HakoCredentialValidatorRegistry { registration.credentialValidators }
     @MainActor static func agentSettings() -> some View { registration.setting(.agents) }
-    @MainActor static func httpProxySettings() -> some View { registration.setting(.httpProxy) }
     @MainActor static func webhookSettings() -> some View { registration.setting(.webhooks) }
 
     enum Category: String, CaseIterable {
