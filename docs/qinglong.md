@@ -76,17 +76,9 @@ Cron 按青龙面板自身的时区解释；任务状态使用接口实际的运
 
 `Tests/QinglongAgentTests.swift` 覆盖工具参数限制、敏感字段隐藏、会话与提交标记存储、保留任务隐藏字段、远端记录／文件冲突、连接切换、运行中任务不重复启动、超时不重试和新增缺少编号等情况，并接入 iOS CI。
 
-## 网络代理与耗时对比
-
-在青龙设置中编辑连接，通过“外网代理”选择 Sora 或 FRP / SOCKS5。可信 Wi-Fi 下使用原始面板地址直连，其他网络只使用所选代理；代理准备、鉴权或请求失败均不自动直连，不切换到另一种代理。FRP 复用主应用保存的配置、前台连接和专用 SOCKS5 URLSession，青龙不保存 FRP Token、secretKey 或 SOCKS5 密码。FRP 请求保留面板 URL、Host 和 HTTPS 校验，不关闭证书验证。
-
-Sora 使用主应用选择的 HTTP 代理 Agent，通过连接设置的“Sora 转发目标”指定代理端可访问的 IP:端口；留空时使用已有 `X-Proxy` 请求头，否则从面板 IP 地址及端口生成目标。面板 URL 为域名或容器名时，Sora 转发目标须明确配置，不在 iOS 上解析或回退直连。直连与 FRP 不使用这个目标，并移除 `X-Proxy` 请求头。保存与测试连接会校验 Sora 目标；本地校验失败标记为未发送，不误报为面板已响应或写入结果不确定。新连接默认 Sora；连接保存后按所选模式访问。获取面板 Token 与业务 API 使用同一路由，FRP 连接身份或路由改变时重新鉴权；写入结果不确定时不重放。
-
-青龙设置的“请求耗时对比”按固定接口类别分组，分别显示各代理及直连的次数、平均值、最近值和最小／最大值，并可展开最近 10 次请求。详情包括 HTTP 状态、业务状态和结果；获取 Token 单独分类。统计最多保留 1000 次，存于本机缓存。右上角清空只删除青龙统计，不影响路由器统计、原始日志、共享 FRP 分阶段记录或连接配置。
-
-单次 HTTP 耗时包括目标连接与完整响应，不包含此前的网络分类、首次 FRP 建连或另一条 Token 请求；平均值包含失败及取消，收到 HTTP 响应不等于业务成功。固定接口类别不包含资源编号、地址或查询值。青龙调用的共享传输日志强制只记录元数据，不记录 URL、请求头、请求／响应正文、Client Secret 或 Token；FRP 分阶段视图仍由主应用提供。
-
 ## 接口与边界
+
+青龙按保存的面板地址访问，不根据可信 Wi-Fi 自动选择代理，也不使用主应用 FRP 连接。仅用户明确添加自定义 `X-Proxy` 请求头时使用共享 Sora HTTP 代理；没有该头时保持原始 URL 直连。
 
 使用 [青龙官方 OpenAPI](https://qinglong.online/api/index)：`GET /open/auth/token` 交换令牌，令牌按 `expiration` 秒级时间戳缓存在内存。401 清空缓存，下次显式请求重新获取；每个响应同时检查 HTTP 状态与业务 `code`。所有请求禁用 Cookie、磁盘缓存和自动重定向。网络错误、5xx 或响应异常的写请求不自动重试，提示先核对远端状态。
 
@@ -104,11 +96,9 @@ Sora 使用主应用选择的 HTTP 代理 Agent，通过连接设置的“Sora �
 
 ```sh
 cd apps/ios
-swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongRequestTimings.swift Hako/Shared/Infrastructure/HakoHTTPProxy.swift Hako/Features/Qinglong/QinglongProxy.swift Hako/Features/Qinglong/QinglongClient.swift Tests/QinglongTests.swift -o /tmp/hako-qinglong-tests
+swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Tests/QinglongTests.swift -o /tmp/hako-qinglong-tests
 /tmp/hako-qinglong-tests
 ```
-
-`Tests/QinglongProxyTests.swift` 额外覆盖可信 Wi-Fi 直连、两种代理选择及失败无回退、并发共享鉴权、FRP 身份变化、写入不重试、真实 Sora 请求准备与共享转发参数（IP／IPv6／域名 URL 加独立目标／已有 X-Proxy／无效目标未发送）、接口归类、日志脱敏、统计容量、持久化及清空不复活。代理路由测试使用可控传输与 URLProtocol，不代表真实用户面板验收。
 
 首次真实面板验收需用户自己的面板地址和应用凭据。建议验证：无权限模块的提示；切换连接；任务运行和日志；脚本空内容保存、远端冲突保护与调试；变量列表仅显示名称、点击编辑时明文显示值；订阅编辑不丢失原设置；前后台轮询停止。
 

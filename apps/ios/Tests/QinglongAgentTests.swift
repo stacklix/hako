@@ -19,12 +19,6 @@ enum SecureStorage {
 }
 #endif
 
-private actor AgentUnusedFRP: FRPHTTPAccess {
-    func prepareConnection() throws -> UUID { fatalError("Unexpected FRP prepare") }
-    func connectionID() throws -> UUID { fatalError("Unexpected FRP identity") }
-    func data(for request: URLRequest, connectionID: UUID, secrets: [String]) throws -> (Data, URLResponse) { fatalError("Unexpected FRP data") }
-}
-
 private final class AgentPanelProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     static var handler: ((URLRequest) throws -> (Int, String))?
@@ -447,7 +441,7 @@ struct QinglongAgentTests {
         configuration.protocolClasses = [AgentPanelProtocol.self]
         var connection = QinglongConnection()
         connection.address = "https://panel.test"; connection.clientID = "test-id"; connection.clientSecret = "test-secret"
-        return try .init(connection: connection, isLocal: { true }, frp: AgentUnusedFRP(), sendSora: { _ in fatalError("Unexpected Sora") }, session: URLSession(configuration: configuration))
+        return try .init(connection: connection, session: URLSession(configuration: configuration))
     }
     static func proposal(_ action: QinglongAgentAction, item: QinglongItem?, content: String? = nil) -> QinglongAgentProposal {
         .init(revision: UUID(), connectionID: "panel", action: action, item: item, originalContent: content)

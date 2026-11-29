@@ -24,12 +24,6 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var clientSecret = ""
     var headers: [QinglongHeader] = []
     var allowHTTP = false
-    var proxyMode: QinglongProxyMode?
-    var soraTarget: String?
-    var proxy: QinglongProxyMode {
-        get { proxyMode ?? .sora }
-        set { proxyMode = newValue }
-    }
 
     func normalized() throws -> Self {
         var result = self
@@ -53,7 +47,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         guard let base = url.url else { throw QinglongFailure(message: "面板地址无效。") }
         result.address = base.absoluteString
         let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-        let reserved = Set(["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie", "proxy-authorization", "proxy-connection"])
+        let reserved = Set(["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"])
         var seen = Set<String>()
         result.headers = []
         for var header in headers {
@@ -83,24 +77,6 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for header in value.headers { request.setValue(header.value, forHTTPHeaderField: header.name) }
         return request
-    }
-}
-
-enum QinglongProxyMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case sora, frp
-    var id: String { rawValue }
-    var title: String { self == .frp ? "FRP / SOCKS5" : "Sora" }
-    var route: QinglongRoute { self == .frp ? .frp : .sora }
-}
-
-enum QinglongRoute: String, Codable, Sendable {
-    case direct, sora, frp
-    var title: String {
-        switch self {
-        case .direct: "局域网直连"
-        case .sora: "Sora"
-        case .frp: "FRP / SOCKS5"
-        }
     }
 }
 

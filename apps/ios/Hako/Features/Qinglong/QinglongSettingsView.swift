@@ -5,7 +5,6 @@ struct QinglongSettingsView: View {
     @State private var editing: QinglongConnection?
     @State private var error: String?
     @State private var permissions = false
-    @State private var showingTimings = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -37,9 +36,6 @@ struct QinglongSettingsView: View {
                         QinglongMenuRow(title: "应用权限", symbol: "checkmark.shield", last: true) { permissions = true }
                     }.qinglongCard(padding: 0).disabled(store.busy)
                 }
-                VStack(spacing: 0) {
-                    QinglongMenuRow(title: "请求耗时对比", symbol: "stopwatch", last: true) { showingTimings = true }
-                }.qinglongCard(padding: 0)
                 if let error { QinglongNotice(text: error, error: true) }
                 if let error = store.configurationError {
                     QinglongNotice(text: error, error: true)
@@ -49,7 +45,6 @@ struct QinglongSettingsView: View {
         }.background(QinglongStyle.background).foregroundStyle(QinglongStyle.text).tint(QinglongStyle.text)
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editing) { QinglongConnectionEditor(store: store, initial: $0) }
-            .sheet(isPresented: $showingTimings) { QinglongRequestTimingsView() }
             .sheet(isPresented: $permissions) { QinglongPermissionsView(store: store) }
     }
 }
@@ -57,84 +52,66 @@ struct QinglongSettingsView: View {
 struct QinglongConnectionEditor: View {
     @ObservedObject var store: QinglongStore
     @Environment(\.dismiss) private var dismiss
-    let initial: QinglongConnection
+    let embedded: Bool
     @State private var draft: QinglongConnection
     @State private var testing = false
     @State private var headersEnabled: Bool
     @State private var testResult: String?
     @State private var error: String?
     @State private var deleting = false
-    init(store: QinglongStore, initial: QinglongConnection) {
-        self.store = store; self.initial = initial; _draft = State(initialValue: initial)
+    init(store: QinglongStore, initial: QinglongConnection, embedded: Bool = false) {
+        self.store = store; self.embedded = embedded; _draft = State(initialValue: initial)
         _headersEnabled = State(initialValue: !initial.headers.isEmpty)
     }
     var body: some View {
-        SettingsSheet(title: "青龙连接设置", hasChanges: draft != initial || headersEnabled != !initial.headers.isEmpty,
-                      isBusy: testing || store.busy, onSave: save) {
-            Form {
-                Section {
-                QinglongTextField("连接名称", text: $draft.name)
-                QinglongTextField("面板访问地址", text: $draft.address, keyboard: .URL)
-                QinglongTextField("Client ID", text: $draft.clientID)
-                QinglongTextField("Client Secret", text: $draft.clientSecret, secure: true)
-                }
-                Section {
-                    Picker("外网代理", selection: $draft.proxy) {
-                        ForEach(QinglongProxyMode.allCases) { mode in Text(mode.title).tag(mode) }
+        QinglongSheet("连接设置", disabled: testing || store.busy, embedded: embedded, save: save) {
+            Section {
+            QinglongTextField("连接名称", text: $draft.name)
+            QinglongTextField("面板访问地址", text: $draft.address, keyboard: .URL)
+            QinglongTextField("Client ID", text: $draft.clientID)
+            QinglongTextField("Client Secret", text: $draft.clientSecret, secure: true)
+            }
+            Section {
+            Toggle("添加自定义请求头", isOn: $headersEnabled).font(.subheadline)
+                .onChange(of: headersEnabled) { _, enabled in if enabled && draft.headers.isEmpty { draft.headers.append(QinglongHeader()) } }
+            if headersEnabled {
+                ForEach($draft.headers) { $header in
+                    VStack(alignment: .leading, spacing: 8) {
+                        QinglongTextField("Header 名称", text: $header.name)
+                        QinglongTextField("Header 值", text: $header.value, secure: true)
+                        if draft.headers.count > 1 { Button("移除此请求头", role: .destructive) { draft.headers.removeAll { $0.id == header.id } }.font(.caption) }
                     }
-                    .accessibilityLabel("青龙外网代理")
-                    .frame(maxWidth: .infinity)
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                    if draft.proxy == .sora {
-                        QinglongTextField("Sora 转发目标（IP:端口，可选）", text: Binding(
-                            get: { draft.soraTarget ?? "" }, set: { draft.soraTarget = $0 }))
-                    }
-                } header: { Text("网络连接") } footer: {
-                    Text("可信 Wi-Fi 下直连，外网使用所选代理；代理失败不会自动直连。Sora 使用主应用选择的 Agent：转发目标填写该 Agent 能访问的 IP:端口；留空时使用已有 X-Proxy 请求头或面板地址中的 IP 和端口。FRP 复用主应用“设置 → 网络配置 → FRP 配置”，直接访问面板地址。")
                 }
+                Button("添加另一条请求头", systemImage: "plus") { draft.headers.append(QinglongHeader()) }.buttonStyle(QinglongInlineButtonStyle())
+            }
+            if draft.address.lowercased().hasPrefix("http://") { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
+            }
+            Section {
+                HStack(spacing: 12) {
+                    Button(testing ? "正在测试…" : "测试连接", action: test)
+                        .buttonStyle(HakoActionButtonStyle())
+                    if store.configuration.connections.contains(where: { $0.id == draft.id }) {
+                        Button(role: .destructive) { deleting = true } label: {
+                            Text("删除此连接").foregroundStyle(.white)
+                        }
+                        .buttonStyle(HakoActionButtonStyle(backgroundColor: .red))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            if testResult != nil || error != nil {
                 Section {
-                Toggle("添加自定义请求头", isOn: $headersEnabled).font(.subheadline)
-                    .onChange(of: headersEnabled) { _, enabled in if enabled && draft.headers.isEmpty { draft.headers.append(QinglongHeader()) } }
-                if headersEnabled {
-                    ForEach($draft.headers) { $header in
-                        VStack(alignment: .leading, spacing: 8) {
-                            QinglongTextField("Header 名称", text: $header.name)
-                            QinglongTextField("Header 值", text: $header.value, secure: true)
-                            if draft.headers.count > 1 { Button("移除此请求头", role: .destructive) { draft.headers.removeAll { $0.id == header.id } }.font(.caption) }
-                        }
+                    if let testResult {
+                        Text(testResult).font(.footnote).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Button("添加另一条请求头", systemImage: "plus") { draft.headers.append(QinglongHeader()) }.buttonStyle(QinglongInlineButtonStyle())
-                }
-                if draft.address.lowercased().hasPrefix("http://") { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
-                }
-                Section {
-                    HStack(spacing: 12) {
-                        Button(testing ? "正在测试…" : "测试连接", action: test)
-                            .buttonStyle(HakoActionButtonStyle())
-                        if store.configuration.connections.contains(where: { $0.id == draft.id }) {
-                            Button(role: .destructive) { deleting = true } label: {
-                                Text("删除此连接")
-                            }
-                            .buttonStyle(HakoActionButtonStyle(destructive: true))
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-                if testResult != nil || error != nil {
-                    Section {
-                        if let testResult {
-                            Text(testResult).font(.footnote).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        if let error {
-                            Text(error).font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -156,7 +133,7 @@ struct QinglongConnectionEditor: View {
             defer { testing = false }
             do {
                 var value = draft; if !headersEnabled { value.headers = [] }
-                let api = try QinglongStore.makeClient(value); try await api.testConnection()
+                let api = try QinglongClient(connection: value); try await api.testConnection()
                 testResult = "连接成功，应用凭据有效。"
             } catch { self.error = error.localizedDescription }
         }

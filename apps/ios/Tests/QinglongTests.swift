@@ -49,12 +49,6 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
     func release() { continuation?.resume(); continuation = nil }
 }
 
-private actor QinglongTestFRP: FRPHTTPAccess {
-    func prepareConnection() throws -> UUID { fatalError("Unexpected FRP prepare") }
-    func connectionID() throws -> UUID { fatalError("Unexpected FRP identity") }
-    func data(for request: URLRequest, connectionID: UUID, secrets: [String]) throws -> (Data, URLResponse) { fatalError("Unexpected FRP data") }
-}
-
 @main struct QinglongTests {
     @MainActor static func refreshHandoff() async {
         func waitUntil(_ condition: () -> Bool) async {
@@ -124,6 +118,20 @@ private actor QinglongTestFRP: FRPHTTPAccess {
         var connection = QinglongConnection(name: "测试面板", address: "https://panel.example.com/panel/open/", clientID: "demo+id", clientSecret: "test?secret&=", headers: [QinglongHeader(name: "X-Service", value: "qinglong")])
         connection = try connection.normalized()
         precondition(connection.address == "https://panel.example.com/panel")
+        // Restoring the original model must still read connections saved by the
+        // withdrawn proxy UI without changing address, credentials or headers.
+        var saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(connection)) as! [String: Any]
+        saved["proxyMode"] = "frp"; saved["soraTarget"] = "192.168.0.2:5700"
+        let restored = try decoder.decode(QinglongConnection.self, from: JSONSerialization.data(withJSONObject: saved))
+        precondition(restored == connection)
+        let restoredRequest = try restored.request(["envs"])
+        precondition(restoredRequest.value(forHTTPHeaderField: "X-Proxy") == nil,
+                     "Withdrawn proxy settings must not force the restored client through a proxy")
+        var explicitProxy = connection
+        explicitProxy.headers.append(QinglongHeader(name: "X-Proxy", value: "192.168.0.2:5700"))
+        let explicitRequest = try explicitProxy.request(["envs"])
+        precondition(explicitRequest.value(forHTTPHeaderField: "X-Proxy") == "192.168.0.2:5700",
+                     "Keep the original explicit custom-header behavior")
         let request = try connection.request(["envs"])
         precondition(request.url?.absoluteString == "https://panel.example.com/panel/open/envs")
         precondition(request.value(forHTTPHeaderField: "X-Service") == "qinglong")
@@ -154,10 +162,12 @@ private actor QinglongTestFRP: FRPHTTPAccess {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [QinglongMockProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let client = try QinglongClient(connection: connection, isLocal: { true }, frp: QinglongTestFRP(), sendSora: { _ in fatalError("Unexpected Sora") }, session: session)
+        let client = try QinglongClient(connection: connection, session: session)
         var tokenRequests = 0, listRequests = 0
         QinglongMockProtocol.respond { request in
             precondition(request.value(forHTTPHeaderField: "X-Service") == "qinglong")
+            precondition(request.value(forHTTPHeaderField: "X-Proxy") == nil,
+                         "Token and API requests must use the original address without an automatic proxy")
             if request.url!.path.hasSuffix("auth/token") {
                 tokenRequests += 1
                 let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
@@ -174,6 +184,17 @@ private actor QinglongTestFRP: FRPHTTPAccess {
         precondition(list.count == 2 && listRequests == 2 && tokenRequests == 1)
         _ = try await client.list(.tasks)
         precondition(tokenRequests == 1, "Token must be cached")
+        let previousLogs = Set(HakoLogStore.shared.snapshot().entries.map(\.id))
+        QinglongMockProtocol.respond { request in
+            precondition(request.url!.path == "/panel/open/scripts" && request.httpMethod == "PUT")
+            precondition(request.value(forHTTPHeaderField: "X-Proxy") == nil)
+            return (200, #"{"code":200}"#)
+        }
+        _ = try await client.call(["scripts"], method: "PUT", body: .fields(["content": "restoration-private-script-content"]))
+        let newLogs = HakoLogStore.shared.snapshot().entries.filter { !previousLogs.contains($0.id) }.map(\.text).joined()
+        for secret in ["restoration-private-script-content", connection.clientSecret, "test-access-token"] {
+            precondition(!newLogs.contains(secret), "Restoring transport must preserve payload privacy")
+        }
         let manualTask = QinglongItem(resource: .tasks, raw: try json(#"{"id":17,"name":"manual-only","status":1,"isDisabled":1}"#))
         let disabledRunning = QinglongItem(resource: .tasks, raw: try json(#"{"id":17,"status":0,"isDisabled":1}"#))
         let disabledQueued = QinglongItem(resource: .tasks, raw: try json(#"{"id":17,"status":3,"isDisabled":1}"#))
