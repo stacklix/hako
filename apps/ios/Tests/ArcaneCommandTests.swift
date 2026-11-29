@@ -167,7 +167,7 @@ private actor OutputProbe {
         } catch let error as URLError { precondition(error.code == .networkConnectionLost) }
         let connection = try ArcaneConnection(name: "Test", address: "https://example.com/proxy", apiKey: "private").normalized()
         let request = try ArcaneSocketTerminal.request(connection, environment: "remote", container: "container", shell: "/bin/sh", columns: 120, rows: 40)
-        precondition(request.url?.scheme == "wss" && request.url?.path == "/proxy/api/environments/remote/ws/containers/container/terminal")
+        precondition(request.url?.scheme == "wss" && request.url?.path == "/proxy/api/agents/remote/ws/containers/container/terminal")
         precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "private" && !request.url!.absoluteString.contains("private"))
         expectFailure { _ = try ArcaneSocketTerminal.request(connection, environment: "remote", container: "container", shell: "/bin/sh -c bad", columns: 80, rows: 24) }
         print("PASS: command templates/quoting/redaction/JSON, stable scope, split terminal records/UTF8, exit codes, auth, failed/uncertain sends, timeout and no retries")

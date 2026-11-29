@@ -74,7 +74,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         }
         WorkspaceMockProtocol.respond { request in
             precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
-            precondition(request.url!.path == "/proxy/api/environments/remote/projects")
+            precondition(request.url!.path == "/proxy/api/agents/remote/projects")
             return (200, envelope(#"[{"id":"p1","name":"app","path":"/projects/app"}]"#))
         }
         let projects = try await client.projects("remote")
@@ -95,8 +95,9 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
 
         var writes = 0
         WorkspaceMockProtocol.respond { request in
+            if request.httpMethod == "GET" { return (200, envelope(treeJSON.replacingOccurrences(of: "r1", with: "r2"))) }
             writes += 1
-            precondition(request.httpMethod == "PUT" && request.url!.path.hasSuffix("/p1/workspace"))
+            precondition(request.httpMethod == "PATCH" && request.url!.path.hasSuffix("/p1/workspace"))
             let type = request.value(forHTTPHeaderField: "Content-Type")!
             let boundary = String(type.split(separator: "=").last!)
             let body = String(data: readBody(request), encoding: .utf8)!
@@ -112,10 +113,10 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             precondition(changes[0]["relativePath"] as? String == path && changes[0]["operation"] as? String == "update_file")
             precondition(changes[0]["uploadIndex"] as? Int == 0 && changes[0]["baselineIndex"] as? Int == 1)
             precondition(parts[1].hasSuffix("\r\n\r\nnew😀\n\r\n") && parts[2].hasSuffix("\r\n\r\nold\r\n\r\n"), "Both desired and exact baseline bytes must be uploaded")
-            return (200, envelope(treeJSON))
+            return (200, envelope(#"{"message":"Project workspace updated successfully"}"#))
         }
-        _ = try await client.saveWorkspaceFile("remote", project: "p1", path: path, revision: "r1", baseline: "old\r\n", content: "new😀\n")
-        precondition(writes == 1)
+        let refreshedTree = try await client.saveWorkspaceFile("remote", project: "p1", path: path, revision: "r1", baseline: "old\r\n", content: "new😀\n")
+        precondition(writes == 1 && refreshedTree.fileTreeRevision == "r2")
         await failure { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "../secret", revision: "r1", baseline: "", content: "new") }
         precondition(writes == 1)
 
@@ -123,7 +124,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         WorkspaceMockProtocol.respond { request in
             if request.httpMethod == "GET" { return (200, envelope(projectJSON)) }
             writes += 1
-            precondition(request.httpMethod == "PUT" && request.url!.path.hasSuffix("/projects/p1"))
+            precondition(request.httpMethod == "PATCH" && request.url!.path.hasSuffix("/projects/p1"))
             let body = try JSONSerialization.jsonObject(with: readBody(request)) as! [String: Any]
             precondition(body.count == 1 && body["envContent"] as? String == "NEW=2\n")
             return (200, envelope(projectJSON.replacingOccurrences(of: "OLD=1", with: "NEW=2")))
@@ -142,6 +143,14 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         }
         WorkspaceMockProtocol.respond { _ in (200, bytes("{}")) }
         await failure(unknown: true) { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", revision: "r1", baseline: "old", content: "new") }
+        writes = 0
+        WorkspaceMockProtocol.respond { request in
+            if request.httpMethod == "GET" { return (503, bytes("{}")) }
+            writes += 1
+            return (200, envelope(#"{"message":"Project workspace updated successfully"}"#))
+        }
+        await failure(unknown: true) { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", revision: "r1", baseline: "old", content: "new") }
+        precondition(writes == 1, "A failed post-save refresh must never replay the acknowledged write")
         let operationsJSON = #"{"files":[{"name":"config","relativePath":"config","size":0,"isDirectory":true,"isSymlink":false,"editable":true},{"name":"settings.yml","relativePath":"config/settings.yml","size":3,"isDirectory":false,"isSymlink":false,"editable":true},{"name":"blob.bin","relativePath":"blob.bin","size":3,"isDirectory":false,"isSymlink":false,"editable":false,"readOnlyReason":"binary"},{"name":"git","relativePath":"git","size":0,"isDirectory":true,"isSymlink":false,"editable":true},{"name":"owned.yml","relativePath":"git/owned.yml","size":3,"isDirectory":false,"isSymlink":false,"editable":false,"readOnlyReason":"gitops_managed"},{"name":"link","relativePath":"link","size":1,"isDirectory":false,"isSymlink":true,"editable":false,"readOnlyReason":"symlink"}],"fileTreeRevision":"ops-r1","fileTreeTruncated":false}"#
         let operationsTree = try decoder.decode(ArcaneWorkspace.self, from: bytes(operationsJSON))
         func file(_ path: String) -> ArcaneProjectFile {
@@ -181,7 +190,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             WorkspaceMockProtocol.respond { request in
                 if request.httpMethod == "GET" { return (200, envelope(request.url!.path.hasSuffix("/compose") ? projectJSON : operationsJSON)) }
                 writes += 1
-                precondition(request.httpMethod == "PUT" && request.url!.path == "/proxy/api/environments/remote/projects/p1/workspace")
+                precondition(request.httpMethod == "PATCH" && request.url!.path == "/proxy/api/agents/remote/projects/p1/workspace")
                 precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
                 let boundary = String(request.value(forHTTPHeaderField: "Content-Type")!.split(separator: "=").last!)
                 let parts = String(data: readBody(request), encoding: .utf8)!.components(separatedBy: "--" + boundary).filter { $0.contains("Content-Disposition:") }
@@ -195,7 +204,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
                 else if expectedOperation == "create_file" {
                     precondition(change["uploadIndex"] as? Int == 0 && parts[1].components(separatedBy: "\r\n\r\n")[1] == "\r\n")
                 } else { precondition(change["newName"] == nil && change["uploadIndex"] == nil) }
-                return (200, envelope(operationsJSON))
+                return (200, envelope(#"{"message":"Project workspace updated successfully"}"#))
             }
             _ = try await client.mutateWorkspace("remote", project: project, workspace: operationsTree, mutation: operation, name: name)
             precondition(writes == 1)

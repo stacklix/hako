@@ -125,7 +125,7 @@ final class ArcaneSocketTerminal: ArcaneTerminalChannel, @unchecked Sendable {
         guard shell.hasPrefix("/"), shell.count <= 256, !shell.contains(where: { $0.isWhitespace || $0.asciiValue.map { $0 < 32 || $0 == 127 } == true }) else {
             throw ArcaneFailure(message: "请填写 Shell 的容器内绝对路径，不包含参数。")
         }
-        return try connection.request(["environments", environment, "ws", "containers", container, "terminal"],
+        return try connection.request(["agents", environment, "ws", "containers", container, "terminal"],
             query: [URLQueryItem(name: "shell", value: shell), URLQueryItem(name: "cols", value: String(max(2, min(1000, columns)))),
                     URLQueryItem(name: "rows", value: String(max(2, min(1000, rows))))], websocket: true)
     }

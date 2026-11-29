@@ -1,10 +1,10 @@
 # Arcane 容器管理
 
-iOS 首页的「容器管理」直接连接用户已有的 Arcane Manager，独立于 Hako 服务器登录。无需在 Hako 服务端增加 Docker Socket、代理或保存 Arcane 凭据。首版提供单个 Arcane 连接及其多个 Docker 环境；接口按 Arcane v2.17.1 实现，其他版本需用实例 `/api/openapi.json` 核对。
+iOS 首页的「容器管理」直接连接用户已有的 Arcane Manager，独立于 Hako 服务器登录。无需在 Hako 服务端增加 Docker Socket、代理或保存 Arcane 凭据。首版提供单个 Arcane 连接及其多个 Docker 环境；接口面向 Arcane 3.x，按 v3.2.0 官方路由核对，不再请求 2.x 接口；其他版本需用实例 `/api/openapi.json` 核对。
 
 ## 配置
 
-1. 在 Arcane 的 Settings → API Keys 创建 API Key。
+1. 在 Arcane 的 System → API Keys 创建 API Key。
 2. Hako → 容器管理 → 配置 Arcane 连接（或右上角设置），填写连接名称、服务地址和 API Key。地址可以包含反向代理基础路径，也接受以 `/api` 结尾的地址；不要填写 `/api/docs`、前端页面或查询参数。
 3. 点击「测试连接」，确认可访问的环境；点击右上角勾号保存。测试不保存输入；关闭有修改的 sheet 会询问是否放弃。
 4. 选择 Docker 环境，查看列表。手机必须能直接访问 Arcane；外网使用需自行提供 HTTPS 或 VPN。
@@ -39,7 +39,7 @@ iOS 首页的「容器管理」直接连接用户已有的 Arcane Manager，独�
 
 权限不足展示 403 提示，不自动扩大授权。未授权活动记录时仍可提交已有权限的操作，状态显示进行中并等待服务端响应。未实现创建容器、独立容器的配置重建编辑、终端和自动更新开关。
 
-列表加载完整分页（单次最多 10,000 项），按名称排序；顶部依次为紧凑的环境卡片、搜索框和独立圆角筛选按钮，选中项深色显示。可搜索名称、镜像、Compose 项目，筛选全部、异常、停止及有更新的容器；筛选按钮不展示数量，空间不足时可横向滚动。「容器」列表标题右侧显示「Compose 分组」复选框，勾选后按项目分组，取消后恢复按名称排列的列表。运行状态及其图标为绿色，停止为灰色，异常为红色；「有更新」显示在状态右侧。分组只改变展示方式，不对项目执行批量修改。列表前台可见时每 10 秒刷新，进入详情、打开设置或切后台时停止列表轮询。失败保留原数据和最近更新时间，支持下拉刷新。
+列表加载完整分页（单次最多 10,000 项），按名称排序；请求 `includeTotal=true`，遇到 `totalItems=-1` 时按 `hasNextPage` 继续读取，不将未知总数当作空列表。顶部依次为紧凑的环境卡片、搜索框和独立圆角筛选按钮，选中项深色显示。可搜索名称、镜像、Compose 项目，筛选全部、异常、停止及有更新的容器；筛选按钮不展示数量，空间不足时可横向滚动。「容器」列表标题右侧显示「Compose 分组」复选框，勾选后按项目分组，取消后恢复按名称排列的列表。运行状态及其图标为绿色，停止为灰色，异常为红色；「有更新」显示在状态右侧。分组只改变展示方式，不对项目执行批量修改。列表前台可见时每 10 秒刷新，进入详情、打开设置或切后台时停止列表轮询。失败保留原数据和最近更新时间，支持下拉刷新。
 
 同一连接复用客户端及网络会话。首次加载环境后直接读取容器，自动选择默认环境不会取消并重启首轮加载；后续轮询直接请求容器。环境卡片不显示刷新按钮，下拉刷新同时重新读取环境元数据和容器列表。
 
@@ -57,11 +57,11 @@ iOS 首页的「容器管理」直接连接用户已有的 Arcane Manager，独�
 
 ## 主机信息
 
-点击环境卡片的主机名称及状态行打开当前环境的「主机信息」，不单独增加入口行；卡片右侧的独立下拉按钮选择服务器，两个点击区域互不嵌套。本地 Manager 和远程 Agent 均通过同一个 Manager 地址访问，客户端不另外连接各主机。系统及 Docker 信息使用 `GET /api/environments/{id}/system/docker/info`；该接口返回平铺的 Docker Info，不是通用 `data` 包装。实时资源使用 `GET /api/environments/{id}/ws/system/stats?interval=2`，需要对应环境的 `system:read` 权限。接口依据 [Arcane v2.17.1 系统路由](https://github.com/getarcaneapp/arcane/blob/v2.17.1/backend/internal/system/module.go) 与 [主机指标实现](https://github.com/getarcaneapp/arcane/blob/v2.17.1/backend/api/ws/system_stats.go)。
+点击环境卡片的主机名称及状态行打开当前环境的「主机信息」，不单独增加入口行；卡片右侧的独立下拉按钮选择服务器，两个点击区域互不嵌套。本地 Manager 和远程 Agent 均通过同一个 Manager 地址访问，客户端不另外连接各主机。系统及 Docker 信息使用 `GET /api/agents/{id}/system/docker/info`；该接口返回平铺的 Docker Info，不是通用 `data` 包装。实时资源使用 `GET /api/agents/{id}/ws/system/stats?interval=2`，需要对应环境的 `system:read` 权限。接口依据 [Arcane v3.2.0 系统路由](https://github.com/getarcaneapp/arcane/blob/v3.2.0/backend/internal/system/module.go) 与 [主机指标实现](https://github.com/getarcaneapp/arcane/blob/v3.2.0/backend/api/ws/system_stats.go)。
 
 详情展示 CPU 使用率及核心数、内存与磁盘已用／总量和百分比；服务端启用并返回 GPU 信息时展示各 GPU 显存使用量。系统信息包括主机名、操作系统、内核和架构，Docker 信息包括版本、存储／日志驱动、数据目录、容器与镜像数量。磁盘仅代表 Arcane 配置的统计路径所在文件系统，默认 `/`，不是所有磁盘的容量汇总。缺失指标显示 `—`，不伪造零使用率。
 
-「网络端口」分区读取当前环境的 `GET /api/environments/{id}/ports`，完整分页并使用服务端支持的 `hostPort` 排序字段。按容器 ID 分组、容器名排序，展示 Docker 声明的所有有效端口，包括未映射到宿主机的端口。每行左侧为容器名、右侧为端口，多个端口在右侧换行；映射显示 `8080 → 80/tcp`，未映射只显示 `2019/tcp`，不展示绑定 IP、未映射提示或宿主端口 `0`。容器内按容器端口数字、协议、宿主端口固定排序；同一容器同一映射的重复条目合并，TCP／UDP、不同容器与不同目标端口分别展示。此接口提供 Docker 容器的端口，不是整机监听扫描，不包含 SSH 等宿主进程的端口，也不代表已通过防火墙对公网开放。端口列表在进入页面、返回前台和下拉刷新时更新；读取失败保留原结果并独立显示错误，不影响 CPU 等实时指标。
+「网络端口」分区读取当前环境的 `GET /api/agents/{id}/ports`，完整分页并使用服务端支持的 `hostPort` 排序字段。按容器 ID 分组、容器名排序，展示 Docker 声明的所有有效端口，包括未映射到宿主机的端口。每行左侧为容器名、右侧为端口，多个端口在右侧换行；映射显示 `8080 → 80/tcp`，未映射只显示 `2019/tcp`，不展示绑定 IP、未映射提示或宿主端口 `0`。容器内按容器端口数字、协议、宿主端口固定排序；同一容器同一映射的重复条目合并，TCP／UDP、不同容器与不同目标端口分别展示。此接口提供 Docker 容器的端口，不是整机监听扫描，不包含 SSH 等宿主进程的端口，也不代表已通过防火墙对公网开放。端口列表在进入页面、返回前台和下拉刷新时更新；读取失败保留原结果并独立显示错误，不影响 CPU 等实时指标。
 
 CPU、内存、磁盘及可用 GPU 指标每约 2 秒通过 WebSocket 更新；系统、Docker 版本及容器／镜像数量在进入页面、返回前台或下拉刷新时读取，不定时轮询。进入页面自动读取并订阅，保留下拉刷新；离开页面或进入后台取消订阅，返回后重新连接。网络断线保留上次样本并标记状态，每 5 秒重连；401／403／404 停止自动重连，显示错误并允许下拉重试。超过 15 秒没有新样本时不再标为实时。连接、环境切换及新请求会隔离旧响应，防止串用主机数据。主机资源仅查询，不触发 Docker 变更。
 
@@ -69,7 +69,7 @@ CPU、内存、磁盘及可用 GPU 指标每约 2 秒通过 WebSocket 更新；�
 
 容器详情新增「文件」Tab，浏览 Compose 所在目录及子目录，支持逐级进入目录、读取和编辑 UTF-8 文本文件。Compose YAML、`.env` 和已有的 Compose override 文件与其他项目文件统一展示。没有关联到 Arcane 项目的容器显示说明，不猜测宿主机目录；同名项目优先按 Compose 工作目录匹配，无法唯一确定时停止加载。
 
-按 [v2.17.1 官方项目接口](https://github.com/getarcaneapp/arcane/blob/v2.17.1/backend/internal/project/module.go) 实现，路径均位于 `/api/environments/{environmentID}` 下：
+按 [v3.2.0 官方项目接口](https://github.com/getarcaneapp/arcane/blob/v3.2.0/backend/internal/project/module.go) 实现，路径均位于 `/api/agents/{environmentID}` 下：
 
 | 能力 | 接口 |
 | --- | --- |
@@ -77,8 +77,8 @@ CPU、内存、磁盘及可用 GPU 指标每约 2 秒通过 WebSocket 更新；�
 | 读取 Compose、`.env`、override | `GET /projects/{projectID}/compose` |
 | 项目目录树 | `GET /projects/{projectID}/workspace` |
 | 读取文本文件 | `GET /projects/{projectID}/workspace/file?relativePath=…` |
-| 保存普通文本文件 | `PUT /projects/{projectID}/workspace`，multipart manifest + 文件内容及基线 |
-| 保存 Compose、`.env`、override | `PUT /projects/{projectID}`，只发送变更的内容字段 |
+| 保存普通文本文件 | `PATCH /projects/{projectID}/workspace`，multipart manifest + 文件内容及基线 |
+| 保存 Compose、`.env`、override | `PATCH /projects/{projectID}`，只发送变更的内容字段 |
 
 二进制、特殊文件和符号链接只显示文件信息，不提供内容预览及编辑；Git 同步管理的源文件保持只读。Git 项目的有效 `.env` 通过 Arcane 专用保存接口处理覆盖层，不修改 `.env.git` 源文件。目录列表遵守服务端的忽略目录、最大深度、条目数和文件大小限制；返回截断标志时提示列表不完整。
 
@@ -86,7 +86,7 @@ CPU、内存、磁盘及可用 GPU 指标每约 2 秒通过 WebSocket 更新；�
 
 「文件」标题下方的目录路径与右侧加号同一行，标题与路径紧凑排列；加号可在当前目录新建空文件或文件夹；长按文件／目录整行打开重命名窗口，也提供辅助功能的「重命名」动作。窗口持有当前连接、环境、项目及目录版本的快照，名称字段始终显示标签。仅接受单个名称，检查路径穿越、控制字符、长度和同名冲突。提交前重新读取项目和目录版本，结构变化时要求刷新后再操作；文件创建使用 `create_file` 和一个空内容上传，目录使用 `create_folder`，重命名使用 `rename`／`newName`，均通过 Workspace multipart 接口提交，不执行部署或重启。
 
-Arcane 的 Compose、`.env` 等保护配置不能重命名，窗口显示具体原因并禁用提交。Git 同步拥有的文件及含这些文件的目录、归档项目和符号链接也保持只读。二进制及过大文件可修改名称而不读取内容，是否允许操作最终由 Arcane 校验。所有目录修改与文件保存、容器操作互斥；失败保留名称，不自动重复写请求，结果不确定时需关闭窗口并刷新核对。成功后刷新当前目录。
+Arcane 的 Compose、`.env` 等保护配置不能重命名，窗口显示具体原因并禁用提交。Git 同步拥有的文件及含这些文件的目录、归档项目和符号链接也保持只读。二进制及过大文件可修改名称而不读取内容，是否允许操作最终由 Arcane 校验。所有目录修改与文件保存、容器操作互斥；失败保留名称，不自动重复写请求，结果不确定时需关闭窗口并刷新核对。成功后刷新当前目录。3.x Workspace PATCH 返回成功消息，客户端确认后通过 GET 重新读取目录树及 `fileTreeRevision`；后续读取失败时保留待核对状态，不重复写入。
 
 编辑器由容器详情页的单一呈现入口打开，持有打开时的项目和文件快照，不依赖异步刷新的列表分区。缺少 `.env` 时首次打开即进入空白可编辑状态，打开或关闭不创建文件，仅显式保存内容时写入服务端。
 
@@ -100,7 +100,9 @@ Arcane 的 Compose、`.env` 等保护配置不能重命名，窗口显示具体�
 
 ## 更新与操作结果
 
-「检查更新」按钮放在容器详情的「操作」页签，检查时显示进度与更新状态。确认有更新且没有检查错误时隐藏此按钮；尚未检查、没有更新或检查失败时仍显示。「镜像更新」区域统一放在「操作」页签，概览仅在「容器信息」内显示当前版本号和摘要。详情顶部在运行状态右侧以紧凑的图标和文字显示「有更新」；更新时在原位置替换为「更新中…」，不在下方重复显示，结果不确定时原位显示「更新结果待确认」。点击后弹出「更新并重启？」确认框，包含环境、容器及服务中断说明，确认后才拉取镜像并重新部署；操作受保护、忙碌或有待核对结果时禁用入口。在检查确认有更新且容器允许重新部署时显示「更新并重启」，点击直接拉取镜像并重新部署；操作期间禁用按钮并显示更新进度，有待核对的操作、文件保存或终端会话时同样禁用，避免重复提交。更新会短暂中断服务，Compose 服务的关联副本也可能重建。操作页仍保留「拉取镜像并重新部署」，调用 `POST /api/environments/{env}/containers/{id}/redeploy`。Arcane v2.17.1 会对已登记的 Compose 服务使用项目配置更新；客户端不根据旧 inspect 结果自行拼装或创建容器。服务端返回新的容器 ID 后，详情、资源和日志订阅切换到新 ID。检查更新显示版本／摘要及检查状态，不把检查失败当作没有更新。
+「检查更新」按钮放在容器详情的「操作」页签，检查时显示进度与更新状态。确认有更新且没有检查错误时隐藏此按钮；尚未检查、没有更新或检查失败时仍显示。「镜像更新」区域统一放在「操作」页签，概览仅在「容器信息」内显示当前版本号和摘要。详情顶部在运行状态右侧以紧凑的图标和文字显示「有更新」；更新时在原位置替换为「更新中…」，不在下方重复显示，结果不确定时原位显示「更新结果待确认」。点击后弹出「更新并重启？」确认框，包含环境、容器及服务中断说明，确认后才拉取镜像并重新部署；操作受保护、忙碌或有待核对结果时禁用入口。在检查确认有更新且容器允许重新部署时显示「更新并重启」，点击直接拉取镜像并重新部署；操作期间禁用按钮并显示更新进度，有待核对的操作、文件保存或终端会话时同样禁用，避免重复提交。更新会短暂中断服务，Compose 服务的关联副本也可能重建。操作页仍保留「拉取镜像并重新部署」，调用 `POST /api/agents/{env}/containers/{id}/redeploy`。Arcane v3.2.0 会对已登记的 Compose 服务使用项目配置更新；客户端不根据旧 inspect 结果自行拼装或创建容器。服务端返回新的容器 ID 后，详情、资源和日志订阅切换到新 ID。检查更新显示版本／摘要及检查状态，不把检查失败当作没有更新。
+
+启停、重启调用 `POST /api/agents/{env}/containers/{id}?action=start|stop|restart`，重新部署仍使用 `/redeploy` 子路径，删除仍使用 DELETE 并保留 `force=false`、`volumes=false`。镜像检查使用 `GET /api/agents/{env}/images/updates/check?imageRef=...`。
 
 操作页中的启停、重启、删除及重新部署使用居中的系统 `alert` 确认框，标题明确具体操作（如「重启容器？」「停止容器？」），包含环境、容器名称、各操作的影响、确认及取消按钮；「镜像更新」区域的「更新并重启」直接执行，不重复确认。重启和停止保留同一行，使用各自独立的点击区域。删除只允许已停止等可删除状态，固定 `force=false`、`volumes=false`。停止／重启自动移除容器时单独提示 Docker 的自动删除行为。
 
@@ -124,7 +126,7 @@ Arcane 自身容器依据服务端的 `redeployDisabled` 保护标记隐藏整�
 
 参数按 POSIX shell 单个字面量转义；占位符必须在引号外独立使用（或写成 `--option={{value}}`），不支持在带参数模板中使用 here-document 或反引号。单项最多 24 个参数，展开并包装后的单行执行脚本最多 3500 字节。交互式命令应从「进入终端」执行。
 
-命令与交互终端均连接 `GET /api/environments/{env}/ws/containers/{id}/terminal`，API Key 仅在请求头中传递。执行前重新核对容器仍处于运行状态。预设命令在 `/bin/sh` 中执行，先用 `stty -echo` 关闭输入回显，确认初始化后才发送实际命令；容器缺少 sh／stty 时显示错误，不发送实际命令。利用随机控制记录读取退出码，支持分帧、UTF-8 跨帧和非零退出码；不会将连接关闭或输出中的文字当作成功。等待超过 120 秒或发送后断线显示「结果待确认」，不重试；该页面需用户核对后才允许再次执行。
+命令与交互终端均连接 `GET /api/agents/{env}/ws/containers/{id}/terminal`，API Key 仅在请求头中传递。执行前重新核对容器仍处于运行状态。预设命令在 `/bin/sh` 中执行，先用 `stty -echo` 关闭输入回显，确认初始化后才发送实际命令；容器缺少 sh／stty 时显示错误，不发送实际命令。利用随机控制记录读取退出码，支持分帧、UTF-8 跨帧和非零退出码；不会将连接关闭或输出中的文字当作成功。等待超过 120 秒或发送后断线显示「结果待确认」，不重试；该页面需用户核对后才允许再次执行。
 
 结果同页显示输出、退出码、开始时间及耗时，支持复制。每个容器保留本次 App 运行期间最近 20 次结果，最多显示前 256 KB 输出；记录不跨 App 重启恢复。密码参数操作在完成后显示脱敏输出，其他操作逐步显示输出；API Key 与密码不进入可复制结果。
 
@@ -174,4 +176,4 @@ swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-maco
 
 编辑器行号测试覆盖空文件、末尾空行、连续空行、混合换行、Unicode／Emoji 的 UTF-16 偏移和行号查找，以及空引号定位与转义排除，已接入 macOS CI。iPhone 验收需检查点击空引号后直接输入、滚动和折行后的定位、双击选词、长按拖动光标、中文输入、覆盖粘贴后保存／放弃、无文本剪贴板、只读文件，以及短文件和长文件编辑时点击「收起键盘」。滚动回归需在长 YAML 文件中部和底部输入、停顿等待高亮、选词和拖动滚动，确认没有上下回跳；另检查中文候选确认、撤销／重做和 9／10、99／100、999／1000 行之间增删时的光标、颜色与折行。
 
-官方参考：[API](https://getarcane.app/docs/reference/api)、[容器](https://getarcane.app/docs/docker/containers)、[权限](https://getarcane.app/docs/access/roles)、[v2.17.1 容器实现](https://github.com/getarcaneapp/arcane/blob/v2.17.1/backend/internal/container/service.go)。
+官方参考：[API](https://getarcane.app/docs/reference/api)、[容器](https://getarcane.app/docs/docker/containers)、[权限](https://getarcane.app/docs/access/roles)、[v3.2.0 容器实现](https://github.com/getarcaneapp/arcane/blob/v3.2.0/backend/internal/container/service.go)。

@@ -19,11 +19,11 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
     }
 
     func receive(_ request: ArcaneLoadingProtocol) {
-        let path = request.request.url!.path
+        let path = Self.requestKey(request.request)
         lock.lock()
         requests.append(request.request)
-        if path.hasSuffix("/image-updates/check") { pendingUpdates.append(request) }
-        let automatic = path.hasSuffix("/environments") || path.hasSuffix("/activities") || (path.hasSuffix("/containers") && !holdsContainers)
+        if path.hasSuffix("/images/updates/check") { pendingUpdates.append(request) }
+        let automatic = path.hasSuffix("/agents") || path.hasSuffix("/activities") || (path.hasSuffix("/containers") && !holdsContainers)
             || path.hasSuffix("/projects") || path.hasSuffix("/projects/missing-env/compose") || path.hasSuffix("/projects/missing-env/workspace")
             || path.hasSuffix("/projects/missing-env/workspace/file")
         if !automatic { pending[path, default: []].append(request) }
@@ -38,7 +38,7 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
             request.complete(#"{"success":true,"data":{"files":[],"fileTreeRevision":"empty-tree","fileTreeTruncated":false}}"#)
         } else if path.hasSuffix("/projects/missing-env/workspace/file") {
             request.complete(#"{"success":true,"data":{"relativePath":"config/server.json","content":"{}\n","mimeType":"application/json","size":3,"editable":true}}"#)
-        } else if path.hasSuffix("/environments") {
+        } else if path.hasSuffix("/agents") {
             request.complete(#"{"success":true,"data":[{"id":"0","name":"Local"},{"id":"remote","name":"Remote"}]}"#)
         } else if path.hasSuffix("/activities") {
             request.complete(#"{"success":true,"data":[]}"#)
@@ -48,9 +48,14 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
         }
     }
 
+    private static func requestKey(_ request: URLRequest) -> String {
+        let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+        return parts.path + (parts.queryItems?.first { $0.name == "action" }?.value.map { "?action=" + $0 } ?? "")
+    }
+
     func count(_ suffix: String) -> Int {
         lock.lock(); defer { lock.unlock() }
-        return requests.filter { $0.url!.path.hasSuffix(suffix) }.count
+        return requests.filter { Self.requestKey($0).hasSuffix(suffix) }.count
     }
 
     func writeCount() -> Int {
@@ -60,7 +65,7 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
 
     func checkedImages() -> [String] {
         lock.lock(); defer { lock.unlock() }
-        return requests.filter { $0.url!.path.hasSuffix("/image-updates/check") }.compactMap {
+        return requests.filter { $0.url!.path.hasSuffix("/images/updates/check") }.compactMap {
             URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "imageRef" })?.value
         }
     }
@@ -122,16 +127,16 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
 
         let probe = ArcaneLoadingProtocol.probe
         await store.refresh()
-        precondition(probe.count("/environments") == 1 && probe.count("/0/containers") == 1)
+        precondition(probe.count("/agents") == 1 && probe.count("/0/containers") == 1)
         precondition(store.environmentID == "0" && store.containers.first?.id == "0-container" && !store.loading)
         await store.refresh()
-        precondition(probe.count("/environments") == 1 && probe.count("/0/containers") == 2,
+        precondition(probe.count("/agents") == 1 && probe.count("/0/containers") == 2,
                      "Polling must request containers directly after initial discovery")
         await store.refresh(forceEnvironments: true)
-        precondition(probe.count("/environments") == 2 && probe.count("/0/containers") == 3)
+        precondition(probe.count("/agents") == 2 && probe.count("/0/containers") == 3)
         store.selectEnvironment("remote")
         await store.refresh()
-        precondition(probe.count("/environments") == 2 && probe.count("/remote/containers") == 1)
+        precondition(probe.count("/agents") == 2 && probe.count("/remote/containers") == 1)
         precondition(store.containers.first?.id == "remote-container" && createdClients == 1)
         let protectedCaddy = try JSONDecoder().decode(ArcaneContainerDetails.self, from: Data(#"{"id":"caddy-protected","name":"/caddy","state":{"status":"running","running":true}}"#.utf8))
         store.start(.stop, container: protectedCaddy, environment: store.environment!)
@@ -267,8 +272,8 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         precondition(store.operationStatus(environmentID: "remote", containerID: target.id) == nil)
         let restartTarget = try JSONDecoder().decode(ArcaneContainerDetails.self, from: Data(#"{"id":"restart-source","name":"/service","state":{"status":"running","running":true,"startedAt":"2026-10-29T16:00:00Z"}}"#.utf8))
         store.start(.restart, container: restartTarget, environment: environment)
-        try await waitFor("/restart-source/restart")
-        probe.complete("/restart-source/restart", id: "unused", status: 500)
+        try await waitFor("/containers/restart-source?action=restart")
+        probe.complete("/containers/restart-source?action=restart", id: "unused", status: 500)
         try await waitForCompletion(store)
         try await waitFor("/containers/restart-source")
         precondition(store.verifyingOperation && store.pending?.previousStartedAt == "2026-10-29T16:00:00Z")
@@ -293,11 +298,11 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         let writesBeforeCheck = probe.writeCount()
         store.checkUpdates()
         store.checkUpdates()
-        try await waitFor("/image-updates/check")
+        try await waitFor("/images/updates/check")
         precondition(store.checkingUpdates && !store.canCheckUpdates && store.updateCheckProgress == "0/2")
         precondition(probe.checkedImages() == ["registry.test/a:latest"], "Repeated taps must not start duplicate checks")
         probe.completeUpdate(index: 0, body: #"{"success":true,"data":{"hasUpdate":true,"containerUpdates":{"a-one":{"hasUpdate":false},"a-two":{"hasUpdate":true}}}}"#)
-        try await waitFor("/image-updates/check", count: 2)
+        try await waitFor("/images/updates/check", count: 2)
         precondition(store.updateCheckProgress == "1/2")
         precondition(store.containers.first { $0.id == "a-one" }?.update?.hasUpdate == false)
         precondition(store.containers.first { $0.id == "a-two" }?.update?.hasUpdate == true)
@@ -308,22 +313,22 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         precondition(probe.writeCount() == writesBeforeCheck, "Image checks must never pull, redeploy or mutate containers")
 
         store.checkUpdates()
-        try await waitFor("/image-updates/check", count: 3)
+        try await waitFor("/images/updates/check", count: 3)
         store.selectEnvironment("remote")
         await store.refresh()
         store.checkUpdates()
-        try await waitFor("/image-updates/check", count: 4)
+        try await waitFor("/images/updates/check", count: 4)
         try await Task.sleep(for: .milliseconds(30))
         precondition(store.checkingUpdates && store.updateCheckProgress == "0/2" && store.updateCheckMessage == nil,
                      "A cancelled old environment check must not clear a newer check's state")
         precondition(store.containers.allSatisfy { $0.update == nil })
         probe.completeUpdate(index: 3, body: #"{"success":true,"data":{"hasUpdate":false}}"#)
-        try await waitFor("/image-updates/check", count: 5)
+        try await waitFor("/images/updates/check", count: 5)
         probe.completeUpdate(index: 4, body: #"{"success":true,"data":{"hasUpdate":false}}"#)
         try await waitForUpdateCheck(store)
 
         store.checkUpdates()
-        try await waitFor("/image-updates/check", count: 6)
+        try await waitFor("/images/updates/check", count: 6)
         probe.completeUpdate(index: 5, body: #"{"success":false,"error":"denied"}"#, status: 403)
         try await waitForUpdateCheck(store)
         precondition(store.updateCheckFailed && store.updateCheckMessage?.contains("检查中止") == true)

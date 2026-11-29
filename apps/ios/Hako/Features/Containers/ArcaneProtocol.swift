@@ -70,6 +70,7 @@ struct ArcaneEnvelope<T: Decodable>: Decodable {
 
 struct ArcanePagination: Decodable {
     let totalItems: Int
+    let hasNextPage: Bool?
 }
 
 struct ArcaneEnvironment: Decodable, Identifiable, Hashable {
@@ -82,7 +83,7 @@ struct ArcaneEnvironment: Decodable, Identifiable, Hashable {
         if enabled == false { return "已停用" }
         switch status?.lowercased() {
         case "online", "connected": return "在线"
-        case "standby": return "待命"
+        case "pending": return "等待注册"
         case "offline", "disconnected": return "离线"
         case "error": return "连接异常"
         default: return status ?? "状态未知"

@@ -22,24 +22,24 @@ final class ArcaneClient: @unchecked Sendable {
     }
 
     func environments() async throws -> [ArcaneEnvironment] {
-        try await pages(["environments"], as: ArcaneEnvironment.self)
+        try await pages(["agents"], as: ArcaneEnvironment.self)
     }
 
     func containers(_ environment: String) async throws -> [ArcaneContainer] {
-        try await pages(["environments", environment, "containers"], as: ArcaneContainer.self)
+        try await pages(["agents", environment, "containers"], as: ArcaneContainer.self)
     }
 
     func hostInfo(_ environment: String) async throws -> ArcaneHostInfo {
-        let data = try await send(request(["environments", environment, "system", "docker", "info"]))
+        let data = try await send(request(["agents", environment, "system", "docker", "info"]))
         return try ArcaneHostInfo.parse(data)
     }
 
     func hostPorts(_ environment: String) async throws -> [ArcanePortMapping] {
-        try await pages(["environments", environment, "ports"], sort: "hostPort", as: ArcanePortMapping.self)
+        try await pages(["agents", environment, "ports"], sort: "hostPort", as: ArcanePortMapping.self)
     }
 
     func hostStatsRequest(_ environment: String) throws -> URLRequest {
-        try connection.request(["environments", environment, "ws", "system", "stats"],
+        try connection.request(["agents", environment, "ws", "system", "stats"],
             query: [URLQueryItem(name: "interval", value: "2")], websocket: true)
     }
 
@@ -54,27 +54,32 @@ final class ArcaneClient: @unchecked Sendable {
             try Task.checkCancellation()
             let page: ArcaneEnvelope<[T]> = try await envelope(path,
                 query: [URLQueryItem(name: "start", value: String(items.count)), URLQueryItem(name: "limit", value: "100"),
-                        URLQueryItem(name: "sort", value: sort), URLQueryItem(name: "order", value: "asc")])
+                        URLQueryItem(name: "sort", value: sort), URLQueryItem(name: "order", value: "asc"),
+                        URLQueryItem(name: "includeTotal", value: "true")])
             for item in page.data {
                 guard seen.insert(item.id).inserted else {
                     throw ArcaneFailure(message: "资源列表在分页期间发生变化，请重新刷新。")
                 }
                 items.append(item)
             }
-            if let total = page.pagination?.totalItems, items.count >= total { return items }
+            let total = page.pagination.flatMap { $0.totalItems >= 0 ? $0.totalItems : nil }
+            if let total, items.count >= total { return items }
             if page.data.isEmpty {
-                guard page.pagination?.totalItems == nil || items.count >= page.pagination!.totalItems else {
+                guard page.pagination?.hasNextPage != true, total == nil || items.count >= total! else {
                     throw ArcaneFailure(message: "资源分页尚未完整返回，请重新刷新。")
                 }
                 return items
             }
-            if page.pagination == nil && page.data.count < 100 { return items }
+            if total == nil {
+                if page.pagination?.hasNextPage == false { return items }
+                if page.pagination?.hasNextPage == nil && page.data.count < 100 { return items }
+            }
         }
         throw ArcaneFailure(message: "资源数量超过本客户端单次加载的 10,000 项上限。")
     }
 
     func details(_ environment: String, id: String) async throws -> ArcaneContainerDetails {
-        try await read(["environments", environment, "containers", id], as: ArcaneContainerDetails.self)
+        try await read(["agents", environment, "containers", id], as: ArcaneContainerDetails.self)
     }
 
     func pinnedContainer(_ environment: String, name: String) async throws -> ArcaneContainer {
@@ -88,17 +93,17 @@ final class ArcaneClient: @unchecked Sendable {
     }
 
     func projects(_ environment: String) async throws -> [ArcaneProjectSummary] {
-        try await pages(["environments", environment, "projects"], as: ArcaneProjectSummary.self)
+        try await pages(["agents", environment, "projects"], as: ArcaneProjectSummary.self)
     }
 
     func projectDocument(_ environment: String, project: String) async throws -> ArcaneProjectDocument {
-        let value = try await read(["environments", environment, "projects", project, "compose"], as: ArcaneProjectDocument.self)
+        let value = try await read(["agents", environment, "projects", project, "compose"], as: ArcaneProjectDocument.self)
         guard value.id == project else { throw ArcaneFailure(message: "服务端返回的项目与请求不一致。") }
         return value
     }
 
     func workspace(_ environment: String, project: String) async throws -> ArcaneWorkspace {
-        let value = try await read(["environments", environment, "projects", project, "workspace"], as: ArcaneWorkspace.self)
+        let value = try await read(["agents", environment, "projects", project, "workspace"], as: ArcaneWorkspace.self)
         for entry in value.files { try ArcaneWorkspacePath.validate(entry.relativePath) }
         guard Set(value.files.map(\.relativePath)).count == value.files.count else { throw ArcaneFailure(message: "服务端返回了重复的项目文件路径。") }
         return value
@@ -106,7 +111,7 @@ final class ArcaneClient: @unchecked Sendable {
 
     func workspaceFile(_ environment: String, project: String, path: String) async throws -> ArcaneWorkspaceContent {
         try ArcaneWorkspacePath.validate(path)
-        let value = try await read(["environments", environment, "projects", project, "workspace", "file"],
+        let value = try await read(["agents", environment, "projects", project, "workspace", "file"],
                                    query: [URLQueryItem(name: "relativePath", value: path)], as: ArcaneWorkspaceContent.self)
         guard value.relativePath == path else { throw ArcaneFailure(message: "服务端返回的文件路径与请求不一致。") }
         return value
@@ -121,7 +126,7 @@ final class ArcaneClient: @unchecked Sendable {
         guard current.content(kind) == baseline else {
             throw ArcaneFailure(message: "此文件已被其他操作修改，当前草稿已保留。请重新读取服务器内容后再编辑。", status: 409)
         }
-        var request = try request(["environments", environment, "projects", project], method: "PUT")
+        var request = try request(["agents", environment, "projects", project], method: "PATCH")
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(ArcaneProjectPatch(kind: kind, content: content))
@@ -163,13 +168,20 @@ final class ArcaneClient: @unchecked Sendable {
             body.append(contents); append("\r\n")
         }
         append("--\(boundary)--\r\n")
-        var request = try request(["environments", environment, "projects", project, "workspace"], method: "PUT")
+        var request = try request(["agents", environment, "projects", project, "workspace"], method: "PATCH")
         request.timeoutInterval = 60
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
-        // baselineIndex makes the server reject concurrent edits to this file.
-        return try decodeWriteResponse(try await send(request), as: ArcaneWorkspace.self)
+        // v3 acknowledges the write with a message, not a workspace tree.
+        // Keep the new revision for the next edit without replaying the write.
+        _ = try decodeWriteResponse(try await send(request), as: ArcaneWriteMessage.self)
+        do { return try await workspace(environment, project: project) }
+        catch {
+            throw ArcaneFailure(message: "文件操作已完成，但无法读取最新目录版本。请重新读取服务器内容后继续。", outcomeUnknown: true)
+        }
     }
+
+    private struct ArcaneWriteMessage: Decodable { let message: String }
 
     private func decodeWriteResponse<T: Decodable>(_ data: Data, as: T.Type) throws -> T {
         do {
@@ -186,16 +198,20 @@ final class ArcaneClient: @unchecked Sendable {
     }
 
     func checkImageUpdates(_ environment: String, image: String) async throws -> ArcaneUpdateInfo {
-        try await read(["environments", environment, "image-updates", "check"],
+        try await read(["agents", environment, "images", "updates", "check"],
             query: [URLQueryItem(name: "imageRef", value: image)], as: ArcaneUpdateInfo.self)
     }
 
     func perform(_ action: ArcaneAction, environment: String, id: String) async throws -> String? {
-        var path = ["environments", environment, "containers", id]
+        var path = ["agents", environment, "containers", id]
         var query: [URLQueryItem] = []
         if action == .delete {
             query = [URLQueryItem(name: "force", value: "false"), URLQueryItem(name: "volumes", value: "false")]
-        } else { path.append(action.rawValue) }
+        } else if action == .redeploy {
+            path.append("redeploy")
+        } else {
+            query = [URLQueryItem(name: "action", value: action.rawValue)]
+        }
         let response = try await send(try request(path, query: query, method: action == .delete ? "DELETE" : "POST"))
         if response.isEmpty {
             if action == .redeploy { throw ArcaneFailure(message: "未收到重建后的容器 ID，请刷新列表核对更新结果。", outcomeUnknown: true) }
@@ -220,16 +236,16 @@ final class ArcaneClient: @unchecked Sendable {
     }
 
     func activities(_ environment: String) async throws -> [ArcaneActivity] {
-        try await read(["environments", environment, "activities"], query: [URLQueryItem(name: "limit", value: "100")], as: [ArcaneActivity].self)
+        try await read(["agents", environment, "activities"], query: [URLQueryItem(name: "limit", value: "100")], as: [ArcaneActivity].self)
     }
 
     func activity(_ environment: String, id: String) async throws -> ArcaneActivityDetail {
-        try await read(["environments", environment, "activities", id], as: ArcaneActivityDetail.self)
+        try await read(["agents", environment, "activities", id], as: ArcaneActivityDetail.self)
     }
 
     func downloadLogs(_ environment: String, id: String) async throws -> URL {
         do {
-            var request = try request(["environments", environment, "containers", id, "logs", "download"])
+            var request = try request(["agents", environment, "containers", id, "logs", "download"])
             request.setValue("text/plain", forHTTPHeaderField: "Accept")
             let (temporary, response) = try await HTTPTransport.download(for: request, using: session, source: .containers, secrets: [connection.apiKey])
             defer { try? FileManager.default.removeItem(at: temporary) }
@@ -248,7 +264,7 @@ final class ArcaneClient: @unchecked Sendable {
                 consume: @escaping @Sendable (Data) async throws -> Void) async throws {
         let query = kind == "logs" ? [URLQueryItem(name: "tail", value: "100"), URLQueryItem(name: "follow", value: "true"),
                                       URLQueryItem(name: "timestamps", value: "true"), URLQueryItem(name: "format", value: "json")] : []
-        let request = try connection.request(["environments", environment, "ws", "containers", id, kind], query: query, websocket: true)
+        let request = try connection.request(["agents", environment, "ws", "containers", id, kind], query: query, websocket: true)
         try await consumeSocket(request, consume: consume)
     }
 
@@ -300,7 +316,7 @@ final class ArcaneClient: @unchecked Sendable {
             guard value.success != false else { throw ArcaneFailure(message: "Arcane 返回失败状态，请检查服务端活动记录。") }
             return value
         } catch let failure as ArcaneFailure { throw failure }
-        catch { throw ArcaneFailure(message: "无法解析 Arcane 响应。请核对服务地址及版本，当前按 v2.17.1 接口实现。") }
+        catch { throw ArcaneFailure(message: "无法解析 Arcane 响应。请核对服务地址及版本，当前按 Arcane 3.x 接口实现。") }
     }
 
     private func send(_ request: URLRequest) async throws -> Data {

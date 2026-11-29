@@ -40,11 +40,11 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         let connection = ArcaneConnection(name: "NAS", address: "https://arcane.example.com/docker/api/", apiKey: "test-key")
         let normalized = try connection.normalized()
         precondition(normalized.address == "https://arcane.example.com/docker")
-        let request = try normalized.request(["environments", "0", "containers", "abc", "redeploy"], method: "POST")
-        precondition(request.url?.absoluteString == "https://arcane.example.com/docker/api/environments/0/containers/abc/redeploy")
+        let request = try normalized.request(["agents", "0", "containers", "abc", "redeploy"], method: "POST")
+        precondition(request.url?.absoluteString == "https://arcane.example.com/docker/api/agents/0/containers/abc/redeploy")
         precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
         precondition(request.url?.absoluteString.contains("test-key") == false)
-        let socket = try normalized.request(["environments", "0", "ws", "containers", "abc", "logs"], websocket: true)
+        let socket = try normalized.request(["agents", "0", "ws", "containers", "abc", "logs"], websocket: true)
         precondition(socket.url?.scheme == "wss" && socket.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
         for address in ["http://nas.local:3552", "https://user:pass@arcane.example.com", "https://arcane.example.com?token=bad", "https://arcane.example.com/#login", "file:///etc/passwd", "https://arcane.example.com/a/../b"] {
             var invalid = connection; invalid.address = address; rejected(invalid)
@@ -54,7 +54,7 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         precondition(normalizedHTTP.address == "http://192.168.1.2:3552")
         var badKey = connection; badKey.apiKey = "key\r\nHeader: injected"; rejected(badKey)
         for badID in ["../host", "..", "a/b", "x?api-key=leak", "x#fragment", ""] {
-            do { _ = try connection.request(["environments", badID]); fatalError("Unsafe ID accepted") }
+            do { _ = try connection.request(["agents", badID]); fatalError("Unsafe ID accepted") }
             catch is ArcaneFailure { }
         }
 
@@ -162,6 +162,11 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let client = try ArcaneClient(connection: connection, session: session)
+        let hostSocket = try client.hostStatsRequest("remote")
+        precondition(hostSocket.url?.absoluteString == "wss://arcane.example.com/docker/api/agents/remote/ws/system/stats?interval=2")
+        precondition(hostSocket.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
+        let pendingAgent = try JSONDecoder().decode(ArcaneEnvironment.self, from: bytes(#"{"id":"nas","status":"pending"}"#))
+        precondition(pendingAgent.statusText == "等待注册")
         func failure(status: Int? = nil, unknown: Bool? = nil, _ action: () async throws -> Void) async {
             do { try await action(); fatalError("Expected request failure") }
             catch let error as ArcaneFailure {
@@ -173,7 +178,7 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         ArcaneMockProtocol.respond { request in
             pinRequests += 1
             precondition(request.httpMethod == "GET")
-            precondition(request.url!.path == "/docker/api/environments/env-pin/containers/sora")
+            precondition(request.url!.path == "/docker/api/agents/env-pin/containers/sora")
             precondition(request.url!.query == nil, "A pin must inspect its target directly, regardless of list filters")
             return (200, bytes(#"{"success":true,"data":{"id":"sora-id","name":"/sora","image":"sora:latest","state":{"status":"exited","running":false},"redeployDisabled":true}}"#))
         }
@@ -209,6 +214,16 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         starts = []
         let environments = try await client.environments()
         precondition(environments.count == 2 && starts == ["0", "1"])
+        starts = []
+        ArcaneMockProtocol.respond { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            precondition(query.contains(URLQueryItem(name: "includeTotal", value: "true")))
+            let start = query.first { $0.name == "start" }!.value!
+            starts.append(start)
+            return (200, bytes("{\"success\":true,\"data\":[{\"id\":\"\(start)\"}],\"pagination\":{\"totalItems\":-1,\"hasNextPage\":\(start == "0")}}"))
+        }
+        let uncounted = try await client.containers("remote")
+        precondition(uncounted.map(\.id) == ["0", "1"] && starts == ["0", "1"], "Unknown totals must not truncate the first page")
         ArcaneMockProtocol.respond { _ in (200, bytes(#"{"success":true,"data":[{"id":"same"}],"pagination":{"totalItems":2}}"#)) }
         await failure { _ = try await client.containers("0") }
         for status in [301, 401, 403, 404, 409, 429, 500] {
@@ -216,6 +231,15 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
             await failure(status: status) { _ = try await client.details("0", id: "id") }
         }
         var mutationCount = 0
+        for action in [ArcaneAction.start, .stop, .restart] {
+            ArcaneMockProtocol.respond { request in
+                precondition(request.httpMethod == "POST" && request.url!.path == "/docker/api/agents/remote/containers/old")
+                precondition(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems == [URLQueryItem(name: "action", value: action.rawValue)])
+                return (200, bytes(#"{"success":true,"data":{"message":"Container action completed"}}"#))
+            }
+            let result = try await client.perform(action, environment: "remote", id: "old")
+            precondition(result == "old")
+        }
         ArcaneMockProtocol.respond { request in
             mutationCount += 1
             precondition(request.httpMethod == "POST" && request.url!.path.hasSuffix("/old/redeploy"))
@@ -241,7 +265,7 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         let deleted = try await client.perform(.delete, environment: "0", id: "old")
         precondition(deleted == nil)
         ArcaneMockProtocol.respond { request in
-            precondition(request.httpMethod == "GET" && request.url!.path.hasSuffix("/0/image-updates/check"))
+            precondition(request.httpMethod == "GET" && request.url!.path.hasSuffix("/0/images/updates/check"))
             precondition(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "registry.example.com/team/app:latest")
             return (200, bytes(#"{"success":true,"data":{"hasUpdate":true,"containerUpdates":{"old":{"hasUpdate":false,"latestVersion":"policy-version"},"other":{"hasUpdate":true}}}}"#))
         }

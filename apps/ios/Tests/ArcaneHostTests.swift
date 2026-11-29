@@ -103,7 +103,7 @@ private final class HostMockProtocol: URLProtocol, @unchecked Sendable {
         defer { session.invalidateAndCancel() }
         let client = try ArcaneClient(connection: ArcaneConnection(name: "Test", address: "https://arcane.example/proxy", apiKey: "test-key"), session: session)
         HostMockProtocol.respond { request in
-            precondition(request.httpMethod == "GET" && request.url?.path == "/proxy/api/environments/remote/system/docker/info")
+            precondition(request.httpMethod == "GET" && request.url?.path == "/proxy/api/agents/remote/system/docker/info")
             precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
             return (200, infoBytes)
         }
@@ -112,7 +112,7 @@ private final class HostMockProtocol: URLProtocol, @unchecked Sendable {
         var portRequests = 0
         HostMockProtocol.respond { request in
             portRequests += 1
-            precondition(request.httpMethod == "GET" && request.url?.path == "/proxy/api/environments/remote/ports")
+            precondition(request.httpMethod == "GET" && request.url?.path == "/proxy/api/agents/remote/ports")
             precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
             precondition(query.contains(URLQueryItem(name: "sort", value: "hostPort")))
@@ -128,7 +128,7 @@ private final class HostMockProtocol: URLProtocol, @unchecked Sendable {
         precondition(fetchedGroups[0].ports.map(\.title) == ["80 → 80/tcp", "2019/tcp"])
         for environment in ["0", "remote"] {
             let request = try client.hostStatsRequest(environment)
-            precondition(request.url?.scheme == "wss" && request.url?.path == "/proxy/api/environments/\(environment)/ws/system/stats")
+            precondition(request.url?.scheme == "wss" && request.url?.path == "/proxy/api/agents/\(environment)/ws/system/stats")
             precondition(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key" && request.url?.absoluteString.contains("test-key") == false)
             precondition(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems == [URLQueryItem(name: "interval", value: "2")])
         }
