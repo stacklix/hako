@@ -37,7 +37,15 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
         } else if path.hasSuffix("/projects/missing-env/compose") {
             request.complete(#"{"success":true,"data":{"id":"missing-env","name":"no-env","composeContent":"services: {}","composeFileName":"compose.yaml"}}"#)
         } else if path.hasSuffix("/projects/missing-env/workspace") {
-            request.complete(#"{"success":true,"data":{"files":[],"fileTreeRevision":"empty-tree","fileTreeTruncated":false}}"#)
+            let folder = URLComponents(url: request.request.url!, resolvingAgainstBaseURL: false)!.queryItems?.first { $0.name == "path" }?.value ?? ""
+            if folder == "denied" {
+                request.complete(#"{"success":false,"error":"permission denied"}"#, status: 403)
+            } else if folder.isEmpty {
+                request.complete(#"{"success":true,"data":{"files":[],"fileTreeRevision":"empty-tree","fileTreeTruncated":false}}"#)
+            } else {
+                let child = folder == "data" ? "nested" : "config.txt"
+                request.complete("{\"success\":true,\"data\":{\"files\":[{\"name\":\"\(child)\",\"relativePath\":\"\(folder)/\(child)\",\"size\":0,\"isDirectory\":\(folder == "data"),\"isSymlink\":false,\"editable\":true}],\"fileTreeRevision\":\"empty-tree\",\"fileTreeTruncated\":false}}")
+            }
         } else if path.hasSuffix("/projects/missing-env/workspace/file") {
             request.complete(#"{"success":true,"data":{"relativePath":"config/server.json","content":"{}\n","mimeType":"application/json","size":3,"editable":true}}"#)
         } else if path.hasSuffix("/agents") {
@@ -149,6 +157,17 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         let files = ArcaneFilesData()
         await files.load(client: client, environment: "remote", name: "no-env", workingDir: nil)
         precondition(files.error == nil && files.project?.envContent == nil && files.workspace?.files.isEmpty == true)
+        for folder in ["data", "data/nested", "data/nested", "data", ""] {
+            await files.load(client: client, environment: "remote", name: "no-env", workingDir: nil, folder: folder)
+            precondition(files.error == nil && files.workspace?.folderPath == folder)
+            if !folder.isEmpty {
+                precondition(files.files.contains { ArcaneWorkspacePath.parent($0.id) == folder }, "Load children from the requested directory, including on refresh")
+            }
+        }
+        await files.load(client: client, environment: "remote", name: "no-env", workingDir: nil, folder: "denied")
+        precondition(files.error != nil && files.workspace == nil && files.files.isEmpty,
+                     "A failed directory read must not display stale data as an empty or successful directory")
+        await files.load(client: client, environment: "remote", name: "no-env", workingDir: nil)
         let envFile = files.files.first { $0.kind == .env }!
         let editorSession = ArcaneFileEditorSession(environment: "remote", project: files.project!, initialFile: envFile)
         let editor = ArcaneFileEditorData()

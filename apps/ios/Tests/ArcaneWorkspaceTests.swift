@@ -85,6 +85,33 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         }
         let tree = try await client.workspace("remote", project: "p1")
         precondition(tree.fileTreeRevision == "r1" && tree.files.first?.relativePath == "nested/config.txt")
+        // Arcane 3.2 returns direct children only. Every navigation, including
+        // a reload or returning to root, must request that folder explicitly.
+        var listedFolders: [String] = []
+        WorkspaceMockProtocol.respond { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems ?? []
+            let folder = query.first(where: { $0.name == "path" })?.value ?? ""
+            listedFolders.append(folder)
+            precondition(request.httpMethod == "GET" && request.url!.path.hasSuffix("/p1/workspace"))
+            let relative = folder.isEmpty ? "data" : folder == "data" ? "data/配置 #1" : folder + "/config.txt"
+            let directory = folder.isEmpty || folder == "data"
+            let response: [String: Any] = ["files": [["name": relative.split(separator: "/").last.map(String.init)!,
+                "relativePath": relative, "size": 0, "isDirectory": directory, "isSymlink": false, "editable": true]],
+                "fileTreeRevision": "r1", "fileTreeTruncated": false]
+            return (200, try JSONSerialization.data(withJSONObject: ["success": true, "data": response]))
+        }
+        for folder in ["", "data", "data/配置 #1", "data/配置 #1", "data", ""] {
+            let listing = try await client.workspace("remote", project: "p1", folder: folder)
+            precondition(listing.folderPath == folder && listing.files.count == 1)
+            precondition(ArcaneWorkspacePath.parent(listing.files[0].relativePath) == folder)
+            if folder == "data/配置 #1" {
+                let plan = try ArcaneWorkspaceMutation.createFile(parent: folder).plan(name: "new.txt", project: project, workspace: listing)
+                precondition(plan.target == folder + "/new.txt", "A listed folder need not appear among its own children")
+            }
+        }
+        precondition(listedFolders == ["", "data", "data/配置 #1", "data/配置 #1", "data", ""])
+        await failure { _ = try await client.workspace("remote", project: "p1", folder: "../outside") }
+        precondition(listedFolders.count == 6, "Reject traversal before sending a request")
         WorkspaceMockProtocol.respond { request in
             let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
             precondition(parts.queryItems == [URLQueryItem(name: "relativePath", value: path)])
@@ -227,7 +254,15 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             }
             precondition(writes == 1, "Create and rename operations must never retry automatically")
         }
-        print("PASS: Arcane project resolution, file path isolation, binary/read-only metadata, multipart baselines, protected configuration patches, conflicts and write uncertainty/no retry")
+        let privateHeader = "hako-private-header-fixture-f84c1d"
+        WorkspaceMockProtocol.respond { _ in
+            (200, try JSONSerialization.data(withJSONObject: ["success": true, "data": ["relativePath": "Caddyfile", "content": "header X-App-Token " + privateHeader, "mimeType": "text/plain", "size": 80, "editable": true]]))
+        }
+        let caddyFile = try await client.workspaceFile("remote", project: "p1", path: "Caddyfile")
+        precondition(caddyFile.content?.contains(privateHeader) == true, "UI can read real Header values")
+        let recorded = HakoLogStore.shared.snapshot().entries.map { $0.message + $0.detail }.joined()
+        precondition(!recorded.contains(privateHeader), "Reading Caddyfile through the ordinary file browser must not leak Header values into Hako logs")
+        print("PASS: Arcane project resolution, file paths, multipart writes, conflicts/no retry and project-file log privacy")
     }
 
     private static func readBody(_ request: URLRequest) -> Data {

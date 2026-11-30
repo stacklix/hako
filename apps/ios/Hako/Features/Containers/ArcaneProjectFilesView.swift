@@ -16,7 +16,7 @@ struct ArcaneProjectFilesSection: View {
     @State private var bookmarks: [String: String] = [:]
 
     private var context: String {
-        "\(store.connection?.id ?? "")-\(environment)-\(projectName ?? "")-\(workingDir ?? "")-\(refreshID)-\(reloadID)"
+        "\(store.connection?.id ?? "")-\(environment)-\(projectName ?? "")-\(workingDir ?? "")-\(folder)-\(refreshID)-\(reloadID)"
     }
     private var entries: [ArcaneProjectFile] {
         data.files.filter { ArcaneWorkspacePath.parent($0.relativePath) == folder }.sorted {
@@ -43,7 +43,7 @@ struct ArcaneProjectFilesSection: View {
                 Text(error).font(.footnote).foregroundStyle(.orange).arcaneRowSeparators()
                 Button("重新读取目录") { reloadID = UUID() }.arcaneRowSeparators()
             }
-            if data.workspace != nil {
+            if data.workspace?.folderPath == folder && !data.loading {
                 if data.workspace?.fileTreeTruncated == true {
                     Text("目录超过 Arcane 的文件数量或深度限制，当前列表未完整返回。")
                         .font(.footnote).foregroundStyle(.orange).arcaneRowSeparators()
@@ -63,7 +63,7 @@ struct ArcaneProjectFilesSection: View {
                         } label: {
                             Image(systemName: "plus").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
-                        .disabled(data.project == nil || data.workspace == nil || data.project?.isArchived == true || data.loading || store.operationRunning || store.fileSaveRunning || store.pending != nil)
+                        .disabled(data.project == nil || data.workspace?.folderPath != folder || data.project?.isArchived == true || data.loading || store.operationRunning || store.fileSaveRunning || store.pending != nil)
                         .accessibilityLabel("在当前目录添加文件或文件夹")
                     }
                 }
@@ -111,7 +111,7 @@ struct ArcaneProjectFilesSection: View {
 
     private func presentMutation(_ mutation: ArcaneWorkspaceMutation) {
         guard let connection = store.connection, let project = data.project, let workspace = data.workspace,
-              !data.loading, !store.operationRunning, !store.fileSaveRunning, store.pending == nil else { return }
+              workspace.folderPath == folder, !data.loading, !store.operationRunning, !store.fileSaveRunning, store.pending == nil else { return }
         openMutation(ArcaneFileMutationSession(connectionID: connection.id, environment: environment,
             project: project, workspace: workspace, mutation: mutation))
     }
@@ -125,8 +125,7 @@ struct ArcaneProjectFilesSection: View {
     private func reload() async {
         guard let projectName, !projectName.isEmpty else { return }
         do {
-            await data.load(client: try store.client(), environment: environment, name: projectName, workingDir: workingDir)
-            if !Task.isCancelled, !folder.isEmpty, !data.files.contains(where: { $0.isDirectory && $0.id == folder }) { folder = "" }
+            await data.load(client: try store.client(), environment: environment, name: projectName, workingDir: workingDir, folder: folder)
         } catch { data.fail(error) }
     }
 }

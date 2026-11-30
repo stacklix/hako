@@ -43,6 +43,7 @@ internal sealed partial class CodeWorkshop
             if (jobs.ContainsKey(id) || System.IO.File.Exists(JobPath(id)))
             {
                 var old = GetJob(id);
+                if (old.SidechatDeleted) throw new WorkshopException("codex_sidechat_deleted", "此侧聊已删除。");
                 if (old.Fingerprint != fingerprint) throw new WorkshopException("codex_request_conflict", "请求 ID 已用于其他操作。");
                 return Summary(old);
             }

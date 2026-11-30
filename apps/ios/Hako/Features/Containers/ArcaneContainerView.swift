@@ -10,6 +10,7 @@ struct ArcaneContainerView: View {
     let container: ArcaneContainer
     @StateObject private var live = ArcaneLiveData()
     @StateObject private var data = ArcaneContainerData()
+    @StateObject private var caddy = CaddyProxyData()
     @State private var containerID: String
     @State private var update: ArcaneContainerUpdate?
     @State private var error: String?
@@ -104,7 +105,9 @@ struct ArcaneContainerView: View {
                     projectName: details?.project ?? container.project,
                     workingDir: details?.composeInfo?.workingDir ?? container.labels?["com.docker.compose.project.working_dir"], refreshID: revision,
                     scrollToFile: scrollToFile, openEditor: { fileEditor = $0 }, openMutation: { fileMutation = $0 })
-            } else if let details {
+            } else if tab == "proxy", caddy.available, let details {
+                CaddyProxySection(store: store, data: caddy, agent: environment.id, details: details)
+            } else if tab == "commands", let details {
                 ArcaneCommandsSection(store: store, environment: environment, details: details) { snapshot, connectionID in
                     terminalSession = ArcaneTerminalPresentation(details: snapshot, connectionID: connectionID)
                 }
@@ -166,11 +169,12 @@ struct ArcaneContainerView: View {
     }
 
     private var detailTabs: some View {
-        HakoUnderlineTabs(title: "详情页签", options: ["overview", "logs", "files", "commands"], selection: $tab) {
+        HakoUnderlineTabs(title: "详情页签", options: caddy.available ? ["overview", "logs", "files", "proxy", "commands"] : ["overview", "logs", "files", "commands"], selection: $tab) {
             switch $0 {
             case "overview": return "概览"
             case "logs": return "日志"
             case "files": return "文件"
+            case "proxy": return "反向代理"
             default: return "操作"
             }
         }
@@ -266,6 +270,7 @@ struct ArcaneContainerView: View {
         }
         .onAppear { visible = true }
         .onDisappear { visible = false; removeExport() }
+        .onChange(of: caddy.available) { _, available in if !available && tab == "proxy" { tab = "overview" } }
         .onChange(of: store.lastChange?.id) { _, _ in
             guard let change = store.lastChange, change.environmentID == environment.id, change.originalID == containerID else { return }
             guard let replacement = change.replacementID else { dismiss(); return }
@@ -278,6 +283,11 @@ struct ArcaneContainerView: View {
                 await refreshDetails()
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
             }
+        }
+        .task(id: "\(store.connection?.id ?? "")-\(environment.id)-\(containerID)-\(details?.project ?? "")-\(revision)") {
+            guard let details, let client = try? store.client() else { return }
+            await caddy.load(client: client, agent: environment.id, details: details)
+            if !caddy.available, tab == "proxy" { tab = "overview" }
         }
         .task(id: statsKey) {
             guard active, isRunning else { return }

@@ -25,6 +25,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var headers: [QinglongHeader] = []
     var allowHTTP = false
     var localAddress: String?
+    var localHeaders: [QinglongHeader]?
 
     func normalized() throws -> Self {
         var result = self
@@ -38,10 +39,16 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.localAddress = try normalizeAddress(localAddress)
         } else { result.localAddress = nil }
+        result.headers = try Self.normalizedHeaders(headers)
+        result.localHeaders = try localHeaders.map { try Self.normalizedHeaders($0) }
+        return result
+    }
+
+    private static func normalizedHeaders(_ headers: [QinglongHeader]) throws -> [QinglongHeader] {
         let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
         let reserved = Set(["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"])
         var seen = Set<String>()
-        result.headers = []
+        var result: [QinglongHeader] = []
         for var header in headers {
             header.name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if header.name.isEmpty && header.value.isEmpty { continue }
@@ -50,7 +57,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
                   !header.value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
                 throw QinglongFailure(message: "自定义请求头名称无效、重复或与内置请求头冲突；值不能包含换行。")
             }
-            result.headers.append(header)
+            result.append(header)
         }
         return result
     }

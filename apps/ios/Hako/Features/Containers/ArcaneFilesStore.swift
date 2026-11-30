@@ -61,8 +61,9 @@ import Combine
 
     func fail(_ error: Error) { ticket = nil; self.error = error.localizedDescription; loading = false }
 
-    func load(client: ArcaneClient, environment: String, name: String, workingDir: String?) async {
+    func load(client: ArcaneClient, environment: String, name: String, workingDir: String?, folder: String = "") async {
         let current = UUID(); ticket = current; loading = true; error = nil
+        workspace = nil
         let context = "\(client.connection.id):\(environment):\(name):\(workingDir ?? "")"
         if self.context != context { self.context = context; project = nil; workspace = nil }
         defer { if ticket == current { loading = false } }
@@ -70,7 +71,7 @@ import Combine
             let projects = try await client.projects(environment)
             let match = try ArcaneProjectSummary.resolve(projects, name: name, workingDir: workingDir)
             async let document = client.projectDocument(environment, project: match.id)
-            async let tree = client.workspace(environment, project: match.id)
+            async let tree = client.workspace(environment, project: match.id, folder: folder)
             let (value, workspace) = try await (document, tree)
             for file in value.configurationFiles { try ArcaneWorkspacePath.validate(file.relativePath) }
             try Task.checkCancellation()

@@ -227,17 +227,18 @@ struct ArcaneExecDecoder {
 }
 
 enum ArcaneCommandExecutor {
-    static func script(_ command: String, token: String) throws -> String {
+    static func script(_ command: String, token: String, maxBytes: Int = 3500) throws -> String {
         let script = "sh -c \(ArcaneCommandDefinition.quote(command)) </dev/null; hako_exit=$?; printf '\\036\(token):exit:%s\\037' \"$hako_exit\"; exit\n"
-        guard script.utf8.count <= 3500 else { throw ArcaneFailure(message: "展开后的命令过长，请缩短模板或参数。") }
+        guard script.utf8.count <= min(maxBytes, 1_048_576), script.split(separator: "\n").allSatisfy({ $0.utf8.count <= 3500 }) else { throw ArcaneFailure(message: "展开后的命令过长，请缩短模板或参数。") }
         return script
     }
     static func run(channel: any ArcaneTerminalChannel, command: String, seconds: UInt64 = 120,
                     initializationSeconds: UInt64 = 10,
+                    maxScriptBytes: Int = 3500,
                     token: String = UUID().uuidString.replacingOccurrences(of: "-", with: ""),
                     progress: @escaping @Sendable (String) async -> Void = { _ in },
                     consume: @escaping @Sendable (Data) async -> Void) async throws -> Int {
-        let script = try script(command, token: token)
+        let script = try script(command, token: token, maxBytes: maxScriptBytes)
         let state = ArcaneExecutionState()
         return try await withTaskCancellationHandler {
             defer { channel.close() }

@@ -56,12 +56,14 @@ struct QinglongConnectionEditor: View {
     @State private var draft: QinglongConnection
     @State private var testing = false
     @State private var headersEnabled: Bool
+    @State private var localHeadersEnabled: Bool
     @State private var testResult: String?
     @State private var error: String?
     @State private var deleting = false
     init(store: QinglongStore, initial: QinglongConnection, embedded: Bool = false) {
         self.store = store; self.embedded = embedded; _draft = State(initialValue: initial)
         _headersEnabled = State(initialValue: !initial.headers.isEmpty)
+        _localHeadersEnabled = State(initialValue: !(initial.localHeaders ?? []).isEmpty)
     }
     var body: some View {
         QinglongSheet("连接设置", disabled: testing || store.busy, embedded: embedded, save: save) {
@@ -74,20 +76,13 @@ struct QinglongConnectionEditor: View {
             } footer: {
                 Text("两个地址应指向同一青龙面板并共用应用凭据。可信 Wi-Fi 下使用内网地址，其他网络使用公网地址；未填内网地址时使用公网地址。连接失败不会切换地址。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。")
             }
-            Section {
-            Toggle("添加自定义请求头", isOn: $headersEnabled).font(.subheadline)
-                .onChange(of: headersEnabled) { _, enabled in if enabled && draft.headers.isEmpty { draft.headers.append(QinglongHeader()) } }
-            if headersEnabled {
-                ForEach($draft.headers) { $header in
-                    VStack(alignment: .leading, spacing: 8) {
-                        QinglongTextField("Header 名称", text: $header.name)
-                        QinglongTextField("Header 值", text: $header.value, secure: true)
-                        if draft.headers.count > 1 { Button("移除此请求头", role: .destructive) { draft.headers.removeAll { $0.id == header.id } }.font(.caption) }
-                    }
-                }
-                Button("添加另一条请求头", systemImage: "plus") { draft.headers.append(QinglongHeader()) }.buttonStyle(QinglongInlineButtonStyle())
-            }
-            if [draft.address, draft.localAddress ?? ""].contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") }) { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
+            headerSection("公网自定义请求头", enabled: $headersEnabled, headers: $draft.headers,
+                          footer: "仅访问公网地址时发送。")
+            headerSection("内网自定义请求头", enabled: $localHeadersEnabled,
+                          headers: Binding(get: { draft.localHeaders ?? [] }, set: { draft.localHeaders = $0 }),
+                          footer: "仅访问内网地址时发送，与公网请求头分别设置。")
+            if [draft.address, draft.localAddress ?? ""].contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") }) {
+                Section { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
             }
             Section {
                 HStack(spacing: 12) {
@@ -120,14 +115,48 @@ struct QinglongConnectionEditor: View {
             }
         }
         .disabled(testing || store.busy)
-        .onChange(of: draft) { _, _ in testResult = nil; error = nil }
+        .onChange(of: connectionDraft) { _, _ in testResult = nil; error = nil }
         .hakoDeleteConfirmation(Text("删除此连接？"), isPresented: $deleting,
                                 disabled: testing || store.busy) {
             do { try store.remove(draft.id); dismiss() } catch { self.error = error.localizedDescription }
         }
     }
+    private func headerSection(_ title: String, enabled: Binding<Bool>, headers: Binding<[QinglongHeader]>, footer: String) -> some View {
+        Section {
+            Toggle("添加自定义请求头", isOn: enabled).font(.subheadline)
+                .accessibilityLabel(title)
+                .onChange(of: enabled.wrappedValue) { _, value in
+                    if value && headers.wrappedValue.isEmpty { headers.wrappedValue.append(QinglongHeader()) }
+                }
+            if enabled.wrappedValue {
+                ForEach(headers) { $header in
+                    VStack(alignment: .leading, spacing: 8) {
+                        QinglongTextField("Header 名称", text: $header.name)
+                        QinglongTextField("Header 值", text: $header.value, secure: true)
+                        if headers.wrappedValue.count > 1 {
+                            Button("移除此请求头", role: .destructive) {
+                                headers.wrappedValue.removeAll { $0.id == header.id }
+                            }.font(.caption)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                }
+                Button("添加另一条请求头", systemImage: "plus") {
+                    headers.wrappedValue.append(QinglongHeader())
+                }.buttonStyle(QinglongInlineButtonStyle())
+            }
+        } header: { Text(title) } footer: { Text(footer) }
+    }
+    private var connectionDraft: QinglongConnection {
+        var value = draft
+        if !headersEnabled { value.headers = [] }
+        if !localHeadersEnabled { value.localHeaders = nil }
+        return value
+    }
     private func save() {
-        do { var value = draft; if !headersEnabled { value.headers = [] }; try store.save(value); dismiss() }
+        do { try store.save(connectionDraft); dismiss() }
         catch { self.error = error.localizedDescription }
     }
     private func test() {
@@ -135,8 +164,7 @@ struct QinglongConnectionEditor: View {
         Task {
             defer { testing = false }
             do {
-                var value = draft; if !headersEnabled { value.headers = [] }
-                let api = try QinglongStore.makeClient(value); try await api.testConnection()
+                let api = try QinglongStore.makeClient(connectionDraft); try await api.testConnection()
                 testResult = "当前网络连接成功，应用凭据有效；另一地址尚未验证。"
             } catch { self.error = error.localizedDescription }
         }

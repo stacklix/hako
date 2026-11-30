@@ -8,6 +8,7 @@ struct SwissArmyKnifeRandomStringView: View {
     @State private var copied = false
     @State private var generationError: String?
     @FocusState private var editingLength: Bool
+    @FocusState private var editingSymbols: Bool
 
     private var configuration: RandomStringGenerator {
         var configuration = options
@@ -41,6 +42,45 @@ struct SwissArmyKnifeRandomStringView: View {
                 Text("长度为 1–1024 位，每种勾选的字符类型至少包含一个字符。标点符号使用英文半角字符，不包含空格。")
             }
 
+            if options.includesPunctuation {
+                Section {
+                    Picker("兼容性范围", selection: $options.punctuationPreset) {
+                        ForEach(RandomStringGenerator.PunctuationPreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    if options.punctuationPreset == .custom {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("自定义标点集合")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            TextField("例如：!@#_-", text: $options.customPunctuation, axis: .vertical)
+                                .font(.body.monospaced())
+                                .lineLimit(2...4)
+                                .keyboardType(.asciiCapable)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .focused($editingSymbols)
+                                .accessibilityLabel("自定义标点集合")
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("实际使用（\(configuration.punctuationCharacters.count) 个）")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text(configuration.punctuationCharacters.isEmpty ? "尚未设置" : String(configuration.punctuationCharacters))
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                } header: {
+                    Text("标点符号范围")
+                } footer: {
+                    Text("S 到 D 按跨环境兼容性由高到低排列，所选范围包含更高等级的符号；具体使用仍需遵循目标系统的字符规则。只从显示的集合中生成标点，自定义集合自动去重。")
+                }
+            }
+
             Section {
                 if let message = configuration.validationMessage ?? generationError {
                     Text(message)
@@ -48,6 +88,7 @@ struct SwissArmyKnifeRandomStringView: View {
                 }
                 Button {
                     editingLength = false
+                    editingSymbols = false
                     do {
                         result = try configuration.generate()
                         copied = false
@@ -93,7 +134,7 @@ struct SwissArmyKnifeRandomStringView: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("完成") { editingLength = false }
+                Button("完成") { editingLength = false; editingSymbols = false }
             }
         }
     }

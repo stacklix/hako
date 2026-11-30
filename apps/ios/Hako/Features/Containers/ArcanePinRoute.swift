@@ -6,7 +6,7 @@ struct ArcanePinRoute: Equatable {
     let containerName: String
     let tab: String
 
-    static let tabs = ["overview", "logs", "files", "commands"]
+    static let tabs = ["overview", "logs", "files", "proxy", "commands"]
 
     init(connectionID: String, environmentID: String, containerName: String, tab: String) {
         self.connectionID = connectionID; self.environmentID = environmentID

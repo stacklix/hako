@@ -23,6 +23,7 @@ internal sealed class WorkshopJob
     public string Cwd { get; set; } = "";
     public string? ThreadId { get; set; }
     public string? ParentThreadId { get; set; }
+    public bool SidechatDeleted { get; set; }
     public string? InheritedTurnId { get; set; }
     public string? TurnId { get; set; }
     public string State { get; set; } = "starting";
@@ -159,6 +160,9 @@ internal sealed partial class CodeWorkshop
         lock (gate)
         {
             RecoverJobs();
+            if (threadId.Length > 0 && SidechatRoot(threadId)?.SidechatDeleted == true ||
+                jobs.TryGetValue(id, out var deletedRequest) && deletedRequest.SidechatDeleted)
+                throw new WorkshopException("codex_sidechat_deleted", "此侧聊已删除，请新建侧聊。");
             if (jobs.ContainsKey(id) || File.Exists(JobPath(id)))
             {
                 var old = GetJob(id);

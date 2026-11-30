@@ -218,6 +218,9 @@ struct WorkshopSession: Codable, Identifiable, Hashable, Sendable {
     var parentThreadId: String? = nil
 
     var inProgress: Bool { ["starting", "running", "waiting", "stopping", "finishing", "queued", "steering"].contains(state) }
+    var canDeleteSidechat: Bool {
+        parentThreadId != nil && UUID(uuidString: id) != nil && !inProgress && state != "paused"
+    }
 
     var listTitle: String {
         let lines = title.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }

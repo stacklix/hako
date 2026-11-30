@@ -242,6 +242,8 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
 
     private async Task<JsonElement> ThreadAsync(string id, bool history, CancellationToken token)
     {
+        if (SidechatRoot(id)?.SidechatDeleted == true)
+            throw new WorkshopException("codex_sidechat_deleted", "此侧聊已删除。");
         var response = await ReadAsync("thread/read", new { threadId = id, includeTurns = history }, token);
         var thread = CodexJson.Field(response, "thread");
         if (ApplicationFor(CodexJson.Text(thread, "cwd")) is null)

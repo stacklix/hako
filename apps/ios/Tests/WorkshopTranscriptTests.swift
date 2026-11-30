@@ -7,6 +7,22 @@ import Foundation
 
     static func main() async throws {
         do {
+            let id = UUID().uuidString
+            let parent = UUID().uuidString
+            func session(_ state: String, id: String = id, parent: String? = parent) -> WorkshopSession {
+                WorkshopSession(id: id, title: "侧聊", applicationId: "app", cwd: "/project", preview: "",
+                    updatedAt: 1, state: state, operationId: nil, parentThreadId: parent)
+            }
+            let sidechat = session("completed")
+            precondition(sidechat.canDeleteSidechat)
+            for state in ["starting", "running", "waiting", "stopping", "finishing", "queued", "paused", "steering"] {
+                precondition(!session(state).canDeleteSidechat, "Active or queued sidechats cannot be deleted")
+            }
+            precondition(session("failed").canDeleteSidechat)
+            precondition(!session("completed", parent: nil).canDeleteSidechat, "Main sessions cannot use sidechat deletion")
+            precondition(!session("completed", id: "pending-request").canDeleteSidechat, "Unconfirmed sidechat creation cannot be deleted")
+        }
+        do {
             let activity = WorkshopAgentActivity(agentId: "child", name: "Pascal", action: "started", task: "检查", state: "running", summary: "")
             let first = WorkshopEntry(kind: "subagents", id: "start", text: "", role: "", state: "", truncated: false, turnId: "round", agents: [activity])
             var update = first; update.agents?[0].state = "completed"

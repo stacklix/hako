@@ -97,6 +97,10 @@ struct ArcaneWorkspace: Decodable {
     let files: [ArcaneWorkspaceEntry]
     let fileTreeRevision: String
     let fileTreeTruncated: Bool
+    // Request context, not part of Arcane's response. A listing contains only
+    // the immediate children of this folder, not the entire project tree.
+    var folderPath = ""
+    private enum CodingKeys: String, CodingKey { case files, fileTreeRevision, fileTreeTruncated }
 }
 
 struct ArcaneWorkspaceEntry: Decodable, Identifiable {
@@ -205,7 +209,7 @@ enum ArcaneWorkspaceMutation {
 
     func plan(name: String, project: ArcaneProjectDocument, workspace: ArcaneWorkspace) throws -> ArcaneWorkspaceMutationPlan {
         if let reason = restriction(project: project, workspace: workspace) { throw ArcaneFailure(message: reason) }
-        if !parent.isEmpty {
+        if !parent.isEmpty && parent != workspace.folderPath {
             try ArcaneWorkspacePath.validate(parent)
             guard let directory = workspace.files.first(where: { $0.id == parent }), directory.isDirectory, !directory.isSymlink else {
                 throw ArcaneFailure(message: "当前目录已改变或不支持写入，请重新读取目录。")

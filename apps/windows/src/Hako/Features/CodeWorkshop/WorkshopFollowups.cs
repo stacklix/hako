@@ -54,6 +54,8 @@ internal sealed partial class CodeWorkshop
         {
             RecoverJobs();
             var root = RootJob(GetJob(operationId));
+            if (root.SidechatDeleted || root.ThreadId is not null && SidechatRoot(root.ThreadId)?.SidechatDeleted == true)
+                throw new WorkshopException("codex_sidechat_deleted", "此侧聊已删除，请新建侧聊。");
             var fingerprint = Digest(root.Id + "\n" + message + "\n" + string.Join(",", images) + (questionId.Length > 0 ? "\n" + questionId : ""));
             if (parameters.TryGetProperty("reasoningEffort", out var effortField)) fingerprint = Digest(fingerprint + "\nreasoningEffort:" + effortField.GetRawText());
             if (jobs.ContainsKey(id) || File.Exists(JobPath(id)))

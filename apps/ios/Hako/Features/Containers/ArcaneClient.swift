@@ -102,8 +102,11 @@ final class ArcaneClient: @unchecked Sendable {
         return value
     }
 
-    func workspace(_ environment: String, project: String) async throws -> ArcaneWorkspace {
-        let value = try await read(["agents", environment, "projects", project, "workspace"], as: ArcaneWorkspace.self)
+    func workspace(_ environment: String, project: String, folder: String = "") async throws -> ArcaneWorkspace {
+        if !folder.isEmpty { try ArcaneWorkspacePath.validate(folder) }
+        var value = try await read(["agents", environment, "projects", project, "workspace"],
+                                   query: folder.isEmpty ? [] : [URLQueryItem(name: "path", value: folder)], as: ArcaneWorkspace.self)
+        value.folderPath = folder
         for entry in value.files { try ArcaneWorkspacePath.validate(entry.relativePath) }
         guard Set(value.files.map(\.relativePath)).count == value.files.count else { throw ArcaneFailure(message: "服务端返回了重复的项目文件路径。") }
         return value
@@ -146,7 +149,7 @@ final class ArcaneClient: @unchecked Sendable {
         _ = try mutation.plan(name: name, project: project, workspace: workspace)
         guard !workspace.fileTreeRevision.isEmpty else { throw ArcaneFailure(message: "缺少目录版本，请重新读取目录。") }
         async let document = projectDocument(environment, project: project.id)
-        async let tree = self.workspace(environment, project: project.id)
+        async let tree = self.workspace(environment, project: project.id, folder: workspace.folderPath)
         let (currentProject, currentTree) = try await (document, tree)
         guard currentTree.fileTreeRevision == workspace.fileTreeRevision else {
             throw ArcaneFailure(message: "目录已被其他操作修改，请重新读取目录后再操作。", status: 409)
@@ -330,7 +333,11 @@ final class ArcaneClient: @unchecked Sendable {
                 secrets: [connection.apiKey])
         }
         do {
-            let (data, response) = try await HTTPTransport.data(for: request, using: session, source: .containers, secrets: [connection.apiKey])
+            let (data, response) = try await HTTPTransport.metadataOnly.withValue(
+                HTTPTransport.metadataOnly.get() || request.url?.path.split(separator: "/").contains("projects") == true
+            ) {
+                try await HTTPTransport.data(for: request, using: session, source: .containers, secrets: [connection.apiKey])
+            }
             guard let http = response as? HTTPURLResponse else {
                 throw ArcaneFailure(message: "Arcane 返回了无效响应。", outcomeUnknown: mutation)
             }

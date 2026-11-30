@@ -80,6 +80,7 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
             "history.read" => workshop.HistoryAsync, "operation.read" => workshop.OperationAsync,
             "thread.access.read" => workshop.ThreadAccessAsync,
             "sidechat.list" => workshop.SidechatsAsync,
+            "sidechat.delete" => workshop.DeleteSidechatAsync,
             "subagent.list" => workshop.SubagentsAsync, "subagent.read" => workshop.SubagentReadAsync,
             "subagent.task.read" => workshop.SubagentTaskReadAsync,
             "tasks.list" => workshop.TaskProgressAsync,

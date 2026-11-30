@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 
 struct WorkshopSidechatList: Decodable { let sessions: [WorkshopSession]; let nextCursor: String? }
+struct WorkshopSidechatDeleteReply: Decodable { let threadId: String; let deleted: Bool }
 
 @MainActor final class WorkshopSidechats: ObservableObject {
     let parent: WorkshopConversation
@@ -10,6 +11,9 @@ struct WorkshopSidechatList: Decodable { let sessions: [WorkshopSession]; let ne
     @Published private(set) var loading = false
     @Published var error: String?
     @Published private(set) var nextCursor: String?
+    @Published private(set) var deletingSessionID: String?
+    private var listRevision = UUID()
+    private var deletedIDs: Set<String> = []
     @Published private(set) var agents: [WorkshopSubagent] = []
     @Published private(set) var loadingAgents = false
     @Published private(set) var agentCursor: String?
@@ -56,19 +60,21 @@ struct WorkshopSidechatList: Decodable { let sessions: [WorkshopSession]; let ne
     }
 
     func refresh(more: Bool = false) async {
-        guard parent.scope == parent.store.scope, parent.store.authenticated, let id = parent.threadId, !loading else { return }
+        guard parent.scope == parent.store.scope, parent.store.authenticated, let id = parent.threadId, !loading, deletingSessionID == nil else { return }
+        let revision = listRevision
         loading = true
-        defer { loading = false }
+        defer { if revision == listRevision { loading = false } }
         do {
             var parameters: [String: Any] = ["threadId": id, "applicationId": parent.application.id]
             if more { guard let nextCursor else { return }; parameters["cursor"] = nextCursor }
             let reply: WorkshopSidechatList = try await parent.store.call(parent.agent, "sidechat.list", parameters)
-            guard parent.scope == parent.store.scope, !Task.isCancelled else { return }
-            if more { sessions.append(contentsOf: reply.sessions.filter { incoming in !sessions.contains(where: { $0.id == incoming.id }) }) }
-            else { sessions = reply.sessions }
+            guard parent.scope == parent.store.scope, !Task.isCancelled, revision == listRevision else { return }
+            let visible = reply.sessions.filter { !deletedIDs.contains($0.id) }
+            if more { sessions.append(contentsOf: visible.filter { incoming in !sessions.contains(where: { $0.id == incoming.id }) }) }
+            else { sessions = visible }
             nextCursor = reply.nextCursor
             for receipt in parent.store.sidechatReceipts(parent: id, agent: parent.agent)
-                where !sessions.contains(where: { $0.id == receipt.threadId || $0.operationId == receipt.id }) {
+                where !deletedIDs.contains(receipt.threadId ?? "") && !sessions.contains(where: { $0.id == receipt.threadId || $0.operationId == receipt.id }) {
                 sessions.insert(WorkshopSession(id: receipt.threadId ?? "pending-" + receipt.id, title: receipt.title,
                     applicationId: parent.application.id, cwd: parent.application.path, preview: receipt.message,
                     updatedAt: Int64(receipt.createdAt.timeIntervalSince1970), state: "starting", operationId: receipt.id,
@@ -76,7 +82,39 @@ struct WorkshopSidechatList: Decodable { let sessions: [WorkshopSession]; let ne
             }
             error = nil
         } catch is CancellationError { }
-        catch { if parent.scope == parent.store.scope { self.error = error.localizedDescription } }
+        catch { if parent.scope == parent.store.scope, revision == listRevision { self.error = error.localizedDescription } }
+    }
+
+    func canDelete(_ session: WorkshopSession) -> Bool {
+        session.canDeleteSidechat && session.parentThreadId == parent.threadId && deletingSessionID == nil
+    }
+
+    func delete(_ session: WorkshopSession) async {
+        guard parent.scope == parent.store.scope, let parentID = parent.threadId, canDelete(session) else { return }
+        listRevision = UUID(); loading = false
+        deletingSessionID = session.id; error = nil
+        defer { deletingSessionID = nil }
+        do {
+            let reply: WorkshopSidechatDeleteReply = try await parent.store.call(parent.agent, "sidechat.delete",
+                ["threadId": session.id, "parentThreadId": parentID, "applicationId": parent.application.id])
+            guard parent.scope == parent.store.scope else { return }
+            guard reply.threadId == session.id, reply.deleted else {
+                throw HakoError(message: "删除结果与请求不一致，请刷新列表核对。")
+            }
+            deletedIDs.insert(session.id)
+            sessions.removeAll { $0.id == session.id }
+            if selected?.threadId == session.id { selected = nil }
+            if draft?.threadId == session.id { draft = nil }
+            // Reset pagination: the previous cursor may have named the deleted row.
+            nextCursor = nil
+            try await parent.store.clearDeletedSidechat(session.id, agent: parent.agent, application: parent.application)
+        } catch is CancellationError { }
+        catch {
+            if parent.scope == parent.store.scope {
+                self.error = deletedIDs.contains(session.id) ? "侧聊已删除，但部分手机缓存清理失败：\(error.localizedDescription)" :
+                    "侧聊删除未确认，请刷新列表核对。\(error.localizedDescription)"
+            }
+        }
     }
 
     func create(quote: String? = nil) {
@@ -105,6 +143,7 @@ struct WorkshopSidechatSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var transfer: WorkshopSidechatTransfer?
+    @State private var pendingDeletion: WorkshopSession?
 
     init(model: WorkshopSidechats) {
         self.model = model
@@ -134,20 +173,7 @@ struct WorkshopSidechatSheet: View {
                         Text("暂无侧聊").foregroundStyle(.secondary)
                     }
                     ForEach(model.sessionItems(at: .now)) { item in
-                        let session = item.session
-                        Button { model.open(session) } label: {
-                            HStack(spacing: 12) {
-                                WorkshopSessionStatusIcon(item: item, symbol: "bubble.left.and.bubble.right")
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(session.title).foregroundStyle(HakoStyle.text).lineLimit(2)
-                                    Text(session.preview).font(.caption).foregroundStyle(HakoStyle.muted).lineLimit(2)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                        }.buttonStyle(.plain)
+                        sidechatRow(item)
                     }
                     if model.nextCursor != nil {
                         Button(model.loading ? "正在读取…" : "加载更早的侧聊") { Task { await model.refresh(more: true) } }
@@ -182,9 +208,47 @@ struct WorkshopSidechatSheet: View {
             }
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
+        .alert("删除侧聊？", isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }), presenting: pendingDeletion) { session in
+            Button("取消", role: .cancel) { pendingDeletion = nil }
+            Button("删除", role: .destructive) {
+                pendingDeletion = nil
+                Task { await model.delete(session) }
+            }
+        } message: { session in
+            Text("将永久删除“\(session.title)”的侧聊记录和手机草稿。主会话及已发回主会话的内容保留。")
+        }
         .sheet(item: $transfer) { item in
             WorkshopSidechatReturnView(parent: model.parent, text: item.text) { dismiss() }
         }
+    }
+
+    private func sidechatRow(_ item: WorkshopSessionListItem) -> some View {
+        let session = item.session
+        return Button { model.open(session) } label: {
+            HStack(spacing: 12) {
+                WorkshopSessionStatusIcon(item: item, symbol: "bubble.left.and.bubble.right")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(session.title).foregroundStyle(HakoStyle.text).lineLimit(2)
+                    Text(session.preview).font(.caption).foregroundStyle(HakoStyle.muted).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+        }.buttonStyle(.plain)
+            .disabled(model.deletingSessionID == session.id)
+            .overlay(alignment: .trailing) {
+                if model.deletingSessionID == session.id { ProgressView() }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if model.canDelete(session) {
+                    // Destructive role belongs to the confirmation, so opening
+                    // it does not make List animate the row away prematurely.
+                    Button { pendingDeletion = session } label: { Label("删除", systemImage: "trash") }
+                        .tint(.red)
+                }
+            }
     }
 }
 

@@ -24,7 +24,10 @@ actor QinglongClient {
         let trusted = try await isLocal()
         try Task.checkCancellation()
         var value = connection
-        if trusted, let localAddress = connection.localAddress { value.address = localAddress }
+        if trusted, let localAddress = connection.localAddress {
+            value.address = localAddress
+            value.headers = connection.localHeaders ?? []
+        }
         return value
     }
 

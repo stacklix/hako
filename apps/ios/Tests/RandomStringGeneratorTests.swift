@@ -13,7 +13,8 @@ import Foundation
             for length in [selected.count, 16, 1024] {
                 let options = RandomStringGenerator(length: length,
                     includesDigits: mask & 1 != 0, includesLowercase: mask & 2 != 0,
-                    includesUppercase: mask & 4 != 0, includesPunctuation: mask & 8 != 0)
+                    includesUppercase: mask & 4 != 0, includesPunctuation: mask & 8 != 0,
+                    punctuationPreset: .d)
                 for _ in 0..<20 {
                     let result = try options.generate()
                     precondition(result.count == length)
@@ -42,6 +43,59 @@ import Foundation
         rejects(RandomStringGenerator(length: 3, includesPunctuation: true))
         let defaultResult = try RandomStringGenerator().generate()
         precondition(defaultResult.count == 16)
+
+        let presets = RandomStringGenerator.PunctuationPreset.allCases.filter { $0 != .custom }
+        precondition(RandomStringGenerator().punctuationPreset == .s)
+        precondition(presets.map { $0.characters.count } == [3, 7, 13, 27, 32])
+        let additions = ["-_.", "~@+,", "!^%=:/", "#&*?;(){}<>|[]", "\"'\\$`"]
+        for (index, preset) in presets.enumerated() {
+            let higher = index == 0 ? Set<Character>() : Set(presets[index - 1].characters)
+            let current = Set(preset.characters)
+            precondition(higher.isSubset(of: current))
+            precondition(current.subtracting(higher) == Set(additions[index]),
+                         "Each threshold must add only symbols assigned to that compatibility grade")
+        }
+        precondition(Set(presets.last!.characters) == Set(RandomStringGenerator.punctuation),
+                     "Five grades must cover all 32 ASCII punctuation characters exactly once")
+        for preset in presets {
+            let allowed = Set(preset.characters)
+            precondition(allowed.count == preset.characters.count)
+            let options = RandomStringGenerator(length: 128, includesDigits: false,
+                includesLowercase: false, includesUppercase: false, includesPunctuation: true,
+                punctuationPreset: preset)
+            for _ in 0..<20 {
+                let result = try options.generate()
+                precondition(result.count == 128 && result.allSatisfy { allowed.contains($0) },
+                             "Each punctuation preset must enforce its exact alphabet")
+            }
+        }
+        var custom = RandomStringGenerator(length: 64, includesDigits: false,
+            includesLowercase: false, includesUppercase: false, includesPunctuation: true,
+            punctuationPreset: .custom, customPunctuation: "!!--!_")
+        precondition(custom.punctuationCharacters == Array("!-_"), "Duplicate symbols must not be weighted more heavily")
+        for _ in 0..<20 {
+            let result = try custom.generate()
+            precondition(result.count == 64 && result.allSatisfy { "!-_".contains($0) })
+        }
+        custom.customPunctuation = "!"
+        let singleSymbolResult = try custom.generate()
+        precondition(singleSymbolResult == String(repeating: "!", count: 64))
+        for invalid in ["", " ", "!\n", "!\r", "!\t", "!a", "!1", "！", "“”", "😀", "!\u{200B}", "!\u{301}"] {
+            custom.customPunctuation = invalid
+            rejects(custom)
+        }
+        custom.includesPunctuation = false; custom.includesDigits = true
+        let withoutSymbols = try custom.generate()
+        precondition(withoutSymbols.allSatisfy { RandomStringGenerator.digits.contains($0) },
+                     "An inactive custom alphabet must not affect other selected types")
+        custom.includesPunctuation = true; custom.includesLowercase = true; custom.includesUppercase = true
+        custom.customPunctuation = "-_"; custom.length = 4
+        for _ in 0..<100 {
+            let result = try custom.generate()
+            for group in [RandomStringGenerator.digits, RandomStringGenerator.lowercase, RandomStringGenerator.uppercase, Array("-_")] {
+                precondition(result.contains { group.contains($0) })
+            }
+        }
         print("Random string generator tests passed")
     }
 }

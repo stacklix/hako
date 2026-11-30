@@ -61,7 +61,10 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [QinglongMockProtocol.self]
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let network = QinglongTestNetwork()
-        let connection = QinglongConnection(address: "https://panel.example.com/public/", clientID: "demo", clientSecret: "private-secret", allowHTTP: true, localAddress: "http://192.168.0.2:5700/local/open/")
+        let connection = QinglongConnection(address: "https://panel.example.com/public/", clientID: "demo", clientSecret: "private-secret",
+            headers: [QinglongHeader(name: "X-App-Token", value: "public-header-secret"), QinglongHeader(name: "X-Public-Only", value: "public")],
+            allowHTTP: true, localAddress: "http://192.168.0.2:5700/local/open/",
+            localHeaders: [QinglongHeader(name: "X-App-Token", value: "local-header-secret"), QinglongHeader(name: "X-Local-Only", value: "local")])
         let normalized = try connection.normalized()
         precondition(normalized.localAddress == "http://192.168.0.2:5700/local")
         let restored = try JSONDecoder().decode(QinglongConnection.self, from: JSONEncoder().encode(normalized))
@@ -76,6 +79,10 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
             let host = request.url!.host!, local = host == "192.168.0.2"
             calls.append(host)
             precondition(request.value(forHTTPHeaderField: "X-Proxy") == nil)
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? "local-header-secret" : "public-header-secret"),
+                         "Authentication and API calls must use headers for the selected address")
+            precondition(request.value(forHTTPHeaderField: local ? "X-Public-Only" : "X-Local-Only") == nil,
+                         "Headers must never cross between public and local addresses")
             let prefix = local ? "/local/open/" : "/public/open/"
             precondition(request.url!.path.hasPrefix(prefix))
             if request.url!.path.hasSuffix("auth/token") {
@@ -105,11 +112,28 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         let single = try QinglongClient(connection: publicOnly, session: session, isLocal: { true })
         QinglongMockProtocol.respond { request in
             precondition(request.url!.host == "panel.example.com")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == "public-header-secret")
+            precondition(request.value(forHTTPHeaderField: "X-Local-Only") == nil,
+                         "Trusted Wi-Fi without a local address must still use public headers")
             return (200, "{\"code\":200,\"data\":{\"token\":\"public-only\",\"expiration\":9999999999}}")
         }
         try await single.testConnection()
+        var noLocalHeaders = connection; noLocalHeaders.localHeaders = nil
+        let localWithoutHeaders = try QinglongClient(connection: noLocalHeaders, session: session, isLocal: { true })
+        QinglongMockProtocol.respond { request in
+            precondition(request.url!.host == "192.168.0.2")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil && request.value(forHTTPHeaderField: "X-Public-Only") == nil,
+                         "An empty local header configuration must not inherit public headers")
+            if request.url!.path.hasSuffix("auth/token") {
+                return (200, "{\"code\":200,\"data\":{\"token\":\"local-without-headers\",\"expiration\":9999999999}}")
+            }
+            return (200, "{\"code\":200,\"data\":[]}")
+        }
+        _ = try await localWithoutHeaders.call(["envs"])
         let logs = HakoLogStore.shared.snapshot().entries.map(\.text).joined()
-        precondition(!logs.contains("private-secret") && !logs.contains("token-panel.example.com") && !logs.contains("token-192.168.0.2"))
+        for secret in ["private-secret", "token-panel.example.com", "token-192.168.0.2", "public-header-secret", "local-header-secret"] {
+            precondition(!logs.contains(secret))
+        }
     }
     @MainActor static func refreshHandoff() async {
         func waitUntil(_ condition: () -> Bool) async {
@@ -203,6 +227,19 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         var invalid = connection; invalid.headers = [QinglongHeader(name: "X-Test", value: "injected\r\nValue")]; reject(invalid)
         invalid = connection; invalid.headers += [QinglongHeader(name: "x-service", value: "duplicate")]; reject(invalid)
         invalid = connection; invalid.headers = [QinglongHeader()]; let emptyHeaders = try invalid.normalized(); precondition(emptyHeaders.headers.isEmpty)
+        for headers in [
+            [QinglongHeader(name: "Authorization", value: "reserved")],
+            [QinglongHeader(name: "X-Local", value: "line\r\nbreak")],
+            [QinglongHeader(name: "X-Local", value: "a"), QinglongHeader(name: "x-local", value: "b")]
+        ] {
+            invalid = connection; invalid.localHeaders = headers; reject(invalid)
+        }
+        var independent = connection
+        independent.localHeaders = [QinglongHeader(name: " X-Service ", value: "local")]
+        let independentNormalized = try independent.normalized()
+        precondition(independentNormalized.headers.first?.value == "qinglong")
+        precondition(independentNormalized.localHeaders?.first?.name == "X-Service" && independentNormalized.localHeaders?.first?.value == "local",
+                     "The same header name can have independent values for public and local addresses")
         for address in ["http://panel.local", "https://u:p@panel.local", "https://panel.local?secret=a", "https://panel.local/#login", "https://panel.local/a/../b"] {
             invalid = connection; invalid.address = address; reject(invalid)
         }

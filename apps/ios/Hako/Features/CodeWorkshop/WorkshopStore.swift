@@ -793,7 +793,29 @@ import CryptoKit
         }
     }
 
-    private func clearArchivedSessionCache(threadID: String, agentID: String) async throws {
+    func clearDeletedSidechat(_ threadID: String, agent: WorkshopAgent, application: WorkshopApplication) async throws {
+        let ticket = scope
+        let file = draftFile(agent: agent, application: application, sessionId: threadID)
+        draftLoads[file]?.cancel(); draftLoads[file] = nil
+        draftCache[file] = WorkshopComposerDraft(input: WorkshopDraftInput(text: "", imageIds: []))
+        draftRevision += 1
+        localSessions.remove(threadId: threadID, agentId: agent.id)
+        sessionUpdates.remove(threadId: threadID, agentId: agent.id)
+        preferences.choices?[agent.id + ":" + threadID] = nil
+        var failure: Error?
+        do { try await clearArchivedSessionCache(threadID: threadID, agentID: agent.id, deleting: true) }
+        catch { failure = error }
+        if ticket == scope {
+            do {
+                try await Task.detached(priority: .utility) {
+                    try WorkshopDraftDisk.write(WorkshopComposerDraft(input: WorkshopDraftInput(text: "", imageIds: [])), to: file)
+                }.value
+            } catch { if failure == nil { failure = error } }
+        }
+        if let failure { throw failure }
+    }
+
+    private func clearArchivedSessionCache(threadID: String, agentID: String, deleting: Bool = false) async throws {
         var failures: [Error] = []
         let directory = sessionImageDirectory(agentID: agentID, threadID: threadID)
         let snapshotDirectory = transcriptFile(WorkshopTranscriptKey(agentId: agentID, applicationId: "", threadId: threadID)).deletingLastPathComponent()
@@ -805,7 +827,7 @@ import CryptoKit
         sessionArchived.send((scope: scope, agentID: agentID, threadID: threadID))
         projectImageCache = projectImageCache.filter { !$0.key.hasPrefix(directory.path + "/") }
         artifactCache = artifactCache.filter { !$0.key.hasPrefix(agentID + ":" + threadID + ":") }
-        let removedReceipts = preferences.receipts.filter { $0.agentId == agentID && $0.threadId == threadID && !["pending", "unknown"].contains($0.state) }
+        let removedReceipts = preferences.receipts.filter { $0.agentId == agentID && $0.threadId == threadID && (deleting || !["pending", "unknown"].contains($0.state)) }
         let removedIDs = Set(removedReceipts.map(\.id))
         preferences.receipts.removeAll { removedIDs.contains($0.id) && $0.agentId == agentID }
         do { try persist() } catch { failures.append(error) }

@@ -71,8 +71,9 @@ internal static class WorkshopSidechatChecks
             start.Environment["HAKO_SIDECHAT_PROJECT"] = project;
             return CodexAppServer.StartAsync(token, start);
         }
+        var childWriter = CodexWriterState.Free;
         CodeWorkshop Service() => new(storage, code, directory, Start,
-            id => id == Parent ? CodexWriterState.Held : CodexWriterState.Free);
+            id => id == Parent ? CodexWriterState.Held : id == Child ? childWriter : CodexWriterState.Free);
         async Task Finish(CodeWorkshop service, string id)
         {
             var jobs = (Dictionary<string, WorkshopJob>)typeof(CodeWorkshop).GetField("jobs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
@@ -215,9 +216,72 @@ internal static class WorkshopSidechatChecks
                 await restored.StartAsync(Json(new { requestId = next, applicationId, threadId = Child, message = "Continue discussion", permission = "full" }), default);
                 await Finish(restored, next);
                 Check(File.Exists(Path.Combine(project, "readonly-resume")), "Resuming sidechat widened permissions");
+                JsonElement DeleteRequest(string thread = Child, string parent = Parent, string? app = null) =>
+                    Json(new { threadId = thread, parentThreadId = parent, applicationId = app ?? applicationId });
+                async Task Reject(JsonElement input, string code)
+                {
+                    try { await restored.DeleteSidechatAsync(input, default); throw new Exception("Unsafe sidechat deletion accepted"); }
+                    catch (WorkshopException error) when (error.Code == code) { }
+                }
+                await Reject(DeleteRequest(Parent, Child), "codex_sidechat_invalid");
+                await Reject(DeleteRequest(Agent), "codex_sidechat_invalid");
+                await Reject(DeleteRequest(parent: Agent), "codex_sidechat_invalid");
+                await Reject(DeleteRequest(app: "wrong-project"), "codex_sidechat_invalid");
+                var restoredJobs = (Dictionary<string, WorkshopJob>)typeof(CodeWorkshop).GetField("jobs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(restored)!;
+                foreach (var state in new[] { "running", "waiting", "finishing", "queued", "paused", "steering" })
+                {
+                    restoredJobs[next].State = state;
+                    await Reject(DeleteRequest(), "codex_busy");
+                }
+                restoredJobs[next].State = "completed";
+                // The retained worker is released first; an external writer must still block deletion.
+                foreach (var state in new[] { CodexWriterState.Held, CodexWriterState.Unknown })
+                {
+                    childWriter = state;
+                    await Reject(DeleteRequest(), "codex_busy");
+                }
+                childWriter = CodexWriterState.Free;
+                File.WriteAllText(Path.Combine(project, "child-active"), "yes");
+                await Reject(DeleteRequest(), "codex_busy");
+                File.Delete(Path.Combine(project, "child-active"));
+                File.WriteAllText(Path.Combine(project, "delete-rejected"), "yes");
+                try { await restored.DeleteSidechatAsync(DeleteRequest(), default); throw new Exception("Delete failure hidden"); }
+                catch (CodexRpcException) { }
+                Check(restoredJobs.Values.All(job => !job.SidechatDeleted), "Failed deletion hid sidechat");
+                Check(Json((await restored.SidechatsAsync(Json(new { threadId = Parent, applicationId }), default))!).GetProperty("sessions").GetArrayLength() == 1,
+                    "Failed deletion removed history");
+                File.Delete(Path.Combine(project, "delete-rejected"));
+                File.WriteAllText(Path.Combine(project, "delete-hold"), "yes");
+                var deletion = restored.DeleteSidechatAsync(DeleteRequest(), default);
+                for (var attempt = 0; attempt < 200 && !File.Exists(Path.Combine(project, "delete-entered")); attempt++) await Task.Delay(10);
+                Check(File.Exists(Path.Combine(project, "delete-entered")), "Deletion never reached native API");
+                try { await restored.StartAsync(Json(new { requestId = Guid.NewGuid().ToString(), applicationId, threadId = Child, message = "Race" }), default); throw new Exception("Sending raced deletion"); }
+                catch (WorkshopException error) when (error.Code == "codex_busy") { }
+                var concurrentList = restored.SidechatsAsync(Json(new { threadId = Parent, applicationId }), default);
+                File.Delete(Path.Combine(project, "delete-hold"));
+                Check(Json((await deletion)!).GetProperty("deleted").GetBoolean(), "Delete not acknowledged");
+                Check(Json((await concurrentList)!).GetProperty("sessions").GetArrayLength() == 0, "In-flight list resurrected deleted row");
+                Check(restoredJobs.Values.Where(job => job.ThreadId == Child).All(job => job.SidechatDeleted && job.InputMessage == "" && job.ReplySummary == ""),
+                    "Deleted sidechat left content in Agent records");
+                Check(!File.Exists(Path.Combine(storage, id + ".jsonl")) && !File.Exists(Path.Combine(storage, next + ".jsonl")), "Deleted sidechat left event logs");
+                await restored.DeleteSidechatAsync(DeleteRequest(), default);
+                Check(File.ReadAllText(Path.Combine(project, "delete-count")) == "1", "Retry repeated native deletion");
+                try { await restored.StartAsync(request, default); throw new Exception("Old request recreated deleted sidechat"); }
+                catch (WorkshopException error) when (error.Code == "codex_sidechat_deleted") { }
+                try { await restored.HistoryAsync(Json(new { threadId = Child }), default); throw new Exception("Deleted history returned stale cache"); }
+                catch (WorkshopException error) when (error.Code == "codex_sidechat_deleted") { }
+                Check(Json((await restored.CatalogAsync(Json(new { }), default))!).GetProperty("sessions")[0].GetProperty("id").GetString() == Parent,
+                    "Deleting sidechat altered parent catalog");
+            }
+            await using (var restarted = Service())
+            {
+                Check(Json((await restarted.SidechatsAsync(Json(new { threadId = Parent, applicationId }), default))!).GetProperty("sessions").GetArrayLength() == 0,
+                    "Agent restart resurrected deleted sidechat");
+                await restarted.DeleteSidechatAsync(Json(new { threadId = Child, parentThreadId = Parent, applicationId }), default);
+                Check(File.ReadAllText(Path.Combine(project, "delete-count")) == "1", "Restart lost delete idempotency");
             }
             Check(CodexAppServer.RequestTimeout("thread/fork") == TimeSpan.FromSeconds(60), "Fork used short query deadline");
-            Console.WriteLine("PASS: active-parent fork, independent history, durable relationship, idempotency, catalog isolation and read-only resume");
+            Console.WriteLine("PASS: sidechat fork/history, delete isolation, busy/writer guards, failure retention, send/list races, retry and restart persistence");
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
@@ -242,7 +306,7 @@ internal static class WorkshopSidechatChecks
                 parentThreadId = threadId == Agent ? Parent : (string?)null,
                 agentNickname = threadId == Agent ? "Darwin" : null, agentRole = "explorer", model = "fixture-model", reasoningEffort = "high",
                 source = new { subAgent = new { thread_spawn = new { parent_thread_id = Parent, depth = 1 } } },
-                status = new { type = threadId == Parent ? "active" : "idle" } };
+                status = new { type = threadId == Parent || threadId == Child && File.Exists(Path.Combine(project, "child-active")) ? "active" : "idle" } };
             object AssignmentItems() {
                 var counter = Path.Combine(project, "assignment-reads");
                 File.WriteAllText(counter, (File.Exists(counter) ? int.Parse(File.ReadAllText(counter)) + 1 : 1).ToString());
@@ -271,6 +335,19 @@ internal static class WorkshopSidechatChecks
                     File.WriteAllText(countPath, ((File.Exists(countPath) ? int.Parse(File.ReadAllText(countPath)) : 0) + 1).ToString());
                 }
                 else File.WriteAllText(Path.Combine(project, "readonly-resume"), "yes");
+            }
+            if (method == "thread/delete")
+            {
+                Check(id == Child, "Native delete targeted the parent or an unrelated thread");
+                if (File.Exists(Path.Combine(project, "delete-rejected")))
+                {
+                    Write(new { id = rpcId.Clone(), error = new { code = -32603, message = "Fixture delete rejected" } });
+                    continue;
+                }
+                File.WriteAllText(Path.Combine(project, "delete-entered"), "yes");
+                while (File.Exists(Path.Combine(project, "delete-hold"))) await Task.Delay(10);
+                var counter = Path.Combine(project, "delete-count");
+                File.WriteAllText(counter, (File.Exists(counter) ? int.Parse(File.ReadAllText(counter)) + 1 : 1).ToString());
             }
             object result = method switch
             {
