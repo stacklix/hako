@@ -21,14 +21,15 @@ actor RouterClient: RouterAccess {
     private let isLocal: @Sendable () async throws -> Bool
     private var route: RouterRoute?
 
-    init(connection: RouterConnection, session: URLSession? = nil, timings: RouterRequestTimingStore = .shared,
+    init(connection: RouterConnection, session: URLSession? = nil,
          isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
         let value = try connection.normalized()
         self.isLocal = isLocal
-        internet = try RouterEndpointClient(connection: value, session: session, timings: timings, route: .internet)
+        internet = try RouterEndpointClient(connection: value, session: session, route: .internet)
         if let address = value.localAddress {
             var localConnection = value; localConnection.address = address
-            local = try RouterEndpointClient(connection: localConnection, session: session, timings: timings, route: .local)
+            localConnection.headers = value.localHeaders
+            local = try RouterEndpointClient(connection: localConnection, session: session, route: .local)
         } else { local = nil }
     }
 
@@ -54,15 +55,14 @@ actor RouterClient: RouterAccess {
 private actor RouterEndpointClient {
     private let connection: RouterConnection
     private let session: URLSession
-    private let timings: RouterRequestTimingStore
     private let ownsSession: Bool
     private let route: RouterRoute
     private var token: String?
     private var authentication: Task<String, Error>?
     private static let expired = "路由器会话已过期，请刷新后重新登录。"
-    init(connection: RouterConnection, session: URLSession?, timings: RouterRequestTimingStore, route: RouterRoute) throws {
+    init(connection: RouterConnection, session: URLSession?, route: RouterRoute) throws {
         self.route = route
-        self.connection = try connection.normalized(); self.timings = timings; ownsSession = session == nil
+        self.connection = try connection.normalized(); ownsSession = session == nil
         self.session = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 25, useSystemProxy: false)
     }
     deinit { authentication?.cancel(); if ownsSession { session.invalidateAndCancel() } }
@@ -186,6 +186,7 @@ private actor RouterEndpointClient {
         request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("\(connection.address)/", forHTTPHeaderField: "Referer")
+        for header in connection.headers ?? [] { request.setValue(header.value, forHTTPHeaderField: header.name) }
         request.httpBody = try JSONSerialization.data(withJSONObject: Self.encodeStrings(body))
         let started = ContinuousClock.now
         let requestID = UUID().uuidString
@@ -196,14 +197,13 @@ private actor RouterEndpointClient {
         defer {
             let duration = started.duration(to: .now).components
             let elapsed = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
-            timings.record(RouterRequestSample(id: requestID, time: .now, interface: interface, route: route,
-                milliseconds: elapsed, httpStatus: httpStatus, replyCode: replyCode, outcome: outcome))
             HakoLog.record(.hako, logLevel, "路由器请求 · \(interface.title) · \(route.title)",
                 detail: "请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)\n耗时：\(String(format: "%.1f ms", elapsed))\nHTTP 状态：\(httpStatus.map(String.init) ?? "无响应")\n路由器响应码：\(replyCode.map(String.init) ?? "未取得")\n结果：\(outcome)\n范围：单次 HTTP 调用至完整响应或失败，不含此前单独的登录请求。")
         }
         let data: Data, response: URLResponse
         do {
             let secrets = [connection.password, RouterPassword.encode(connection.password), token ?? "", escapedToken]
+                + (connection.headers ?? []).map(\.value)
             let outgoing = request
             (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)") {
                 try await HTTPTransport.metadataOnly.withValue(true) {

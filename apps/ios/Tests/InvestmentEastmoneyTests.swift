@@ -4,6 +4,28 @@ import FoundationNetworking
 #endif
 
 extension InvestmentMarketDataTests {
+    static func twelveDailyRangeIncludesRequestedClosingSession() async throws {
+        let format = InvestmentBook.snapshotDateFormatter()
+        let now = ISO8601DateFormatter().date(from: "2027-01-04T12:00:00Z")!
+        for (symbol, kind) in [("QQQM", InvestmentKind.etf), ("SPYM", .etf), ("SPCX", .stock)] {
+            for text in ["2026-11-27", "2026-12-31"] {
+                let session = format.date(from: text)!
+                let next = format.string(from: InvestmentBook.addDays(1, to: session))
+                let provider = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
+                    let query = eastmoneyQuery(request)
+                    precondition(query["start_date"] == text && query["end_date"] == next,
+                                 "A single-session query must include the entire requested day, including year boundaries")
+                    let type = kind == .etf ? "ETF" : "Common Stock"
+                    return response(request, "{\"meta\":{\"symbol\":\"\(symbol)\",\"currency\":\"USD\",\"mic_code\":\"XNMS\",\"type\":\"\(type)\"},\"values\":[{\"datetime\":\"\(next)\",\"close\":\"999\"},{\"datetime\":\"\(text)\",\"close\":\"100\"}]}")
+                }
+                let result = try await provider.history(asset: asset(symbol, kind, .usd, market: "XNMS"),
+                    start: session, through: session, cached: nil, keys: [.twelveData: "fixture"], now: now)
+                precondition(result.count == 1 && result[0].day == session && result[0].price == 100 && result[0].isDailyClose == true,
+                             "The exact requested close must become final without importing a later bar")
+            }
+        }
+    }
+
     static func twelveEmptyDatesRemainDistinctFromAPIFailures() async throws {
         let empty = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
             (Data(#"{"code":400,"message":"No data is available on the specified dates. Try setting different start/end dates.","status":"error","meta":{"symbol":"AAPL","interval":"1day","exchange":""}}"#.utf8),
@@ -546,12 +568,12 @@ extension InvestmentMarketDataTests {
             precondition(query["interval"] == "1day" && query["adjust"] == "none" && query["type"] == "ETF")
             precondition(query["country"] == "United States")
             if query["start_date"] != "2026-10-01" {
-                precondition(query["start_date"] == "2026-10-16" && query["end_date"] == "2026-10-30",
+                precondition(query["start_date"] == "2026-10-16" && query["end_date"] == "2026-10-31",
                              "Watch validation must only request the most recent 14 days")
             }
             let code = query["symbol"]!
             if code == "VOO" { precondition(query["mic_code"] == "ARCX") }
-            let date = code == "OLD" ? "2026-10-01" : (query["end_date"] == "2026-10-29" ? "2026-10-29" : "2026-10-30")
+            let date = code == "OLD" ? "2026-10-01" : (query["end_date"] == "2026-10-30" ? "2026-10-29" : "2026-10-30")
             return response(request, "{\"meta\":{\"symbol\":\"\(code)\",\"currency\":\"USD\",\"mic_code\":\"ARCX\",\"type\":\"ETF\"},\"values\":[{\"datetime\":\"\(date)\",\"close\":\"500.20\"}]}")
         }
         let keys: [InvestmentQuoteSource: String] = [.twelveData: "fixture"]
@@ -686,7 +708,8 @@ extension InvestmentMarketDataTests {
             let now = ISO8601DateFormatter().date(from: time)!
             let provider = InvestmentQuoteProvider(calendars: calendars) { request, _ in
                 precondition(request.url?.path == "/time_series", "Historical snapshots must only query daily bars")
-                precondition(eastmoneyQuery(request)["end_date"] == end)
+                let session = InvestmentBook.snapshotDateFormatter().date(from: end)!
+                precondition(eastmoneyQuery(request)["end_date"] == InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.addDays(1, to: session)))
                 return response(request, "{\"meta\":{\"symbol\":\"SPYM\",\"currency\":\"USD\",\"mic_code\":\"ARCX\",\"type\":\"ETF\"},\"values\":[{\"datetime\":\"\(end)\",\"close\":\"100\"}]}")
             }
             let quote = try await provider.history(asset: asset("SPYM", .etf, .usd, market: "US"), start: day(1),

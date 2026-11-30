@@ -634,6 +634,10 @@ struct InvestmentQuoteProvider {
     func twelve(symbol: String, market: String, currency: InvestmentCurrency?, kind: InvestmentKind? = nil,
                 start: Date, end: Date, key: String) async throws -> [InvestmentQuote] {
         let format = Self.dateFormat("yyyy-MM-dd")
+        // A date-only end is the start of that exchange-local day. Include the
+        // requested US closing session by querying through the following midnight;
+        // valid(_:start:end:) still excludes every bar outside the original range.
+        let queryEnd = currency == .usd && (kind == .stock || kind == .etf) ? InvestmentBook.addDays(1, to: end) : end
         var url = URLComponents()
         url.scheme = "https"
         url.host = "api.twelvedata.com"
@@ -641,7 +645,7 @@ struct InvestmentQuoteProvider {
         url.queryItems = [
             .init(name: "symbol", value: symbol), .init(name: "interval", value: "1day"),
             .init(name: "start_date", value: format.string(from: start)),
-            .init(name: "end_date", value: format.string(from: end)),
+            .init(name: "end_date", value: format.string(from: queryEnd)),
             .init(name: "outputsize", value: "5000")
         ]
         if kind != .crypto { url.queryItems?.append(.init(name: "adjust", value: "none")) }

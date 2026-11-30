@@ -121,7 +121,7 @@ jobs:
           swiftc Hako/Features/CodeWorkshop/WorkshopCommandModels.swift Hako/Features/CodeWorkshop/WorkshopQuickPrompts.swift Tests/WorkshopCommandTests.swift -o /tmp/hako-workshop-command-tests
           /tmp/hako-workshop-command-tests
           swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Tests/WorkshopModelTests.swift -o /tmp/hako-workshop-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Tests/WorkshopSidechatTests.swift -o /tmp/hako-workshop-sidechat-tests
+          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopSidechatConclusion.swift Tests/WorkshopSidechatTests.swift -o /tmp/hako-workshop-sidechat-tests
           /tmp/hako-workshop-sidechat-tests
           swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopCollaborationModels.swift Hako/Features/CodeWorkshop/WorkshopDiagramDocument.swift Tests/WorkshopCollaborationTests.swift -o /tmp/hako-workshop-collaboration-tests
           /tmp/hako-workshop-collaboration-tests
@@ -220,7 +220,7 @@ jobs:
           /tmp/hako-application-order-tests
       - name: Test TP-LINK router protocol and transport
         run: |
-          swiftc Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestTimings.swift Hako/Features/Router/RouterClient.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift -o /tmp/hako-router-tests
+          swiftc Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift -o /tmp/hako-router-tests
           /tmp/hako-router-tests
       - name: Test iCloud recovery policies
         run: |

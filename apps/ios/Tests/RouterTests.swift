@@ -2,7 +2,6 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-private enum RouterTestTimings { static let store = RouterRequestTimingStore(fileURL: nil) }
 
 private final class RouterTestNetwork: @unchecked Sendable {
     private let lock = NSLock()
@@ -43,39 +42,6 @@ private final class RouterMockProtocol: URLProtocol {
 }
 
 @main struct RouterTests {
-    static func timingGroups() async throws {
-        func sample(_ id: Int, _ interface: RouterRequestInterface, _ route: RouterRoute, _ milliseconds: Double, status: Int? = 200) -> RouterRequestSample {
-            RouterRequestSample(id: String(id), time: Date(timeIntervalSince1970: Double(id)), interface: interface,
-                route: route, milliseconds: milliseconds, httpStatus: status, replyCode: status == nil ? nil : 0,
-                outcome: status == nil ? "传输失败" : "收到响应")
-        }
-        let values = [sample(1, .read(.wan), .frp, 100), sample(3, .read(.wan), .frp, 300, status: nil),
-                      sample(4, .read(.wan), .sora, 50), sample(5, .read(.guest), .frp, 20), sample(6, .snapshot, .direct, 200)]
-        let groups = RouterRequestGroup.grouped(values + [sample(7, .read(.wan), .frp, .nan)])
-        assert(groups.count == 3, "Different logical APIs sharing /ds must not be merged")
-        let wan = groups.first { $0.id == "read.wan" }!
-        let frp = wan.summary(for: .frp)!, sora = wan.summary(for: .sora)!
-        assert(frp.count == 2 && frp.responses == 1 && frp.average == 200 && frp.minimum == 100 && frp.maximum == 300 && frp.latest == 300)
-        assert(sora.count == 1 && sora.average == 50 && wan.summary(for: .direct) == nil)
-        let encoded = try JSONEncoder().encode(values)
-        assert(tryValue { try JSONDecoder().decode([RouterRequestSample].self, from: encoded) } == values)
-
-        let store = RouterRequestTimingStore(fileURL: nil)
-        for id in 0..<(RouterRequestTimingStore.capacity + 2) { store.record(sample(id, .snapshot, .frp, 10)) }
-        let kept = await store.snapshot()
-        assert(kept.count == RouterRequestTimingStore.capacity && kept.first?.id == "1001" && kept.last?.id == "2")
-        await store.clear()
-        let empty = await store.snapshot(); assert(empty.isEmpty)
-
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("hako-router-timings-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try encoded.write(to: file)
-        let persistent = RouterRequestTimingStore(fileURL: file)
-        let loaded = await persistent.snapshot(); assert(loaded.count == values.count)
-        await persistent.clear()
-        let onDisk = try JSONDecoder().decode([RouterRequestSample].self, from: Data(contentsOf: file))
-        assert(onDisk.isEmpty, "Clearing comparisons must also clear persistent samples")
-    }
     static func component(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()"))!
     }
@@ -121,7 +87,8 @@ private final class RouterMockProtocol: URLProtocol {
 
     static func main() async throws {
         try loginSessionDecoding()
-        try await timingGroups()
+        try customHeaders()
+        try storedConfiguration()
         for address in ["https://u:p@example.com", "https://example.com/?token=x", "file:///tmp/router", "https://example.com/#x", "https://example.com/a/../b"] {
             expectFailure { _ = try RouterConnection(address: address, password: "admin").normalized() }
         }
@@ -196,13 +163,54 @@ private final class RouterMockProtocol: URLProtocol {
 
         try await directPublicAccess()
         try await dualAddressAccess()
-        print("Router public/private selection, pinned operations, isolated sessions, password login/stok renewal, no proxy, single-dispatch writes, parsing, historical timings and redaction passed")
+        print("Router public/private selection, pinned operations, isolated sessions, password login/stok renewal, no proxy, single-dispatch writes, parsing and redaction passed")
+    }
+    static func storedConfiguration() throws {
+        let empty = try RouterConnection.decodeStored(nil)
+        precondition(empty == nil, "Never-configured storage is an ordinary empty state")
+        let connection = RouterConnection(address: "https://router.example.com", password: "private-password",
+            headers: [.init(name: "X-App-Token", value: "private-header")])
+        let decoded = try RouterConnection.decodeStored(JSONEncoder().encode(connection))
+        precondition(decoded == connection)
+        for address in ["", "192.168.0.1", "not a URL"] {
+            let incomplete = RouterConnection(address: address, password: "")
+            let editable = try RouterConnection.decodeStored(JSONEncoder().encode(incomplete))
+            precondition(editable == incomplete, "Validation cannot turn a successful storage read into a read/lock error")
+            expectFailure { _ = try editable!.normalized() }
+        }
+        for data in [Data(), Data("broken".utf8), Data("{\"address\":42}".utf8)] {
+            do { _ = try RouterConnection.decodeStored(data); fatalError("Invalid stored data accepted as empty") }
+            catch is DecodingError { }
+        }
+    }
+    static func customHeaders() throws {
+        let base = RouterConnection(address: "https://router.example.com", password: "admin",
+            headers: [.init(name: " X-App-Token ", value: "public-header-secret"), .init()],
+            localHeaders: [.init(name: "X-App-Token", value: "local-header-secret")])
+        let normalized = try base.normalized()
+        precondition(normalized.headers?.count == 1 && normalized.headers?.first?.name == "X-App-Token")
+        precondition(normalized.localHeaders?.first?.value == "local-header-secret", "Each address may use a different value for the same header")
+        precondition(tryValue { try JSONDecoder().decode(RouterConnection.self, from: JSONEncoder().encode(normalized)) } == normalized)
+        for headers in [[RouterHeader(name: "Bad Header", value: "x")], [.init(name: "", value: "x")],
+                        [.init(name: "X-Token", value: "first"), .init(name: "x-token", value: "second")],
+                        [.init(name: "X-Token", value: "x\r\nInjected: true")], [.init(name: "X-Token", value: "x\t")]] {
+            var value = base; value.headers = headers
+            expectFailure { _ = try value.normalized() }
+            value = base; value.localHeaders = headers
+            expectFailure { _ = try value.normalized() }
+        }
+        for name in ["Host", "Content-Length", "Content-Type", "Accept", "Referer", "Connection", "Transfer-Encoding", "Cookie", "X-Proxy"] {
+            var value = base; value.headers = [.init(name: name, value: "x")]
+            expectFailure { _ = try value.normalized() }
+            value = base; value.localHeaders = [.init(name: name, value: "x")]
+            expectFailure { _ = try value.normalized() }
+        }
     }
     static func directPublicAccess() async throws {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let connection = RouterConnection(address: "https://router.example.com:9443/panel/", password: "admin")
-        let client = try RouterClient(connection: connection, session: session, timings: RouterTestTimings.store)
+        let client = try RouterClient(connection: connection, session: session)
         let token = "会话🙂 with space/?#", escaped = component(token)
         var logins = 0, reads = 0, writes = 0, expireRead = false, failWrite = false
         RouterMockProtocol.handle = { request in
@@ -243,24 +251,27 @@ private final class RouterMockProtocol: URLProtocol {
         let logs = HakoLogStore.shared.snapshot().entries.map(\.text).joined()
         for secret in [token, escaped, RouterPassword.encode("admin"), "private-server-error"] { precondition(!logs.contains(secret)) }
         let route = await client.currentRoute(); precondition(route == .internet)
-        let samples = await RouterTestTimings.store.snapshot()
-        precondition(samples.contains { $0.interface == .login && $0.route == .internet })
     }
     static func dualAddressAccess() async throws {
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let network = RouterTestNetwork()
-        let connection = RouterConnection(address: "https://router.example.com:9443/public/", password: "admin", localAddress: "http://192.168.0.1/local/")
+        let connection = RouterConnection(address: "https://router.example.com:9443/public/", password: "admin", localAddress: "http://192.168.0.1/local/",
+            headers: [.init(name: "X-App-Token", value: "public-header-secret"), .init(name: "X-Public-Only", value: "public-only-secret")],
+            localHeaders: [.init(name: "X-App-Token", value: "local-header-secret"), .init(name: "X-Local-Only", value: "local-only-secret")])
         let normalized = try connection.normalized()
         precondition(normalized.localAddress == "http://192.168.0.1/local")
         let roundTrip = try JSONDecoder().decode(RouterConnection.self, from: JSONEncoder().encode(normalized))
         precondition(roundTrip == normalized)
         var invalid = connection; invalid.localAddress = "https://u:p@example.com"
         expectFailure { _ = try invalid.normalized() }
-        let client = try RouterClient(connection: connection, session: session, timings: RouterTestTimings.store, isLocal: { network.value() })
+        let client = try RouterClient(connection: connection, session: session, isLocal: { network.value() })
         var logins: [String: Int] = [:], calls: [String] = []
         RouterMockProtocol.handle = { request in
             let host = request.url!.host!, local = host == "192.168.0.1"
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? "local-header-secret" : "public-header-secret"))
+            precondition(request.value(forHTTPHeaderField: local ? "X-Public-Only" : "X-Local-Only") == nil)
+            precondition(request.value(forHTTPHeaderField: local ? "X-Local-Only" : "X-Public-Only") == (local ? "local-only-secret" : "public-only-secret"))
             calls.append(host)
             let base = local ? "http://192.168.0.1/local/" : "https://router.example.com:9443/public/"
             precondition(request.value(forHTTPHeaderField: "Referer") == base)
@@ -287,13 +298,29 @@ private final class RouterMockProtocol: URLProtocol {
         do { _ = try await client.read(); fatalError("Expected local connection failure") } catch is RouterFailure {}
         precondition(calls.count == before + 1 && calls.last == "192.168.0.1", "Never fall back to the public address")
         let route = await client.currentRoute(); precondition(route == .local)
-        let single = try RouterClient(connection: RouterConnection(address: "https://router.example.com", password: "admin"), session: session, isLocal: { true })
+        let single = try RouterClient(connection: RouterConnection(address: "https://router.example.com", password: "admin",
+            headers: [.init(name: "X-App-Token", value: "public-header-secret")]), session: session, isLocal: { true })
         RouterMockProtocol.handle = { request in
             precondition(request.url!.host == "router.example.com")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == "public-header-secret")
             var response = fixture(); response["stok"] = "single"
             return (200, try JSONSerialization.data(withJSONObject: response))
         }
         _ = try await single.read()
+        var noLocalHeaders = connection; noLocalHeaders.localHeaders = nil
+        let isolated = try RouterClient(connection: noLocalHeaders, session: session, isLocal: { true })
+        RouterMockProtocol.handle = { request in
+            precondition(request.url!.host == "192.168.0.1")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil, "LAN must not inherit public credentials")
+            precondition(request.value(forHTTPHeaderField: "X-Public-Only") == nil)
+            var response = fixture(); response["stok"] = "isolated"
+            return (200, try JSONSerialization.data(withJSONObject: response))
+        }
+        _ = try await isolated.read()
+        let logs = HakoLogStore.shared.snapshot().entries.map(\.text).joined()
+        for value in ["public-header-secret", "local-header-secret", "public-only-secret", "local-only-secret"] {
+            precondition(!logs.contains(value), "Custom header values must not be logged")
+        }
     }
     static func tryValue<T>(_ body: () throws -> T) -> T { try! body() }
 }

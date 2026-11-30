@@ -39,10 +39,22 @@ enum RouterLoginSession {
     }
 }
 
+struct RouterHeader: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID().uuidString
+    var name = ""
+    var value = ""
+}
+
 struct RouterConnection: Codable, Equatable, Sendable {
     var address = ""
     var password = ""
     var localAddress: String?
+    var headers: [RouterHeader]?
+    var localHeaders: [RouterHeader]?
+    static func decodeStored(_ data: Data?) throws -> Self? {
+        guard let data else { return nil }
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
     func normalized() throws -> Self {
         guard !password.isEmpty, password.utf16.count <= 64, !password.contains(where: { $0.isNewline }) else {
             throw RouterFailure(message: "请填写有效的路由器管理员密码。")
@@ -52,6 +64,25 @@ struct RouterConnection: Codable, Equatable, Sendable {
         if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.localAddress = try Self.normalizeAddress(localAddress)
         } else { result.localAddress = nil }
+        result.headers = try headers.map(Self.normalizedHeaders)
+        result.localHeaders = try localHeaders.map(Self.normalizedHeaders)
+        return result
+    }
+    private static func normalizedHeaders(_ headers: [RouterHeader]) throws -> [RouterHeader] {
+        let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let reserved = Set(["host", "content-length", "content-type", "accept", "referer", "connection", "transfer-encoding", "cookie", "x-proxy"])
+        var seen = Set<String>()
+        var result: [RouterHeader] = []
+        for var header in headers {
+            header.name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if header.name.isEmpty && header.value.isEmpty { continue }
+            guard !header.name.isEmpty, header.name.unicodeScalars.allSatisfy(allowed.contains),
+                  !reserved.contains(header.name.lowercased()), seen.insert(header.name.lowercased()).inserted,
+                  !header.value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
+                throw RouterFailure(message: "自定义请求头名称无效、重复或与内置请求头冲突；值不能包含换行或控制字符。")
+            }
+            result.append(header)
+        }
         return result
     }
     private static func normalizeAddress(_ address: String) throws -> String {

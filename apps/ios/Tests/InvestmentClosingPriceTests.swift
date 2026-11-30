@@ -58,6 +58,8 @@ import Foundation
         try intradayPricesOnlyAffectOverviewSummary()
         try missingYesterdayNeverRepeatsAnOlderGain()
         try oneMissingMarketPreservesOtherAccounts()
+        try missingSnapshotReportsExplainRequiredInputs()
+        try inspectionOnlyRequiresCompletedAccountingDays()
         fundNAVIsIndependent()
         print("Exact final closes: stocks/ETFs, all three markets, holidays, weekends, US cross-day, manual invalidation and late repair passed")
     }
@@ -144,6 +146,69 @@ import Foundation
         check(book.provisionalDailyGain(on: day("2026-11-29")) == nil, "Missing yesterday's close must not count an older movement as today's gain")
         book.addQuotes([.init(day: day("2026-11-27"), price: 12, isDailyClose: true)], assetID: id)
         check(book.provisionalDailyGain(on: day("2026-11-29")) == 0, "After the correct close is supplied, a no-change weekend day has zero movement")
+    }
+
+    static func inspectionOnlyRequiresCompletedAccountingDays() throws {
+        let friday = day("2026-11-27"), sunday = day("2026-11-29"), monday = day("2026-11-30")
+        for kind in [InvestmentKind.stock, .etf] {
+            for (market, currency) in [("SH", InvestmentCurrency.cny), (InvestmentAsset.stockConnectMarket, .hkd), ("XNMS", .usd)] {
+                let account = InvestmentAccount(name: "审计账户", currency: currency == .hkd ? .cny : currency, type: .securities)
+                var book = InvestmentBook(accounts: [account], tradingCalendars: calendars())
+                let code = market == "SH" ? (kind == .stock ? "600036.SH" : "510300.SH")
+                    : (currency == .hkd ? (kind == .stock ? "00700.HK" : "02800.HK") : "QQQM")
+                let id = try book.register(.init(name: code, code: code, market: market, kind: kind, currency: currency))
+                try book.post(.init(day: friday, kind: .opening, assetID: id, quantity: 1, price: 10,
+                                    settledAmount: currency == .hkd ? 10 : nil), accountID: account.id)
+                book.addQuotes([.init(day: day("2026-11-25"), price: 10, isDailyClose: true),
+                                .init(day: friday, price: 10, isDailyClose: true)], assetID: id)
+                book.fx[.usd] = [.init(day: day("2026-11-25"), price: 7, isDailyClose: true)]
+                book.fx[.hkd] = [.init(day: day("2026-11-25"), price: 1, isDailyClose: true)]
+                book.dailySnapshots = book.makeDailySnapshots(through: sunday, rebuild: true)
+                check(book.inspectData(through: monday).errors == 0,
+                      "An unpublished current-day close is not an audit error: \(market) \(kind)")
+                var missing = book
+                missing.quotes[id]?.removeAll { $0.day == friday }
+                let issues = missing.inspectData(through: monday).issues
+                check(issues.contains { $0.title == "缺少历史估值" && $0.dates.contains(sunday) && $0.detail.contains("2026-11-27") },
+                      "Real weekend close gaps must retain the exact required trading date")
+                check(!issues.contains { $0.title == "缺少当前估值" }, "Today's final valuation must not be reported as missing")
+                book.accounts[0].events.append(.init(day: monday, kind: .buy, assetID: id, quantity: 1, price: 10))
+                check(book.inspectData(through: monday).issues.contains { $0.title == "交易记录无法计算" && $0.dates.contains(monday) },
+                      "Excluding today's final prices must not skip today's invalid transactions")
+            }
+        }
+    }
+
+    static func missingSnapshotReportsExplainRequiredInputs() throws {
+        let friday = day("2026-11-27"), sunday = day("2026-11-29")
+        let account = InvestmentAccount(name: "美股账户", currency: .usd, type: .securities)
+        var book = InvestmentBook(accounts: [account], tradingCalendars: calendars())
+        let id = try book.register(.init(name: "标普 ETF", code: "SPYM", market: "XNMS", kind: .etf, currency: .usd))
+        try book.post(.init(day: day("2026-11-25"), kind: .opening, assetID: id, quantity: 10, price: 10), accountID: account.id)
+        book.fx[.usd] = [.init(day: day("2026-11-25"), price: 7, isDailyClose: true)]
+        book.addQuotes([.init(day: day("2026-11-25"), price: 10, isDailyClose: true),
+                        .init(day: friday, price: 11, source: "Twelve Data", isDailyClose: false)], assetID: id)
+        book.dailySnapshots = book.makeDailySnapshots(through: sunday, rebuild: true)
+        let report = book.dailySnapshotReport(through: sunday)
+        let failure = report.failureMessage ?? ""
+        for expected in ["2026-11-29", "美股账户", "SPYM", "2026-11-27", "盘中或暂估", "2026-11-25", "不能替代"] {
+            check(failure.contains(expected), "Missing snapshot diagnostics must explain \(expected)")
+        }
+        check(!failure.contains("尚未发布"), "Missing observations do not prove a provider publication delay")
+        book.tradingCalendars = []
+        check(book.snapshotMissingDetails(on: [sunday]).joined().contains("交易日历"), "Missing calendars need a distinct explanation")
+        book.tradingCalendars = calendars()
+        book.addQuotes([.init(day: friday, price: 11, isDailyClose: true)], assetID: id)
+        book.fx = [:]
+        check(book.snapshotMissingDetails(on: [sunday]).joined().contains("USD/CNY"), "FX gaps must identify the currency pair")
+        book.fx[.usd] = [.init(day: friday, price: 7, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: sunday, rebuild: true)
+        check(book.dailySnapshotReport(through: sunday).failureMessage == nil, "Filled inputs must clear the failure")
+        book.fx = [:]
+        book.dailySnapshots = .init(through: sunday, values: [sunday: .init(value: 100, gain: 0)], hasUSD: true)
+        check(book.dailySnapshotReport(through: sunday).failureMessage?.contains("USD/CNY") == true,
+              "A stored CNY total without USD conversion must still explain the failure")
+        check(book.snapshotMissingDetails(on: [friday, sunday], limit: 1).count == 2, "Long diagnostics retain a truncation notice")
     }
 
     static func oneMissingMarketPreservesOtherAccounts() throws {

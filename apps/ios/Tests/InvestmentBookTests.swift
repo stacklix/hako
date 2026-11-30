@@ -1391,8 +1391,9 @@ struct InvestmentBookTests {
         let savedCount = book.dailySnapshots?.values.count
         report = book.inspectData(through: date(3))
         precondition(report.issues.contains { $0.title == "交易记录无法计算" && $0.location.contains("错误流水") })
-        precondition(report.issues.contains { $0.title == "缺少历史估值" && $0.location.contains("BTC") && $0.dates.count == 2 })
-        precondition(report.issues.contains { $0.title == "缺少当前估值" && $0.location.contains("BTC") })
+        precondition(report.issues.filter { $0.title == "缺少历史估值" && $0.location.contains("BTC") }
+            .flatMap(\.dates).sorted() == [date(1), date(2)])
+        precondition(!report.issues.contains { $0.title == "缺少当前估值" }, "Today's final valuation is not an historical data gap")
         precondition(report.issues.contains { $0.title == "缺少汇率" && $0.location.contains("加密") && $0.dates.contains(date(1)) },
                      "Missing prices must not hide missing conversion rates")
         precondition(book.dailySnapshots?.values.count == savedCount, "Inspection must not modify snapshots")

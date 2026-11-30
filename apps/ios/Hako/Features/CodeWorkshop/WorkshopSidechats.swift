@@ -300,8 +300,9 @@ struct WorkshopSidechatReturnView: View {
 
     init(parent: WorkshopConversation, text: String, onSubmitted: @escaping () -> Void) {
         self.parent = parent
-        _text = State(initialValue: text)
-        initialText = text
+        let instruction = WorkshopSidechatConclusion.draft(from: text)
+        _text = State(initialValue: instruction)
+        initialText = instruction
         self.onSubmitted = onSubmitted
     }
 

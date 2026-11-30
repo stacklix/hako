@@ -20,6 +20,7 @@ enum InvestmentShortcutContributor {
                 try await HakoExecutionDiagnostics.measure("补充历史行情与汇率") {
                     try await store.refreshSnapshotHistory(fullHistory: false, includePlans: true, recentDays: 10, includeClosedMarkets: true)
                 }
+                let marketWarning = store.quoteStatus.hasPrefix("部分行情不可用") ? store.quoteStatus : nil
                 try await store.settleHistoricalPlans()
                 let plans = store.book.planReport(since: priorRuns)
                 let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
@@ -27,8 +28,8 @@ enum InvestmentShortcutContributor {
                     return plans.message + "\n暂无已结束的记账日。"
                 }
                 let report = try await HakoExecutionDiagnostics.measure("保存每日账本快照", success: { $0.message + "\n" + $0.totals }) { try await store.saveDailySnapshots() }
-                guard report.includesDay else {
-                    throw InvestmentError.invalid(InvestmentText.date(report.day) + " 缺少完整的估值数据。" + report.message)
+                if let failure = report.failureMessage {
+                    throw InvestmentError.invalid(failure + (marketWarning.map { "\n本次行情请求：" + $0 } ?? ""))
                 }
                 return plans.message + "\n" + report.message + "\n" + report.totals
             } catch is CancellationError {

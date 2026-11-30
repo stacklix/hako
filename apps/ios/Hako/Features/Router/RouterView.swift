@@ -13,7 +13,6 @@ struct RouterView: View {
                 if store.connection == nil {
                     ContentUnavailableView("连接你的路由器", systemImage: "wifi.router", description: Text("查看接入设备，管理 IP/MAC 绑定与家庭网络。"))
                     Button("配置路由器连接") { screen = .settings }.buttonStyle(HakoActionButtonStyle())
-                    if store.configurationError != nil { Button("重新读取配置") { store.load() } }
                 } else {
                     if let message = store.message {
                         VStack(alignment: .leading, spacing: 8) {

@@ -21,6 +21,7 @@ struct InvestmentMarketDataTests {
         try await twelveUSEquitiesRequireKeysAndPreserveErrors()
         try await twelveNasdaqOperatingMarketIncludesSegments()
         try await twelveEmptyDatesRemainDistinctFromAPIFailures()
+        try await twelveDailyRangeIncludesRequestedClosingSession()
         try await eastmoneyStockConnectCatalogNormalizesCodes()
         try await eastmoneyHistoryUsesUnadjustedClosesWithoutKeys()
         try await tushareBenchmarkIdentitiesAndClosingDates()

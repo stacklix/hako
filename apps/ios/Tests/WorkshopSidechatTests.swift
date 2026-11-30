@@ -2,6 +2,7 @@ import Foundation
 
 @main struct WorkshopSidechatTests {
     static func main() throws {
+        conclusionDrafts()
         let parent = UUID().uuidString.lowercased()
         let child = UUID().uuidString.lowercased()
         var receipt = WorkshopReceipt(id: UUID().uuidString.lowercased(), agentId: "computer", applicationId: "project",
@@ -23,5 +24,20 @@ import Foundation
         let sessions = try JSONDecoder().decode(List.self, from: data).sessions
         precondition(sessions[0].parentThreadId == parent && sessions[0].id == child)
         print("PASS: sidechat durable request identity, parent inheritance and independent continuation")
+    }
+
+    static func conclusionDrafts() {
+        let instruction = "请补齐重新部署入口。\n\n默认不拉取新镜像，执行前确认影响范围。"
+        let reply = "这里是设计分析和解释。\n\n可发回主会话：\n\n> 请补齐重新部署入口。\n>\n> 默认不拉取新镜像，执行前确认影响范围。\n\n这段是额外说明。"
+        precondition(WorkshopSidechatConclusion.draft(from: reply) == instruction)
+        precondition(WorkshopSidechatConclusion.draft(from: "分析\r\n\r\n### **可发回主会话：**\r\n\r\n> 只发送指令") == "只发送指令")
+        precondition(WorkshopSidechatConclusion.draft(from: "解释\n\n**给主会话的指令**\n\n第一项\n- 第二项") == "第一项\n- 第二项")
+        precondition(WorkshopSidechatConclusion.draft(from: "可发送到主会话:\n\n> 第一段\n\n> 第二段") == "第一段\n\n第二段")
+        precondition(WorkshopSidechatConclusion.draft(from: "发回主会话：\n> > 保留内层引用\n> `命令` 和 **强调**") == "> 保留内层引用\n`命令` 和 **强调**")
+        for unchanged in ["普通回复\n\n> 这是一条普通引用", "这里提到可发回主会话：但不是独立标题", "可发回主会话：\n\n", "可发回主会话：\n> ", "可发回主会话：\n第一项\n发送到主会话：\n第二项", "```text\n可发回主会话：\n> 示例\n```", "~~~~\n可发回主会话：\n> 示例\n~~~~"] {
+            precondition(WorkshopSidechatConclusion.draft(from: unchanged) == unchanged)
+        }
+        precondition(WorkshopSidechatConclusion.draft(from: "```\n可发回主会话：\n```\n\n可发回主会话：\n> 真正指令") == "真正指令")
+        print("PASS: sidechat handoff extracts explicit instructions, preserves formatting and ignores ambiguous text/code")
     }
 }

@@ -6,13 +6,15 @@ struct RouterSettingsView: View {
     @State private var draft = RouterConnection()
     @State private var original = RouterConnection()
     @State private var error: String?
-    @State private var removing = false
-    @State private var showingTimings = false
+    @State private var testing = false
+    @State private var testResult: String?
+    @State private var headersEnabled = false
+    @State private var localHeadersEnabled = false
 
     var body: some View {
-        SettingsSheet(title: "路由器连接设置", hasChanges: draft != original, isBusy: store.busy,
-                      saveEnabled: !draft.password.isEmpty && !store.pending && store.configurationError == nil,
-                      onSave: connect, saveAccessibilityLabel: "验证并保存路由器连接") {
+        SettingsSheet(title: "路由器连接设置", hasChanges: connectionDraft != original, isBusy: testing || store.busy,
+                      saveEnabled: connectionDraft != original && (try? connectionDraft.normalized()) != nil && !store.pending && store.configurationError == nil,
+                      onSave: save, saveAccessibilityLabel: "保存路由器连接") {
             Form {
                 Section {
                     LabeledContent("连接方式", value: "直接访问")
@@ -35,62 +37,128 @@ struct RouterSettingsView: View {
                     }
                 } header: { Text("TP-LINK · TL-XDR5480 易展 Turbo 版") }
                 footer: {
-                    Text("两个地址应指向同一台路由器，填写完整 HTTP/HTTPS 地址。共用管理员密码，密码保存在本机 Keychain；两个地址分别登录并自动获取 stok。保存时仅验证当前网络选中的地址。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。HTTPS 沿用系统证书验证。")
+                    Text("两个地址应指向同一台路由器，填写完整 HTTP/HTTPS 地址。共用管理员密码，密码保存在本机 Keychain；两个地址分别登录并自动获取 stok。测试只验证当前网络选中的地址，点击右上角勾号才保存。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。HTTPS 沿用系统证书验证。")
                 }
-                Section {
-                    Button { showingTimings = true } label: {
-                        Label("请求耗时对比", systemImage: "chart.bar.xaxis")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(store.configurationError != nil)
+                headerSection("公网自定义请求头", enabled: $headersEnabled,
+                              headers: Binding(get: { draft.headers ?? [] }, set: { draft.headers = $0 }),
+                              footer: "仅访问公网地址时发送，包括登录和后续请求。")
+                headerSection("内网自定义请求头", enabled: $localHeadersEnabled,
+                              headers: Binding(get: { draft.localHeaders ?? [] }, set: { draft.localHeaders = $0 }),
+                              footer: "仅访问内网地址时发送，与公网请求头分别设置。未填内网地址时使用公网地址及其请求头。")
+                VStack(spacing: 0) {
+                    Button { Task { await test() } } label: {
+                        HStack(spacing: 8) {
+                            if testing { ProgressView().controlSize(.small).tint(HakoStyle.background) }
+                            Text(testing ? "正在测试…" : "测试连接")
+                        }.frame(maxWidth: .infinity)
                     }
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                }
-                if let error = error ?? store.configurationError { Section { Text(error).foregroundStyle(.orange) } }
-                Section {
-                    Button(store.busy ? "正在验证…" : "验证并保存") { connect() }
                         .buttonStyle(HakoActionButtonStyle())
-                        .frame(maxWidth: .infinity)
-                        .disabled(store.busy || store.pending || draft.password.isEmpty || store.configurationError != nil)
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                    if store.configurationError != nil {
-                        Button("重新读取原配置") { store.load() }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                    }
-                    if store.connection != nil {
-                        Button(role: .destructive) { removing = true } label: {
-                            Text("移除已保存的连接")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .disabled(store.busy || store.pending)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                    }
+                        .disabled(testing || store.busy || store.pending || (try? connectionDraft.normalized()) == nil || store.configurationError != nil)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                if let testResult {
+                    Text(testResult).font(.footnote).foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                if let error = error ?? store.configurationError {
+                    Text(error).font(.footnote).foregroundStyle(.orange)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
                 if store.pending { Section { Text("请返回路由器页面刷新，核对上次操作结果后再修改连接。") } }
             }.textInputAutocapitalization(.never).autocorrectionDisabled()
+                .disabled(testing || store.busy)
         }
         .onAppear {
-            draft = store.connection ?? RouterConnection(); original = draft
+            store.load()
+            if store.configurationError == nil { populateConfiguration() }
         }
-        .sheet(isPresented: $showingTimings) { RouterRequestTimingsView() }
-        .alert("移除已保存的连接？", isPresented: $removing) {
-            Button("取消", role: .cancel) { }
-            Button("移除", role: .destructive) {
-                do { try store.disconnect(); dismiss() } catch { self.error = error.localizedDescription }
-            }
-        } message: { Text("仅移除保存的地址与密码，路由器设置保持不变。") }
+        .onChange(of: store.configurationError) { previous, current in
+            if previous != nil && current == nil { populateConfiguration() }
+        }
+        .onChange(of: connectionDraft) { _, _ in testResult = nil; error = nil }
     }
-    private func connect() {
-        Task {
-            error = nil
-            do { try await store.connect(draft); dismiss() }
-            catch { self.error = error.localizedDescription }
+    private func populateConfiguration() {
+        draft = store.connection ?? RouterConnection()
+        original = draft
+        headersEnabled = draft.headers != nil
+        localHeadersEnabled = draft.localHeaders != nil
+        error = nil
+        testResult = nil
+    }
+    private var connectionDraft: RouterConnection {
+        var value = draft
+        if !headersEnabled { value.headers = nil }
+        if !localHeadersEnabled { value.localHeaders = nil }
+        return value
+    }
+    private func headerSection(_ title: String, enabled: Binding<Bool>, headers: Binding<[RouterHeader]>, footer: String) -> some View {
+        Section {
+            Toggle("添加自定义请求头", isOn: enabled)
+                .accessibilityLabel(title)
+                .onChange(of: enabled.wrappedValue) { _, value in
+                    if value && headers.wrappedValue.isEmpty { headers.wrappedValue.append(RouterHeader()) }
+                }
+            if enabled.wrappedValue {
+                ForEach(headers) { $header in
+                    RouterHeaderEditor(header: $header, scope: title) {
+                        headers.wrappedValue.removeAll { $0.id == header.id }
+                    }
+                }
+                Button("添加另一条请求头", systemImage: "plus") {
+                    headers.wrappedValue.append(RouterHeader())
+                }
+            }
+        } header: { Text(title) } footer: { Text(footer) }
+        .disabled(store.configurationError != nil || store.busy)
+    }
+    private func save() {
+        error = nil
+        do { try store.configure(connectionDraft); original = connectionDraft; dismiss() }
+        catch { self.error = error.localizedDescription }
+    }
+    private func test() async {
+        testing = true; error = nil; testResult = nil
+        defer { testing = false }
+        do {
+            let route = try await RouterStore.testConnection(connectionDraft)
+            testResult = "\(route?.title ?? "当前地址")连接成功，已完成登录和状态读取。本次测试未保存配置，另一地址未验证。"
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct RouterHeaderEditor: View {
+    @Binding var header: RouterHeader
+    let scope: String
+    let remove: () -> Void
+    @State private var showsValue = false
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RouterField(title: "Header 名称") {
+                TextField("X-App-Token", text: $header.name).accessibilityLabel("\(scope) Header 名称")
+            }
+            RouterField(title: "Header 值") {
+                HStack(spacing: 8) {
+                    Group {
+                        if showsValue { TextField("", text: $header.value) }
+                        else { SecureField("", text: $header.value) }
+                    }.accessibilityLabel("\(scope) Header 值")
+                    Button { showsValue.toggle() } label: {
+                        Image(systemName: showsValue ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel(showsValue ? "隐藏 Header 值" : "显示 Header 值")
+                }
+            }
+            Button("移除此请求头", role: .destructive, action: remove).font(.caption)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+        .onChange(of: phase) { _, value in if value != .active { showsValue = false } }
+        .onDisappear { showsValue = false }
     }
 }
 

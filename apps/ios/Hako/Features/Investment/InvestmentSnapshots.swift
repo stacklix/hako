@@ -84,6 +84,13 @@ struct InvestmentDailySnapshotReport {
     var missingExamples: [Date] = []
     var missingUSD = 0
     var noUpdateNeeded = false
+    var missingDetails: [String] = []
+
+    var failureMessage: String? {
+        guard !includesDay || (latest != nil && latest?.valueUSD == nil) else { return nil }
+        return "投资日终快照待补齐（" + InvestmentBook.snapshotDateFormatter().string(from: day) + "）。\n" + message +
+            "\n请在投资记账的行情渠道中查看失败详情；数据补齐后重新计算历史快照。"
+    }
 
     var totals: String {
         let cny = latest?.value.formatted(.currency(code: "CNY")) ?? "—"
@@ -102,6 +109,7 @@ struct InvestmentDailySnapshotReport {
             result += "\(missing) 天缺少完整的估值数据\(dates.isEmpty ? "" : "，包括 " + dates)。"
         }
         if missingUSD > 0 { result += "\(missingUSD) 天缺少美元折算汇率。" }
+        if !missingDetails.isEmpty { result += "\n缺失明细：\n" + missingDetails.joined(separator: "\n") }
         return result
     }
 }
@@ -206,7 +214,67 @@ extension InvestmentBook {
         }
         return InvestmentDailySnapshotReport(day: day, saved: saved.count, missing: count - saved.count,
                                              includesDay: values[day] != nil, latest: values[day],
-                                             missingExamples: examples, missingUSD: saved.values.filter { $0.valueUSD == nil }.count)
+                                             missingExamples: examples, missingUSD: saved.values.filter { $0.valueUSD == nil }.count,
+                                             missingDetails: snapshotMissingDetails(on: Array(Set(examples +
+                                                (values[day] == nil || values[day]?.valueUSD == nil ? [day] : [])))))
+    }
+
+    func snapshotMissingDetails(on dates: [Date], limit: Int = 8) -> [String] {
+        let formatter = Self.snapshotDateFormatter()
+        var details: [String] = []
+        func add(_ text: String) { if !details.contains(text) { details.append(text) } }
+        for day in Set(dates).sorted(by: >) {
+            let date = formatter.string(from: day)
+            let previousCount = details.count
+            var currencies = Set<InvestmentCurrency>()
+            for account in accounts {
+                let ledger: InvestmentLedger
+                do { ledger = try self.ledger(account, through: day) }
+                catch {
+                    add("\(date) · \(account.name)：流水无法计算，\(error.localizedDescription)")
+                    continue
+                }
+                if ledger.cash != 0 || ledger.flows != 0 { currencies.formUnion([account.currency, .usd]) }
+                for id in ledger.positions.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+                    guard let position = ledger.positions[id], position.quantity != 0 else { continue }
+                    currencies.formUnion([account.currency, .usd])
+                    guard let asset = assets[id] else {
+                        add("\(date) · \(account.name)：持仓引用的标的不存在。")
+                        continue
+                    }
+                    if asset.isStockConnect { currencies.insert(.hkd) }
+                    guard positionValue(position, asset: asset, on: day, requiresDailyPrices: true) == nil else { continue }
+                    let location = "\(date) · \(account.name) / \(asset.name)（\(asset.displayCode)）："
+                    add(location + missingValuationDescription(for: asset, on: day))
+                }
+            }
+            for currency in currencies.sorted(by: { $0.rawValue < $1.rawValue }) where currency != .cny && rateToCNY(currency, on: day, requiresDailyPrice: true) == nil {
+                add("\(date) · \(currency.rawValue)/CNY：缺少截至该日可用的正式汇率。")
+            }
+            if details.count == previousCount {
+                add("\(date) · 当前估值输入未发现缺项，但该日快照尚未保存完整结果，请重新计算历史快照。")
+            }
+        }
+        guard details.count > limit else { return details }
+        return Array(details.prefix(limit)) + ["另有 \(details.count - limit) 项缺失，请在投资记账的数据检验中查看。"]
+    }
+
+    func missingValuationDescription(for asset: InvestmentAsset, on day: Date) -> String {
+        let formatter = Self.snapshotDateFormatter()
+        if asset.kind == .stock || asset.kind == .etf {
+            guard let session = requiredClosingSession(for: asset, on: day) else {
+                return "无法确定应使用的收盘交易日，请检查所属市场的交易日历。"
+            }
+            let observations = quotes[asset.id] ?? []
+            let provisional = observations.contains { $0.day == session && $0.price > 0 && $0.isDailyClose != true && $0.source != "手动录入" }
+            let reason = provisional ? "仅有盘中或暂估报价，尚未取得正式日线收盘价" : "未取得正式日线收盘价"
+            let old = observations.last { $0.day < session && $0.isDailyClose == true && $0.source != "手动录入" }
+            return "需要 \(formatter.string(from: session)) 交易日的价格，\(reason)。" +
+                (old.map { "最近较早收盘价为 \(formatter.string(from: $0.day))，不能替代。" } ?? "")
+        }
+        if asset.kind.usesBalance { return "请检查标的余额记录。" }
+        let kind = asset.usesPublishedFundNAV ? "正式公布净值" : (asset.kind.isManual ? "估值记录" : "正式历史报价")
+        return "缺少截至 \(formatter.string(from: day)) 可用于日终估值的\(kind)。"
     }
 
     func lastCompleteSnapshotDay(through day: Date = Self.day(), accountID: UUID? = nil) -> Date? {

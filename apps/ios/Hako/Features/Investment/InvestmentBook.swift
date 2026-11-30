@@ -1901,13 +1901,17 @@ extension InvestmentBook {
                         }
                     }
                     guard !blocked.contains(index) else { values.append(nil); continue }
+                    // Today's final close is not an historical input yet. Keep
+                    // validating its transactions, but audit final valuations only
+                    // for completed Beijing accounting days.
+                    guard day < today else { values.append(nil); continue }
                     let ledger = ledgers[index]
                     for (id, position) in ledger.positions where position.quantity > 0 {
                         guard let asset = assets[id] else { continue }
                         let location = account.name + " · " + asset.displayName
                         if positionValue(position, asset: asset, on: day, requiresDailyPrices: true) == nil {
-                            let detail = asset.kind.usesBalance ? "请检查标的余额记录。" : "该日没有满足估值规则的报价，请补充行情后重新计算历史快照。"
-                            add(.error, day < today ? "缺少历史估值" : "缺少当前估值", location: location, detail: detail, day: day)
+                            let detail = asset.displayCode + "：" + missingValuationDescription(for: asset, on: day)
+                            add(.error, "缺少历史估值", location: location, detail: detail, day: day)
                         } else if asset.kind == .insurance,
                                   positionQuote(for: asset, on: day, requiresDailyPrices: true, position: position)?.source == "未录入现金价值，按零估值" {
                             add(.notice, "保险现金价值按零估值", location: location,
@@ -1936,7 +1940,9 @@ extension InvestmentBook {
                     }
                     if saved == nil {
                         add(.error, "缺少日终快照", location: "整个账本",
-                            detail: "该日没有已保存的总资产快照。请处理估值或交易问题后，重新计算历史快照。", day: day)
+                            detail: fresh == nil
+                                ? "该日的估值或流水仍有缺项，因此无法生成完整总资产快照。请先处理对应标的、汇率或流水问题，再重新计算历史快照。"
+                                : "该日估值输入可计算，但尚未保存完整总资产快照。请重新计算历史快照。", day: day)
                     } else if let saved, let fresh {
                         if InvestmentPrecision.rounded(saved.value) != InvestmentPrecision.rounded(fresh.value)
                             || InvestmentPrecision.rounded(saved.gain) != InvestmentPrecision.rounded(fresh.gain)

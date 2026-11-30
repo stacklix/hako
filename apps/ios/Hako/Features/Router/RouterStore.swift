@@ -4,8 +4,7 @@ import Combine
 enum RouterCredentials {
     private static let storage = SecureStorage.namespace("me.stackli.hako.router")
     static func load(storage: any SecretStorage = Self.storage) throws -> RouterConnection? {
-        guard let data = try storage.read(account: "connection") else { return nil }
-        return try JSONDecoder().decode(RouterConnection.self, from: data).normalized()
+        try RouterConnection.decodeStored(storage.read(account: "connection"))
     }
     static func save(_ connection: RouterConnection, storage: any SecretStorage = Self.storage) throws {
         try storage.save(JSONEncoder().encode(connection.normalized()), account: "connection", accessibility: .whenUnlocked)
@@ -62,23 +61,39 @@ enum RouterCredentials {
             let value = try RouterCredentials.load()
             connection = value
             do { client = try value.map { try Self.makeClient($0) }; message = nil }
-            catch { client = nil; message = "请在路由器设置更新访问地址和管理员密码。" }
+            catch {
+                client = nil
+                message = "已读取本机路由器配置，但内容未通过校验，请在连接设置中检查并修改。"
+                HakoLog.record(.hako, .warning, "路由器配置校验未通过", detail: "安全存储读取与 JSON 解码已成功；配置保留，可在连接设置修改。未记录配置内容。")
+            }
             loaded = true; configurationError = nil
-        } catch { configurationError = "无法读取路由器配置，请解锁后重试。原有配置未改动。" }
+        } catch let error as SecretStorageError {
+            configurationError = "路由器安全存储读取失败（错误码 \(error.status)）。本机存储未改动。"
+            HakoLog.record(.hako, .error, "路由器配置读取失败", detail: "阶段：Keychain 读取；系统状态码：\(error.status)。未记录配置内容。")
+        } catch is DecodingError {
+            configurationError = "本机路由器配置内容无法解码，存储未改动。请查看日志中的读取诊断。"
+            HakoLog.record(.hako, .error, "路由器配置读取失败", detail: "阶段：JSON 解码；读取到了数据，但内容结构不符合当前配置定义。未记录数据、字段路径或配置内容。")
+        } catch {
+            configurationError = "路由器配置读取异常（错误码 \((error as NSError).code)）。本机存储未改动。"
+            HakoLog.record(.hako, .error, "路由器配置读取失败", detail: "阶段：读取流程；系统错误码：\((error as NSError).code)。未记录配置内容。")
+        }
     }
 
-    func connect(_ draft: RouterConnection) async throws {
+    static func testConnection(_ draft: RouterConnection) async throws -> RouterRoute? {
+        let candidate = try makeClient(draft)
+        _ = try await candidate.read()
+        return await candidate.currentRoute()
+    }
+
+    func configure(_ draft: RouterConnection) throws {
         guard !busy, !pending, configurationError == nil else { throw RouterFailure(message: "请先处理配置错误或核对上次操作结果。") }
-        busy = true; defer { busy = false }
         let value = try draft.normalized(), next = try Self.makeClient(value)
-        let snapshot = try await next.read()
-        try Task.checkCancellation()
         try RouterCredentials.save(value)
-        route = await next.currentRoute()
-        client = next; connection = value; self.snapshot = snapshot
+        route = nil
+        client = next; connection = value; snapshot = nil
         resources = [:]; errors = [:]; resourceDates = [:]; freshResources = []
         deviceSpeedError = nil
-        updated = .now; fresh = true; message = nil; revision = UUID()
+        updated = nil; fresh = false; message = nil; revision = UUID()
     }
 
     func disconnect() throws {
@@ -88,6 +103,7 @@ enum RouterCredentials {
         client = nil; connection = nil; snapshot = nil; updated = nil; fresh = false; message = nil
         resources = [:]; errors = [:]; resourceDates = [:]; freshResources = []; revision = UUID()
         deviceSpeedError = nil
+        configurationError = nil; loaded = true
     }
 
     func refresh(_ requested: [RouterResource] = []) async {
