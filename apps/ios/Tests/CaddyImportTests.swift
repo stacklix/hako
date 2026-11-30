@@ -1,0 +1,121 @@
+import Foundation
+
+@main struct CaddyImportTests {
+    static func main() throws {
+        func rejects(_ source: String, file: StaticString = #fileID, line: UInt = #line) {
+            do { _ = try CaddyFileImporter.plan(source: source); fatalError("Unsafe import accepted", file: file, line: line) }
+            catch is CaddyProxyError { }
+            catch { fatalError("Unexpected parser error", file: file, line: line) }
+        }
+        let logs = """
+        {
+            log {
+                level INFO
+            }
+        }
+        (access_log) {
+            log {args[0]} {
+                no_hostname
+                output file /data/logs/{args[0]}.log {
+                    mode 0644
+                    roll_size 20mb
+                    roll_keep 5
+                    roll_keep_for 168h
+                }
+                format filter {
+                    wrap json
+                    fields {
+                        request>headers>X-App-Token delete
+                    }
+                }
+            }
+        }
+
+        """
+        let site = """
+        api.example.com {
+            import access_log original
+            @api {
+                path /api /api/*
+                header X-App-Token "fixture-secret"
+            }
+            route {
+                handle @api {
+                    log_name original
+                    uri strip_prefix /api
+                    request_header -X-App-Token
+                    reverse_proxy http://127.0.0.1:8080
+                }
+                handle {
+                    reverse_proxy https://backend.example.com:443
+                }
+            }
+        }
+
+        """
+        let retained = """
+        # Keep these hand-written bytes, including quoted braces.
+        static.example.com {
+            root * /srv
+            respond "literal { brace } # not a comment" 200
+        }
+
+        """.replacingOccurrences(of: "\n", with: "\r\n")
+        let source = logs + site + retained
+        let plan = try CaddyFileImporter.plan(source: source)
+        precondition(plan.configuration.sites.count == 1 && plan.ruleCount == 2)
+        let first = plan.configuration.sites[0].rules[0]
+        precondition(first.match.pathMode == .prefix && first.match.path == "/api")
+        precondition(first.match.headers.count == 1 && first.match.headers[0].value == "fixture-secret")
+        precondition(first.stripPrefix && first.removeMatchHeaders)
+        precondition(plan.configuration.sites[0].rules[1].match.pathMode == .any)
+        precondition(plan.configuration.sites[0].rules[1].upstream.scheme == "https")
+        precondition(plan.document.source == source, "Conflict baseline must remain the exact original file")
+        let proposed = try plan.proposed
+        precondition(proposed.contains(retained), "Unsupported blocks must retain original CRLF and quoted content")
+        precondition(proposed.components(separatedBy: "(access_log)").count == 2, "No duplicate log snippets")
+        precondition(!proposed.contains("import access_log original"))
+        precondition(proposed.contains("request>headers>X-App-Token delete"))
+        let reread = try CaddyProxyDocument(source: proposed)
+        precondition(reread.configuration == plan.configuration)
+        precondition(plan.retained.count == 1 && !plan.notices.isEmpty)
+        let preview = try plan.document.preview(plan.configuration, scope: .full)
+        precondition(preview.contains("fixture-secret") && !preview.contains(CaddyProxyDocument.metadata))
+        let diff = CaddyProxyDiff.text(old: source, new: preview)
+        precondition(diff.contains("fixture-secret") && diff.contains("# hako:managed-begin"))
+        rejects(proposed)
+        rejects(logs.replacingOccurrences(of: "level INFO", with: "level DEBUG") + site)
+        rejects(logs.replacingOccurrences(of: "X-App-Token delete", with: "X-Private delete") + site)
+        rejects("import /private/*.caddy\n" + site)
+        rejects("# hako:caddy version=2\n" + site)
+        rejects("# hako:managed-begin\n" + site)
+        rejects("api.example.com {\n reverse_proxy localhost:8080\n")
+        rejects("api.example.com {\n respond <<EOF\nsecret\nEOF\n}\n")
+        rejects("api.example.com {\n @auth {\n header X-App-Token \"unterminated\n}\n}\n")
+        let simple = "app.example.com {\n reverse_proxy 127.0.0.1:9000\n}\n"
+        let simplePlan = try CaddyFileImporter.plan(source: simple)
+        precondition(simplePlan.configuration.sites[0].rules[0].match.pathMode == .any)
+        let exact = try CaddyFileImporter.plan(source: "exact.example.com {\n handle /foo/ {\n reverse_proxy localhost:8080\n }\n}\n")
+        precondition(exact.configuration.sites[0].rules[0].match.pathMode == .exact && exact.configuration.sites[0].rules[0].match.path == "/foo/")
+        for prefix in [CaddyProxyDocument.marker + "\n", CaddyProxyDocument.marker + "\n" + CaddyProxyDocument.begin + "\n" + CaddyProxyDocument.end + "\n"] {
+            let marked = try CaddyFileImporter.plan(source: prefix + simple)
+            precondition(marked.configuration.sites.count == 1)
+        }
+        let pathOnly = "path.example.com {\n handle_path /api/* {\n reverse_proxy localhost:8080\n }\n handle {\n respond \"Unauthorized\" 401\n }\n}\n"
+        let pathPlan = try CaddyFileImporter.plan(source: pathOnly)
+        precondition(pathPlan.configuration.sites[0].rules[0].stripPrefix)
+        precondition(pathPlan.notices.contains { $0.contains("额外匹配") }, "Boundary changes must be disclosed")
+        let unsupported = "other.example.com {\n handle /foo* {\n reverse_proxy localhost:8080\n }\n}\n"
+        let partial = try CaddyFileImporter.plan(source: simple + unsupported)
+        precondition(partial.configuration.sites.count == 1 && partial.retained.count == 1)
+        let partialSource = try partial.proposed
+        precondition(partialSource.contains(unsupported))
+        let sorting = "sort.example.com {\n handle /a/* {\n reverse_proxy localhost:8080\n }\n handle /a/b/* {\n reverse_proxy localhost:9000\n }\n}\n"
+        rejects(sorting)
+        let regex = site.replacingOccurrences(of: "header X-App-Token \"fixture-secret\"", with: "header_regexp X-App-Token ^fixture$")
+        let regexPlan = try CaddyFileImporter.plan(source: simple + regex)
+        precondition(regexPlan.configuration.sites.count == 1 && regexPlan.retained.count == 1)
+        if CommandLine.arguments.count > 1 { try Data(proposed.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1])) }
+        print("PASS: Caddy import ownership, whole-site retention, paths/headers/upstreams, ordering, privacy, markers, preview and original-file baseline")
+    }
+}

@@ -370,6 +370,9 @@ struct ArcaneOperationSection: View {
                     if let pending = store.pending {
                         Text("\(pending.environmentName) · \(pending.containerName)").font(.subheadline)
                     }
+                    if let project = store.projectPending {
+                        Text("\(project.agentName) · Compose 项目：\(project.projectName)").font(.subheadline)
+                    }
                     if store.operationRunning { ProgressView() }
                     Text(message).font(.footnote).textSelection(.enabled)
                     if !store.operationLogs.isEmpty {
@@ -379,7 +382,7 @@ struct ArcaneOperationSection: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    if store.pending != nil && !store.operationRunning {
+                    if (store.pending != nil || store.projectPending != nil) && !store.operationRunning {
                         Button("刷新容器状态") { Task { await store.refresh() } }.frame(minHeight: 44)
                         Button("已核对状态，清除此提示") { store.acknowledgeUnknownOperation() }.frame(minHeight: 44)
                     }

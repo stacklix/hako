@@ -22,6 +22,7 @@ struct ArcaneContainerChange {
     @Published private(set) var updateCheckMessage: String?
     @Published private(set) var updateCheckFailed = false
     @Published private(set) var pending: ArcanePendingOperation?
+    @Published private(set) var projectPending: ArcaneComposePending?
     @Published private(set) var operationRunning = false
     @Published private(set) var verifyingOperation = false
     @Published private(set) var fileSaveRunning = false
@@ -41,11 +42,12 @@ struct ArcaneContainerChange {
     private let defaults: UserDefaults
     private let clientFactory: (ArcaneConnection) throws -> ArcaneClient
     private static let pendingKey = "arcane.pending-operation"
+    private static let projectPendingKey = "arcane.pending-compose-deployment"
     var environment: ArcaneEnvironment? { environments.first { $0.id == environmentID } }
     var environmentName: String { environment?.displayName ?? environmentID }
     var canCheckUpdates: Bool {
         connection != nil && !environmentID.isEmpty && updatedAt != nil && !checkingUpdates && !operationRunning
-            && !fileSaveRunning && pending == nil && containers.contains { $0.image?.isEmpty == false }
+            && !fileSaveRunning && pending == nil && projectPending == nil && containers.contains { $0.image?.isEmpty == false }
     }
 
     func operationStatus(environmentID: String, containerID: String) -> ArcaneOperationStatus? {
@@ -68,6 +70,10 @@ struct ArcaneContainerChange {
             pending = try? JSONDecoder().decode(ArcanePendingOperation.self, from: data)
             if pending != nil { operationMessage = "上次操作的结果尚未确认，请刷新状态并核对 Arcane 活动记录。" }
         }
+        if let data = defaults.data(forKey: Self.projectPendingKey) {
+            projectPending = try? JSONDecoder().decode(ArcaneComposePending.self, from: data)
+            if projectPending != nil { operationMessage = "上次 Compose 部署结果尚未确认，请核对项目活动与容器状态；不会自动重试。" }
+        }
     }
 
     func loadConfiguration() {
@@ -80,7 +86,7 @@ struct ArcaneContainerChange {
     }
 
     func configure(_ value: ArcaneConnection) throws {
-        guard pending == nil, !operationRunning, !fileSaveRunning, terminalSessionID == nil else { throw ArcaneFailure(message: "请先关闭终端并等待当前操作完成，再修改连接。") }
+        guard pending == nil, projectPending == nil, !operationRunning, !fileSaveRunning, terminalSessionID == nil else { throw ArcaneFailure(message: "请先关闭终端并等待当前操作完成，再修改连接。") }
         var normalized = try value.normalized()
         if let connection, connection.address != normalized.address || connection.apiKey != normalized.apiKey || connection.allowHTTP != normalized.allowHTTP {
             normalized.id = UUID().uuidString
@@ -215,7 +221,7 @@ struct ArcaneContainerChange {
     }
 
     func start(_ action: ArcaneAction, container: ArcaneContainerDetails, environment: ArcaneEnvironment) {
-        guard pending == nil, !operationRunning, !fileSaveRunning, terminalSessionID == nil else { return }
+        guard pending == nil, projectPending == nil, !operationRunning, !fileSaveRunning, terminalSessionID == nil else { return }
         if let reason = container.blockedReason(for: action) { operationMessage = reason; return }
         do {
             let client = try client()
@@ -256,7 +262,7 @@ struct ArcaneContainerChange {
     var fileSaveBlockReason: String? {
         if operationRunning { return "容器操作正在执行，请等待完成后再保存文件。" }
         if fileSaveRunning { return "另一项文件操作正在执行，请等待完成后再保存。" }
-        if pending != nil { return "有待核对的容器操作，请返回容器管理核对结果后再保存文件。" }
+        if pending != nil || projectPending != nil { return "有待核对的容器或 Compose 操作，请返回容器管理核对结果后再保存文件。" }
         if terminalSessionID != nil { return "容器终端仍在使用，请关闭终端后再保存文件。" }
         return nil
     }
@@ -269,7 +275,7 @@ struct ArcaneContainerChange {
     }
 
     func beginTerminalSession() throws -> UUID {
-        guard !operationRunning, !fileSaveRunning, pending == nil, terminalSessionID == nil else {
+        guard !operationRunning, !fileSaveRunning, pending == nil, projectPending == nil, terminalSessionID == nil else {
             throw ArcaneFailure(message: "请先关闭其他终端，或等待并核对当前操作。")
         }
         let token = UUID(); terminalSessionID = token; return token
@@ -282,7 +288,44 @@ struct ArcaneContainerChange {
     func acknowledgeUnknownOperation() {
         guard !operationRunning else { return }
         clearPending()
+        clearProjectPending()
         operationMessage = nil; operationLogs = []
+    }
+
+    func startComposeDeployment(_ target: ArcaneComposeTarget, pull: Bool) {
+        guard connection?.id == target.connectionID else { operationMessage = "Arcane 连接已改变，尚未提交 Compose 部署。请重新确认目标。"; return }
+        if let reason = fileSaveBlockReason { operationMessage = reason; return }
+        do {
+            let client = try client()
+            let record = ArcaneComposePending(connectionID: target.connectionID, agentID: target.agent.id, agentName: target.agent.displayName,
+                projectID: target.project.id, projectName: target.project.name, containerID: target.container.id, containerName: target.container.displayName, pull: pull)
+            defaults.set(try JSONEncoder().encode(record), forKey: Self.projectPendingKey)
+            projectPending = record; operationRunning = true; lastChange = nil; cancelUpdateCheck()
+            operationLogs = []
+            operationMessage = "正在\(pull ? "拉取镜像并部署" : "应用 Compose 配置")：\(record.agentName) / \(record.projectName)"
+            actionTask = Task {
+                defer { operationRunning = false; actionTask = nil }
+                do {
+                    try await client.deployCompose(target, pull: pull)
+                    clearProjectPending()
+                    operationMessage = "Compose 部署已完成：\(record.agentName) / \(record.projectName)"
+                } catch {
+                    operationMessage = (error as? ArcaneFailure)?.message ?? "Compose 部署结果未确认，请核对 Arcane 活动与容器状态。"
+                    if let failure = error as? ArcaneFailure, failure.outcomeUnknown != true { clearProjectPending() }
+                }
+                // Resolve by stable name because Compose may replace the ID.
+                if let replacement = try? await client.pinnedContainer(record.agentID, name: record.containerName) {
+                    lastChange = ArcaneContainerChange(environmentID: record.agentID, originalID: record.containerID, replacementID: replacement.id)
+                } else {
+                    operationMessage = (operationMessage ?? "") + "\n未能重新定位原容器，请返回容器列表核对最新状态。"
+                }
+                await refresh()
+            }
+        } catch { operationMessage = "无法准备 Compose 部署，尚未提交。" }
+    }
+
+    private func clearProjectPending() {
+        projectPending = nil; defaults.removeObject(forKey: Self.projectPendingKey)
     }
 
     private func clearPending() {

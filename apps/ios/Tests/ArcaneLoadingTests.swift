@@ -136,6 +136,18 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         precondition(firstClient === secondClient && createdClients == 1, "Reuse the connection's client/session")
 
         let probe = ArcaneLoadingProtocol.probe
+        let recoverySuite = suiteName + ".compose-recovery"
+        let recoveryDefaults = UserDefaults(suiteName: recoverySuite)!
+        defer { recoveryDefaults.removePersistentDomain(forName: recoverySuite) }
+        let unfinished = ArcaneComposePending(connectionID: connection.id, agentID: "remote", agentName: "NAS", projectID: "p1", projectName: "app", containerID: "old", containerName: "web", pull: false)
+        recoveryDefaults.set(try JSONEncoder().encode(unfinished), forKey: "arcane.pending-compose-deployment")
+        let recovered = ArcaneStore(connection: connection, defaults: recoveryDefaults) { _ in client }
+        precondition(recovered.projectPending?.projectName == "app" && recovered.fileSaveBlockReason != nil && !recovered.canCheckUpdates)
+        precondition(probe.writeCount() == 0, "Restoring an unfinished Compose deployment must never replay it")
+        do { _ = try recovered.beginTerminalSession(); fatalError("Unconfirmed deployment must block terminal mutations") }
+        catch is ArcaneFailure { }
+        recovered.acknowledgeUnknownOperation()
+        precondition(recovered.projectPending == nil && recoveryDefaults.data(forKey: "arcane.pending-compose-deployment") == nil)
         await store.refresh()
         precondition(probe.count("/agents") == 1 && probe.count("/0/containers") == 1)
         precondition(store.environmentID == "0" && store.containers.first?.id == "0-container" && !store.loading)

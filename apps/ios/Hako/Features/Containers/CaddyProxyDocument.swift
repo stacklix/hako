@@ -14,6 +14,12 @@ struct CaddyProxyDocument {
         source.components(separatedBy: .newlines).contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("# hako:caddy") }
     }
 
+    init(importing source: String, remainder: String) throws {
+        let skeleton = Self.marker + "\n" + Self.begin + "\n" + Self.end + "\n" + remainder
+        let empty = try Self(source: skeleton)
+        self.source = source; prefix = empty.prefix; suffix = empty.suffix; configuration = .init()
+    }
+
     init(source: String) throws {
         guard source.utf8.count <= 131_072 else { throw CaddyProxyError("Caddyfile 超过 128 KB，无法在此编辑。") }
         // CRLF is a single Swift grapheme. Split on the LF byte so Windows
@@ -27,7 +33,7 @@ struct CaddyProxyDocument {
               let b = begins.first, let e = ends.first, b < e,
               trimmed[b] == Self.begin, trimmed[e] == Self.end,
               !(b...e).contains(markers[0]) else { throw CaddyProxyError("Hako 标记重复、不完整或位置无效，未接管文件。") }
-        guard trimmed[markers[0]] == Self.marker else { throw CaddyProxyError("不支持此 Caddy 管理版本，未接管文件。") }
+        guard trimmed[markers[0]] == Self.marker else { throw CaddyProxyError("不支持此文件识别标记，请使用 # hako:caddy version=1；原文件未修改。") }
         self.source = source
         prefix = lines[...b].joined(separator: "\n") + "\n"
         suffix = lines[e...].joined(separator: "\n")
@@ -73,7 +79,10 @@ struct CaddyProxyDocument {
     }
 
     static func quote(_ value: String) -> String {
-        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        // Caddyfile quoted strings do not use JSON's backslash unescaping.
+        // Raw strings retain regex escapes and literal Token backslashes.
+        if value.contains("\\") { return "`" + value + "`" }
+        return "\"" + value.replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
     static func managed(_ proposed: CaddyProxyConfiguration, validate: Bool = true) throws -> String {
@@ -87,41 +96,78 @@ struct CaddyProxyDocument {
         for name in config.protectedRequestHeaders { lines.append("                request>headers>\(name) delete") }
         lines += ["                resp_headers>Set-Cookie delete", "            }", "        }", "    }", "}"]
         for site in config.sites {
-            let siteKey = "hako_s" + site.id
+            let key = "hako_s" + site.id
+            let active = site.rules.filter(\.enabled)
+            let schemes = Set(active.map { $0.upstream.scheme })
+            let removes = Set(active.map { $0.removeMatchHeaders })
+            let hasRewrite = active.contains { $0.stripPrefix }
+            var fields = ["backend", "service", "auth", "expected_token"]
+            if schemes.count > 1 { fields.append("upstream_scheme") }
+            if hasRewrite { fields += ["prefix", "path_mode"] }
+            if removes.count > 1 { fields.append("remove") }
+            func mapped(_ field: String) -> String { "{" + field + "}" }
+            let hasMutation = hasRewrite || removes.contains(true)
+            func frozen(_ field: String) -> String { hasMutation ? "{vars." + field + "}" : mapped(field) }
+            func values(_ rule: CaddyProxyRule) -> [String] {
+                let dial = String(rule.upstream.address.dropFirst(rule.upstream.scheme.count + 3))
+                var row = [quote(dial), quote(rule.name), rule.requiresToken ? "token" : "none", quote(rule.requiresToken ? rule.token : "")]
+                if schemes.count > 1 { row.append(rule.upstream.scheme) }
+                if hasRewrite { row += [quote(rule.stripPrefix ? rule.match.path : ""), rule.stripPrefix ? (rule.match.pathMode == .exact ? "root" : "prefix") : "keep"] }
+                if removes.count > 1 { row.append(rule.removeMatchHeaders ? "strip" : "keep") }
+                return row
+            }
+            func table(_ rows: [[String]]) -> [String] {
+                guard let count = rows.first?.count else { return [] }
+                let widths = (0..<count).map { column in rows.map { $0[column].count }.max() ?? 0 }
+                return rows.map { row in "        " + row.enumerated().map { column, value in value + String(repeating: " ", count: column == count - 1 ? 0 : widths[column] - value.count + 2) }.joined() }
+            }
+            var defaults = [quote(""), quote(""), "deny", quote("")]
+            if schemes.count > 1 { defaults.append("http") }
+            if hasRewrite { defaults += [quote(""), "keep"] }
+            if removes.count > 1 { defaults.append("keep") }
             lines += ["", "\(site.listen) {"]
-            for rule in site.rules where rule.enabled {
-                lines.append("    import access_log \(siteKey)_r\(rule.id)")
-            }
-            lines += ["    import access_log \(siteKey)_fallback"]
-            // Named matchers live outside route, handles stay inside route so
-            // Caddy's normal directive/matcher sorting cannot reorder the rules.
-            for rule in site.rules where rule.enabled {
-                let matcher = "r" + rule.id
-                lines.append("    @\(matcher) {")
+            lines += ["    import access_log \(key)_access", "", "    # Paths are used only when X-Service is empty.", "    map {path} " + fields.map { "{path_" + $0 + "}" }.joined(separator: " ") + " {"]
+            var paths: [[String]] = []
+            for rule in active where rule.kind == .path {
+                let input: String
                 switch rule.match.pathMode {
-                case .any: lines.append("        path /*")
-                case .exact: lines.append("        path \(quote(rule.match.path))")
+                case .any: input = "~^/"
+                case .exact: input = quote(rule.match.path)
                 case .prefix:
-                    let path = rule.match.path
-                    lines.append(path == "/" ? "        path /*" : "        path \(quote(path)) \(quote(path + "/*"))")
+                    let escaped = rule.match.path.reduce("") { result, character in result + ("\\.+*?()|[]^$".contains(character) ? "\\" : "") + String(character) }
+                    input = rule.match.path == "/" ? "~^/" : quote("~^" + escaped + "(/|$)")
                 }
-                for header in rule.match.headers {
-                    let pattern = "^" + NSRegularExpression.escapedPattern(for: header.value) + "$"
-                    lines.append("        header_regexp \(CaddyProxyValidation.canonicalHeader(header.name)) \(quote(pattern))")
-                }
-                lines.append("    }")
+                paths.append([input] + values(rule))
             }
-            lines.append("    route {")
-            for rule in site.rules where rule.enabled {
-                lines += ["        handle @r\(rule.id) {", "            log_name \(siteKey)_r\(rule.id)"]
-                if rule.stripPrefix && rule.match.path != "/" { lines.append("            uri strip_prefix \(quote(rule.match.path))") }
-                if rule.removeMatchHeaders {
-                    for header in rule.match.headers { lines.append("            request_header -\(CaddyProxyValidation.canonicalHeader(header.name))") }
-                }
-                lines += ["            reverse_proxy \(rule.upstream.address)", "        }"]
+            paths.append(["default"] + defaults)
+            lines += table(paths) + ["    }", "", "    # Service first; unknown values never fall back to public paths.", "    map {header.X-Service} " + fields.map(mapped).joined(separator: " ") + " {"]
+            var services = [[quote("")] + fields.map { "{path_" + $0 + "}" }]
+            for rule in active where rule.kind == .service { services.append([quote(rule.service)] + values(rule)) }
+            services.append(["default"] + defaults)
+            lines += table(services) + ["    }", "", "    @denied expression `{backend} == \"\" || ({auth} != \"none\" && ({auth} != \"token\" || {expected_token} == \"\" || {header.X-App-Token} != {expected_token}))`"]
+            if hasRewrite { lines += ["    @strip_path expression `\(frozen("path_mode")) == \"prefix\"`", "    @root_path expression `\(frozen("path_mode")) == \"root\"`"] }
+            if removes.count > 1 { lines.append("    @strip_headers expression `\(frozen("remove")) == \"strip\"`") }
+            if schemes.count > 1 { lines.append("    @tls_upstream expression `\(frozen("upstream_scheme")) == \"https\"`") }
+            lines += ["", "    route {", "        log_name \(key)_access", "        log_append <X-Service {header.X-Service}", "        log_append <service {service}", "        respond @denied \"Unauthorized\" 401"]
+            if hasMutation {
+                lines.append("        vars {")
+                // Freeze routing before rewriting; never retain Token in vars.
+                for field in fields where !["auth", "expected_token", "service"].contains(field) { lines.append("            \(field) \(mapped(field))") }
+                lines.append("        }")
             }
-            lines += ["        handle {", "            log_name \(siteKey)_fallback", "            respond \"Unauthorized\" 401", "        }", "    }", "}"]
+            if hasRewrite { lines += ["        uri @strip_path strip_prefix \(frozen("prefix"))", "        rewrite @root_path /"] }
+            if removes != [false] && !removes.isEmpty {
+                let matcher = removes.count > 1 ? "@strip_headers " : ""
+                lines += ["        request_header \(matcher)-X-Service", "        request_header \(matcher)-X-App-Token"]
+            }
+            if schemes.contains("https") {
+                let matcher = schemes.count > 1 ? "@tls_upstream " : ""
+                lines += ["        reverse_proxy \(matcher)\(frozen("backend")) {", "            transport http {", "                tls", "            }", "        }"]
+            }
+            if schemes.contains("http") || schemes.isEmpty { lines.append("        reverse_proxy \(frozen("backend"))") }
+            lines += ["    }", "}"]
         }
+
         return lines.joined(separator: "\n") + "\n"
     }
 }

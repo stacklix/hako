@@ -96,6 +96,14 @@ final class ArcaneClient: @unchecked Sendable {
         try await pages(["agents", environment, "projects"], as: ArcaneProjectSummary.self)
     }
 
+    func deployProject(_ agent: String, project: String, options: Data) async throws -> Data {
+        var request = try request(["agents", agent, "projects", project, "deploy"],
+            query: [URLQueryItem(name: "action", value: "up")], method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = options
+        return try await send(request)
+    }
+
     func projectDocument(_ environment: String, project: String) async throws -> ArcaneProjectDocument {
         let value = try await read(["agents", environment, "projects", project, "compose"], as: ArcaneProjectDocument.self)
         guard value.id == project else { throw ArcaneFailure(message: "服务端返回的项目与请求不一致。") }

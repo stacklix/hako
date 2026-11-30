@@ -9,24 +9,27 @@ import Combine
     @Published private(set) var message: String?
     @Published private(set) var uncertain = false
     @Published private(set) var document: CaddyProxyDocument?
+    @Published private(set) var importPlan: CaddyImportPlan?
+    @Published private(set) var pendingImport = false
     @Published var configuration = CaddyProxyConfiguration()
     private var context: String?
     private var projectID: String?
     private var workingDirectory: String?
     private var ticket: UUID?
-    var dirty: Bool { document.map { configuration != $0.configuration } ?? false }
+    var dirty: Bool { pendingImport || (document.map { configuration != $0.configuration } ?? false) }
     var editable: Bool { document != nil && !loading && !applying && !uncertain }
 
     static func scope(connection: String, agent: String, details: ArcaneContainerDetails) -> String {
         [connection, agent, details.id, details.project ?? "", details.labels?["com.docker.compose.service"] ?? ""].joined(separator: "\u{1f}")
     }
 
-    func load(client: ArcaneClient, agent: String, details: ArcaneContainerDetails, discard: Bool = false) async {
+    func load(client: ArcaneClient, agent: String, details: ArcaneContainerDetails, discard: Bool = false, importExisting: Bool = false) async {
         let scope = Self.scope(connection: client.connection.id, agent: agent, details: details)
         guard !applying else { return }
         if context == scope && !discard && (dirty || uncertain) { return }
         let current = UUID(); ticket = current
-        if context != scope { document = nil; available = false; configuration = .init(); context = scope; uncertain = false }
+        if context != scope { document = nil; available = false; configuration = .init(); context = scope; uncertain = false; importPlan = nil; pendingImport = false }
+        if discard { document = nil; importPlan = nil; pendingImport = false }
         loading = true; error = nil
         defer { if ticket == current { loading = false } }
         guard details.labels?["com.docker.compose.service"] == "caddy", let name = details.project else { available = false; return }
@@ -42,16 +45,27 @@ import Combine
             guard ticket == current else { return }
             guard let content = loaded.2.content, loaded.2.viewable else { throw CaddyProxyError("项目根目录 Caddyfile 不可读取。") }
             available = CaddyProxyDocument.optedIn(content)
-            guard available else { document = nil; return }
+            guard available || importExisting else { document = nil; return }
             guard loaded.2.editable else { throw CaddyProxyError("Caddyfile 已被设为只读或由 Git 同步管理，不能在此接管。") }
             let project = try await HTTPTransport.metadataOnly.withValue(true) { try await client.projectDocument(agent, project: loaded.0.id) }
             try Task.checkCancellation()
             guard ticket == current else { return }
             guard project.name == name else { throw CaddyProxyError("Arcane 返回的项目名称不一致，请重新读取。") }
             guard project.isArchived != true, project.gitOpsManagedBy?.isEmpty != false else { throw CaddyProxyError("项目已归档或由 Git 同步管理，不能应用配置。") }
-            let parsed = try CaddyProxyDocument(source: content)
-            document = parsed; configuration = parsed.configuration; projectID = loaded.0.id
-            workingDirectory = loaded.1; uncertain = false; message = nil
+            if importExisting {
+                if let managed = try? CaddyProxyDocument(source: content), content.contains(CaddyProxyDocument.metadata) {
+                    document = managed; configuration = managed.configuration; importPlan = nil; pendingImport = false; available = true
+                } else {
+                    let plan = try CaddyFileImporter.plan(source: content)
+                    importPlan = plan; pendingImport = true; document = plan.document; configuration = plan.configuration; available = false
+                }
+            } else {
+                let parsed = try CaddyProxyDocument(source: content)
+                document = parsed; configuration = parsed.configuration; importPlan = nil; pendingImport = false
+            }
+            projectID = loaded.0.id
+            workingDirectory = loaded.1; uncertain = false
+            message = importExisting && !pendingImport ? "文件已由 Hako 管理，可在反向代理页核对。未重复执行导入或重载。" : nil
         } catch is CancellationError { }
         catch {
             guard ticket == current else { return }
@@ -94,6 +108,7 @@ import Combine
                 guard code == 0 else { throw CaddyProxyApply.failure(code, token: token) }
                 self.document = try CaddyProxyDocument(source: proposed)
                 self.configuration = self.document!.configuration
+                available = true; pendingImport = false; importPlan = nil
                 message = "配置已校验、备份并写入，Caddy 重载成功。\n备份：\(CaddyProxyApply.backupRoot)/\(token).Caddyfile"
             }
         } catch {
@@ -101,5 +116,10 @@ import Combine
             self.error = (error as? CaddyProxyError)?.message ?? (error as? ArcaneFailure)?.message ?? "配置应用未能确认，请先核查文件与运行状态。"
             message = nil
         }
+    }
+
+    func cancelImport() {
+        guard !applying, !uncertain else { return }
+        if pendingImport { document = nil; configuration = .init(); importPlan = nil; pendingImport = false }
     }
 }

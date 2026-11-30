@@ -9,7 +9,7 @@ import Foundation
             catch { fatalError("Unexpected error type") }
         }
         var api = CaddyProxyRule(id: "api", name: "API", match: .init(pathMode: .prefix, path: "/foo", headers: [.init(name: "x-app-token", value: "fixture.a+b*value")]), stripPrefix: true)
-        var console = CaddyProxyRule(id: "console", name: "Console", match: .init(pathMode: .any, path: "", headers: [.init(name: "X-App-Token", value: "other"), .init(name: "X-Client", value: "hako")]))
+        var console = CaddyProxyRule(id: "console", name: "Console", match: .init(pathMode: .any, path: "", headers: [.init(name: "X-App-Token", value: "other"), .init(name: "X-Service", value: "console")]))
         console.enabled = false
         var config = CaddyProxyConfiguration(sites: [.init(id: "public", name: "Public", listen: ":18081", rules: [api, console]), .init(id: "lan", name: "LAN", listen: ":18082", rules: [.init(id: "api", name: "LAN API")])])
         _ = try config.validated()
@@ -27,32 +27,66 @@ import Foundation
         let winner = config.sites[0].rules.first { $0.matches(path: "/foo", headers: headers) }
         precondition(winner?.id == "api")
         precondition(config.protectedRequestHeaders.filter { $0 == "X-App-Token" }.count == 1)
-        precondition(config.protectedRequestHeaders.contains("X-Client"), "Disabled rules must still contribute redactions")
+        precondition(!config.protectedRequestHeaders.contains("X-Service"), "Service is explicitly allowed in access logs")
 
+        var service = CaddyProxyRule.new(.service)
+        service.id = "service"; service.name = "Qinglong"; service.service = "qinglong"; service.token = "fixture-token"
+        var publicPath = CaddyProxyRule(id: "public-path", name: "Public", match: .init(pathMode: .prefix, path: "/foo"))
+        let site = CaddyProxySite(id: "priority", name: "Priority", listen: ":18083", rules: [publicPath, service, api])
+        let serviceHeaders = ["x-service": "qinglong", "x-app-token": "fixture-token"]
+        precondition(site.selectedRule(path: "/foo", headers: serviceHeaders)?.id == "service", "Service wins even when path was earlier")
+        precondition(service.authorizes(headers: serviceHeaders))
+        precondition(!service.authorizes(headers: ["X-Service": "qinglong", "X-App-Token": "wrong"]))
+        precondition(site.selectedRule(path: "/foo", headers: ["X-Service": "unknown"]) == nil, "Unknown Service must never reach public paths")
+        precondition(site.selectedRule(path: "/foo", headers: [:])?.id == publicPath.id)
+        precondition(site.selectedRule(path: "/foobar", headers: [:]) == nil)
+        precondition(!api.authorizes(headers: [:]))
+        precondition(api.forwardedPath("/foo") == "/" && api.forwardedPath("/foo/a") == "/a")
+        publicPath.match.pathMode = .exact; publicPath.stripPrefix = true
+        try publicPath.validate()
+        precondition(publicPath.forwardedPath("/foo") == "/")
+        var broken = service; broken.token = ""; rejects { try broken.validate() }
+        var duplicate = config; duplicate.sites[0].rules += [api]; rejects { _ = try duplicate.validated() }
+        broken = service; broken.match.pathMode = .prefix; broken.match.path = "/foo"; rejects { try broken.validate() }
+        broken = service; broken.enabled = false
+        precondition(CaddyProxySite(rules: [publicPath, broken]).selectedRule(path: "/foo", headers: serviceHeaders) == nil)
+
+        let literal = CaddyProxyRule(id: "literal", name: "Literal", match: .init(pathMode: .prefix, path: "/a.b+", headers: [.init(name: "X-App-Token", value: #"literal\slash"quote"#)]))
+        config.sites[0].rules.append(literal)
         let original = "# handwritten prefix\r\n# hako:caddy version=1\r\n# hako:managed-begin\r\n# hako:managed-end\r\n# handwritten suffix\r\n"
         let empty = try CaddyProxyDocument(source: original)
         let generated = try empty.generated(config)
+        precondition(generated.contains(#""~^/foo(/|$)""#), "Ordinary paths must not gain a literal backslash")
+        precondition(generated.contains(#"`~^/a\.b\+(/|$)`"#), "Regex metacharacters retain one escape")
+        precondition(generated.contains(#"`literal\slash"quote`"#), "Token characters must remain literal")
         precondition(generated.hasPrefix(empty.prefix) && generated.hasSuffix(empty.suffix), "Keep unmanaged bytes including CRLF")
         let document = try CaddyProxyDocument(source: generated)
         precondition(document.configuration == config)
         let regenerated = try document.generated(config)
         precondition(regenerated == generated, "Generation must be idempotent")
         precondition(generated.components(separatedBy: "(access_log)").count == 2)
-        precondition(generated.contains("path \"/foo\" \"/foo/*\""))
-        precondition(generated.contains("uri strip_prefix \"/foo\""))
-        precondition(generated.contains("header_regexp X-App-Token"))
-        precondition(!generated.contains("handle @rconsole"), "Disabled rules are absent from routing")
+        precondition(generated.components(separatedBy: "reverse_proxy ").count == 3, "One shared HTTP proxy per listener, not per service")
+        precondition(!generated.contains("handle @r"))
+        precondition(generated.components(separatedBy: "    map ").count == 5, "Only two routing maps per listener")
+        precondition(!generated.contains("hako_spublic_backend"), "Request-local parameter names stay readable")
+        precondition(generated.contains("map {path}") && generated.contains("(/|$)"))
+        precondition(generated.contains("uri @strip_path strip_prefix") && generated.contains("{vars.prefix}"))
+        precondition(generated.contains("map {header.X-Service}") && generated.contains("fixture.a+b*value"))
+        precondition(!generated.contains("import access_log hako_spublic_rconsole"), "Disabled rules are absent from routing")
         precondition(generated.contains("request>headers>Authorization delete"))
         precondition(generated.contains("request>headers>Proxy-Authorization delete"))
         precondition(generated.contains("request>headers>Cookie delete"))
         precondition(generated.contains("resp_headers>Set-Cookie delete"), "Caddy's response fields are resp_headers")
-        precondition(generated.contains("request>headers>X-Client delete"))
-        for key in ["hako_spublic_rapi", "hako_slan_rapi", "hako_spublic_fallback", "hako_slan_fallback"] {
+        precondition(!generated.contains("request>headers>X-Service delete"))
+        for key in ["hako_spublic_access", "hako_slan_access"] {
             precondition(generated.contains("import access_log " + key) && generated.contains("log_name " + key))
         }
+        precondition(generated.components(separatedBy: "import access_log ").count == 3, "One access logger per listener, including failed requests")
+        precondition(!generated.contains("log_name @") && !generated.contains("{rule}"))
+        precondition(generated.contains("log_append <service {service}"))
         let preview = try document.preview(config)
-        precondition(preview.contains("header_regexp X-App-Token") && !preview.contains(CaddyProxyDocument.metadata))
-        precondition(preview.contains(CaddyProxyDocument.quote("^" + NSRegularExpression.escapedPattern(for: "fixture.a+b*value") + "$")), "Preview uses the real escaped Header value")
+        precondition(preview.contains("map {header.X-Service}") && !preview.contains(CaddyProxyDocument.metadata))
+        precondition(preview.contains(CaddyProxyDocument.quote("fixture.a+b*value")), "Preview uses the real escaped Header value")
         precondition(!preview.contains("handwritten prefix") && !preview.contains("handwritten suffix"))
         let fullPreview = try document.preview(config, scope: .full)
         precondition(fullPreview.hasPrefix(empty.prefix) && fullPreview.hasSuffix(empty.suffix))
@@ -62,15 +96,15 @@ import Foundation
         precondition(!preview.contains(encoded), "Opaque metadata is collapsed by default")
         let sorted = config.sites[0].rules.reversed()
         config.sites[0].rules = Array(sorted)
-        config.sites[0].rules[0].enabled = true
+        config.sites[0].rules[config.sites[0].rules.firstIndex { $0.id == "console" }!].enabled = true
         let ordered = try document.generated(config)
-        precondition(ordered.range(of: "handle @rconsole")!.lowerBound < ordered.range(of: "handle @rapi")!.lowerBound)
+        precondition(ordered.range(of: #"`~^/a\.b\+(/|$)`"#)!.lowerBound < ordered.range(of: #""~^/foo(/|$)""#)!.lowerBound, "Path priority stays in table order")
         let diff = CaddyProxyDiff.text(old: "keep\nold\ntail", new: "keep\nnew\ntail")
         precondition(diff.contains("− old") && diff.contains("+ new") && diff.contains("  tail"))
         rejects { _ = try CaddyProxyDocument(source: original + "# hako:caddy version=1\n") }
         rejects { _ = try CaddyProxyDocument(source: original.replacingOccurrences(of: "version=1", with: "version=2")) }
         rejects { _ = try CaddyProxyDocument(source: original.replacingOccurrences(of: "# hako:managed-end", with: "")) }
-        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "reverse_proxy http", with: "reverse_proxy https")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "reverse_proxy {vars.", with: "reverse_proxy unexpected-{vars.")) }
         rejects { _ = try CaddyProxyDocument(source: "{\n log { level INFO }\n}\n" + original) }
         rejects { _ = try CaddyProxyDocument(source: "(access_log) {}\n" + original) }
         rejects { _ = try CaddyProxyDocument(source: original.replacingOccurrences(of: "# hako:managed-end", with: "respond 200\n# hako:managed-end")) }
@@ -112,6 +146,6 @@ import Foundation
         precondition(CaddyProxyApply.failure(47, token: "test").outcomeUnknown == true)
         precondition(CaddyProxyApply.failure(43, token: "test").outcomeUnknown != true)
         if CommandLine.arguments.count > 1 { try Data(ordered.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1])) }
-        print("PASS: Caddy matching, order, boundary, header privacy, markers, unmanaged content, conflict checks, backup/validate/write/reload phases")
+        print("PASS: Service-first map selection, auth, public paths, ordering, boundaries, Token privacy, markers, external content, conflict and apply phases")
     }
 }

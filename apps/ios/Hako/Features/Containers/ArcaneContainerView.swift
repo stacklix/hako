@@ -11,6 +11,7 @@ struct ArcaneContainerView: View {
     @StateObject private var live = ArcaneLiveData()
     @StateObject private var data = ArcaneContainerData()
     @StateObject private var caddy = CaddyProxyData()
+    @State private var importingCaddy = false
     @State private var containerID: String
     @State private var update: ArcaneContainerUpdate?
     @State private var error: String?
@@ -52,7 +53,7 @@ struct ArcaneContainerView: View {
     private var statsKey: String { taskKey + "-\(isRunning)-\(revision)" }
     private var logsKey: String { taskKey + "-\(tab)-\(following)-\(revision)" }
     private var managementProtected: Bool { details?.redeployDisabled ?? container.redeployDisabled ?? false }
-    private var canAct: Bool { details != nil && !managementProtected && !loading && !store.operationRunning && !store.fileSaveRunning && store.terminalSessionID == nil && store.pending == nil && !checkingUpdate && !exporting }
+    private var canAct: Bool { details != nil && !managementProtected && !loading && !store.operationRunning && !store.fileSaveRunning && store.terminalSessionID == nil && store.pending == nil && store.projectPending == nil && !checkingUpdate && !exporting }
     private var operationStatus: ArcaneOperationStatus? {
         store.operationStatus(environmentID: environment.id, containerID: containerID)
     }
@@ -108,6 +109,18 @@ struct ArcaneContainerView: View {
             } else if tab == "proxy", caddy.available, let details {
                 CaddyProxySection(store: store, data: caddy, agent: environment.id, details: details)
             } else if tab == "commands", let details {
+                if details.labels?["com.docker.compose.service"] == "caddy", details.project != nil {
+                    Section("Caddy 配置") {
+                        if caddy.available, caddy.document != nil, !caddy.pendingImport, !caddy.uncertain {
+                            Button { tab = "proxy" } label: { Label("打开反向代理配置", systemImage: "arrow.triangle.branch") }.arcaneRowSeparators()
+                        } else {
+                            Button { importingCaddy = true } label: {
+                                Label(caddy.pendingImport || caddy.uncertain ? "继续核对 Caddyfile 导入" : "导入现有 Caddyfile", systemImage: "square.and.arrow.down")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }.disabled(caddy.applying || caddy.loading || (caddy.dirty && !caddy.pendingImport)).arcaneRowSeparators()
+                        }
+                    }
+                }
                 ArcaneCommandsSection(store: store, environment: environment, details: details) { snapshot, connectionID in
                     terminalSession = ArcaneTerminalPresentation(details: snapshot, connectionID: connectionID)
                 }
@@ -143,14 +156,18 @@ struct ArcaneContainerView: View {
                             .arcaneRowSeparators()
                             .listRowSeparator(.visible, edges: .bottom)
                     }
-                    Button { confirming = .redeploy } label: {
-                        Label("拉取镜像并重新部署", systemImage: "arrow.triangle.2.circlepath")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if details.project != nil {
+                        ArcaneComposeRedeployRow(store: store, agent: environment, details: details, enabled: canAct)
+                    } else {
+                        Button { confirming = .redeploy } label: {
+                            Label("拉取镜像并重建此容器", systemImage: "arrow.triangle.2.circlepath")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(ArcaneActionButtonStyle())
+                        .disabled(!canAct || details.redeployDisabled == true)
+                        .arcaneRowSeparators()
+                        .listRowSeparator(.visible, edges: .bottom)
                     }
-                    .buttonStyle(ArcaneActionButtonStyle())
-                    .disabled(!canAct || details.redeployDisabled == true)
-                    .arcaneRowSeparators()
-                    .listRowSeparator(.visible, edges: .bottom)
                     Button(role: .destructive) { confirmingDeletion = true } label: {
                         Label("删除容器", systemImage: "trash")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -246,6 +263,9 @@ struct ArcaneContainerView: View {
             if fileChanged { fileChanged = false; revision = UUID() }
         }) { session in
             ArcaneWorkspaceMutationView(store: store, session: session) { fileChanged = true }
+        }
+        .sheet(isPresented: $importingCaddy, onDismiss: { caddy.cancelImport() }) {
+            if let details { CaddyProxyImportSheet(store: store, data: caddy, agent: environment.id, details: details) }
         }
         .refreshable {
             if tab != "files" { await refreshDetails() }
