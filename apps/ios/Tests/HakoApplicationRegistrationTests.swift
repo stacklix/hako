@@ -4,7 +4,7 @@ import CryptoKit
 @main struct HakoApplicationRegistrationTests {
     @MainActor static func main() async throws {
         let expected: [[HakoApplications.Application]] = [
-            [.codeWorkshop, .swissArmyKnife], [.headplane, .router, .qinglong, .cloudServers, .containers, .devices],
+            [.codeWorkshop, .swissArmyKnife], [.headplane, .router, .qinglong, .mihomo, .victoriaLogs, .cloudServers, .containers, .devices],
             [.investment, .crypto, .stockTrade], [.sports, .usage]
         ]
         for (category, applications) in zip(HakoApplications.Category.allCases, expected) {
@@ -15,13 +15,14 @@ import CryptoKit
             }
         }
         let visible = HakoApplications.modules.compactMap(\.application)
-        precondition(visible.count == 13 && Set(visible).count == 13)
+        precondition(visible.count == 15 && Set(visible).count == 15)
         precondition(HakoApplications.Application.qinglong.icon == .asset("QinglongIcon"))
         let shortcuts = HakoShortcutRegistry()
         HakoApplications.registerShortcuts(in: shortcuts)
         precondition(shortcuts.calls == ["investment", "crypto", "usage"])
         precondition(HakoApplications.pins.calls == ["workshop", "arcane"])
         precondition(HakoApplications.pins.calls.count == 2, "Cached registrations must not run twice")
+        precondition(HakoApplications.pins.collectionIDs == ["clipboard"], "Clipboard collection must be registered exactly once")
         precondition(HakoApplications.notifications.calls == ["workshop"])
         let cloud = HakoCloudSettings()
         HakoApplications.registerBackupScopes(in: cloud)
@@ -33,7 +34,7 @@ import CryptoKit
         for definition in definitions { precondition(HakoApplications.credentialValidators.supports(definition), definition.id) }
         precondition(HakoApplications.credentialValidators.identifiers.count == 6)
         try await providers()
-        print("Application composition: 13 pages, order/icons, all capabilities and module credential declarations and existing v1 records passed")
+        print("Application composition: 15 pages, order/icons, clipboard collection, all capabilities and module credential declarations and existing v1 records passed")
     }
 
     private static func verifyExistingRecords(_ definitions: [HakoTokenDefinition]) throws {

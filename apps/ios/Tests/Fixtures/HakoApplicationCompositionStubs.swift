@@ -5,6 +5,9 @@ import Foundation
 struct HeadplaneView: View { var body: some View { EmptyView() } }
 struct RouterView: View { var body: some View { EmptyView() } }
 struct QinglongView: View { var body: some View { EmptyView() } }
+struct MihomoView: View { var body: some View { EmptyView() } }
+struct VictoriaLogsView: View { var body: some View { EmptyView() } }
+struct HakoClipboardHistoryView: View { var body: some View { EmptyView() } }
 struct CloudServersView: View { var body: some View { EmptyView() } }
 struct ContainersView: View { var body: some View { EmptyView() } }
 struct DeviceMonitorView: View { var body: some View { EmptyView() } }
@@ -20,7 +23,16 @@ struct NotificationManagementView: View { var body: some View { EmptyView() } }
 
 struct WorkshopPushNotice {}
 @MainActor final class HakoShortcutRegistry { var calls: [String] = [] }
-@MainActor final class HakoPinRegistry { var calls: [String] = [] }
+struct HakoPinnedPage {}
+@MainActor final class HakoPinRegistry {
+    var calls: [String] = []
+    private(set) var collectionIDs: [String] = []
+    func registerCollection(id: String, title: String,
+                            content: @escaping (@escaping (HakoPinnedPage) -> Void) -> AnyView) {
+        precondition(!collectionIDs.contains(id))
+        collectionIDs.append(id)
+    }
+}
 @MainActor final class HakoCloudSettings {
     var scopes: [String] = []
     func registerBackupScopes(_ values: [String]) { scopes += values }
