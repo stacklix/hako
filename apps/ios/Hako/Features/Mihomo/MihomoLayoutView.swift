@@ -26,7 +26,6 @@ struct MihomoView: View {
     @State private var section = MihomoSection.overview
     @State private var configurationSection = MihomoConfigurationSection.subscriptions
     @State private var statistic = MihomoStatisticsSection.connections
-    @State private var rank = MihomoTrafficKind.devices
     @State private var filter = MihomoConnectionFilter()
     @State private var nodeGroup = ""
     @State private var lineSection = MihomoLineSection.groups
@@ -166,11 +165,6 @@ struct MihomoView: View {
             if let profile = store.profiles.first(where: \.active) {
                 MihomoSubscriptionQuota(store: store, profile: profile, showsName: true).mihomoCard()
             } else { MihomoNotice(text: "当前基础配置尚未读取。") }
-            MihomoTrafficRankingView(store: store, kind: $rank, openDetail: { kind, key in
-                trafficDetail = .init(kind: kind, key: key)
-            }, showAll: {
-                statistic = rank == .devices ? .devices : .domains; section = .statistics
-            })
         }
     }
     private var modeTitle: String {

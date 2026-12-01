@@ -67,41 +67,6 @@ struct MihomoStatisticsView: View {
     }
 }
 
-struct MihomoTrafficRankingView: View {
-    @ObservedObject var store: MihomoStore
-    @Binding var kind: MihomoTrafficKind
-    let openDetail: (MihomoTrafficKind, String) -> Void
-    let showAll: () -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("当前连接流量排行").font(.headline); Spacer(); Button("全部 ›", action: showAll).font(.caption) }
-            VStack(spacing: 12) {
-                Picker("排行内容", selection: $kind) {
-                    Text("设备").tag(MihomoTrafficKind.devices); Text("域名").tag(MihomoTrafficKind.domains)
-                }.pickerStyle(.segmented)
-                let values = Array(MihomoTraffic.summaries(store.connections, kind: kind).prefix(3))
-                ForEach(Array(values.enumerated()), id: \.element.id) { index, value in
-                    Button { openDetail(kind, value.id) } label: {
-                        HStack(spacing: 10) {
-                            Text("\(index + 1)").font(.caption).foregroundStyle(.secondary).frame(width: 14)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(kind == .devices ? store.deviceName(value.id) : value.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                                Text("\(value.count) 条连接" + (kind == .domains ? " · \(value.sourceIPs.count) 个来源 IP" : "")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            Text(MihomoFormat.bytes(value.total)).font(.caption).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if value.id != values.last?.id { Divider() }
-                }
-                if values.isEmpty { Text("暂无活跃连接").font(.subheadline).foregroundStyle(.secondary) }
-            }.mihomoCard()
-            Text(MihomoTraffic.scope).font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-}
-
 private struct MihomoTrafficSummaryRow: View {
     @ObservedObject var store: MihomoStore
     let value: MihomoTrafficSummary
