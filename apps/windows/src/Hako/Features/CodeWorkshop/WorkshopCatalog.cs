@@ -127,6 +127,7 @@ internal sealed partial class CodeWorkshop
             if (position is not null && catalogPages.TryGetValue(position.Snapshot, out var saved) && saved.Archived == archived &&
                 Environment.TickCount64 - saved.Saved < 30_000) snapshot = saved;
         if (snapshot is not null) return await CatalogResultAsync(snapshot, cursor, archived, token);
+        await RefreshWorktreesAsync(token);
         var applications = DiscoverApplications();
         var candidates = new Dictionary<string, (JsonElement Thread, WorkshopApplication Application)>();
         string? next = null;
@@ -144,6 +145,8 @@ internal sealed partial class CodeWorkshop
             {
                 if (SidechatRoot(CodexJson.Text(thread, "id")) is not null) continue;
                 var application = ApplicationFor(CodexJson.Text(thread, "cwd"));
+                if (application is not null)
+                    lock (gate) threadWorkspaces[CodexJson.Text(thread, "id")] = CodexJson.Text(thread, "cwd");
                 if (application is not null) candidates[CodexJson.Text(thread, "id")] = (thread, application);
             }
             next = CodexJson.Text(page, "nextCursor");

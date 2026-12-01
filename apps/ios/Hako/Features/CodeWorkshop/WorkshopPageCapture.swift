@@ -37,15 +37,34 @@ import Combine
         }
         let format = UIGraphicsImageRendererFormat()
         format.scale = min(page.traitCollection.displayScale, 2048 / max(size.width, size.height))
-        format.opaque = true
+        format.opaque = false
+        format.preferredRange = .standard
         let bounds = CGRect(origin: .zero, size: size)
         var complete = false
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.systemBackground.setFill()
-            context.fill(bounds)
-            complete = page.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        var image: UIImage?
+        let traits = page.traitCollection
+        // This is a button callback, where UIKit's current traits need not match
+        // the captured page (for example, app light mode on a dark-mode device).
+        traits.performAsCurrent {
+            let content = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                complete = page.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            guard complete else { return }
+            // A hosting view may clear its transparent backing while drawing.
+            // Flatten afterward so that it cannot erase the background fill,
+            // and the later JPEG encoder never receives transparent pixels.
+            let output = UIGraphicsImageRendererFormat()
+            output.scale = format.scale
+            output.opaque = true
+            output.preferredRange = .standard
+            let background = UIColor.systemBackground.resolvedColor(with: traits)
+            image = UIGraphicsImageRenderer(size: size, format: output).image { context in
+                background.setFill()
+                context.fill(bounds)
+                content.draw(in: bounds)
+            }
         }
-        guard complete, let data = image.pngData() else {
+        guard complete, let data = image?.pngData() else {
             throw HakoError(message: "页面截图不完整，未添加图片，请稍后重试。")
         }
         return data

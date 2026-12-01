@@ -36,35 +36,21 @@ struct InvestmentView: View {
         VStack(spacing: 0) {
             if tab == .balance { balanceHeader }
             else { header }
-            if let error = store.loadError {
-                InvestmentScroll {
-                    Text(error)
-                    Button("重试") { Task { await store.load(force: true) } }.buttonStyle(HakoActionButtonStyle())
-                    Button("打开设置") { showsSettings = true }.buttonStyle(HakoActionButtonStyle(primary: false))
+            if !store.hasLoaded || tab == .overview {
+                InvestmentOverview(book: store.book, bookVersion: store.bookVersion, presentation: store.presentation,
+                                   showsArchived: store.showsArchived, insuranceGainBasis: store.insuranceGainBasis,
+                                   updateStatus: store.loading ? .init(stage: "同步账本") : store.snapshotUpdateStatus ??
+                                    (store.snapshotWriteRunning ? .init(stage: "计算历史快照") : store.refreshing ? .init(stage: "更新行情") : nil),
+                                   isLoading: !store.hasLoaded, loadError: store.loading ? nil : store.loadError,
+                                   retry: { Task { await store.refreshIfNeeded() } }) { id in
+                    selectedAccount = id
+                    tab = .accounts
                 }
-            } else if !store.hasLoaded {
-                InvestmentScroll {
-                    InvestmentCard {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("总资产 · CNY").font(.caption).foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Text("正在读取投资账本…").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        Text("—").font(.title2.weight(.semibold))
-                    }
-                }
+                .id(store.ledgerRevision)
+                .refreshable { await store.refresh() }
             } else {
                 switch tab {
-                case .overview:
-                    InvestmentOverview(book: store.book, bookVersion: store.bookVersion, presentation: store.presentation,
-                                       showsArchived: store.showsArchived, insuranceGainBasis: store.insuranceGainBasis,
-                                       updateStatus: store.loading ? .init(stage: "同步账本") : store.snapshotUpdateStatus ??
-                                        (store.snapshotWriteRunning ? .init(stage: "计算历史快照") : store.refreshing ? .init(stage: "更新行情") : nil)) { id in
-                        selectedAccount = id
-                        tab = .accounts
-                    }
-                        .id(store.ledgerRevision)
-                        .refreshable { await store.refresh() }
+                case .overview: EmptyView()
                 case .accounts: accounts
                 case .watch: watch
                 case .balance:
@@ -562,11 +548,15 @@ struct InvestmentMetric: View {
     var color: Color = .primary
     var prominent = false
     var alignment: HorizontalAlignment = .leading
+    var loading = false
+    var loadingAnimated = true
     var body: some View {
         VStack(alignment: alignment, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(prominent ? .title2.weight(.semibold) : .subheadline.weight(.semibold))
                 .foregroundStyle(color).monospacedDigit()
+                .frame(maxWidth: loading ? .infinity : nil, alignment: .leading)
+                .modifier(InvestmentLoadingPlaceholder(isLoading: loading, width: 112, height: prominent ? 24 : 17, animated: loadingAnimated))
         }.accessibilityElement(children: .combine)
     }
 }

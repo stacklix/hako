@@ -87,7 +87,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             if (url != null || account != null || connect) next.ValidateConnectionSettings();
             else next.ValidateDirectPort();
             if (connect) next.Validate();
-            if (url != null || account != null || connect) await Connection.StopAsync();
+            if (url != null || account != null || connect) await Connection.StopAsync(token);
             token.ThrowIfCancellationRequested();
             if (running) await Workshop.ConfigureLocalAsync(next.DirectPort);
             Store.Save(next); configurationError = null;
@@ -105,7 +105,7 @@ public sealed class AgentRuntime : IAsyncDisposable
     private async Task SaveKeyLockedAsync(string pem, bool reloadForm, CancellationToken token)
     {
         var current = Store.Load();
-        await Connection.StopAsync();
+        await Connection.StopAsync(token);
         token.ThrowIfCancellationRequested();
         var next = current with { PrivateKey = pem };
         Store.Save(next); configurationError = null;
@@ -181,7 +181,7 @@ public sealed class AgentRuntime : IAsyncDisposable
                         await Connection.StartAsync(connectionSettings);
                         return CommandReply.Success(Status(), "已发起连接；请使用 status 查看身份验证结果。");
                     case "disconnect":
-                        await Connection.StopAsync(); return CommandReply.Success(Status(), "已断开连接，并停止自动重试。");
+                        await Connection.StopAsync(token); return CommandReply.Success(Status(), "已断开连接，并停止自动重试。");
                     case "exit": return CommandReply.Success(new { exiting = running }, running ? "正在退出后台实例。" : "后台实例未运行。");
                     case "show": ShowRequested?.Invoke(); return CommandReply.Success(Status(), "已请求打开 Kage 窗口。");
                     default: throw new CliUsageException("未知命令。");

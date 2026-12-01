@@ -52,6 +52,7 @@ struct InvestmentRefreshCoordinatorTests {
         for task in overlapping { try await task.value }
         precondition(requests == 4)
         progressTracksConcurrentSymbols()
+        automaticRefreshCompletionPersistsAndExpires()
         try await coalescesPendingRequests()
         try await failedHistoryStillUpdatesLatest()
         try await cancelledStagesDoNotAdvanceFreshness()
@@ -59,20 +60,47 @@ struct InvestmentRefreshCoordinatorTests {
     }
 
     @MainActor
+    static func automaticRefreshCompletionPersistsAndExpires() {
+        let suite = "investment-refresh-tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = InvestmentAutomaticRefreshHistory(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_795_999_900)
+        precondition(!history.isRecent(scope: "first", revision: 4, now: now), "Queued or skipped work has no completion")
+        history.complete(scope: "first", revision: 4, now: now)
+        let restored = InvestmentAutomaticRefreshHistory(defaults: UserDefaults(suiteName: suite)!)
+        precondition(restored.isRecent(scope: "first", revision: 4, now: now.addingTimeInterval(299)))
+        precondition(!restored.isRecent(scope: "first", revision: 4, now: now.addingTimeInterval(300)))
+        precondition(!restored.isRecent(scope: "first", revision: 4, now: now.addingTimeInterval(-1)))
+        precondition(!restored.isRecent(scope: "other-account-or-server", revision: 4, now: now))
+        precondition(!restored.isRecent(scope: "first", revision: 5, now: now), "Changed ledger inputs must be checked again")
+        restored.invalidate(scope: "first")
+        precondition(!history.isRecent(scope: "first", revision: 4, now: now))
+    }
+
+    @MainActor
     static func progressTracksConcurrentSymbols() {
         var text: String?
         let progress = InvestmentRefreshProgress { text = $0?.text }
-        progress.setStage("补充历史行情")
+        progress.setStage("检查历史行情")
+        precondition(text == "检查历史行情中..", "Checking cached gaps must not imply an external history request")
         let first = progress.begin("SPYM")
         let second = progress.begin("QQQM")
         precondition(text == "补充历史行情 QQQM、SPYM中..")
         progress.end(second)
         precondition(text == "补充历史行情 SPYM中..")
-        progress.setStage("处理定投")
         progress.end(first)
+        precondition(text == "检查历史行情中..", "The fetching label must end when the last actual request finishes")
+        let late = progress.begin("SPYM")
+        progress.setStage("处理定投")
+        progress.end(late)
         precondition(text == "处理定投中..", "A late completion must not overwrite the next stage")
         progress.setStage(nil)
         precondition(text == nil)
+        progress.setStage("计算历史快照")
+        let range = progress.begin("2026-11-01 至 2026-11-30")
+        precondition(text == "计算历史快照 2026-11-01 至 2026-11-30中..")
+        progress.end(range)
     }
 
     @MainActor
@@ -120,7 +148,7 @@ struct InvestmentRefreshCoordinatorTests {
         precondition(stages == InvestmentUpdatePipeline.Stage.allCases)
         precondition(failed == [.history, .snapshots] && freshnessRecorded,
                      "History/provider/snapshot failures must not prevent current prices and today's presentation")
-        precondition(progress == ["同步账本", "补充历史行情", "处理定投", "计算历史快照", "更新最新报价", "更新今日暂估盈亏"])
+        precondition(progress == ["同步账本", "检查历史行情", "处理定投", "计算历史快照", "更新最新报价", "更新今日暂估盈亏"])
     }
 
     @MainActor

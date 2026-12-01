@@ -61,7 +61,13 @@ struct InvestmentEventEditor: View {
     private var recordTitle: String { editsSpotBalance ? "余额调整" : (editorDraft?.proposal.book ?? store.book).eventTitle(event, accountID: accountID) }
     private var hasChanges: Bool { date != originalDate || values != originalValues || decreases != originalDecreases }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if event.kind == .costAdjustment, editorDraft == nil, let account, let asset {
+            InvestmentCostAdjustmentEditor(store: store, account: account, asset: asset, event: event)
+        } else { standardEditor }
+    }
+
+    private var standardEditor: some View {
         SettingsSheet(title: editorDraft?.action.kind == .addEvent ? "记录交易" : "修改" + recordTitle, hasChanges: hasChanges,
                       isBusy: saving || store.saving, saveEnabled: hasChanges,
                       onSave: { Task { await save() } }, saveInProgress: saving,
@@ -72,6 +78,7 @@ struct InvestmentEventEditor: View {
                     if let asset { LabeledContent("标的", value: asset.displayName) }
                     if let (other, _) = counterpart { LabeledContent("对方账户", value: other.name) }
                     InvestmentDatePicker(editsSpotBalance ? "调整日期" : [.dividend, .bonusShares].contains(event.kind) ? "到账日期" : "交易日期", selection: $date, latest: InvestmentBook.day())
+                        .disabled(event.kind == .costAdjustment)
                     fields
                 } header: {
                     Text(account?.name ?? "流水")
@@ -110,6 +117,12 @@ struct InvestmentEventEditor: View {
     @ViewBuilder private var fields: some View {
         let currency = account?.currency.rawValue ?? ""
         switch event.kind {
+        case .costAdjustment:
+            InvestmentField("调整后成本价（\(currency)）",
+                text: Binding(get: { values[.price, default: ""] }, set: { values[.price] = $0 }),
+                keyboard: .numbersAndPunctuation, focusesOnRowTap: true, precision: .unitPrice)
+            Text("数量与现金不变，成本差额计入原记录当天盈亏。")
+                .font(.footnote).foregroundStyle(.secondary)
         case .insuranceWithdrawal:
             field("提取金额（\(currency)）", .amount)
             field("提取后现金价值（\(currency)，选填）", .settlement)
@@ -205,6 +218,8 @@ struct InvestmentEventEditor: View {
             edited.day = InvestmentBook.day(date)
             var otherAmount: Decimal?
             switch event.kind {
+            case .costAdjustment:
+                edited.price = try InvestmentPrecision.parseCost(values[.price, default: ""])
             case .insuranceWithdrawal:
                 edited.amount = try number(.amount, "提取金额")
                 edited.settledAmount = values[.settlement, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

@@ -16,29 +16,55 @@ protocol RouterAccess: Sendable {
 }
 
 actor RouterClient: RouterAccess {
-    private let internet: RouterEndpointClient
+    private let internet: RouterEndpointClient?
     private let local: RouterEndpointClient?
     private let isLocal: @Sendable () async throws -> Bool
+    private let frp: (any FRPHTTPAccess)?
+    private let proxyConnection: RouterConnection?
+    private let hasEnabledEndpoint: Bool
+    private var proxyEndpoint: (UUID, RouterEndpointClient)?
     private var route: RouterRoute?
 
-    init(connection: RouterConnection, session: URLSession? = nil,
+    init(connection: RouterConnection, session: URLSession? = nil, frp: (any FRPHTTPAccess)? = nil,
          isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
         let value = try connection.normalized()
+        hasEnabledEndpoint = value.hasEnabledEndpoint
         self.isLocal = isLocal
-        internet = try RouterEndpointClient(connection: value, session: session, route: .internet)
+        self.frp = frp
+        internet = value.usesPublicConnection ? try RouterEndpointClient(connection: value, session: session, route: .internet) : nil
         if let address = value.localAddress {
             var localConnection = value; localConnection.address = address
             localConnection.headers = value.localHeaders
+            localConnection.publicEnabled = true
+            proxyConnection = value.localUsesProxy == true ? localConnection : nil
             local = try RouterEndpointClient(connection: localConnection, session: session, route: .local)
-        } else { local = nil }
+        } else { local = nil; proxyConnection = nil }
     }
 
     func currentRoute() -> RouterRoute? { route }
     private func endpoint() async throws -> RouterEndpointClient {
+        try Task.checkCancellation()
+        guard hasEnabledEndpoint else {
+            route = nil
+            throw RouterFailure(message: "公网连接已关闭且未配置内网地址，请在连接设置中开启公网或填写内网地址。")
+        }
         let trusted = try await isLocal()
         try Task.checkCancellation()
         if trusted, let local { route = .local; return local }
-        route = .internet; return internet
+        if let internet { route = .internet; return internet }
+        if let proxyConnection {
+            guard let frp else { throw RouterFailure(message: "内网代理不可用，请检查主应用的 FRP 配置。") }
+            let id = try await frp.prepareConnection()
+            try Task.checkCancellation()
+            if proxyEndpoint?.0 != id {
+                proxyEndpoint = (id, try RouterEndpointClient(connection: proxyConnection, session: nil, route: .frp,
+                                                              proxy: FRPHTTPRoute(access: frp, id: id)))
+            }
+            route = .frp
+            return proxyEndpoint!.1
+        }
+        route = nil
+        throw RouterFailure(message: "仅配置了内网地址，请连接已登记的可信 Wi-Fi，或启用内网代理后重试。")
     }
     // Choose once for the whole operation, including prerequisite reads and writes.
     // Each endpoint owns its own login task and stok; failure never switches targets.
@@ -57,13 +83,15 @@ private actor RouterEndpointClient {
     private let session: URLSession
     private let ownsSession: Bool
     private let route: RouterRoute
+    private let proxy: FRPHTTPRoute?
     private var token: String?
     private var authentication: Task<String, Error>?
     private static let expired = "路由器会话已过期，请刷新后重新登录。"
-    init(connection: RouterConnection, session: URLSession?, route: RouterRoute) throws {
+    init(connection: RouterConnection, session: URLSession?, route: RouterRoute, proxy: FRPHTTPRoute? = nil) throws {
         self.route = route
+        self.proxy = proxy
         self.connection = try connection.normalized(); ownsSession = session == nil
-        self.session = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 25, useSystemProxy: false)
+        self.session = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 25)
     }
     deinit { authentication?.cancel(); if ownsSession { session.invalidateAndCancel() } }
     private func login() async throws -> String {
@@ -207,13 +235,18 @@ private actor RouterEndpointClient {
             let outgoing = request
             (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)") {
                 try await HTTPTransport.metadataOnly.withValue(true) {
-                    try await HTTPTransport.data(for: outgoing, using: session, secrets: secrets, logBody: false)
+                    if let proxy { return try await proxy.data(for: outgoing, secrets: secrets) }
+                    return try await HTTPTransport.data(for: outgoing, using: session, secrets: secrets, logBody: false)
                 }
             }
             httpStatus = (response as? HTTPURLResponse)?.statusCode
             outcome = "收到响应"
             try Task.checkCancellation()
         } catch {
+            if let unavailable = error as? FRPHTTPUnavailable {
+                outcome = "代理在发送前不可用"
+                throw RouterFailure(message: unavailable.localizedDescription)
+            }
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             outcome = cancelled ? "已取消" : "传输失败"
             if cancelled { logLevel = .warning }

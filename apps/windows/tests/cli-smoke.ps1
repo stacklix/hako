@@ -83,6 +83,8 @@ if ($RestrictBackgroundLaunch) { [HakoSmokeProcessJob]::RestrictCurrentProcess()
 
 function Invoke-HakoCheck {
     param([string[]]$Arguments, [int[]]$ExpectedExit = @(0), [switch]$Text)
+    $operation = ($Arguments | Select-Object -First 2) -join ' '
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
     $start = [System.Diagnostics.ProcessStartInfo]::new($executablePath)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -103,7 +105,7 @@ function Invoke-HakoCheck {
         if (-not $process.WaitForExit(45000)) { $process.Kill($true); throw 'CLI did not exit within 45 seconds.' }
         $output = $outputTask.WaitAsync([TimeSpan]::FromSeconds(10)).GetAwaiter().GetResult()
         $errorOutput = $errorTask.WaitAsync([TimeSpan]::FromSeconds(10)).GetAwaiter().GetResult()
-        if ($process.ExitCode -notin $ExpectedExit) { throw "Unexpected CLI exit $($process.ExitCode), expected $ExpectedExit. Output: $output $errorOutput" }
+        if ($process.ExitCode -notin $ExpectedExit) { throw "CLI '$operation' after $($elapsed.ElapsedMilliseconds) ms: unexpected exit $($process.ExitCode), expected $ExpectedExit. Output: $output $errorOutput" }
         if ($output -match 'BEGIN (RSA )?PRIVATE KEY') { throw 'Private key leaked through CLI output.' }
         if ($Text) { return $output }
         $reply = $output | ConvertFrom-Json

@@ -39,9 +39,8 @@ struct WorkshopConversationView: View {
     @State private var floatingPanelsHeight: CGFloat = 0
     @ScaledMetric(relativeTo: .caption) private var contextIconSize = 12
     @State private var showingFiles = false
-    @State private var confirmsCompact = false
-    @State private var showingCommandTask = false
-    @StateObject private var commands: WorkshopCommands
+    @State private var showingTakeover = false
+    @StateObject private var promptLibrary: WorkshopPromptLibrary
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var previewPhoto: WorkshopPhoto?
     @State private var loadingPhoto = false
@@ -52,6 +51,8 @@ struct WorkshopConversationView: View {
     @State private var capturingPage = false
     @State private var scrollFollowing = ConversationScrollFollowing()
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @FocusState private var focusedQuestion: WorkshopQuestionInputID?
+    @State private var transcriptIsScrolling = false
     private let latestMessageAnchor = "workshop-transcript-latest-edge"
     @State private var synchronizationOwner = UUID()
 
@@ -66,10 +67,10 @@ struct WorkshopConversationView: View {
         self.returnSidechat = returnSidechat
         self.sidechatOverlayPresented = sidechatOverlayPresented
         _sidechats = StateObject(wrappedValue: WorkshopSidechats(parent: conversation))
-        _commands = StateObject(wrappedValue: WorkshopCommands(store: conversation.store, agent: conversation.agent, application: conversation.application))
+        _promptLibrary = StateObject(wrappedValue: WorkshopPromptLibrary(store: conversation.store, agent: conversation.agent, application: conversation.application))
     }
 
-    private var transcriptVisible: Bool { detail == nil && artifact == nil && browserLink == nil && linkedFile == nil && previewPhoto == nil && !showingCamera && !showingInfo && !showingFiles && !showingCommandTask && !showingSidechats && standaloneSidechatTransfer == nil && returnToParent == nil && !sidechatOverlayPresented }
+    private var transcriptVisible: Bool { detail == nil && artifact == nil && browserLink == nil && linkedFile == nil && previewPhoto == nil && !showingCamera && !showingInfo && !showingFiles && !showingTakeover && !showingSidechats && standaloneSidechatTransfer == nil && returnToParent == nil && !sidechatOverlayPresented }
     private var activeSidechatParent: WorkshopConversation? { sidechatParent ?? resolvedSidechatParent }
 
     private var activeExecutionPlan: WorkshopExecutionPlan? {
@@ -109,16 +110,6 @@ struct WorkshopConversationView: View {
                 if let activeSidechatParent {
                     WorkshopSidechatParentStatus(parent: activeSidechatParent)
                         .padding(.horizontal, 20).padding(.vertical, 8).background(HakoStyle.card)
-                }
-                if commands.task?.active == true || commands.pendingCommand != nil {
-                    Button { showingCommandTask = true } label: {
-                        HStack {
-                            Label(commands.task?.name ?? "快捷命令任务", systemImage: "terminal")
-                            Spacer()
-                            Text(commands.task?.status ?? "正在确认").foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }.font(.caption).padding(.horizontal, 20).frame(minHeight: 44)
-                    }.buttonStyle(.plain).background(HakoStyle.card)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -161,7 +152,7 @@ struct WorkshopConversationView: View {
             VStack(spacing: 0) {
                 if conversation.isArchived {
                     VStack(alignment: .leading, spacing: 8) {
-                        WorkshopSynchronizationHint(conversation: conversation)
+                        WorkshopSynchronizationHint(conversation: conversation, takeover: { showingTakeover = true })
                         HStack {
                             Label("此会话已归档", systemImage: "archivebox").font(.footnote).foregroundStyle(HakoStyle.muted)
                             Spacer()
@@ -172,7 +163,7 @@ struct WorkshopConversationView: View {
                 } else {
                     WorkshopComposerView(conversation: conversation, input: conversation.composerInput,
                         selectedPhotos: $selectedPhotos, previewPhoto: $previewPhoto, loadingPhoto: loadingPhoto,
-                        takePhoto: { Task { await openCamera() } })
+                        takePhoto: { Task { await openCamera() } }, takeover: { showingTakeover = true })
                 }
             }
         }
@@ -219,20 +210,18 @@ struct WorkshopConversationView: View {
                         if let page = WorkshopPinContributor.page(for: conversation) { HakoPinButton(page: page) }
                         Button { showingInfo = true } label: { Label("设置", systemImage: "slider.horizontal.3") }
                         Button { showingFiles = true } label: { Label("项目文件", systemImage: "folder") }
-                        if !commands.commands.isEmpty {
-                            Section("快捷命令") {
-                                ForEach(commands.commands) { command in
-                                    Button {
-                                        showingCommandTask = true
-                                        Task { await commands.execute(command) }
-                                    } label: { Label(command.name, systemImage: "terminal") }
-                                    .disabled(commands.busy || commands.pendingCommand != nil && commands.pendingCommand?.id != command.id)
-                                }
-                            }
+                        if conversation.access?.state == "occupied" {
+                            Button(role: .destructive) { showingTakeover = true } label: {
+                                Label("强制接管", systemImage: "lock.open")
+                            }.disabled(!conversation.canTakeover)
                         }
-                        if !commands.prompts.isEmpty {
+                        Section("工作区") {
+                            Label(conversation.worktree?.name ?? conversation.cwd, systemImage: "arrow.triangle.branch")
+                                .disabled(true)
+                        }
+                        if !promptLibrary.prompts.isEmpty {
                             Section("快捷提示词") {
-                                ForEach(commands.prompts) { prompt in
+                                ForEach(promptLibrary.prompts) { prompt in
                                     Button {
                                         Task { await conversation.sendPrompt(prompt.text) }
                                     } label: { Label(prompt.name, systemImage: "text.bubble") }
@@ -241,7 +230,7 @@ struct WorkshopConversationView: View {
                             }
                         }
                         Divider()
-                        Button { confirmsCompact = true } label: {
+                        Button { Task { await conversation.compactContext() } } label: {
                             Label("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
                         }.disabled(!conversation.canCompact)
                     } label: { Image(systemName: "ellipsis") }
@@ -267,7 +256,7 @@ struct WorkshopConversationView: View {
         .sheet(item: $artifact) { file in WorkshopPreviewView(store: conversation.store, agent: conversation.agent, artifact: file) }
         .sheet(item: $browserLink) { link in WorkshopBrowserView(link: link) }
         .sheet(item: $linkedFile) { file in
-            WorkshopLinkedFileView(store: conversation.store, agent: conversation.agent, application: conversation.application, file: file, threadId: conversation.threadId)
+            WorkshopLinkedFileView(store: conversation.store, agent: conversation.agent, application: conversation.application, file: file, threadId: conversation.threadId, worktreeId: conversation.requestedWorktreeId)
         }
         .sheet(item: $previewPhoto) { photo in WorkshopPhotoPreview(photo: photo, photos: conversation.photos) }
         .sheet(isPresented: $showingCamera, onDismiss: finishCamera) {
@@ -282,8 +271,9 @@ struct WorkshopConversationView: View {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
         } message: { Text("请在系统设置中允许 Hako 使用相机，以拍照添加图片。") }
-        .sheet(isPresented: $showingInfo) { WorkshopConversationSettings(conversation: conversation, commands: commands) }
-        .sheet(isPresented: $showingFiles) { WorkshopFilesView(store: conversation.store, agent: conversation.agent, application: conversation.application, threadId: conversation.threadId) }
+        .sheet(isPresented: $showingInfo) { WorkshopConversationSettings(conversation: conversation, promptLibrary: promptLibrary) }
+        .sheet(isPresented: $showingTakeover) { WorkshopTakeoverView(conversation: conversation) }
+        .sheet(isPresented: $showingFiles) { WorkshopFilesView(store: conversation.store, agent: conversation.agent, application: conversation.application, threadId: conversation.threadId, worktreeId: conversation.requestedWorktreeId) }
         .sheet(isPresented: $showingSidechats) { WorkshopSidechatSheet(model: sidechats) }
         .sheet(item: $standaloneSidechatTransfer, onDismiss: {
             if openParentAfterTransfer { openParentAfterTransfer = false; returnToParent = activeSidechatParent }
@@ -296,12 +286,6 @@ struct WorkshopConversationView: View {
             }
         }
         .sheet(item: $returnToParent) { parent in NavigationStack { WorkshopConversationView(conversation: parent) } }
-        .sheet(isPresented: $showingCommandTask) { SettingsSheet(title: "命令执行") { WorkshopCommandTaskView(client: commands) } }
-        .alert("压缩上下文", isPresented: $confirmsCompact) {
-            Button("取消", role: .cancel) { }
-            Button("开始压缩") { Task { await conversation.compactContext() } }
-        } message: { Text("将压缩当前会话的模型上下文，历史消息仍会保留。") }
-        .task(id: commands.observationID) { await commands.observe() }
         .task(id: collaborationObservationID) { await observeCollaboration() }
         .task(id: selectedPhotos) { await loadPhotos(selectedPhotos) }
         .task { if conversation.models.isEmpty || conversation.modelError != nil { await conversation.loadModels() } }
@@ -351,7 +335,8 @@ struct WorkshopConversationView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 entryView(entry)
                                 if let questions = entry.questions, !questions.isEmpty {
-                                    WorkshopAsyncQuestionView(entry: entry, questions: questions, conversation: conversation)
+                                    WorkshopAsyncQuestionView(entry: entry, questions: questions, conversation: conversation,
+                                        focusedQuestion: $focusedQuestion)
                                 }
                                 ForEach(artifactsByEntry[entry.id] ?? []) { file in
                                     WorkshopArtifactButton(file: file) { artifact = file }
@@ -363,7 +348,7 @@ struct WorkshopConversationView: View {
                     .background(group.isRecords ? HakoStyle.card : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                 }
                 ForEach(conversation.approvals) { approval in
-                    WorkshopApprovalView(approval: approval, conversation: conversation)
+                    WorkshopApprovalView(approval: approval, conversation: conversation, focusedQuestion: $focusedQuestion)
                 }
                 if let operation = conversation.operation, !operation.resultUnconfirmed,
                    !transcript.turnFooters.values.contains(where: { $0.id == operation.turnId }) {
@@ -387,7 +372,7 @@ struct WorkshopConversationView: View {
             .padding(.horizontal, 20).padding(.top, 20)
             .environment(\.openURL, OpenURLAction { url in
                 if url.absoluteString == UIApplication.openSettingsURLString { return .systemAction }
-                if let link = WorkshopProjectLink(url: url, projectPath: conversation.application.path) {
+                if let link = WorkshopProjectLink(url: url, projectPath: conversation.cwd) {
                     linkedFile = link.file
                     return .handled
                 }
@@ -427,9 +412,15 @@ struct WorkshopConversationView: View {
         .onScrollGeometryChange(for: ConversationScrollFollowing.Layout.self) { geometry in
             ConversationScrollFollowing.Layout(contentHeight: geometry.contentSize.height,
                 viewportHeight: geometry.visibleRect.height, visibleBottom: geometry.visibleRect.maxY)
-        } action: { _, layout in
-            if scrollFollowing.observe(layout) { alignLatestMessage() }
+        } action: { previous, layout in
+            let followLatest = scrollFollowing.observe(layout)
+            if focusedQuestion != nil {
+                if previous.viewportHeight > layout.viewportHeight { alignQuestionInput() }
+            } else if followLatest { alignLatestMessage() }
             updateReadingLatest(layout.nearBottom && scenePhase == .active && transcriptVisible)
+        }
+        .onChange(of: focusedQuestion) { _, target in
+            if target != nil { alignQuestionInput() }
         }
         .onDisappear {
             conversation.setReadingLatest(false)
@@ -447,6 +438,7 @@ struct WorkshopConversationView: View {
             updateReadingLatest(scenePhase == .active && transcriptVisible && scrollFollowing.followsBottom)
         }
         .onScrollPhaseChange { _, phase, context in
+            transcriptIsScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
             if phase == .tracking || phase == .interacting { scrollFollowing.beginInteraction() }
             else if phase == .idle {
                 let geometry = context.geometry
@@ -496,11 +488,19 @@ struct WorkshopConversationView: View {
     }
 
     private func alignLatestMessage() {
+        guard focusedQuestion == nil else { return }
         // Avoid overlapping scroll animations while lazy row heights settle or
         // the keyboard closes; geometry observation corrects the measured edge.
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { scrollPosition.scrollTo(id: latestMessageAnchor, anchor: .bottom) }
+    }
+
+    private func alignQuestionInput() {
+        guard let focusedQuestion, !transcriptIsScrolling else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { scrollPosition.scrollTo(id: focusedQuestion, anchor: .center) }
     }
 
     @ViewBuilder private func entryView(_ entry: WorkshopEntry) -> some View {
@@ -520,7 +520,7 @@ struct WorkshopConversationView: View {
                         WorkshopUserMessage(entry: entry, threadId: conversation.threadId, store: conversation.store, agent: conversation.agent)
                     } else {
                         WorkshopMessageView(text: entry.text, parts: conversation.presentation.messageParts[entry.id] ?? [],
-                            store: conversation.store, projectPath: conversation.application.path,
+                            store: conversation.store, projectPath: conversation.cwd,
                             agent: conversation.agent, application: conversation.application, threadId: conversation.threadId).equatable()
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -555,6 +555,16 @@ struct WorkshopConversationView: View {
                         Spacer(minLength: 0)
                     }
                     .font(.caption).foregroundStyle(HakoStyle.muted).buttonStyle(.plain)
+                }
+                if conversation.planImplementationReplyID == entry.id {
+                    Button {
+                        Task { await conversation.implementPlan(replyID: entry.id) }
+                    } label: {
+                        Label("开始实现", systemImage: "play.fill")
+                    }
+                    .buttonStyle(HakoActionButtonStyle())
+                    .disabled(!conversation.canImplementPlan)
+                    .accessibilityHint("退出计划模式，并按本会话最新确认的计划开始实现。保留输入草稿。")
                 }
             }
         } else if entry.kind == "subagentGroup" {
@@ -639,7 +649,7 @@ struct WorkshopConversationView: View {
 
     private func userBubble(_ entry: WorkshopEntry, queued: Bool = false) -> some View {
         HStack(spacing: 4) {
-            if case .failed(let reason) = conversation.outbox.states[entry.id] {
+            if let reason = conversation.outbox.states[entry.id]?.manualRetryReason {
                 Button {
                     Task { await conversation.retryDelivery(entry.id) }
                 } label: {
@@ -647,10 +657,11 @@ struct WorkshopConversationView: View {
                         .font(.body).frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(.red)
+                .buttonStyle(.plain)
+                .foregroundStyle(conversation.outbox.states[entry.id]?.awaitingRetry == true ? Color.red : Color.orange)
                 .disabled(!conversation.canRetryDelivery(entry.id))
-                .accessibilityLabel("重试这条未发送成功的消息")
-                .accessibilityHint(reason)
+                .accessibilityLabel("重试发送这条消息")
+                .accessibilityHint(reason + " 沿用原请求 ID 核对并重试。")
             }
             userMessage(entry).padding(14)
                 .background(queued ? HakoStyle.card : HakoStyle.line, in: RoundedRectangle(cornerRadius: 16))
@@ -669,9 +680,14 @@ struct WorkshopConversationView: View {
                 switch delivery {
                 case .waiting, .uploading, .sending:
                     WorkshopMessageDeliveryView(state: delivery, cancel: { conversation.cancelUpload(entry.id) })
-                case .failed, .unconfirmed:
+                case .unconfirmed(let reason):
+                    Text(reason).font(.caption).foregroundStyle(HakoStyle.muted)
+                case .failed:
                     EmptyView()
                 }
+            } else if entry.state == "unknown" {
+                Text("发送结果待确认，请核对会话历史。")
+                    .font(.caption).foregroundStyle(HakoStyle.muted)
             }
         }
     }
@@ -1016,21 +1032,28 @@ private struct WorkshopProjectConnectionLabel: View {
 // Connection issues and unconfirmed outcomes share the composer's status area.
 private struct WorkshopSynchronizationHint: View {
     @ObservedObject var conversation: WorkshopConversation
+    let takeover: () -> Void
 
     var body: some View {
         if let hint = conversation.synchronizationHint, conversation.presentedError == nil {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Label(hint, systemImage: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(HakoStyle.muted)
+                    Label(hint, systemImage: conversation.access?.state == "occupied" ? "lock" : conversation.takeoverNotice == hint ? "checkmark.circle" : "arrow.triangle.2.circlepath")
+                        .foregroundStyle(conversation.takeoverNotice == hint ? Color.green : HakoStyle.muted)
                         .accessibilityHint(conversation.connectionIssue ?? conversation.operation?.message ?? "重新同步以核对本轮执行结果，此消息不会自动重发。")
                     Spacer(minLength: 0)
-                    Button(conversation.synchronizing ? "同步中…" : "重新同步") {
-                        Task { await conversation.checkResult() }
+                    if conversation.access?.state == "occupied" {
+                        Button("强制接管", action: takeover)
+                            .foregroundStyle(HakoStyle.link).frame(minHeight: 44)
+                            .disabled(!conversation.canTakeover)
+                    } else if conversation.takeoverNotice != hint {
+                        Button(conversation.synchronizing ? "同步中…" : "重新同步") {
+                            Task { await conversation.checkResult() }
+                        }
+                        .foregroundStyle(HakoStyle.link)
+                        .disabled(conversation.busy || conversation.synchronizing)
+                        .accessibilityLabel("重新同步会话与任务状态")
                     }
-                    .foregroundStyle(HakoStyle.link)
-                    .disabled(conversation.busy || conversation.synchronizing)
-                    .accessibilityLabel("重新同步会话与任务状态")
                 }
             }
             .font(.caption)
@@ -1048,6 +1071,7 @@ private struct WorkshopComposerView: View {
     @Binding var previewPhoto: WorkshopPhoto?
     let loadingPhoto: Bool
     let takePhoto: () -> Void
+    let takeover: () -> Void
     @State private var showingPhotoLibrary = false
 
     var body: some View {
@@ -1062,15 +1086,27 @@ private struct WorkshopComposerView: View {
             }
             if !conversation.photos.isEmpty { WorkshopComposerAttachments(conversation: conversation, previewPhoto: $previewPhoto) }
             if loadingPhoto { Text("正在处理图片…").font(.caption).foregroundStyle(HakoStyle.muted) }
-            WorkshopSynchronizationHint(conversation: conversation)
+            WorkshopSynchronizationHint(conversation: conversation, takeover: takeover)
             if conversation.canCompose && conversation.awaitingSubmissionCheck && conversation.synchronizationHint == nil {
                 Text(conversation.restoringCache || conversation.synchronizing ? "正在获取最新消息与任务状态，可先输入" : "任务状态待确认，可先输入，确认后可发送")
                     .font(.caption).foregroundStyle(HakoStyle.muted)
             }
+            if conversation.choice.collaborationMode == .plan {
+                Label("计划模式 · 先讨论方案", systemImage: "list.bullet.clipboard")
+                    .font(.caption).foregroundStyle(HakoStyle.muted)
+                    .accessibilityHint("在加号菜单中关闭计划模式后可执行实现")
+            }
             HStack(alignment: .bottom, spacing: 2) {
                 Menu {
+                    Button { conversation.togglePlanMode() } label: {
+                        Label("计划模式", systemImage: conversation.choice.collaborationMode == .plan ? "checkmark.circle.fill" : "list.bullet.clipboard")
+                    }
+                    .disabled(!conversation.canConfigure || conversation.busy || conversation.editingMessageID != nil)
+                    Divider()
                     Button(action: takePhoto) { Label("拍照", systemImage: "camera") }
+                        .disabled(conversation.editingMessageID != nil || loadingPhoto || conversation.photos.count >= 3)
                     Button { showingPhotoLibrary = true } label: { Label("从相册选择", systemImage: "photo.on.rectangle") }
+                        .disabled(conversation.editingMessageID != nil || loadingPhoto || conversation.photos.count >= 3)
                 } label: {
                     Image(systemName: "plus").font(.system(size: 22, weight: .bold))
                         .foregroundStyle(HakoStyle.text).frame(width: 44, height: 44).contentShape(Rectangle())
@@ -1078,8 +1114,8 @@ private struct WorkshopComposerView: View {
                 .buttonStyle(.plain)
                 .photosPicker(isPresented: $showingPhotoLibrary, selection: $selectedPhotos,
                     maxSelectionCount: max(1, 3 - conversation.photos.count), selectionBehavior: .ordered, matching: .images)
-                .accessibilityLabel("添加图片，最多还可选择 \(max(0, 3 - conversation.photos.count)) 张")
-                .disabled(!conversation.canCompose || conversation.editingMessageID != nil || loadingPhoto || conversation.photos.count >= 3)
+                .accessibilityLabel("更多输入选项，图片与计划模式")
+                .disabled(!conversation.canCompose)
                 ZStack(alignment: .topLeading) {
                     if input.text.isEmpty {
                         Text(conversation.composerPrediction?.text ?? "描述你的想法…")
@@ -1199,6 +1235,28 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
         var applying = false
 
         init(_ input: WorkshopComposerInput) { self.input = input; editorID = input.editorID }
+
+        func textView(_ textView: UITextView, editMenuForTextInRanges ranges: [NSValue], suggestedActions: [UIMenuElement]) -> UIMenu? {
+            let length = (textView.text ?? "").utf16.count
+            guard textView.isSelectable, length > 0,
+                  textView.selectedRange != NSRange(location: 0, length: length),
+                  !containsSelectAll(suggestedActions) else { return nil }
+            let selectAll = UIAction(title: "全选") { [weak textView] _ in
+                textView?.selectAll(nil)
+            }
+            return UIMenu(children: [selectAll] + suggestedActions)
+        }
+
+        private func containsSelectAll(_ actions: [UIMenuElement]) -> Bool {
+            actions.contains { element in
+                if let command = element as? UICommand {
+                    return command.action == #selector(UIResponderStandardEditActions.selectAll(_:)) &&
+                        !command.attributes.contains(.hidden) && !command.attributes.contains(.disabled)
+                }
+                if let menu = element as? UIMenu { return containsSelectAll(menu.children) }
+                return false
+            }
+        }
 
         func textViewDidChange(_ view: UITextView) {
             guard !applying, view.isEditable, view.isFirstResponder else { return }
@@ -1328,10 +1386,40 @@ private struct WorkshopSendButtonStyle: ButtonStyle {
     }
 }
 
+private enum WorkshopQuestionInputID: Hashable {
+    case approval(String, String)
+    case message(String, Int)
+}
+
+private struct WorkshopQuestionAnswerInput: View {
+    let id: WorkshopQuestionInputID
+    let question: String
+    let placeholder: String
+    @Binding var text: String
+    var focusedQuestion: FocusState<WorkshopQuestionInputID?>.Binding
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("你的回答").font(.subheadline).foregroundStyle(.secondary)
+            TextField(placeholder, text: $text, axis: .vertical)
+                .lineLimit(1...5).focused(focusedQuestion, equals: id)
+                .accessibilityLabel(question).textFieldStyle(.roundedBorder)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded {
+            if enabled { focusedQuestion.wrappedValue = id }
+        })
+        .id(id)
+    }
+}
+
 private struct WorkshopApprovalView: View {
     let approval: WorkshopApproval
     @ObservedObject var conversation: WorkshopConversation
     @State private var answers: [String: String] = [:]
+    var focusedQuestion: FocusState<WorkshopQuestionInputID?>.Binding
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(approval.kind == "question" ? "需要补充信息" : "需要你确认", systemImage: "checkmark.shield")
@@ -1346,11 +1434,15 @@ private struct WorkshopApprovalView: View {
                                 HStack { Text(option); Spacer(); if answers[question.id] == option { Image(systemName: "checkmark") } }
                             }.font(.caption).frame(minHeight: 44)
                         }
-                        TextField("填写回答", text: Binding(get: { answers[question.id] ?? "" }, set: { answers[question.id] = $0 }))
-                            .accessibilityLabel(question.question)
+                        WorkshopQuestionAnswerInput(id: .approval(approval.id, question.id), question: question.question,
+                            placeholder: "填写回答", text: Binding(get: { answers[question.id] ?? "" }, set: { answers[question.id] = $0 }),
+                            focusedQuestion: focusedQuestion)
                     }
                 }
-                Button("提交回答") { Task { await conversation.reply(approval, answers: answers) } }
+                Button("提交回答") {
+                    focusedQuestion.wrappedValue = nil
+                    Task { await conversation.reply(approval, answers: answers) }
+                }
                     .buttonStyle(HakoActionButtonStyle())
                     .disabled(approval.questions.contains { answers[$0.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false })
             } else {
@@ -1369,6 +1461,7 @@ private struct WorkshopAsyncQuestionView: View {
     let questions: [WorkshopAsyncQuestion]
     @ObservedObject var conversation: WorkshopConversation
     @State private var answers: [Int: String] = [:]
+    var focusedQuestion: FocusState<WorkshopQuestionInputID?>.Binding
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label(conversation.hasAnswered(entry) ? "回答已提交，可在消息中查看状态" : "需要你回答", systemImage: "bubble.left.and.text.bubble.right")
@@ -1383,12 +1476,15 @@ private struct WorkshopAsyncQuestionView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 44)
                             }.buttonStyle(.plain)
                         }
-                        Text("你的回答").font(.subheadline).foregroundStyle(.secondary)
-                        TextField("选择选项或填写回答", text: Binding(get: { answers[index] ?? "" }, set: { answers[index] = $0 }), axis: .vertical)
-                            .accessibilityLabel(question.title).textFieldStyle(.roundedBorder)
+                        WorkshopQuestionAnswerInput(id: .message(entry.id, index), question: question.title,
+                            placeholder: "选择选项或填写回答", text: Binding(get: { answers[index] ?? "" }, set: { answers[index] = $0 }),
+                            focusedQuestion: focusedQuestion)
                     }
                 }
-                Button("提交回答") { Task { await conversation.replyToQuestion(entry, answers: answers) } }
+                Button("提交回答") {
+                    focusedQuestion.wrappedValue = nil
+                    Task { await conversation.replyToQuestion(entry, answers: answers) }
+                }
                     .buttonStyle(HakoActionButtonStyle())
                     .disabled(!conversation.canEditMessages || WorkshopAsyncQuestion.replyMessage(questions, answers: answers) == nil)
                 Text("回答会发送到此会话，正在执行的任务会收到补充信息。")

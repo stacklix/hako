@@ -125,7 +125,7 @@ struct WorkshopSidechatDeleteReply: Decodable { let threadId: String; let delete
             return
         }
         let child = WorkshopRuntime.shared.create(agent: parent.agent, application: parent.application,
-            title: "新的侧聊", parentThreadId: id, initialChoice: parent.choice)
+            title: "新的侧聊", parentThreadId: id, initialChoice: parent.choice, worktree: parent.worktree)
         if let quote, child.draft.isEmpty { child.draft = "关于主会话这段内容：\n\n" + String(quote.prefix(2400)) + "\n\n" }
         selected = child
         draft = child

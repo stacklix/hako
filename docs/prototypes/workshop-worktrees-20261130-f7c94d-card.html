@@ -1,0 +1,216 @@
+<div id="workshop-worktrees-f7c94d">
+  <style>
+    #workshop-worktrees-f7c94d{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light dark}
+    #workshop-worktrees-f7c94d *{box-sizing:border-box}
+    #workshop-worktrees-f7c94d [hidden]{display:none!important}
+    #workshop-worktrees-f7c94d .stage{display:flex;justify-content:center;padding:16px 0}
+    #workshop-worktrees-f7c94d .phone{--bg:light-dark(#f5f5f7,#161618);--surface:light-dark(#fff,#242427);--ink:light-dark(#19191c,#f4f4f5);--sub:light-dark(#74747d,#ababB4);--line:light-dark(#e6e6eb,#38383e);--green:light-dark(#25834b,#72d69a);--red:light-dark(#b6323c,#ff9da8);--redbg:light-dark(#fff0f1,#331d22);--amber:light-dark(#a46116,#efbc70);position:relative;width:100%;max-width:414px;min-height:820px;overflow:hidden;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:30px;font-size:14px;line-height:1.5;display:flex;flex-direction:column}
+    #workshop-worktrees-f7c94d button,#workshop-worktrees-f7c94d input,#workshop-worktrees-f7c94d select,#workshop-worktrees-f7c94d textarea{font:inherit;color:inherit}
+    #workshop-worktrees-f7c94d button{border:0;background:none;cursor:pointer}
+    #workshop-worktrees-f7c94d button:disabled{opacity:.4;cursor:default}
+    #workshop-worktrees-f7c94d button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+    #workshop-worktrees-f7c94d .status{display:flex;justify-content:space-between;padding:15px 27px 6px;font-size:12px;font-weight:600}
+    #workshop-worktrees-f7c94d .topnav{display:flex;justify-content:space-between;align-items:center;padding:5px 18px 12px}
+    #workshop-worktrees-f7c94d .circle{width:40px;height:40px;border-radius:50%;background:var(--surface);font-size:23px;display:grid;place-items:center}
+    #workshop-worktrees-f7c94d .navname{font-size:12px;color:var(--sub)}
+    #workshop-worktrees-f7c94d .heading{padding:3px 21px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+    #workshop-worktrees-f7c94d h1{font-size:28px;letter-spacing:-1px;font-weight:600;margin:0}
+    #workshop-worktrees-f7c94d .computer{text-align:right;font-size:11px;color:var(--sub)}
+    #workshop-worktrees-f7c94d .computer strong{display:block;color:var(--ink);font-weight:400;font-size:12px}
+    #workshop-worktrees-f7c94d .dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--green);margin-left:5px;vertical-align:middle}
+    #workshop-worktrees-f7c94d .projects{display:flex;border-bottom:1px solid var(--line);margin:0 20px}
+    #workshop-worktrees-f7c94d .projects button{flex:1;min-height:43px;color:var(--sub);font-size:14px;border-bottom:2px solid transparent}
+    #workshop-worktrees-f7c94d .projects button.active{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
+    #workshop-worktrees-f7c94d .workspace{margin:16px 20px 0;padding:11px 13px;background:var(--surface);border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+    #workshop-worktrees-f7c94d .workspace>button:first-child{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding:0;text-align:left}
+    #workshop-worktrees-f7c94d .workspace .small{font-size:11px;color:var(--sub)}
+    #workshop-worktrees-f7c94d .branchicon{font-size:22px;font-weight:500;color:var(--sub);line-height:1}
+    #workshop-worktrees-f7c94d .wtitle{font-weight:500;font-size:13px;overflow-wrap:anywhere}
+    #workshop-worktrees-f7c94d .manage{font-size:12px;white-space:nowrap;padding:4px 0 4px 10px;min-height:36px}
+    #workshop-worktrees-f7c94d .listbar{display:flex;align-items:center;justify-content:space-between;padding:15px 21px 11px;gap:8px}
+    #workshop-worktrees-f7c94d .listbar span{font-size:12px;color:var(--sub)}
+    #workshop-worktrees-f7c94d .listbar button{font-size:13px;min-height:34px;padding:0}
+    #workshop-worktrees-f7c94d .sessions{margin:0 20px;border-radius:14px;overflow:hidden;background:var(--surface)}
+    #workshop-worktrees-f7c94d .session{width:100%;padding:16px;text-align:left;display:flex;align-items:flex-start;gap:11px;border-bottom:1px solid var(--line)}
+    #workshop-worktrees-f7c94d .session:last-child{border-bottom:0}
+    #workshop-worktrees-f7c94d .sessioncopy{flex:1;min-width:0}
+    #workshop-worktrees-f7c94d .sessiontitle{font-size:14px;font-weight:500;display:flex;justify-content:space-between;gap:10px}
+    #workshop-worktrees-f7c94d .time{font-size:10px;color:var(--sub);font-weight:400;white-space:nowrap;padding-top:3px}
+    #workshop-worktrees-f7c94d .preview{color:var(--sub);font-size:12px;margin:6px 0 9px}
+    #workshop-worktrees-f7c94d .tag{font-size:10px;display:inline-flex;align-items:center;gap:4px;color:var(--sub);background:var(--bg);border-radius:5px;padding:2px 6px;overflow-wrap:anywhere}
+    #workshop-worktrees-f7c94d .run{color:var(--green)}
+    #workshop-worktrees-f7c94d .legacy{font-size:10px;color:var(--sub);margin-left:6px}
+    #workshop-worktrees-f7c94d .footerhint{color:var(--sub);font-size:11px;margin:14px 24px 30px}
+    #workshop-worktrees-f7c94d .bottom{margin-top:auto;padding:20px 0 10px;display:flex;justify-content:center}
+    #workshop-worktrees-f7c94d .homebar{width:115px;height:4px;border-radius:5px;background:var(--ink)}
+    #workshop-worktrees-f7c94d .veil{position:absolute;inset:0;background:light-dark(#0005,#0008);z-index:3;display:flex;align-items:flex-end}
+    #workshop-worktrees-f7c94d .sheet{background:var(--bg);width:100%;min-height:660px;border-radius:24px 24px 0 0;padding:0 20px 22px;max-height:calc(100% - 54px);overflow:auto}
+    #workshop-worktrees-f7c94d .handle{width:34px;height:4px;border-radius:4px;background:var(--line);margin:9px auto 8px}
+    #workshop-worktrees-f7c94d .sheetnav{display:grid;grid-template-columns:40px 1fr 40px;align-items:center;margin:0 0 18px}
+    #workshop-worktrees-f7c94d .sheetnav strong{text-align:center;font-size:16px;font-weight:600}
+    #workshop-worktrees-f7c94d .sheetnav button{min-height:40px;font-size:21px;padding:0}
+    #workshop-worktrees-f7c94d .sheetnav .done{font-size:19px;font-weight:600}
+    #workshop-worktrees-f7c94d .group{background:var(--surface);border-radius:13px;overflow:hidden;margin:8px 0 17px}
+    #workshop-worktrees-f7c94d .grouplabel{font-size:11px;color:var(--sub);margin:19px 12px 7px}
+    #workshop-worktrees-f7c94d .tree{padding:14px;border-bottom:1px solid var(--line)}
+    #workshop-worktrees-f7c94d .tree:last-child{border-bottom:0}
+    #workshop-worktrees-f7c94d .treetop{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:13px;font-weight:500}
+    #workshop-worktrees-f7c94d .state{font-size:10px;font-weight:400;white-space:nowrap;color:var(--sub)}
+    #workshop-worktrees-f7c94d .state.running{color:var(--green)}
+    #workshop-worktrees-f7c94d .state.dirty{color:var(--amber)}
+    #workshop-worktrees-f7c94d .treebody{font-size:11px;color:var(--sub);margin-top:5px;overflow-wrap:anywhere}
+    #workshop-worktrees-f7c94d .treeactions{display:flex;justify-content:space-between;margin-top:7px;gap:12px}
+    #workshop-worktrees-f7c94d .treeactions button{font-size:12px;padding:2px 0;min-height:30px}
+    #workshop-worktrees-f7c94d .danger{color:var(--red)}
+    #workshop-worktrees-f7c94d .primary{display:block;width:100%;min-height:45px;padding:10px 15px;background:var(--ink);color:var(--bg);border-radius:10px;font-size:14px;font-weight:500;text-align:center}
+    #workshop-worktrees-f7c94d .secondary{background:var(--surface);color:var(--ink)}
+    #workshop-worktrees-f7c94d .field{padding:13px 14px;display:flex;flex-direction:column;gap:7px;border-bottom:1px solid var(--line)}
+    #workshop-worktrees-f7c94d .field:last-child{border-bottom:0}
+    #workshop-worktrees-f7c94d .field label{font-size:12px;color:var(--sub)}
+    #workshop-worktrees-f7c94d input,#workshop-worktrees-f7c94d select,#workshop-worktrees-f7c94d textarea{width:100%;border:0;background:var(--surface);outline-offset:3px;padding:2px 0;font-size:16px;min-height:28px}
+    #workshop-worktrees-f7c94d .fieldvalue{font-size:13px;overflow-wrap:anywhere}
+    #workshop-worktrees-f7c94d .note{font-size:11px;color:var(--sub);margin:10px 12px 18px}
+    #workshop-worktrees-f7c94d .pickeritem{display:flex;align-items:center;justify-content:space-between;text-align:left;width:100%;padding:15px 14px;border-bottom:1px solid var(--line);min-height:60px;gap:10px}
+    #workshop-worktrees-f7c94d .pickeritem:last-child{border-bottom:0}
+    #workshop-worktrees-f7c94d .pickeritem small{display:block;color:var(--sub);font-size:11px;margin-top:2px}
+    #workshop-worktrees-f7c94d .confirmveil{position:absolute;inset:0;z-index:5;background:light-dark(#0005,#0009);display:flex;align-items:center;justify-content:center;padding:30px}
+    #workshop-worktrees-f7c94d .confirm{background:var(--surface);width:100%;padding:21px 17px 17px;border-radius:20px;text-align:center}
+    #workshop-worktrees-f7c94d .confirm h3{font-size:17px;font-weight:600;margin:0 0 10px}
+    #workshop-worktrees-f7c94d .confirm p{font-size:12px;color:var(--sub);margin:0 0 18px;overflow-wrap:anywhere}
+    #workshop-worktrees-f7c94d .confirmbuttons{display:flex;gap:10px}
+    #workshop-worktrees-f7c94d .confirmbuttons button{flex:1;min-height:44px;border-radius:10px;background:var(--bg);font-size:13px}
+    #workshop-worktrees-f7c94d .confirmbuttons .danger{background:var(--redbg)}
+    #workshop-worktrees-f7c94d .notice{position:absolute;bottom:25px;left:20px;right:20px;z-index:8;background:var(--ink);color:var(--bg);padding:12px 15px;border-radius:12px;font-size:12px;text-align:center}
+    #workshop-worktrees-f7c94d .convoheader{padding:10px 20px 15px;border-bottom:1px solid var(--line)}
+    #workshop-worktrees-f7c94d .convoheader h2{font-size:19px;font-weight:600;margin:0 0 7px}
+    #workshop-worktrees-f7c94d .binding{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--sub)}
+    #workshop-worktrees-f7c94d .chat{padding:20px;display:flex;flex-direction:column;gap:20px}
+    #workshop-worktrees-f7c94d .userbubble{background:var(--surface);border-radius:16px 16px 4px 16px;padding:12px 15px;max-width:88%;align-self:flex-end;font-size:13px}
+    #workshop-worktrees-f7c94d .assistant{font-size:13px;line-height:1.8}
+    #workshop-worktrees-f7c94d .chatmeta{font-size:11px;color:var(--sub);margin-bottom:7px}
+    #workshop-worktrees-f7c94d .composer{margin:auto 18px 12px;padding:11px 14px;background:var(--surface);border:1px solid var(--line);border-radius:23px;display:flex;align-items:center;gap:8px}
+    #workshop-worktrees-f7c94d .composer textarea{resize:vertical;min-height:28px;font-size:13px;flex:1}
+    #workshop-worktrees-f7c94d .send{background:var(--ink);color:var(--bg);border-radius:50%;width:30px;height:30px;font-size:20px}
+    #workshop-worktrees-f7c94d .empty{padding:35px 18px;text-align:center;color:var(--sub);font-size:13px}
+    @media(max-width:360px){#workshop-worktrees-f7c94d .phone{border-radius:20px}#workshop-worktrees-f7c94d .heading,#workshop-worktrees-f7c94d .topnav{padding-left:15px;padding-right:15px}#workshop-worktrees-f7c94d .sessions,#workshop-worktrees-f7c94d .workspace,#workshop-worktrees-f7c94d .projects{margin-left:12px;margin-right:12px}#workshop-worktrees-f7c94d .sheet{padding-left:14px;padding-right:14px}}
+  </style>
+  <div class="stage viz-dotted-background">
+    <section class="phone" aria-label="代码工坊 Worktree 原型">
+      <div class="status"><span>9:41</span><span>5G ▰</span></div>
+      <div id="wt-home">
+        <div class="topnav"><span class="circle" aria-hidden="true">‹</span><span class="navname">Hako</span><span class="circle" aria-hidden="true">☷</span></div>
+        <div class="heading"><h1>代码工坊</h1><div class="computer"><strong>Windows<span class="dot"></span></strong>局域网 · 已连接</div></div>
+        <div class="projects" aria-label="项目"><button class="active" data-project="hako">hako</button><button data-project="ilinker">ilinker</button><button data-project="xkode">xkode</button></div>
+        <div class="workspace"><button data-action="picker" aria-label="切换 Worktree"><span class="branchicon" aria-hidden="true">⑂</span><span><span class="small">Worktree</span><br><span class="wtitle" id="wt-selected">全部工作区</span> <span aria-hidden="true">⌄</span></span></button><button class="manage" data-action="manage">管理 <span id="wt-count">4</span></button></div>
+        <div class="listbar"><span id="wt-session-count">3 个会话</span><button data-action="new">＋ 新建会话</button></div>
+        <div class="sessions" id="wt-sessions"></div>
+        <div class="footerhint">新会话自动创建独立 worktree，已有会话保留原目录。</div>
+      </div>
+      <div id="wt-conversation" hidden></div>
+      <div class="bottom"><div class="homebar"></div></div>
+      <div class="veil" id="wt-modal" hidden><section class="sheet" role="dialog" aria-modal="true" aria-label="Worktree"><div class="handle"></div><div class="sheetnav"><button data-action="close" aria-label="关闭">×</button><strong id="wt-modal-title"></strong><button class="done" id="wt-save" aria-label="确认" hidden>✓</button></div><div id="wt-modal-body"></div></section></div>
+      <div class="confirmveil" id="wt-confirm" hidden><section class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="wt-confirm-title"><h3 id="wt-confirm-title"></h3><p id="wt-confirm-copy"></p><div class="confirmbuttons"><button data-action="cancel-delete">取消</button><button class="danger" data-action="confirm-delete">删除 Worktree</button></div></section></div>
+      <div class="notice" id="wt-notice" role="status" aria-live="polite" hidden></div>
+    </section>
+  </div>
+  <script>
+  (() => {
+    const root = document.getElementById('workshop-worktrees-f7c94d');
+    const $ = selector => root.querySelector(selector);
+    const esc = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    let project = 'hako', selected = 'all', mode = '', currentSession = null, pendingDelete = null, serial = 4, noticeTimer;
+    let trees = [
+      {id:'main',project:'hako',branch:'master',main:true,session:'legacy',status:'legacy',path:'~/Code/hako'},
+      {id:'push',project:'hako',branch:'feat/push-notifications',session:'push-session',status:'running',path:'~/Code/.worktrees/hako/push-notifications'},
+      {id:'ui',project:'hako',branch:'fix/workshop-layout',session:'ui-session',status:'dirty',path:'~/Code/.worktrees/hako/workshop-layout'},
+      {id:'draft',project:'hako',branch:'feat/session-search',session:null,status:'clean',path:'~/Code/.worktrees/hako/session-search'},
+      {id:'ilinker-main',project:'ilinker',branch:'master',main:true,session:null,status:'clean',path:'~/Code/ilinker'},
+      {id:'xkode-main',project:'xkode',branch:'master',main:true,session:null,status:'clean',path:'~/Code/xkode'}
+    ];
+    let sessions = [
+      {id:'push-session',tree:'push',title:'完善消息推送',preview:'正在核对后台通知和会话跳转。',time:'刚刚'},
+      {id:'ui-session',tree:'ui',title:'调整工坊会话布局',preview:'已调整输入区间距，保留 3 个文件修改。',time:'12 分钟前'},
+      {id:'legacy',tree:'main',title:'代码工坊开发',preview:'会话记录和原工作目录保持不变。',time:'昨天'}
+    ];
+    const projectTrees = () => trees.filter(t => t.project === project);
+    function toast(text) { $('#wt-notice').textContent=text; $('#wt-notice').hidden=false; clearTimeout(noticeTimer); noticeTimer=setTimeout(()=>$('#wt-notice').hidden=true,3500); }
+    function renderHome() {
+      const items = projectTrees(), tree = items.find(t=>t.id===selected);
+      $('#wt-selected').textContent=tree?tree.branch:'全部工作区'; $('#wt-count').textContent=items.length;
+      const visible=sessions.filter(s=>items.some(t=>t.id===s.tree)&&(selected==='all'||s.tree===selected));
+      $('#wt-session-count').textContent=visible.length+' 个会话';
+      $('#wt-sessions').innerHTML=visible.map(s=>{const t=trees.find(t=>t.id===s.tree);return `<button class="session" data-open="${esc(s.id)}"><span class="${t.status==='running'?'run':''}" aria-hidden="true">${t.status==='running'?'◌':'◷'}</span><span class="sessioncopy"><span class="sessiontitle"><span>${esc(s.title)}</span><span class="time">${esc(s.time)}</span></span><div class="preview">${esc(s.preview)}</div><span class="tag">⑂ ${esc(t.branch)}</span>${t.main?'<span class="legacy">原有会话</span>':''}${t.status==='running'?'<span class="legacy run">执行中</span>':''}</span></button>`}).join('')||'<div class="empty">此工作区还没有会话</div>';
+      root.querySelectorAll('[data-project]').forEach(b=>b.classList.toggle('active',b.dataset.project===project));
+    }
+    function close() { $('#wt-modal').hidden=true; mode=''; $('#wt-save').onclick=null; }
+    function modal(title, html, save) {
+      $('#wt-modal-title').textContent=title; $('#wt-modal-body').innerHTML=html; $('#wt-modal').hidden=false;
+      const button=$('#wt-save'); button.hidden=!save; button.disabled=false; button.onclick=save||null;
+      $('#wt-modal .sheet').scrollTop=0;
+    }
+    function picker() {
+      mode='picker';
+      modal('切换 Worktree',`<div class="grouplabel">${esc(project)} · ${projectTrees().length} 个工作区</div><div class="group"><button class="pickeritem" data-select="all"><span>全部工作区<small>查看项目下所有会话</small></span><span>${selected==='all'?'✓':''}</span></button>${projectTrees().map(t=>`<button class="pickeritem" data-select="${esc(t.id)}"><span>⑂ ${esc(t.branch)}<small>${t.main?'主工作区 · 原有会话':t.session?'1 个绑定会话':'尚未绑定会话'}</small></span><span>${selected===t.id?'✓':''}</span></button>`).join('')}</div><p class="note">切换仅筛选会话，不会改变会话绑定的目录或分支。</p><button class="primary secondary" data-action="manage">管理 Worktree</button>`);
+    }
+    function management() {
+      mode='manage';
+      modal('Worktree 管理',`<div class="grouplabel">${esc(project)} · ${projectTrees().length} 个工作区</div><div class="group">${projectTrees().map(t=>{const s=sessions.find(s=>s.id===t.session);const status=t.main?'主工作区':t.status==='running'?'执行中':t.status==='dirty'?'3 个未提交文件':t.session?'已绑定 · 干净':'未绑定 · 干净';return `<div class="tree"><div class="treetop"><span>⑂ ${esc(t.branch)}</span><span class="state ${t.status}">${status}</span></div><div class="treebody">${s?'会话：'+esc(s.title):'可用于创建独立会话'}</div><div class="treebody">${esc(t.path)}</div><div class="treeactions"><button data-${t.session?'open="'+esc(t.session)+'"':'bind="'+esc(t.id)+'"'}>${t.session?'打开会话':t.main?'查看会话':'开始会话'}</button>${t.main?'<span class="state">保留原工作区</span>':`<button class="danger" data-delete="${esc(t.id)}">删除</button>`}</div></div>`}).join('')}</div><button class="primary" data-action="create-tree">＋ 创建 Worktree</button><p class="note">删除工作目录时保留 Git 分支与会话历史。执行中或有未提交文件的工作区需先处理后再删除。</p>`);
+    }
+    function newSession(bindId) {
+      mode='new'; const tree=trees.find(t=>t.id===bindId&&!t.main&&!t.session);
+      modal('新建会话',`<div class="grouplabel">项目 · ${esc(project)}</div><div class="group"><div class="field"><label for="wt-name">会话名称</label><input id="wt-name" placeholder="例如：优化会话搜索" maxlength="50" autocomplete="off"></div>${tree?`<div class="field"><label>绑定 Worktree</label><span class="fieldvalue">⑂ ${esc(tree.branch)}</span></div>`:`<div class="field"><label for="wt-base">起始分支</label><select id="wt-base"><option>master</option><option>develop</option></select></div>`}</div><div class="grouplabel">独立工作区</div><div class="group"><div class="field"><label>创建方式</label><span class="fieldvalue">${tree?'绑定现有的空闲 Worktree':'自动创建新分支和 Worktree'}</span></div><div class="field"><label>分支</label><span class="fieldvalue" id="wt-new-branch">${tree?esc(tree.branch):'workshop/session-'+serial}</span></div></div><p class="note">该会话始终绑定此 worktree。切换项目工作区或打开其他会话，不会改变它的执行目录。</p><button class="primary" id="wt-create-session" disabled>创建会话${tree?'':'与 Worktree'}</button>`,()=>saveSession(tree));
+      $('#wt-save').disabled=true;
+      $('#wt-name').addEventListener('input',()=>{const invalid=!$('#wt-name').value.trim();$('#wt-save').disabled=invalid;$('#wt-create-session').disabled=invalid;});
+      $('#wt-create-session').onclick=()=>saveSession(tree);
+    }
+    function saveSession(tree) {
+      const name=$('#wt-name').value.trim(); if(!name)return;
+      const base=$('#wt-base')?.value||'master';
+      if(!tree) {const id='new-'+serial;tree={id,project,branch:'workshop/session-'+serial,session:null,status:'clean',path:'~/Code/.worktrees/'+project+'/session-'+serial,base};trees.push(tree);}
+      const id='session-'+serial++; tree.session=id;
+      const session={id,tree:tree.id,title:name,preview:'独立 worktree 已就绪，可以开始开发。',time:'刚刚',base};sessions.unshift(session);
+      selected=tree.id;close();renderHome();openSession(id);toast('会话已绑定独立 Worktree');
+    }
+    function createTree() {
+      mode='create';
+      modal('创建 Worktree',`<div class="grouplabel">项目 · ${esc(project)}</div><div class="group"><div class="field"><label for="wt-branch">新分支名称</label><input id="wt-branch" placeholder="例如 feat/session-search" autocomplete="off" maxlength="80"></div><div class="field"><label for="wt-base">起始分支</label><select id="wt-base"><option>master</option><option>develop</option></select></div></div><p class="note">在项目下创建独立工作区，之后可为它创建一个绑定会话。</p><div id="wt-create-error" class="note danger" role="alert" hidden></div><button class="primary" id="wt-create-tree" disabled>创建 Worktree</button>`,saveTree);
+      $('#wt-save').disabled=true;
+      $('#wt-branch').addEventListener('input',()=>{const invalid=!$('#wt-branch').value.trim();$('#wt-save').disabled=invalid;$('#wt-create-tree').disabled=invalid;});$('#wt-create-tree').onclick=saveTree;
+    }
+    function saveTree() {
+      const branch=$('#wt-branch').value.trim();
+      if(!branch)return;
+      if(!/^[a-zA-Z0-9][a-zA-Z0-9/_-]*$/.test(branch)||branch.includes('//')||branch.endsWith('/')||projectTrees().some(t=>t.branch===branch)) {$('#wt-create-error').textContent='请输入未被使用的新分支名称。';$('#wt-create-error').hidden=false;return;}
+      trees.push({id:'manual-'+serial++,project,branch,session:null,status:'clean',path:'~/Code/.worktrees/'+project+'/'+branch.replaceAll('/','-'),base:$('#wt-base').value});management();renderHome();toast('Worktree 已创建，可开始绑定会话');
+    }
+    function requestDelete(id) {
+      const tree=trees.find(t=>t.id===id);if(!tree||tree.main)return;
+      if(tree.status==='running'){toast('此 Worktree 的会话正在执行，请先结束任务。');return;}
+      if(tree.status==='dirty'){toast('此 Worktree 有 3 个未提交文件，请先提交或处理修改。');return;}
+      pendingDelete=id;$('#wt-confirm-title').textContent='删除 Worktree？';$('#wt-confirm-copy').textContent='将删除 '+tree.branch+' 的工作目录。Git 分支'+(tree.session?'和会话历史':'')+'将保留。';$('#wt-confirm').hidden=false;
+    }
+    function openSession(id) {
+      const s=sessions.find(s=>s.id===id),tree=s&&trees.find(t=>t.id===s.tree);if(!tree){toast('此 Worktree 没有绑定会话。');return;}
+      close();currentSession=id;$('#wt-home').hidden=true;$('#wt-conversation').hidden=false;$('#wt-conversation').style.display='flex';$('#wt-conversation').style.flexDirection='column';$('#wt-conversation').style.flex='1';
+      $('#wt-conversation').innerHTML=`<div class="topnav"><button class="circle" data-action="back" aria-label="返回会话列表">‹</button><span class="navname">${esc(project)} · GPT-6</span><button class="circle" data-action="info" aria-label="会话工作区信息">⋯</button></div><div class="convoheader"><h2>${esc(s.title)}</h2><div class="binding"><span>⑂ ${esc(tree.branch)}</span><span>${tree.main?'原有工作目录':'独立 Worktree · 已绑定'}</span></div></div><div class="chat"><div class="chatmeta">${tree.main?'已有会话':'工作区已就绪'} · ${esc(tree.branch)}</div><div class="userbubble">${esc(s.title)}</div><div class="assistant">${tree.status==='running'?'正在核对后台通知和会话跳转。':tree.status==='dirty'?'布局调整已完成，目前有 3 个文件待提交。':tree.main?'继续在原工作目录中处理这个会话。':'已在独立工作区准备好本次会话。可以开始描述要做的修改。'}</div></div><div class="composer"><textarea aria-label="消息" placeholder="继续这个会话…" rows="1"></textarea><button class="send" data-action="send" aria-label="发送消息">↑</button></div>`;
+    }
+    root.addEventListener('click',event=>{
+      const button=event.target.closest('button');if(!button||button.disabled)return;
+      if(button.dataset.project){project=button.dataset.project;selected='all';renderHome();return;}
+      if(button.dataset.select){selected=button.dataset.select;close();renderHome();return;}
+      if(button.dataset.open){openSession(button.dataset.open);return;}
+      if(button.dataset.bind){const tree=trees.find(t=>t.id===button.dataset.bind);if(tree.main){selected=tree.id;close();renderHome();}else newSession(tree.id);return;}
+      if(button.dataset.delete){requestDelete(button.dataset.delete);return;}
+      switch(button.dataset.action){
+        case 'picker':picker();break;case 'manage':management();break;case 'new':newSession();break;case 'create-tree':createTree();break;case 'close':close();break;
+        case 'cancel-delete':pendingDelete=null;$('#wt-confirm').hidden=true;break;
+        case 'confirm-delete':{const tree=trees.find(t=>t.id===pendingDelete);trees=trees.filter(t=>t.id!==pendingDelete);if(tree?.session){const s=sessions.find(s=>s.id===tree.session);if(s)s.deleted=true;}if(selected===pendingDelete)selected='all';pendingDelete=null;$('#wt-confirm').hidden=true;management();renderHome();toast('Worktree 已删除，Git 分支已保留');break;}
+        case 'back':$('#wt-conversation').hidden=true;$('#wt-home').hidden=false;currentSession=null;renderHome();break;
+        case 'info':{const s=sessions.find(s=>s.id===currentSession),t=trees.find(t=>t.id===s.tree);modal('会话工作区',`<div class="group"><div class="field"><label>项目</label><span class="fieldvalue">${esc(project)}</span></div><div class="field"><label>绑定分支</label><span class="fieldvalue">${esc(t.branch)}</span></div><div class="field"><label>工作目录</label><span class="fieldvalue">${esc(t.path)}</span></div><div class="field"><label>绑定方式</label><span class="fieldvalue">${t.main?'保留原有会话目录':'本会话独立使用'}</span></div></div><p class="note">绑定后保持固定，切换列表中的 worktree 不会移动这个会话。</p>`);break;}
+        case 'send':{const field=$('#wt-conversation textarea');if(!field.value.trim())return;const div=document.createElement('div');div.className='userbubble';div.textContent=field.value.trim();$('#wt-conversation .chat').appendChild(div);field.value='';toast('消息将在此会话绑定的 Worktree 中执行');break;}
+      }
+    });
+    renderHome();
+  })();
+  </script>
+</div>

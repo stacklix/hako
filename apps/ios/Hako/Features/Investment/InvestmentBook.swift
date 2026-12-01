@@ -53,6 +53,13 @@ enum InvestmentPrecision {
         return decimal
     }
 
+    static func parseCost(_ input: String) throws -> Decimal {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let negative = text.hasPrefix("-")
+        return try parseInput(negative ? String(text.dropFirst()) : text, field: "成本价",
+                              allowZero: true, rule: .unitPrice) * (negative ? -1 : 1)
+    }
+
     static func exactInput(_ text: String) -> Decimal? {
         guard let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), !value.isNaN else { return nil }
         let negative = text.hasPrefix("-")
@@ -572,6 +579,7 @@ enum InvestmentEventKind: String, Codable {
     case marginTransfer = "保证金划转"
     case derivativeSettlement = "实际结算"
     case insuranceWithdrawal = "部分提取"
+    case costAdjustment = "成本价调整"
 }
 
 struct InvestmentEvent: Codable, Equatable, Identifiable {
@@ -1021,6 +1029,18 @@ struct InvestmentBook: Codable {
         for event in events {
             let before = ledger.cash
             switch event.kind {
+            case .costAdjustment:
+                guard let asset = asset(event.assetID), [.stock, .etf, .fund].contains(asset.kind),
+                      asset.settlementCurrency == currency, var position = ledger.positions[asset.id],
+                      position.quantity > 0, !event.price.isNaN else {
+                    throw InvestmentError.invalid("该日期没有可调整成本的股票、ETF 或基金持仓。")
+                }
+                let cost = position.quantity * event.price * asset.multiplier
+                // Like opening balances, this corrects the invested basis without
+                // moving cash. Existing gain/return calculations use that basis.
+                ledger.flows += cost - position.netCost
+                position.netCost = cost
+                ledger.positions[asset.id] = position
             case .deposit, .withdrawal, .transferOut, .transferIn:
                 ledger.cash += event.amount
                 ledger.flows += event.amount
@@ -1202,6 +1222,26 @@ struct InvestmentBook: Codable {
         }
         var draft = accounts[index]
         switch event.kind {
+        case .costAdjustment:
+            guard let asset = asset(event.assetID), [.stock, .etf, .fund].contains(asset.kind),
+                  event.amount == 0, event.quantity == 0, !event.price.isNaN,
+                  abs(event.price) <= 1_000_000_000_000, event.margin == 0,
+                  event.settledAmount == nil, event.fee == nil,
+                  event.transferID == nil, event.transferAccountID == nil,
+                  replacing ? draft.events.first(where: { $0.id == event.id })?.day == event.day : event.day == today else {
+                throw InvestmentError.invalid("成本调整仅能新增于今天，编辑时不可改变日期、持仓数量或现金。")
+            }
+            try asset.validateEntry(in: accounts[index])
+            try InvestmentPrecision.validateInput(event.price, field: "成本价", rule: .unitPrice)
+            if !replacing {
+                let position = try ledger(draft, through: event.day).positions[asset.id]
+                guard let position, position.quantity > 0 else {
+                    throw InvestmentError.invalid("请先通过买卖对齐持仓数量，再调整成本价。")
+                }
+                guard position.netCost != position.quantity * event.price * asset.multiplier else {
+                    throw InvestmentError.invalid("成本价与当前相同，无须调整。")
+                }
+            }
         case .insuranceWithdrawal:
             guard let asset = asset(event.assetID), asset.kind == .insurance, event.amount > 0,
                   event.settledAmount.map({ $0 >= 0 }) ?? true else {

@@ -146,7 +146,7 @@ enum HTTPTransport {
     }
 
     static func makeSession(requestTimeout: TimeInterval = 60, resourceTimeout: TimeInterval = 604800,
-                            delegate: (any URLSessionDelegate)? = nil, useSystemProxy: Bool = true) -> URLSession {
+                            delegate: (any URLSessionDelegate)? = nil) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -155,7 +155,6 @@ enum HTTPTransport {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = requestTimeout
         config.timeoutIntervalForResource = resourceTimeout
-        if !useSystemProxy { config.connectionProxyDictionary = [:] }
         return URLSession(configuration: config, delegate: delegate ?? NoRedirectDelegate(), delegateQueue: nil)
     }
 }

@@ -423,7 +423,7 @@ private struct HakoPinDrawer: View {
     @ObservedObject private var store = HakoPinStore.shared
     @ObservedObject private var presenter = HakoPinPresenter.shared
     @State private var showingSettings = false
-    @State private var selectedCollection = "pinned"
+    @State private var selectedCollection = "workshop"
     private let registry = HakoApplications.pins
     private var pages: [HakoPinnedPage] { store.pages.filter { HakoApplications.pins.contains($0) } }
 
@@ -439,14 +439,17 @@ private struct HakoPinDrawer: View {
                         Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }
                             .accessibilityLabel("关闭快捷访问")
                     }.padding(.horizontal, 20).padding(.top, geometry.safeAreaInsets.top + 12).padding(.bottom, 16)
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 24) {
-                        tab("已固定", id: "pinned", count: pages.count)
                         ForEach(registry.collections) { collection in
                             tab(collection.title, id: collection.id)
                         }
+                        tab("已固定", id: "pinned", count: pages.count)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 20)
+                    }
+                    .frame(height: 44)
                     .overlay(alignment: .bottom) { HakoStyle.line.frame(height: 0.5).padding(.horizontal, 20) }
                     if let collection = registry.collections.first(where: { $0.id == selectedCollection }) {
                         collection.content(select)
@@ -482,7 +485,7 @@ private struct HakoPinDrawer: View {
                     }
                     if let error = store.error { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 20) }
                     HStack {
-                        Text("点选页面，快速查看").font(.caption).foregroundStyle(.secondary)
+                        Text(selectedCollection == "clipboard" ? "点击复制，左滑删除" : "点选页面，快速查看").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button { showingSettings = true } label: {
                             Image(systemName: "gearshape").frame(width: 44, height: 44)

@@ -168,7 +168,7 @@ private struct ConsoleApplicationDetailView: View {
                 }
                 Section {
                     Button {
-                        UIPasteboard.general.string = application.configuration(issuer: client.serverURL)
+                        HakoClipboard.copy(application.configuration(issuer: client.serverURL), source: "应用接入配置")
                         copied = true
                     } label: { Label(copied ? "已复制接入信息" : "复制接入信息", systemImage: copied ? "checkmark" : "doc.on.doc") }
                     Button { confirmation = .rotate } label: { Label("轮换 Client Secret", systemImage: "key.horizontal") }

@@ -7,6 +7,19 @@ import FoundationNetworking
 struct InvestmentAgentTests {
     @MainActor
     static func main() async throws {
+        // Editing a signed cost in an assistant draft must remain a draft and
+        // replay the same cost-only operation, rather than a cash adjustment.
+        let costDay = InvestmentBook.day()
+        let costAccount = InvestmentAccount(name: "成本调整", currency: .cny, type: .securities)
+        var costBook = InvestmentClosingPriceFixtures.book(accounts: [costAccount])
+        let costAsset = try costBook.register(.init(name: "测试股票", code: "600036.SH", market: "SH", kind: .stock, currency: .cny))
+        try costBook.post(.init(day: costDay, kind: .opening, assetID: costAsset, quantity: 100, price: 10), accountID: costAccount.id)
+        try costBook.post(.init(day: costDay, kind: .costAdjustment, assetID: costAsset, price: 9), accountID: costAccount.id)
+        let costEvent = costBook.account(costAccount.id)!.events.last!
+        try InvestmentAgentAction(kind: .editEvent, values: ["account_id": costAccount.id.uuidString,
+            "event_id": costEvent.id.uuidString, "price": "-1"]).apply(to: &costBook)
+        let costLedger = try costBook.ledger(costBook.account(costAccount.id)!)
+        precondition(costLedger.cash == 0 && costLedger.positions[costAsset]?.quantity == 100 && costLedger.positions[costAsset]?.netCost == -100)
         try genericDraftsUseBalanceFormsAndRejectContracts()
         precondition(LanguageModelError.response(400).allowsManualRetry)
         precondition(LanguageModelError.rejected(400, "请求参数无效").allowsManualRetry)
@@ -58,6 +71,8 @@ struct InvestmentAgentTests {
         sanitizesModelHTML()
         try savesConversationAndPendingProposal()
         try savesConfirmedPreviewWithoutAnActiveDraft()
+        try confirmedTradesKeepIndependentDirections()
+        try confirmedTypesMatchPendingPreview()
         try savesComposerWithoutChangingTheConversation()
         try await recordsEveryToolAttemptAndItsOutcome()
         try await toolCancellationAndMalformedArgumentsRemainVisible()
@@ -282,6 +297,42 @@ struct InvestmentAgentTests {
         let escaped = InvestmentAgentConversation.Message.recorded(named)
         precondition(escaped.html!.fragment.contains("&lt;script&gt;example&lt;/script&gt;&amp;账户"))
         precondition(!escaped.html!.fragment.contains("<script>"))
+    }
+
+    private static func confirmedTradesKeepIndependentDirections() throws {
+        let (base, initial) = try stockDraft()
+        let account = base.book.accounts[0]
+        let sell = InvestmentAgentAction(kind: .addEvent, values: ["account_id": account.id.uuidString,
+            "asset_id": "TRX", "date": InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.day()),
+            "event_type": "sell", "quantity": "20", "price": "1.5", "fee": "0"])
+        let proposal = try InvestmentAgentProposal(base: base, actions: initial + [sell])
+        precondition(proposal.preview.items.count == 2)
+        let message = InvestmentAgentConversation.Message.recorded(proposal)
+        let restored = try JSONDecoder().decode(InvestmentAgentConversation.Message.self, from: JSONEncoder().encode(message))
+        let preview = AssistantConfirmedPreview(restored.html!)!
+        precondition(preview.items.count == 2 && preview.items.map(\.type.title) == ["买入", "卖出"])
+        precondition(preview.items[0].body.fragment.contains("1153") && !preview.items[1].body.fragment.contains("1153"))
+        precondition(preview.items[1].body.fragment.contains("20") && base.book.accounts[0].events.count == 2,
+                     "Rendering and tab selection must not mutate the ledger")
+    }
+
+    private static func confirmedTypesMatchPendingPreview() throws {
+        let (base, initial) = try stockDraft()
+        let account = base.book.accounts[0]
+        let date = InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.day())
+        for event in ["deposit", "withdrawal", "dividend", "opening", "adjustment"] {
+            var values = ["account_id": account.id.uuidString, "date": date, "event_type": event, "amount": "5"]
+            if event == "dividend" { values["asset_id"] = "TRX" }
+            if event == "opening" { values["asset_id"] = "HKO" }
+            if event == "opening" { values["quantity"] = "1"; values["price"] = "1" }
+            if event == "adjustment" { values["direction"] = "increase" }
+            let actions: [InvestmentAgentAction] = (event == "opening" ? [initial[0]] : []) + [.init(kind: .addEvent, values: values)]
+            let proposal = try InvestmentAgentProposal(base: base, actions: actions)
+            let message = InvestmentAgentConversation.Message.recorded(proposal)
+            let recorded = AssistantConfirmedPreview(message.html!)!
+            precondition(recorded.items.map(\.type.title) == proposal.preview.items.map(\.typeTitle))
+            precondition(recorded.items.allSatisfy { $0.type.tone == .neutral })
+        }
     }
 
     private static func savesComposerWithoutChangingTheConversation() throws {

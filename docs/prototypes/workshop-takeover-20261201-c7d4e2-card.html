@@ -1,0 +1,116 @@
+<div id="hako-takeover-c7d4e2" class="viz-dotted-background">
+<style>
+#hako-takeover-c7d4e2{padding:18px 0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:light dark}
+#hako-takeover-c7d4e2 *{box-sizing:border-box}
+#hako-takeover-c7d4e2 [hidden]{display:none!important}
+#hako-takeover-c7d4e2 .phone{--page:light-dark(#f3f3f8,#111113);--surface:light-dark(#fff,#232327);--ink:light-dark(#171719,#f4f4f5);--sub:light-dark(#72727a,#aaaab3);--line:light-dark(#dfdfe6,#37373e);--blue:light-dark(#0677cd,#65b5ff);--green:light-dark(#248046,#70d992);--amber:light-dark(#a56c12,#e3b761);--danger:light-dark(#a92c3c,#ff9da8);--danger-bg:light-dark(#fcebed,#331d22);--danger-line:light-dark(#edbdc4,#62323b);--scrim:light-dark(#0004,#0009);max-width:402px;margin:auto;background:var(--page);color:var(--ink);border:1px solid var(--line);border-radius:30px;overflow:hidden;position:relative;font-size:15px;line-height:1.5}
+#hako-takeover-c7d4e2 button,#hako-takeover-c7d4e2 input{font:inherit;color:inherit}
+#hako-takeover-c7d4e2 button{border:0;background:none;min-height:44px;cursor:pointer}
+#hako-takeover-c7d4e2 button:disabled{cursor:default;opacity:.45}
+#hako-takeover-c7d4e2 button:focus-visible,#hako-takeover-c7d4e2 input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#hako-takeover-c7d4e2 i,#hako-takeover-c7d4e2 svg{width:20px;height:20px;flex-shrink:0}
+#hako-takeover-c7d4e2 .conversation{padding:24px 18px 20px;min-height:790px;display:flex;flex-direction:column;gap:22px}
+#hako-takeover-c7d4e2 .phone[data-state=review] .conversation,#hako-takeover-c7d4e2 .phone[data-state=busy] .conversation{position:absolute;inset:0}
+#hako-takeover-c7d4e2 .nav{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:10px}
+#hako-takeover-c7d4e2 .nav strong{font-size:18px;font-weight:600;text-align:center;overflow-wrap:anywhere}
+#hako-takeover-c7d4e2 .icon{border-radius:50%;background:var(--surface);display:flex;justify-content:center;align-items:center;width:44px;padding:0}
+#hako-takeover-c7d4e2 .project{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--sub);font-size:12px;padding:4px 0 16px;border-bottom:1px solid var(--line)}
+#hako-takeover-c7d4e2 .folder{display:flex;align-items:center;gap:7px;color:var(--amber);font-size:14px}
+#hako-takeover-c7d4e2 .role{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:12px}
+#hako-takeover-c7d4e2 .reply{font-size:16px;line-height:1.8}
+#hako-takeover-c7d4e2 .reply p{margin:0 0 15px}
+#hako-takeover-c7d4e2 .time{color:var(--sub);font-size:12px}
+#hako-takeover-c7d4e2 .bottom{margin-top:auto;display:flex;flex-direction:column;gap:12px}
+#hako-takeover-c7d4e2 .notice{display:flex;align-items:center;gap:9px;color:var(--sub);font-size:13px}
+#hako-takeover-c7d4e2 .notice .hint{flex:1;min-width:0}
+#hako-takeover-c7d4e2 .link{color:var(--blue);padding:0;flex-shrink:0}
+#hako-takeover-c7d4e2 .composer{display:flex;align-items:center;gap:8px;padding:5px;border:1px solid var(--line);border-radius:28px;background:var(--surface)}
+#hako-takeover-c7d4e2 .composer input{min-width:0;flex:1;outline:0;border:0;background:none;padding:8px 0;font-size:16px}
+#hako-takeover-c7d4e2 .composer input::placeholder{color:var(--sub)}
+#hako-takeover-c7d4e2 .send{width:36px;min-height:36px;display:flex;align-items:center;justify-content:center;background:var(--ink);color:var(--page);border-radius:50%;margin-right:3px}
+#hako-takeover-c7d4e2 .veil{position:absolute;inset:0;background:var(--scrim)}
+#hako-takeover-c7d4e2 .sheet{position:relative;margin-top:34px;background:var(--page);border-radius:26px 26px 0 0;min-height:756px;padding-bottom:26px}
+#hako-takeover-c7d4e2 .sheet-head{padding:17px 18px;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:12px;border-bottom:1px solid var(--line)}
+#hako-takeover-c7d4e2 .sheet-head strong{text-align:center;font-size:18px;font-weight:600}
+#hako-takeover-c7d4e2 .sheet-body{padding:25px 18px 0;display:flex;flex-direction:column;gap:23px}
+#hako-takeover-c7d4e2 .warning{display:flex;gap:10px;align-items:flex-start}
+#hako-takeover-c7d4e2 .warning>i,#hako-takeover-c7d4e2 .warning>svg{color:var(--amber);margin-top:2px}
+#hako-takeover-c7d4e2 .warning p{margin:0}
+#hako-takeover-c7d4e2 .warning .secondary{font-size:13px;color:var(--sub);margin-top:6px}
+#hako-takeover-c7d4e2 .section-label{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--sub);padding:0 14px;margin-bottom:8px}
+#hako-takeover-c7d4e2 .group{background:var(--surface);border-radius:20px;padding:0 16px}
+#hako-takeover-c7d4e2 .process-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 0}
+#hako-takeover-c7d4e2 .process-row .value{color:var(--sub);font-variant-numeric:tabular-nums}
+#hako-takeover-c7d4e2 .session{display:flex;align-items:flex-start;gap:12px;padding:17px 0}
+#hako-takeover-c7d4e2 .session+.session{border-top:1px solid var(--line)}
+#hako-takeover-c7d4e2 .session>i,#hako-takeover-c7d4e2 .session>svg{margin-top:3px;color:var(--sub)}
+#hako-takeover-c7d4e2 .session-body{min-width:0;flex:1}
+#hako-takeover-c7d4e2 .session-title{display:flex;align-items:center;gap:9px;justify-content:space-between}
+#hako-takeover-c7d4e2 .session-title strong{font-weight:500;font-size:16px;overflow-wrap:anywhere}
+#hako-takeover-c7d4e2 .current{font-size:11px;color:var(--blue);white-space:nowrap;background:color-mix(in srgb,var(--blue) 10%,transparent);border-radius:5px;padding:1px 5px}
+#hako-takeover-c7d4e2 .session-sub{display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px;margin-top:7px;flex-wrap:wrap}
+#hako-takeover-c7d4e2 .dot{width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block;margin-left:5px}
+#hako-takeover-c7d4e2 .actions{display:flex;flex-direction:column;gap:12px}
+#hako-takeover-c7d4e2 .confirm{width:100%;padding:12px 15px;background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger-line);border-radius:10px;font-weight:500}
+#hako-takeover-c7d4e2 .foot{color:var(--sub);font-size:12px;padding:0 8px;margin:0;line-height:1.6}
+#hako-takeover-c7d4e2 .success{color:var(--green)}
+#hako-takeover-c7d4e2 .demo{color:var(--sub);font-size:11px;display:block;text-align:center;margin:12px auto 0}
+@media(max-width:350px){#hako-takeover-c7d4e2 .conversation{padding-inline:13px}#hako-takeover-c7d4e2 .sheet-body{padding-inline:13px}#hako-takeover-c7d4e2 .session{gap:9px}#hako-takeover-c7d4e2 .nav strong{font-size:17px}}
+</style>
+<div class="phone" data-state="review">
+  <section class="conversation" aria-label="代码工坊会话">
+    <header class="nav"><button class="icon" aria-label="返回"><i data-lucide="chevron-left" aria-hidden="true"></i></button><strong>代码工坊升级</strong><button class="icon" aria-label="更多"><i data-lucide="ellipsis" aria-hidden="true"></i></button></header>
+    <div class="project"><span class="folder"><i data-lucide="folder" aria-hidden="true"></i> hako</span><span>GPT-6.1-Sol · Fast · High</span></div>
+    <div class="reply"><div class="role"><i data-lucide="square-terminal" aria-hidden="true"></i>Codex</div><p>会话里的“全选”已补齐，保留系统原有的剪切、复制和粘贴。</p><p>输入框的草稿会继续保留。</p><div class="time">本轮已完成 · 18:42</div></div>
+    <div class="bottom">
+      <div class="notice" aria-live="polite"><i data-lucide="lock-keyhole" aria-hidden="true"></i><span class="hint">其他客户端占用此会话</span><button class="link" data-open>强制接管</button></div>
+      <div class="composer"><button class="icon" aria-label="添加图片">＋</button><input aria-label="消息草稿" placeholder="描述你的想法…" value="继续优化这个交互"><button class="send" aria-label="发送消息" disabled><i data-lucide="arrow-up" aria-hidden="true"></i></button></div>
+    </div>
+  </section>
+  <div class="veil"></div>
+  <section class="sheet" role="dialog" aria-modal="true" aria-label="强制接管确认">
+    <header class="sheet-head"><button class="icon" data-close aria-label="取消接管"><i data-lucide="x" aria-hidden="true"></i></button><strong>强制接管</strong><span></span></header>
+    <div class="sheet-body">
+      <div class="warning"><i data-lucide="triangle-alert" aria-hidden="true"></i><div><p>将结束占用方的 Codex 进程。</p><p class="secondary">以下会话中的任务可能中断，已保存的会话历史保留。</p></div></div>
+      <section aria-label="占用进程"><div class="section-label"><span>占用进程</span></div><div class="group"><div class="process-row"><span>Codex</span><span class="value">PID 18432</span></div></div></section>
+      <section aria-label="受影响会话"><div class="section-label"><span>受影响的会话</span><span>3 个 · 2 个项目</span></div><div class="group">
+        <div class="session"><i data-lucide="messages-square" aria-hidden="true"></i><div class="session-body"><div class="session-title"><strong>代码工坊升级</strong><span class="current">当前会话</span></div><div class="session-sub"><span>hako</span><span>·</span><span>空闲，占用中</span></div></div></div>
+        <div class="session"><i data-lucide="messages-square" aria-hidden="true"></i><div class="session-body"><div class="session-title"><strong>Hako日常优化</strong></div><div class="session-sub"><span>hako</span><span class="dot"></span><span>正在执行</span></div></div></div>
+        <div class="session"><i data-lucide="messages-square" aria-hidden="true"></i><div class="session-body"><div class="session-title"><strong>Lingrove 日常优化</strong></div><div class="session-sub"><span>lingrove</span><span class="dot"></span><span>正在执行</span></div></div></div>
+      </div></section>
+      <div class="actions"><p class="foot">确认前会再次检查。占用方或影响范围变化时，需要重新确认。</p><button class="confirm" data-confirm>结束占用进程并接管</button><button class="link" data-close>取消</button></div>
+    </div>
+  </section>
+</div>
+<span class="demo">示例数据 · 交互演示</span>
+<script>
+(()=>{
+ const root=document.getElementById('hako-takeover-c7d4e2');
+ const phone=root.querySelector('.phone'), sheet=root.querySelector('.sheet'), veil=root.querySelector('.veil');
+ const confirm=root.querySelector('[data-confirm]'), open=root.querySelector('[data-open]');
+ const notice=root.querySelector('.notice'), hint=root.querySelector('.hint'), folder=root.querySelector('.folder');
+ const input=root.querySelector('input'), send=root.querySelector('.send');
+ let phase=window.openai?.widgetState?.privateContent?.phase||'review';
+ if(!['review','chat','success'].includes(phase)) phase='review';
+ function render(){
+   const show=phase==='review'||phase==='busy', success=phase==='success';
+   phone.dataset.state=phase; sheet.hidden=!show;veil.hidden=!show;
+   confirm.disabled=phase==='busy';confirm.textContent=phase==='busy'?'正在接管…':'结束占用进程并接管';
+   root.querySelectorAll('[data-close]').forEach(button=>button.disabled=phase==='busy');
+   open.hidden=success;notice.classList.toggle('success',success);
+   hint.textContent=success?'占用已释放，可以继续发送':'其他客户端占用此会话';
+   folder.style.color=success?'var(--green)':'var(--amber)';
+   send.disabled=!success||!input.value.trim();
+ }
+ function save(){window.openai?.setWidgetState?.({privateContent:{phase:phase==='busy'?'review':phase},modelContent:{view:phase==='success'?'接管结果':'影响范围确认'}})?.catch(()=>{});}
+ function update(value){phase=value;render();if(value!=='busy')save();}
+ open.addEventListener('click',()=>update('review'));
+ root.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>update('chat')));
+ confirm.addEventListener('click',()=>{if(phase!=='review')return;update('busy');setTimeout(()=>update('success'),850);});
+ input.addEventListener('input',render);
+ send.addEventListener('click',()=>{hint.textContent='原型演示，不会实际发送消息';});
+ window.addEventListener('openai:set_globals',event=>{if(phase==='busy')return;const next=event.detail?.globals?.widgetState?.privateContent?.phase;if(['review','chat','success'].includes(next)){phase=next;render();}});
+ render();
+})();
+</script>
+</div>

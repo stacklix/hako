@@ -7,70 +7,101 @@ struct RouterSettingsView: View {
     @State private var original = RouterConnection()
     @State private var error: String?
     @State private var testing = false
-    @State private var testResult: String?
-    @State private var headersEnabled = false
-    @State private var localHeadersEnabled = false
+    @State private var local = false
+    @State private var testResults: [Bool: String] = [:]
+    @State private var testErrors: [Bool: String] = [:]
+    @State private var testFeedback: [Bool: HakoConnectionTestFeedback] = [:]
+    @State private var editingHeader: HakoConnectionHeaderSelection?
+    private var validation: String? {
+        do { _ = try connectionDraft.normalized(); return nil }
+        catch { return error.localizedDescription }
+    }
 
     var body: some View {
         SettingsSheet(title: "路由器连接设置", hasChanges: connectionDraft != original, isBusy: testing || store.busy,
-                      saveEnabled: connectionDraft != original && (try? connectionDraft.normalized()) != nil && !store.pending && store.configurationError == nil,
+                      saveEnabled: connectionDraft != original && validation == nil && !store.pending && store.configurationError == nil,
                       onSave: save, saveAccessibilityLabel: "保存路由器连接") {
             Form {
                 Section {
-                    LabeledContent("连接方式", value: "直接访问")
-                    if let route = store.route { LabeledContent("当前链路", value: route.title) }
-                } footer: {
-                    Text("可信 Wi-Fi 下使用内网地址，其他网络使用公网地址；未填内网地址时使用公网地址。连接失败不会切换地址。")
-                }
-                Section {
-                    RouterField(title: "公网访问地址") {
-                        TextField("https://router.example.com", text: $draft.address).keyboardType(.URL)
-                            .accessibilityLabel("路由器公网访问地址")
-                    }
-                    RouterField(title: "内网访问地址（可选）") {
-                        TextField("http://192.168.0.1", text: Binding(get: { draft.localAddress ?? "" }, set: { draft.localAddress = $0 })).keyboardType(.URL)
-                            .accessibilityLabel("路由器内网访问地址")
-                    }
                     RouterField(title: "管理员密码") {
-                        SecureField("路由器管理页面的登录密码", text: $draft.password)
-                            .accessibilityLabel("路由器管理员密码")
+                        HakoConnectionSecretInput(text: $draft.password, label: "路由器管理员密码")
                     }
-                } header: { Text("TP-LINK · TL-XDR5480 易展 Turbo 版") }
-                footer: {
-                    Text("两个地址应指向同一台路由器，填写完整 HTTP/HTTPS 地址。共用管理员密码，密码保存在本机 Keychain；两个地址分别登录并自动获取 stok。测试只验证当前网络选中的地址，点击右上角勾号才保存。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。HTTPS 沿用系统证书验证。")
+                } header: { Text("路由器登录") } footer: {
+                    Text("TP-LINK · TL-XDR5480 易展 Turbo 版。公网和内网共用管理员密码，保存在本机钥匙串。")
                 }
                 .disabled(store.configurationError != nil)
-                headerSection("公网自定义请求头", enabled: $headersEnabled,
-                              headers: Binding(get: { draft.headers ?? [] }, set: { draft.headers = $0 }),
-                              footer: "仅访问公网地址时发送，包括登录和后续请求。")
-                headerSection("内网自定义请求头", enabled: $localHeadersEnabled,
-                              headers: Binding(get: { draft.localHeaders ?? [] }, set: { draft.localHeaders = $0 }),
-                              footer: "仅访问内网地址时发送，与公网请求头分别设置。未填内网地址时使用公网地址及其请求头。")
+                Section {
+                    HakoUnderlineTabs(title: "网络地址配置", options: [false, true], selection: $local) {
+                        $0 ? "内网" : "公网"
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if !local {
+                    Section {
+                        Toggle("使用公网连接", isOn: Binding(get: { draft.usesPublicConnection }, set: { draft.publicEnabled = $0 }))
+                        if draft.usesPublicConnection {
+                            RouterField(title: "访问地址") {
+                                TextField("https://router.example.com", text: $draft.address).keyboardType(.URL)
+                                    .accessibilityLabel("路由器公网访问地址")
+                            }
+                            HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网", showsAuthentication: true) {
+                                editingHeader = HakoConnectionHeaderSelection(header: $0, local: false)
+                            }
+                        } else {
+                            Text("已停用 · 已保留地址、认证与请求头").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        Text(draft.usesPublicConnection ? "认证信息与请求头仅发送到公网地址。关闭公网连接会保留全部配置。" : "公网已停用，地址、认证和请求头均保留；再次开启即可使用。")
+                    }
+                    .disabled(store.configurationError != nil)
+                } else {
+                    Section {
+                        RouterField(title: "访问地址（可选）") {
+                            TextField("http://192.168.0.1", text: Binding(get: { draft.localAddress ?? "" }, set: { draft.localAddress = $0 })).keyboardType(.URL)
+                                .accessibilityLabel("路由器内网访问地址")
+                        }
+                        Toggle("可用代理", isOn: Binding(get: { draft.localUsesProxy ?? false }, set: { draft.localUsesProxy = $0 }))
+                            .accessibilityLabel("内网连接使用主应用 FRP / SOCKS5 代理")
+                        HakoConnectionHTTPFields(headers: headerBinding(local: true), scope: "内网") {
+                            editingHeader = HakoConnectionHeaderSelection(header: $0, local: true)
+                        }
+                    } footer: {
+                        Text("在可信内网时始终直连。离开内网后优先使用已开启的公网；仅在公网未配置或已关闭且开启代理时，通过主应用 FRP / SOCKS5 访问内网。失败不切换或重发，内网请求头不继承公网认证。")
+                    }
+                    .disabled(store.configurationError != nil)
+                }
                 VStack(spacing: 0) {
                     Button { Task { await test() } } label: {
-                        HStack(spacing: 8) {
-                            if testing { ProgressView().controlSize(.small).tint(HakoStyle.background) }
-                            Text(testing ? "正在测试…" : "测试连接")
-                        }.frame(maxWidth: .infinity)
+                        HakoConnectionTestLabel(local: local, testing: testing, feedback: testFeedback[local])
                     }
-                        .buttonStyle(HakoActionButtonStyle())
-                        .disabled(testing || store.busy || store.pending || (try? connectionDraft.normalized()) == nil || store.configurationError != nil)
+                        .buttonStyle(HakoActionButtonStyle(primary: false, outlined: true))
+                        .disabled(testing || store.busy || store.pending || (try? connectionDraft.forConnectionTest(local: local)) == nil || store.configurationError != nil)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .listRowInsets(EdgeInsets())
+                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                if let testResult {
+                Text(local ? "只测试内网地址；按当前网络与代理条件连接，不发送公网认证。" : "直接测试公网地址，使用上方凭据和公网认证。测试不保存配置。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if let testResult = testResults[local] {
                     Text(testResult).font(.footnote).foregroundStyle(.secondary)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                if let error = error ?? store.configurationError {
+                if let error = error ?? testErrors[local] ?? store.configurationError ?? (connectionDraft != original ? validation : nil) {
                     Text(error).font(.footnote).foregroundStyle(.orange)
                         .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
                 if store.pending { Section { Text("请返回路由器页面刷新，核对上次操作结果后再修改连接。") } }
             }.textInputAutocapitalization(.never).autocorrectionDisabled()
                 .disabled(testing || store.busy)
+                // One stable presenter for both sections, outside Form's dynamic rows.
+                .sheet(item: $editingHeader) { selection in
+                    HakoConnectionHeaderEditor(initial: selection.header, scope: selection.local ? "内网" : "公网",
+                        headers: headerBinding(local: selection.local),
+                        reservedNames: RouterConnection.reservedHeaderNames.union(
+                            selection.local ? [] : HakoConnectionHeader.authenticationNames))
+                }
         }
         .onAppear {
             store.load()
@@ -79,41 +110,24 @@ struct RouterSettingsView: View {
         .onChange(of: store.configurationError) { previous, current in
             if previous != nil && current == nil { populateConfiguration() }
         }
-        .onChange(of: connectionDraft) { _, _ in testResult = nil; error = nil }
+        .onChange(of: connectionDraft) { _, _ in testResults = [:]; testErrors = [:]; testFeedback = [:]; error = nil }
     }
     private func populateConfiguration() {
         draft = store.connection ?? RouterConnection()
         original = draft
-        headersEnabled = draft.headers != nil
-        localHeadersEnabled = draft.localHeaders != nil
         error = nil
-        testResult = nil
+        testResults = [:]; testErrors = [:]; testFeedback = [:]
     }
-    private var connectionDraft: RouterConnection {
-        var value = draft
-        if !headersEnabled { value.headers = nil }
-        if !localHeadersEnabled { value.localHeaders = nil }
-        return value
-    }
-    private func headerSection(_ title: String, enabled: Binding<Bool>, headers: Binding<[RouterHeader]>, footer: String) -> some View {
-        Section {
-            Toggle("添加自定义请求头", isOn: enabled)
-                .accessibilityLabel(title)
-                .onChange(of: enabled.wrappedValue) { _, value in
-                    if value && headers.wrappedValue.isEmpty { headers.wrappedValue.append(RouterHeader()) }
-                }
-            if enabled.wrappedValue {
-                ForEach(headers) { $header in
-                    RouterHeaderEditor(header: $header, scope: title) {
-                        headers.wrappedValue.removeAll { $0.id == header.id }
-                    }
-                }
-                Button("添加另一条请求头", systemImage: "plus") {
-                    headers.wrappedValue.append(RouterHeader())
-                }
+    private var connectionDraft: RouterConnection { draft }
+    private func headerBinding(local: Bool) -> Binding<[HakoConnectionHeader]> {
+        Binding(get: {
+            (local ? draft.localHeaders ?? [] : draft.headers ?? []).map {
+                HakoConnectionHeader(id: $0.id, name: $0.name, value: $0.value)
             }
-        } header: { Text(title) } footer: { Text(footer) }
-        .disabled(store.configurationError != nil || store.busy)
+        }, set: { values in
+            let headers = values.map { RouterHeader(id: $0.id, name: $0.name, value: $0.value) }
+            if local { draft.localHeaders = headers } else { draft.headers = headers }
+        })
     }
     private func save() {
         error = nil
@@ -121,44 +135,17 @@ struct RouterSettingsView: View {
         catch { self.error = error.localizedDescription }
     }
     private func test() async {
-        testing = true; error = nil; testResult = nil
+        let selectedLocal = local
+        testing = true; error = nil; testResults[selectedLocal] = nil; testErrors[selectedLocal] = nil; testFeedback[selectedLocal] = nil
         defer { testing = false }
         do {
-            let route = try await RouterStore.testConnection(connectionDraft)
-            testResult = "\(route?.title ?? "当前地址")连接成功，已完成登录和状态读取。本次测试未保存配置，另一地址未验证。"
-        } catch { self.error = error.localizedDescription }
-    }
-}
-
-private struct RouterHeaderEditor: View {
-    @Binding var header: RouterHeader
-    let scope: String
-    let remove: () -> Void
-    @State private var showsValue = false
-    @Environment(\.scenePhase) private var phase
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            RouterField(title: "Header 名称") {
-                TextField("X-App-Token", text: $header.name).accessibilityLabel("\(scope) Header 名称")
-            }
-            RouterField(title: "Header 值") {
-                HStack(spacing: 8) {
-                    Group {
-                        if showsValue { TextField("", text: $header.value) }
-                        else { SecureField("", text: $header.value) }
-                    }.accessibilityLabel("\(scope) Header 值")
-                    Button { showsValue.toggle() } label: {
-                        Image(systemName: showsValue ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(showsValue ? "隐藏 Header 值" : "显示 Header 值")
-                }
-            }
-            Button("移除此请求头", role: .destructive, action: remove).font(.caption)
+            let route = try await RouterStore.testConnection(connectionDraft.forConnectionTest(local: selectedLocal))
+            testResults[selectedLocal] = "\(selectedLocal ? "内网" : "公网")连接成功（\(route?.title ?? "当前地址")），已完成登录和状态读取。本次测试未保存配置。"
+            testFeedback[selectedLocal] = HakoConnectionTestFeedback(succeeded: true)
+        } catch {
+            testErrors[selectedLocal] = error.localizedDescription
+            testFeedback[selectedLocal] = HakoConnectionTestFeedback(succeeded: false)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-        .onChange(of: phase) { _, value in if value != .active { showsValue = false } }
-        .onDisappear { showsValue = false }
     }
 }
 

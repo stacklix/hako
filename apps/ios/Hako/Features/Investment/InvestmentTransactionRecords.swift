@@ -47,6 +47,9 @@ struct InvestmentAccountTransactions: View {
     @ViewBuilder private func summary(_ record: InvestmentPresentation.Transaction, asset: InvestmentAsset?) -> some View {
         let event = record.event
         switch event.kind {
+        case .costAdjustment:
+            Text(InvestmentText.price(event.price, account.currency))
+            secondary("调整后成本价")
         case .bonusShares, .stakingReward, .spotAdjustment:
             Text((event.quantity > 0 ? "+" : "") + InvestmentText.number(event.quantity) + " " + (asset?.historyUnit ?? "份"))
             secondary("数量变动")
@@ -172,6 +175,9 @@ struct InvestmentTransactionRecords: View {
 
     @ViewBuilder private func summary(_ event: InvestmentEvent) -> some View {
         switch event.kind {
+        case .costAdjustment:
+            Text(InvestmentText.price(event.price, account.currency))
+            secondary("调整后成本价")
         case .insuranceWithdrawal:
             Text(InvestmentText.money(event.amount, account.currency))
             secondary("转入账户现金")
@@ -226,6 +232,14 @@ struct InvestmentTransactionRecords: View {
     @ViewBuilder private func detailFields(_ event: InvestmentEvent) -> some View {
         let cash = book.cashChange(for: event, accountID: account.id)
         switch event.kind {
+        case .costAdjustment:
+            let before = book.positionBefore(event, accountID: account.id) ?? InvestmentPosition()
+            detailRow("持仓数量（不变）", quantity(before.quantity))
+            detailRow("调整后成本价", InvestmentText.price(event.price, account.currency))
+            let cost = before.quantity * event.price * asset.multiplier
+            detailRow("成本总额变化", InvestmentText.money(cost - before.netCost, account.currency, signed: true))
+            detailRow("当日盈亏修正", InvestmentText.money(before.netCost - cost, account.currency, signed: true))
+            secondary("不改变持仓数量或现金；成本差额计入这笔记录当天的盈亏。")
         case .insuranceWithdrawal:
             detailRow("提取金额", InvestmentText.money(event.amount, account.currency))
             detailRow("到账账户", account.name + " · 现金")

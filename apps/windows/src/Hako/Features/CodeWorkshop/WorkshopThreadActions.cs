@@ -19,12 +19,20 @@ internal sealed partial class CodeWorkshop
         var thread = await ThreadAsync(id, false, token);
         if (ApplicationFor(CodexJson.Text(thread, "cwd"))?.Id != CodexJson.Required(parameters, "applicationId", 100))
             throw new WorkshopException("codex_workspace_invalid", "会话与所选项目不一致，请刷新列表。");
-        await ReadAsync("thread/name/set", new { threadId = id, name }, token);
-        lock (gate)
+        await titleGate.WaitAsync(token);
+        try
         {
-            RecoverJobs();
-            foreach (var job in jobs.Values.Where(job => job.ThreadId == id)) { job.SessionName = name; Persist(job); }
+            await ReadAsync("thread/name/set", new { threadId = id, name }, token);
+            lock (gate)
+            {
+                RecoverJobs();
+                foreach (var job in jobs.Values.Where(job => job.ThreadId == id))
+                { job.AutomaticTitle = false; job.SessionName = name; Persist(job); }
+                catalogPages.Clear();
+                historyPages.Clear();
+            }
         }
+        finally { titleGate.Release(); }
         return new { threadId = id, name };
     }
 

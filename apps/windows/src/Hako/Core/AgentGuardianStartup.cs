@@ -92,6 +92,7 @@ internal static partial class AgentGuardianControl
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
+        token.ThrowIfCancellationRequested();
         File.Delete(FileFor(profile, "stop"));
         using var launched = DetachedAgentProcess.Start(executable, ["--guardian", "--config", configuration]);
         var deadline = DateTime.UtcNow.AddSeconds(12);

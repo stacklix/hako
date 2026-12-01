@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -209,18 +210,26 @@ internal static class CodexUsageChecks
         using var activeLock = new FileStream(Path.Combine(locks, active + ".lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
         using var guardianLock = new FileStream(Path.Combine(locks, guardian + ".lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
         activeLock.Lock(0, 1); guardianLock.Lock(0, 1);
-        await using var collector = new CodexUsage(home, zone: zone, clock: () => now);
+        var time = new CollectionClock(now);
+        await using var collector = new CodexUsage(home, zone: zone, timeProvider: time);
         var result = await collector.CollectAsync(CancellationToken.None);
         if (result.RunningSessions != 1 || result.RunningSessionDetails?.Single() != new CodexRunningSession("调整图表", "hako"))
             throw new Exception("Current active session count includes stale/subagent rows or duplicate turns");
         var payload = JsonSerializer.Serialize(result);
         if (payload.Contains(active) || payload.Contains("private-user") || payload.Contains("PRIVATE_INITIAL_PROMPT"))
             throw new Exception("Runtime details leaked an internal identifier, full path or initial prompt");
-        // Updating only the display name must be visible even while the daily snapshot is cached.
+        // All reads include the cached running details until the next collection.
         CreateDatabase(state, $"UPDATE threads SET name='新标题' WHERE id='{active}';");
-        if ((await collector.ReadAsync(CancellationToken.None)).RunningSessionDetails?.Single().Title != "新标题")
-            throw new Exception("Runtime title did not refresh with the current session status");
+        if (!ReferenceEquals(result, await collector.ReadAsync(CancellationToken.None)))
+            throw new Exception("A cached query rescanned runtime metadata");
+        time.Advance(TimeSpan.FromMinutes(10));
+        result = await collector.ReadAsync(CancellationToken.None);
+        if (result.RunningSessionDetails?.Single().Title != "新标题")
+            throw new Exception("Runtime title did not refresh at the ten-minute boundary");
         activeLock.Unlock(0, 1);
+        if (!ReferenceEquals(result, await collector.ReadAsync(CancellationToken.None)))
+            throw new Exception("Released writer lock bypassed the collection interval");
+        time.Advance(TimeSpan.FromMinutes(10));
         result = await collector.ReadAsync(CancellationToken.None);
         if (result.RunningSessions != 0 || result.RunningSessionDetails?.Count != 0)
             throw new Exception("Released writer lock did not clear stale inProgress metadata");
@@ -229,30 +238,86 @@ internal static class CodexUsageChecks
         CreateDatabase(Path.Combine(home, "state_6.sqlite"), "CREATE TABLE threads(id TEXT,source TEXT,title TEXT);"
             + $"INSERT INTO threads VALUES('{active}','cli','PRIVATE_INITIAL_PROMPT');");
         activeLock.Lock(0, 1);
-        result = await collector.ReadAsync(CancellationToken.None);
+        result = await collector.CollectAsync(CancellationToken.None);
         if (result.RunningSessionDetails?.Single() != new CodexRunningSession("未命名会话", "未关联项目"))
             throw new Exception("Older metadata schema lost live sessions or exposed the initial message as a title");
         using var watch = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var changes = Channel.CreateUnbounded<CodexUsageSnapshot?>();
+        var otherChanges = Channel.CreateUnbounded<CodexUsageSnapshot?>();
         var watcher = collector.WatchAsync(value => changes.Writer.WriteAsync(value, watch.Token).AsTask(), watch.Token);
+        var otherWatcher = collector.WatchAsync(value => otherChanges.Writer.WriteAsync(value, watch.Token).AsTask(), watch.Token);
         try
         {
-            if ((await changes.Reader.ReadAsync(watch.Token))?.RunningSessions != 1)
-                throw new Exception("Real-time Codex usage did not send the initial snapshot");
+            if (!ReferenceEquals(result, await changes.Reader.ReadAsync(watch.Token)) ||
+                !ReferenceEquals(result, await otherChanges.Reader.ReadAsync(watch.Token)))
+                throw new Exception("Codex subscriptions did not reuse the initial snapshot");
+            collector.Start();
+            while (time.TimerCount < 3) await Task.Delay(10, watch.Token);
             var history = Path.Combine(home, "thread_history_1.sqlite");
             CreateDatabase(history, $"UPDATE thread_turns SET status='completed', completed_at=1 WHERE thread_id='{active}';");
-            if ((await changes.Reader.ReadAsync(watch.Token))?.RunningSessions != 0)
-                throw new Exception("Real-time Codex usage missed a task completion");
-            CreateDatabase(history, $"INSERT INTO thread_turns VALUES('{active}','completed',2);");
-            if ((await changes.Reader.ReadAsync(watch.Token))?.RunningSessions != 0)
-                throw new Exception("Real-time Codex usage missed a task that completed between checks");
+            var shortTask = Path.Combine(home, "sessions", "short-task.jsonl");
+            await File.WriteAllTextAsync(shortTask, Message("ten-minute-human", now.ToString("O")) + "\n"
+                + Usage("ten-minute-response", now.ToString("O")) + "\n");
+            var calls = result.Days.Sum(day => day.RequestCount);
+            time.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromMilliseconds(1));
+            var cached = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => collector.ReadAsync(watch.Token)));
+            if (cached.Any(value => !ReferenceEquals(result, value)) || changes.Reader.TryRead(out _) || otherChanges.Reader.TryRead(out _))
+                throw new Exception("Background collection, a subscriber or a normal query bypassed the ten-minute interval");
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            var updated = await changes.Reader.ReadAsync(watch.Token);
+            var otherUpdated = await otherChanges.Reader.ReadAsync(watch.Token);
+            if (updated?.RunningSessions != 0 || updated.Days.Sum(day => day.RequestCount) != calls + 1 ||
+                !ReferenceEquals(updated, otherUpdated) || !ReferenceEquals(updated, await collector.ReadAsync(watch.Token)))
+                throw new Exception("Background/subscriber collection was duplicated or lost tasks completed between intervals");
         }
         finally
         {
             await watch.CancelAsync();
-            try { await watcher; } catch (OperationCanceledException) when (watch.IsCancellationRequested) { }
+            try { await Task.WhenAll(watcher, otherWatcher); } catch (OperationCanceledException) when (watch.IsCancellationRequested) { }
         }
         activeLock.Unlock(0, 1);
+        Console.WriteLine("PASS: ten-minute collection and publication, shared cached runtime details, concurrent readers/subscribers/background collection, short-task accounting and cancellation.");
+    }
+
+    private sealed class CollectionClock(DateTimeOffset initial) : TimeProvider
+    {
+        private readonly object gate = new();
+        private readonly List<ScheduledTimer> timers = [];
+        private DateTimeOffset now = initial;
+        public override DateTimeOffset GetUtcNow() { lock (gate) return now; }
+        internal int TimerCount { get { lock (gate) return timers.Count; } }
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (gate)
+            {
+                var timer = new ScheduledTimer(this, callback, state);
+                timer.Change(dueTime, period); timers.Add(timer); return timer;
+            }
+        }
+        internal void Advance(TimeSpan elapsed)
+        {
+            ScheduledTimer[] due;
+            lock (gate)
+            {
+                now += elapsed;
+                due = timers.Where(timer => timer.Next <= now).ToArray();
+                foreach (var timer in due) timer.Next = timer.Period > TimeSpan.Zero ? now + timer.Period : DateTimeOffset.MaxValue;
+            }
+            foreach (var timer in due) timer.Callback(timer.State);
+        }
+        private sealed class ScheduledTimer(CollectionClock owner, TimerCallback callback, object? state) : ITimer
+        {
+            internal TimerCallback Callback { get; } = callback;
+            internal object? State { get; } = state;
+            internal DateTimeOffset Next = DateTimeOffset.MaxValue;
+            internal TimeSpan Period;
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (owner.gate) { Next = dueTime == Timeout.InfiniteTimeSpan ? DateTimeOffset.MaxValue : owner.now + dueTime; Period = period; return true; }
+            }
+            public void Dispose() { lock (owner.gate) owner.timers.Remove(this); }
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
     }
     private static void CreateDatabase(string path, string sql)
     {

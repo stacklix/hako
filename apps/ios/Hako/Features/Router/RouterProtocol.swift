@@ -51,6 +51,30 @@ struct RouterConnection: Codable, Equatable, Sendable {
     var localAddress: String?
     var headers: [RouterHeader]?
     var localHeaders: [RouterHeader]?
+    var localUsesProxy: Bool?
+    var publicEnabled: Bool?
+    var usesPublicConnection: Bool { publicEnabled ?? !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var hasEnabledEndpoint: Bool { usesPublicConnection || !(localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Restrict a settings test to its tab; never select the other address.
+    func forConnectionTest(local: Bool) throws -> Self {
+        var result = self
+        if local {
+            guard !(localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw RouterFailure(message: "请先填写内网访问地址。")
+            }
+            result.localUsesProxy = localUsesProxy == true && !usesPublicConnection
+            result.publicEnabled = false
+            result.address = ""
+            result.headers = nil
+        } else {
+            guard usesPublicConnection else { throw RouterFailure(message: "请先开启公网连接。") }
+            result.localAddress = nil
+            result.localHeaders = nil
+            result.localUsesProxy = false
+        }
+        return try result.normalized()
+    }
+    static let reservedHeaderNames: Set<String> = ["host", "content-length", "content-type", "accept", "referer", "connection", "transfer-encoding", "cookie", "x-proxy"]
     static func decodeStored(_ data: Data?) throws -> Self? {
         guard let data else { return nil }
         return try JSONDecoder().decode(Self.self, from: data)
@@ -60,24 +84,30 @@ struct RouterConnection: Codable, Equatable, Sendable {
             throw RouterFailure(message: "请填写有效的路由器管理员密码。")
         }
         var result = self
-        result.address = try Self.normalizeAddress(address)
+        if usesPublicConnection { result.address = try Self.normalizeAddress(address) }
+        else if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.address = "" }
         if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.localAddress = try Self.normalizeAddress(localAddress)
         } else { result.localAddress = nil }
-        result.headers = try headers.map(Self.normalizedHeaders)
+        guard result.hasEnabledEndpoint || publicEnabled == false else {
+            throw RouterFailure(message: "请至少启用公网连接并填写地址，或填写内网访问地址。")
+        }
+        guard localUsesProxy != true || result.localAddress != nil else {
+            throw RouterFailure(message: "使用内网代理前，请填写内网访问地址。")
+        }
+        if usesPublicConnection { result.headers = try headers.map(Self.normalizedHeaders) }
         result.localHeaders = try localHeaders.map(Self.normalizedHeaders)
         return result
     }
     private static func normalizedHeaders(_ headers: [RouterHeader]) throws -> [RouterHeader] {
         let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-        let reserved = Set(["host", "content-length", "content-type", "accept", "referer", "connection", "transfer-encoding", "cookie", "x-proxy"])
         var seen = Set<String>()
         var result: [RouterHeader] = []
         for var header in headers {
             header.name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if header.name.isEmpty && header.value.isEmpty { continue }
             guard !header.name.isEmpty, header.name.unicodeScalars.allSatisfy(allowed.contains),
-                  !reserved.contains(header.name.lowercased()), seen.insert(header.name.lowercased()).inserted,
+                  !reservedHeaderNames.contains(header.name.lowercased()), seen.insert(header.name.lowercased()).inserted,
                   !header.value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
                 throw RouterFailure(message: "自定义请求头名称无效、重复或与内置请求头冲突；值不能包含换行或控制字符。")
             }
@@ -106,8 +136,8 @@ enum RouterRoute: String, Codable, CaseIterable, Sendable {
         switch self {
         case .direct: "直接访问"
         case .local: "内网直连"
-        case .internet: "公网直连"
-        case .frp: "FRP / SOCKS5（历史）"
+        case .internet: "公网连接"
+        case .frp: "FRP / SOCKS5"
         case .sora: "Sora（历史）"
         }
     }

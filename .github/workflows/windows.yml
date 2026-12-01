@@ -65,6 +65,8 @@ jobs:
         run: ./tests/cli-smoke.ps1 -Executable ../../dist/windows/Kage.exe -RestrictBackgroundLaunch
       - name: Verify guardian update and recovery
         run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- guardian ../../dist/windows/Kage.exe
+      - name: Verify native candidate installation and survival
+        run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- guardian-install ../../dist/windows/Kage.exe
       - name: Verify guardian image refresh
         run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- guardian-refresh ../../dist/windows/Kage.exe
       - name: Verify commands survive main and guardian replacement

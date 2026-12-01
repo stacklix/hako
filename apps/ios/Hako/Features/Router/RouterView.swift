@@ -13,6 +13,9 @@ struct RouterView: View {
                 if store.connection == nil {
                     ContentUnavailableView("连接你的路由器", systemImage: "wifi.router", description: Text("查看接入设备，管理 IP/MAC 绑定与家庭网络。"))
                     Button("配置路由器连接") { screen = .settings }.buttonStyle(HakoActionButtonStyle())
+                } else if store.connection?.hasEnabledEndpoint == false {
+                    ContentUnavailableView("路由器连接已停用", systemImage: "wifi.router", description: Text("公网连接已关闭且未配置内网地址。已保留配置，可在连接设置中重新开启公网或填写内网地址。"))
+                    Button("连接设置") { screen = .settings }.buttonStyle(HakoActionButtonStyle())
                 } else {
                     if let message = store.message {
                         VStack(alignment: .leading, spacing: 8) {
@@ -40,7 +43,7 @@ struct RouterView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { Task { await store.refresh(page.resources) } } label: {
                     if store.busy { ProgressView() } else { Image(systemName: "arrow.clockwise") }
-                }.accessibilityLabel("刷新路由器状态").disabled(store.busy || store.connection == nil)
+                }.accessibilityLabel("刷新路由器状态").disabled(store.busy || store.connection?.hasEnabledEndpoint != true)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { screen = .settings } label: { Image(systemName: "slider.horizontal.3") }
@@ -62,8 +65,10 @@ struct RouterView: View {
         .refreshable { await store.refresh(page.resources) }
         .task(id: refreshID) {
             store.load()
-            guard scenePhase == .active, screen == nil else { return }
-            await store.refresh(page.resources)
+            guard scenePhase == .active, screen == nil, store.connection?.hasEnabledEndpoint == true else { return }
+            // The tools landing page only contains navigation links. Fetch a
+            // resource when its sheet opens; unresolved writes still require verification.
+            if page != .tools || store.pending { await store.refresh(page.resources) }
             guard page == .overview || page == .devices, store.connection != nil else { return }
             let includeDevices = page == .devices
             while !Task.isCancelled {
@@ -89,7 +94,7 @@ struct RouterView: View {
                 Text(store.value(.hardware)["device_info"]["info"]["device_model"].text.isEmpty ? "TP-LINK · \(store.accessAddress)" : store.value(.hardware)["device_info"]["info"]["device_model"].text)
                     .font(.caption).foregroundStyle(RouterStyle.muted)
                 if store.connection != nil {
-                    Text(store.route?.title ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
+                    Text(store.connection?.hasEnabledEndpoint == false ? "连接已停用" : store.route?.title ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
                 }
             }
             Spacer(minLength: 0)

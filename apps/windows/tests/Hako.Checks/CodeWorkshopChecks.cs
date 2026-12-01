@@ -19,11 +19,35 @@ internal static class CodeWorkshopChecks
     private static JsonElement Result(object? value) => Json(value!);
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 
+    public static async Task RunArtifactPagingAsync()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "hako-artifact-pages-" + Guid.NewGuid().ToString("N"));
+        var code = Path.Combine(directory, "Code");
+        var project = Path.Combine(code, "fixture");
+        Directory.CreateDirectory(Path.Combine(project, ".git"));
+        File.WriteAllText(Path.Combine(project, ".history-item-reads"), "");
+        Task<CodexAppServer> Start(CancellationToken token)
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!);
+            if (Path.GetFileNameWithoutExtension(Environment.ProcessPath!).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                start.ArgumentList.Add(typeof(Program).Assembly.Location);
+            start.ArgumentList.Add("--codex-workshop-fixture");
+            start.Environment["CODEX_WINDOWS_REGISTERED_CORE"] = "1";
+            start.Environment["HAKO_CODEX_TEST_PROJECT"] = project;
+            start.Environment["HAKO_CODEX_TEST_SCENARIO"] = "artifact-history";
+            return CodexAppServer.StartAsync(token, start);
+        }
+        try { await WorkshopArtifactPagingChecks.RunAsync(directory, code, project, FixtureThread, Start); }
+        finally { Directory.Delete(directory, true); }
+    }
+
     public static async Task RunAsync()
     {
+        await WorkshopWorktreeChecks.RunAsync();
         WorkshopTaskProgressChecks.Run();
         WorkshopQuotaChecks.Run();
         WorkshopPredictionChecks.Run();
+        await WorkshopTakeoverChecks.RunAsync();
         await WorkshopReadChecks.RunAsync();
         await WorkshopWorkerChecks.RunAsync();
         await GuardianBrokerChecks.CheckDispatcherIndependenceAsync();
@@ -229,6 +253,8 @@ internal static class CodeWorkshopChecks
                 File.Delete(Path.Combine(project, ".history-new-item"));
             }
             var catalogStorage = Path.Combine(directory, "catalog-state");
+            await WorkshopArtifactPagingChecks.RunAsync(directory, code, project, FixtureThread,
+                token => Start(token, scenario: "artifact-history"));
             Directory.CreateDirectory(catalogStorage);
             var accepted = new WorkshopJob { Id = Guid.NewGuid().ToString("D"), ThreadId = FixtureThread, TurnId = "fixture-turn",
                 State = "completed", Cwd = project, ApplicationId = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(project.ToUpperInvariant())))[..16].ToLowerInvariant(),
@@ -613,6 +639,32 @@ internal static class CodeWorkshopChecks
                 var standardWaiting = await WaitAsync(service, standardId, "waiting");
                 await service.AnswerAsync(Json(new { operationId = standardId, approvalId = standardWaiting.GetProperty("approvals")[0].GetProperty("id").GetString(), decision = "accept" }), default);
                 await WaitAsync(service, standardId, "completed");
+                foreach (var invalidMode in new object[] { "", "execute", 123 })
+                {
+                    try { await service.StartAsync(Json(new { requestId = Guid.NewGuid().ToString(), applicationId, message = "Invalid mode", collaborationMode = invalidMode }), default); throw new Exception("Invalid collaboration mode accepted"); }
+                    catch (WorkshopException e) when (e.Code == "invalid_params") { }
+                }
+                var planId = Guid.NewGuid().ToString();
+                await service.StartAsync(Json(new { requestId = planId, applicationId, threadId = FixtureThread, message = "Plan fixture", collaborationMode = "plan" }), default);
+                var planWaiting = await WaitAsync(service, planId, "waiting");
+                using (var savedPlan = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(storage, planId + ".json"))))
+                    Check(CodexJson.Text(savedPlan.RootElement, "collaborationMode") == "plan", "Plan mode was not persisted");
+                try { await service.StartAsync(Json(new { requestId = planId, applicationId, threadId = FixtureThread, message = "Plan fixture", collaborationMode = "default" }), default); throw new Exception("Mode change reused request ID"); }
+                catch (WorkshopException e) when (e.Code == "codex_request_conflict") { }
+                var modeQueueId = Guid.NewGuid().ToString();
+                await service.QueueAsync(Json(new { operationId = planId, requestId = modeQueueId, message = "Default fixture", collaborationMode = "default" }), default);
+                using (var savedQueue = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(storage, modeQueueId + ".json"))))
+                    Check(CodexJson.Text(savedQueue.RootElement, "collaborationMode") == "default", "Queued mode inherited Plan instead of capturing the selection");
+                try { await service.SteerMessageAsync(Json(new { operationId = planId, messageId = modeQueueId, requestId = Guid.NewGuid().ToString(), revision = 0 }), default); throw new Exception("Steer changed an active turn's mode"); }
+                catch (WorkshopException e) when (e.Code == "codex_mode_conflict") { }
+                await service.CancelMessageAsync(Json(new { operationId = planId, messageId = modeQueueId, requestId = Guid.NewGuid().ToString(), revision = 0 }), default);
+                await service.AnswerAsync(Json(new { operationId = planId, approvalId = planWaiting.GetProperty("approvals")[0].GetProperty("id").GetString(), decision = "accept" }), default);
+                await WaitAsync(service, planId, "completed");
+                var defaultModeId = Guid.NewGuid().ToString();
+                await service.StartAsync(Json(new { requestId = defaultModeId, applicationId, threadId = FixtureThread, message = "Default fixture", collaborationMode = "default" }), default);
+                var defaultWaiting = await WaitAsync(service, defaultModeId, "waiting");
+                await service.AnswerAsync(Json(new { operationId = defaultModeId, approvalId = defaultWaiting.GetProperty("approvals")[0].GetProperty("id").GetString(), decision = "accept" }), default);
+                await WaitAsync(service, defaultModeId, "completed");
                 var questionId = Guid.NewGuid().ToString();
                 await service.StartAsync(Json(new { requestId = questionId, applicationId, threadId = FixtureThread, message = "Question fixture" }), default);
                 var questionWaiting = await WaitAsync(service, questionId, "waiting");
@@ -945,6 +997,12 @@ internal static class CodeWorkshopChecks
             {
                 var parameters = CodexJson.Field(input, "params");
                 var items = CodexJson.Items(CodexJson.Field(parameters, "input"));
+                var collaboration = CodexJson.Field(parameters, "collaborationMode");
+                var modeSettings = CodexJson.Field(collaboration, "settings");
+                var expectedMode = items.Any(value => CodexJson.Text(value, "text") == "Plan fixture") ? "plan" : "default";
+                Check(CodexJson.Text(collaboration, "mode") == expectedMode, "Native collaboration mode was not sent to turn/start");
+                Check(CodexJson.Text(modeSettings, "model").Length > 0 && CodexJson.Field(modeSettings, "developer_instructions").ValueKind == JsonValueKind.Null,
+                    "Collaboration mode must use the resolved model and built-in mode instructions");
                 if (items.Any(value => CodexJson.Text(value, "text") == "Image fixture"))
                     Check(CodexJson.Text(parameters, "model") == "fixture-vision" && CodexJson.Text(parameters, "serviceTier") == "priority" &&
                         items.Any(value => CodexJson.Text(value, "type") == "localImage" && File.Exists(CodexJson.Text(value, "path"))),
@@ -1027,6 +1085,8 @@ internal static class CodeWorkshopChecks
                 historyItems = Enumerable.Range(0, File.Exists(Path.Combine(project, ".history-new-item")) ? 76 : 75)
                     .Select(index => (object)new { id = "history-" + index, type = "agentMessage", text = "History " + index }).ToList();
             }
+            if (scenario == "artifact-history")
+                historyItems = JsonSerializer.Deserialize<List<object>>(File.ReadAllBytes(Path.Combine(project, ".artifact-history.json")))!;
             var itemOptions = CodexJson.Field(input, "params");
             var itemCursor = CodexJson.Text(itemOptions, "cursor");
             var itemOffset = method == "thread/items/list" && itemCursor.Length > 0 ? int.Parse(itemCursor) : 0;
@@ -1036,7 +1096,7 @@ internal static class CodeWorkshopChecks
             var thread = new
             {
                 id = FixtureThread, cwd = CodexJson.Text(CodexJson.Field(input, "params"), "threadId") == "22222222-2222-4222-8222-222222222222" ? Path.GetDirectoryName(project)! : project,
-                name = File.Exists(Path.Combine(project, ".thread-name")) ? File.ReadAllText(Path.Combine(project, ".thread-name")) : "Fixture", preview = "Fixture history", updatedAt = 1000, recencyAt = 1,
+                name = scenario == "artifact-history" ? new string('n', 25000) : File.Exists(Path.Combine(project, ".thread-name")) ? File.ReadAllText(Path.Combine(project, ".thread-name")) : "Fixture", preview = "Fixture history", updatedAt = 1000, recencyAt = 1,
                 model = "fixture-session", reasoningEffort = "max",
                 fixtureRevision = string.Join("|", new[] { ".catalog-preview", ".summary-status" }.Select(name =>
                     File.Exists(Path.Combine(project, name)) ? File.ReadAllText(Path.Combine(project, name)) : "")),

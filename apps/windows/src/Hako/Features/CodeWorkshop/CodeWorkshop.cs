@@ -13,7 +13,7 @@ using Hako.Core;
 
 namespace Hako.Platform;
 
-internal sealed record WorkshopApplication(string Id, string Name, string Path);
+internal sealed record WorkshopApplication(string Id, string Name, string Path, WorkshopWorktree[]? Worktrees = null);
 internal sealed record WorkshopSession(string Id, string Title, string ApplicationId, string Cwd,
     string Preview, long UpdatedAt, string State, string? OperationId, string? CompletionId = null, long LastSentAt = 0, WorkshopThreadAccess? Access = null, string? ParentThreadId = null);
 internal sealed record WorkshopEvent(string Kind, string Id, string Text, string Role = "", string State = "", bool Truncated = false, string? ReplacesId = null, WorkshopAsyncQuestion[]? Questions = null, string? QuestionId = null,
@@ -50,6 +50,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
     private readonly Func<CancellationToken, Task<CodexAppServer>> startServer;
     private readonly WorkshopWorkers workers;
     private readonly Dictionary<string, WorkshopJob> jobs = new();
+    private readonly Dictionary<string, string> threadWorkspaces = new();
     private readonly Dictionary<string, WorkshopArtifact> artifacts = new();
     private readonly Dictionary<string, string> artifactRoots = new();
     private readonly WorkshopDownloadCache downloads = new();
@@ -216,6 +217,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
 
     private List<WorkshopApplication> DiscoverApplications()
     {
+        if (repositories is not null) return repositories.Select(repo => repo.Application).ToList();
         if (!Directory.Exists(root)) return [];
         return Directory.EnumerateDirectories(root).Where(directory =>
             !IsReparse(directory) && (Directory.Exists(Path.Combine(directory, ".git")) || File.Exists(Path.Combine(directory, ".git"))))
@@ -229,7 +231,10 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
     private WorkshopApplication? ApplicationFor(string cwd)
     {
         if (string.IsNullOrWhiteSpace(cwd) || !Path.IsPathFullyQualified(cwd)) return null;
-        var path = Path.GetFullPath(cwd);
+        var path = NormalizeWorkspacePath(cwd);
+        var known = rememberedWorktrees.Where(entry => WorkspaceContains(entry.Key, path))
+            .OrderByDescending(entry => entry.Key.Length).FirstOrDefault();
+        if (known.Value is not null) return known.Value;
         var relative = Path.GetRelativePath(root, path);
         if (relative == "." || relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative)) return null;
         var application = Path.Combine(root, relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0]);
@@ -242,12 +247,15 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
 
     private async Task<JsonElement> ThreadAsync(string id, bool history, CancellationToken token)
     {
+        await RefreshWorktreesAsync(token);
         if (SidechatRoot(id)?.SidechatDeleted == true)
             throw new WorkshopException("codex_sidechat_deleted", "此侧聊已删除。");
         var response = await ReadAsync("thread/read", new { threadId = id, includeTurns = history }, token);
         var thread = CodexJson.Field(response, "thread");
+        if (ApplicationFor(CodexJson.Text(thread, "cwd")) is null) await RefreshWorktreesAsync(token, force: true);
         if (ApplicationFor(CodexJson.Text(thread, "cwd")) is null)
             throw new WorkshopException("codex_workspace_invalid", "此会话不在当前电脑的 Code 项目目录中。");
+        lock (gate) threadWorkspaces[id] = CodexJson.Text(thread, "cwd");
         return thread;
     }
 
@@ -334,6 +342,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         var used = position.Used.ToHashSet();
         var currentTurn = position.Turn;
         var page = new List<WorkshopEvent>();
+        var checkpoints = new List<(int Offset, string Turn, string[] Used, int Count)>();
         var bytes = 0;
         var reachedParent = sidechatInitializing;
         while (!reachedParent && offset < items.Length && page.Count < 12)
@@ -347,8 +356,10 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
             entry = WithItemTiming(entry, item, itemTurn);
             var plan = entry.Role == "user" ? sent.FirstOrDefault(job => job.Id == entry.Id && job.TurnId == itemTurn && job.Plan is not null)?.Plan : null;
             var size = JsonSerializer.SerializeToUtf8Bytes(entry, WorkshopProtocol.Json).Length;
+            size += JsonSerializer.SerializeToUtf8Bytes(DiscoverArtifacts(id, cwd, [entry]), WorkshopProtocol.Json).Length;
             if (plan is not null) size += JsonSerializer.SerializeToUtf8Bytes(plan, WorkshopProtocol.Json).Length;
             if (bytes + size > 38 * 1024 && page.Count > 0) break;
+            checkpoints.Add((offset, currentTurn, used.ToArray(), page.Count));
             if (plan is not null && !page.Any(value => value.Id == plan.Id)) page.Insert(0, plan);
             page.Insert(0, entry); bytes += size; offset++; used = nextUsed; currentTurn = itemTurn;
         }
@@ -359,7 +370,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         string? operationId;
         lock (gate)
         {
-            files = artifacts.Values.Where(value => value.ThreadId == id).Take(20).ToArray();
+            files = DiscoverArtifacts(id, cwd, page);
             var latest = jobs.Values.Where(job => job.ThreadId == id).OrderByDescending(job => job.StartedAt).ThenByDescending(job => job.QueueOrder).FirstOrDefault();
             operationId = latest?.RootId ?? latest?.Id;
         }
@@ -368,14 +379,28 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         WorkshopContextUsage? contextUsage;
         lock (gate) contextUsage = ContextUsage(id, nativeUsage);
         var older = CodexJson.Text(upstream, "nextCursor");
-        var nextCursor = offset < items.Length ? new HistoryPosition(id, nativeCursor, offset, currentTurn, used.ToArray(), HistoryAnchor(items[0])).Encode() :
-            older.Length > 0 ? new HistoryPosition(id, older, 0, currentTurn, used.ToArray(), "").Encode() : null;
-        if (reachedParent) nextCursor = null;
+        string? NextCursor() => reachedParent ? null : offset < items.Length
+            ? new HistoryPosition(id, nativeCursor, offset, currentTurn, used.ToArray(), HistoryAnchor(items[0])).Encode()
+            : older.Length > 0 ? new HistoryPosition(id, older, 0, currentTurn, used.ToArray(), "").Encode() : null;
+        var nextCursor = NextCursor();
         if (nextCursor == cursor) throw new WorkshopException("codex_history_cursor", "会话历史游标未前进，请重新刷新。");
-        object Page() => new { threadId = id, parentThreadId = SidechatRoot(id)?.ParentThreadId, cwd, entries = page, artifacts = files, nextCursor, operationId, completionId,
+        object Page() => new { threadId = id, title = CodexJson.Text(thread, "name"), parentThreadId = SidechatRoot(id)?.ParentThreadId, cwd, entries = page, artifacts = files, nextCursor, operationId, completionId,
             model = CodexJson.Text(thread, "model"), reasoningEffort = CodexJson.Text(thread, "reasoningEffort"), access = ThreadAccess(id), contextUsage };
-        while (JsonSerializer.SerializeToUtf8Bytes(Page(), WorkshopProtocol.Json).Length > 56 * 1024 && files.Length > 0)
-            files = files[..^1];
+        // An entry and its metadata travel together. Defer the oldest entry to
+        // the next page rather than silently dropping its card. Restore receipt
+        // matching as well as the source offset when rewinding the cursor.
+        while (JsonSerializer.SerializeToUtf8Bytes(Page(), WorkshopProtocol.Json).Length > 56 * 1024)
+        {
+            if (checkpoints.Count <= 1)
+                throw new WorkshopException("codex_response_large", "Codex 的单条历史消息超出消息限制，请在电脑上查看该消息。");
+            var checkpoint = checkpoints[^1];
+            checkpoints.RemoveAt(checkpoints.Count - 1);
+            page.RemoveRange(0, page.Count - checkpoint.Count);
+            offset = checkpoint.Offset; currentTurn = checkpoint.Turn; used = checkpoint.Used.ToHashSet();
+            reachedParent = false;
+            files = DiscoverArtifacts(id, cwd, page);
+            nextCursor = NextCursor();
+        }
         return Page();
     }
 
@@ -561,22 +586,33 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         return entry with { Id = job.Id, ReplacesId = entry.Id == job.Id ? null : entry.Id, QuestionId = job.QuestionId };
     }
 
-    private void DiscoverArtifacts(string threadId, string cwd, IEnumerable<WorkshopEvent> entries)
+    private WorkshopArtifact[] DiscoverArtifacts(string threadId, string cwd, IEnumerable<WorkshopEvent> entries)
     {
+        var found = new Dictionary<string, WorkshopArtifact>();
+        void Register(string candidate)
+        {
+            if (RegisterArtifact(threadId, cwd, candidate) is { } artifact) found[artifact.Id] = artifact;
+        }
         foreach (var entry in entries)
         {
+            // File-change events render each path on the first line of a diff
+            // block. Codex may supply project-relative paths here.
+            if (entry.Kind == "fileChange")
+                foreach (Match match in Regex.Matches(entry.Text, @"(?:\A|\n\n)([^\r\n]+)\r?\n"))
+                    Register(match.Groups[1].Value);
             foreach (Match match in Regex.Matches(entry.Text, "visualize(\\{[^\\r\\n]*?\\})"))
             {
                 try
                 {
                     using var json = JsonDocument.Parse(match.Groups[1].Value);
-                    RegisterArtifact(threadId, cwd, CodexJson.Text(json.RootElement, "path"));
+                    Register(CodexJson.Text(json.RootElement, "path"));
                 }
                 catch (JsonException) { }
             }
             foreach (Match match in Regex.Matches(entry.Text, @"(?:[A-Za-z]:[/\\]|/)[^\r\n<>""|]*?\.html?\b"))
-                RegisterArtifact(threadId, cwd, match.Value);
+                Register(match.Value);
         }
+        return found.Values.ToArray();
     }
 
     private void DiscoverItemArtifacts(string threadId, string cwd, JsonElement item)
@@ -587,26 +623,28 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
             RegisterArtifact(threadId, cwd, CodexJson.Text(change, "path"));
     }
 
-    private void RegisterArtifact(string threadId, string cwd, string candidate)
+    private WorkshopArtifact? RegisterArtifact(string threadId, string cwd, string candidate)
     {
         try
         {
             candidate = Uri.UnescapeDataString(candidate).Trim();
-            if (candidate.Length == 0) return;
+            if (candidate.Length == 0) return null;
             if (candidate.Length > 3 && candidate[0] == '/' && candidate[2] == ':') candidate = candidate[1..];
             var path = Path.GetFullPath(candidate, cwd);
-            if (!new[] { ".html", ".htm" }.Contains(Path.GetExtension(path).ToLowerInvariant())) return;
+            if (!new[] { ".html", ".htm" }.Contains(Path.GetExtension(path).ToLowerInvariant())) return null;
             var visualizations = Path.Combine(home, "visualizations");
-            if (!SafePath(path, cwd) && !SafePath(path, visualizations)) return;
-            if (!File.Exists(path)) return;
+            if (!SafePath(path, cwd) && !SafePath(path, visualizations)) return null;
+            if (!File.Exists(path)) return null;
             var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(threadId + "\n" + path.ToUpperInvariant())))[..24].ToLowerInvariant();
             lock (gate)
             {
                 artifacts[id] = new(id, Path.GetFileNameWithoutExtension(path), path, threadId);
                 artifactRoots[id] = cwd;
+                return artifacts[id];
             }
         }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
+        return null;
     }
 
     public async Task<object?> ArtifactAsync(JsonElement parameters, CancellationToken token)
@@ -665,6 +703,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await stopping.CancelAsync();
+        if (takeovers is not null) await takeovers.DrainAsync();
         Task[] running;
         lock (gate) running = jobs.Values.Select(job => job.Worker)
             .Concat(subagentTasks.Values.Select(index => index.Worker)).OfType<Task>().ToArray();

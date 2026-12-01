@@ -20,6 +20,7 @@ public sealed record CodexUsageSnapshot(bool Available, string CollectedAt, stri
 
 public sealed class CodexUsage : IAsyncDisposable
 {
+    internal static readonly TimeSpan CollectionInterval = TimeSpan.FromMinutes(10);
     public sealed record TokenUsage(long Input, long Cached, long Output, long Reasoning, long Total, bool BreakdownAvailable = true);
     public sealed record RequestUsage(DateTimeOffset At, TokenUsage Usage, bool Estimated, string TurnId = "",
         IReadOnlyList<TokenUsage>? PreviousUsages = null);
@@ -48,6 +49,7 @@ public sealed class CodexUsage : IAsyncDisposable
     private readonly string? cachePath;
     private readonly TimeZoneInfo zone;
     private readonly Func<DateTimeOffset> clock;
+    private readonly TimeProvider timeProvider;
     private readonly SemaphoreSlim collection = new(1, 1);
     private readonly CancellationTokenSource stop = new();
     private Task? worker;
@@ -56,11 +58,13 @@ public sealed class CodexUsage : IAsyncDisposable
     private bool cacheInvalid;
     private bool countMigrated;
     private bool tokenDedupMigrated;
-    public CodexUsage(string? codexHome = null, string? cachePath = null, TimeZoneInfo? zone = null, Func<DateTimeOffset>? clock = null)
+    public CodexUsage(string? codexHome = null, string? cachePath = null, TimeZoneInfo? zone = null, Func<DateTimeOffset>? clock = null,
+        TimeProvider? timeProvider = null)
     {
         home = Path.GetFullPath(codexHome ?? Environment.GetEnvironmentVariable("CODEX_HOME")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"));
-        this.cachePath = cachePath; this.zone = zone ?? TimeZoneInfo.Local; this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        this.timeProvider = timeProvider ?? TimeProvider.System;
+        this.cachePath = cachePath; this.zone = zone ?? TimeZoneInfo.Local; this.clock = clock ?? this.timeProvider.GetUtcNow;
         checkpoint = new Checkpoint { Home = home };
         if (cachePath is not null && File.Exists(cachePath))
         {
@@ -94,26 +98,37 @@ public sealed class CodexUsage : IAsyncDisposable
     {
         while (!stop.IsCancellationRequested)
         {
-            try { await CollectAsync(stop.Token); }
+            try { await ReadAsync(stop.Token); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            try { await Task.Delay(TimeSpan.FromSeconds(60), stop.Token); }
+            try { await Task.Delay(CollectionInterval, timeProvider, stop.Token); }
             catch (OperationCanceledException) { break; }
         }
     });
 
-    public async Task<CodexUsageSnapshot> ReadAsync(CancellationToken token)
+    private CodexUsageSnapshot? FreshSnapshot()
     {
         if (snapshot is { } previous && DateTimeOffset.TryParse(previous.CollectedAt, out var at)
-            && clock() - at < TimeSpan.FromSeconds(30)) return WithRunning(previous, token);
-        return await CollectAsync(token);
+            && clock() >= at && clock() - at < CollectionInterval) return previous;
+        return null;
     }
 
-    public async Task<CodexUsageSnapshot> CollectAsync(CancellationToken token)
+    public Task<CodexUsageSnapshot> ReadAsync(CancellationToken token) => CollectAsync(token, force: false);
+
+    // Explicit collection is used by diagnostics and fixture imports. Normal
+    // queries, background collection and subscriptions share the ten-minute cache.
+    public Task<CodexUsageSnapshot> CollectAsync(CancellationToken token) => CollectAsync(token, force: true);
+
+    private async Task<CodexUsageSnapshot> CollectAsync(CancellationToken token, bool force)
     {
+        token.ThrowIfCancellationRequested();
+        if (!force && FreshSnapshot() is { } previous) return previous;
         await collection.WaitAsync(token);
         try
         {
+            // A background collection or another subscriber may have completed
+            // while this caller was waiting; do not repeat its disk/SQLite work.
+            if (!force && FreshSnapshot() is { } collected) return collected;
             var now = clock();
             var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
             var firstDay = today.AddDays(-6);
@@ -202,21 +217,13 @@ public sealed class CodexUsage : IAsyncDisposable
 
     internal async Task WatchAsync(Func<CodexUsageSnapshot?, Task> publish, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        string[]? previous = null;
-        var initial = true;
+        using var timer = new PeriodicTimer(CollectionInterval, timeProvider);
         do
         {
-            var changes = ReadTaskState(token, observeChanges: true)?.Changes;
-            if (initial || (changes is null ? previous is not null : previous is null || !changes.SequenceEqual(previous)))
-            {
-                CodexUsageSnapshot? value;
-                try { value = await CollectAsync(token); }
-                catch (Exception e) when (e is not OperationCanceledException) { value = null; }
-                await publish(value);
-                previous = changes;
-                initial = false;
-            }
+            CodexUsageSnapshot? value;
+            try { value = await ReadAsync(token); }
+            catch (Exception e) when (e is not OperationCanceledException) { value = null; }
+            await publish(value);
         } while (await timer.WaitForNextTickAsync(token));
     }
 
@@ -391,9 +398,9 @@ public sealed class CodexUsage : IAsyncDisposable
         return new(input, cached, output, reasoning, total, hasInput && hasOutput && cached <= input && reasoning <= output && total == checked(input + output));
     }
 
-    private sealed record TaskState(CodexRunningSession[] Sessions, string[] Changes);
+    private sealed record TaskState(CodexRunningSession[] Sessions);
 
-    private TaskState? ReadTaskState(CancellationToken token, bool observeChanges = false)
+    private TaskState? ReadTaskState(CancellationToken token)
     {
         try
         {
@@ -401,20 +408,14 @@ public sealed class CodexUsage : IAsyncDisposable
                 .OrderByDescending(p => int.TryParse(Path.GetFileNameWithoutExtension(p).Substring(prefix.Length + 1), out var v) ? v : -1).FirstOrDefault() : null;
             var state = Database("state"); var history = Database("thread_history");
             if (state is null || history is null || !Directory.Exists(Path.Combine(home, "thread-writer-locks"))) return null;
-            var turnColumns = ReadOnlySqlite.Query(history, "PRAGMA table_info(thread_turns)", token);
-            var turnKey = turnColumns.Any(row => row[1] == "turn_id") ? "turn_id" : "rowid";
-            var active = ReadOnlySqlite.Query(history, $"SELECT thread_id, {turnKey} FROM thread_turns WHERE status='inProgress' AND completed_at IS NULL", token);
-            // Keep a short completion history so a turn that starts and ends between checks still triggers a push.
-            List<string[]> completed = observeChanges
-                ? ReadOnlySqlite.Query(history, $"SELECT thread_id, {turnKey}, completed_at FROM thread_turns WHERE completed_at IS NOT NULL ORDER BY completed_at DESC, thread_id, {turnKey} LIMIT 32", token)
-                : [];
+            var active = ReadOnlySqlite.Query(history, "SELECT thread_id FROM thread_turns WHERE status='inProgress' AND completed_at IS NULL", token);
             // Only UUIDs enter the SQL literal list. Identifiers and full paths are never returned.
             var turns = active.GroupBy(row => row[0]).Where(group => Guid.TryParse(group.Key, out _) && WriterAlive(group.Key))
                 .ToDictionary(group => group.Key, group => group.ToArray());
-            var ids = turns.Keys.Concat(completed.Select(row => row[0]).Where(id => Guid.TryParse(id, out _))).Distinct().ToArray();
+            var ids = turns.Keys.ToArray();
             var columns = ReadOnlySqlite.Query(state, "PRAGMA table_info(threads)", token).Select(r => r[1]).ToHashSet();
             if (!columns.Contains("id") || !columns.Contains("source")) return null;
-            if (ids.Length == 0) return new([], []);
+            if (ids.Length == 0) return new([]);
             string Column(string name) => columns.Contains(name) ? name : "''";
             var rows = ReadOnlySqlite.Query(state, "SELECT id, source, " + string.Join(", ", new[] { "thread_source", "name", "cwd" }.Select(Column))
                 + " FROM threads WHERE id IN (" + string.Join(",", ids.Select(id => "'" + id + "'")) + ")", token);
@@ -429,12 +430,7 @@ public sealed class CodexUsage : IAsyncDisposable
                     string.IsNullOrEmpty(project) ? "未关联项目" : project);
             }).OrderBy(s => s.ProjectName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(s => s.Title, StringComparer.OrdinalIgnoreCase).ToArray();
-            if (!observeChanges) return new(sessions, []);
-            var visibleIDs = visible.Select(row => row[0]).ToHashSet();
-            var changes = turns.Values.SelectMany(activeTurns => activeTurns).Concat(completed)
-                .Where(row => visibleIDs.Contains(row[0])).Select(row => string.Join(":", row))
-                .Order(StringComparer.Ordinal).ToArray();
-            return new(sessions, changes);
+            return new(sessions);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException) { return null; }
     }

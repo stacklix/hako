@@ -76,9 +76,13 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
         Func<JsonElement, CancellationToken, Task<object?>> handler = method switch
         {
             "applications.list" => workshop.CatalogAsync, "models.list" => workshop.ModelsAsync,
+            "worktrees.list" => workshop.WorktreesAsync, "worktrees.create" => workshop.CreateWorktreeAsync,
+            "worktrees.delete" => workshop.DeleteWorktreeAsync,
             "account.limits.read" => workshop.QuotaAsync,
             "history.read" => workshop.HistoryAsync, "operation.read" => workshop.OperationAsync,
             "thread.access.read" => workshop.ThreadAccessAsync,
+            "thread.takeover.preview" => workshop.TakeoverPreviewAsync,
+            "thread.takeover.confirm" => workshop.TakeoverConfirmAsync,
             "sidechat.list" => workshop.SidechatsAsync,
             "sidechat.delete" => workshop.DeleteSidechatAsync,
             "subagent.list" => workshop.SubagentsAsync, "subagent.read" => workshop.SubagentReadAsync,

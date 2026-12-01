@@ -96,10 +96,20 @@ enum InvestmentWriteValidation {
                 if table == "investment_accounts", !Set("securities fund_wealth futures deposits crypto insurance".split(separator: " ").map(String.init)).contains(row["account_type"] ?? "") {
                     throw reject(table, "account_type")
                 }
-                if let kind = row["event_type"], !Set("deposit withdrawal adjustment opening buy sell transfer_out transfer_in income dividend bonus_shares staking_reward spot_adjustment derivative_margin derivative_settlement derivative_trade insurance_withdrawal".split(separator: " ").map(String.init)).contains(kind) {
+                if let kind = row["event_type"], !Set("deposit withdrawal adjustment opening buy sell transfer_out transfer_in income dividend bonus_shares staking_reward spot_adjustment derivative_margin derivative_settlement derivative_trade insurance_withdrawal cost_adjustment".split(separator: " ").map(String.init)).contains(kind) {
                     throw reject(table, "event_type")
                 }
                 if table == "investment_plans" { try validatePlan(row) }
+                if row["event_type"] == "cost_adjustment" {
+                    guard row["asset_id"] != nil, let quantity = Decimal(string: row["quantity"] ?? ""),
+                          let price = Decimal(string: row["unit_price"] ?? ""), !quantity.isNaN, !price.isNaN,
+                          quantity == 0, abs(price) <= 1_000_000_000_000,
+                          InvestmentPrecision.rounded(price, unitPrice: true) == price,
+                          row["amount"] == nil || row["amount"] == "0", row["fee"] == nil,
+                          row["settled_amount"] == nil, row["transfer_id"] == nil, row["transfer_account_id"] == nil else {
+                        throw reject(table, "成本调整不得改变数量或现金，成本价最多四位小数")
+                    }
+                }
                 if table == "investment_daily_snapshots", row["computed_revision"] != String(revision) {
                     throw reject(table, "快照版本已过期")
                 }

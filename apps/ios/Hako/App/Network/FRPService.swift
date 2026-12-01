@@ -3,7 +3,7 @@ import Combine
 import Network
 import UIKit
 
-@MainActor final class FRPService: ObservableObject, FRPHTTPAccess {
+@MainActor final class FRPService: ObservableObject, FRPHTTPLineAccess {
     static let shared = FRPService()
     @Published private(set) var status = FRPStatus()
     @Published private(set) var localPort: UInt16?
@@ -160,7 +160,7 @@ import UIKit
 
     func data(for request: URLRequest, connectionID: UUID, secrets: [String]) async throws -> (Data, URLResponse) {
         guard try await self.connectionID() == connectionID, let session else {
-            throw FRPHTTPUnavailable(message: "FRP 连接已变更，请刷新路由器后重新操作。")
+            throw FRPHTTPUnavailable(message: "FRP 连接已变更，请刷新当前页面后重新操作。")
         }
         let result = try await HTTPTransport.routedData(for: request, secrets: secrets) {
             try await FRPHTTPSession.data(for: request, using: session, responseLimit: 4 * 1024 * 1024)
@@ -168,6 +168,37 @@ import UIKit
         try Task.checkCancellation()
         guard epoch == connectionID else { throw CancellationError() }
         return result
+    }
+
+    func lines(for request: URLRequest, connectionID: UUID,
+               receive: @escaping @Sendable (String) async throws -> Void) async throws {
+        guard try await self.connectionID() == connectionID, let session else {
+            throw FRPHTTPUnavailable(message: "FRP 连接已变更，请重新连接实时数据。")
+        }
+        guard let url = request.url else { throw FRPFailure("请求地址无效。") }
+        try FRPConfiguration().validateTarget(url)
+        guard request.value(forHTTPHeaderField: "X-Proxy") == nil else { throw FRPFailure("FRP 不能混用其他 HTTP 代理。") }
+        let configuration = session.configuration
+        configuration.timeoutIntervalForResource = 24 * 60 * 60
+        let streamSession = URLSession(configuration: configuration, delegate: FRPHTTPDelegate(), delegateQueue: nil)
+        defer { streamSession.invalidateAndCancel() }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { [weak self] in
+                guard let service = self else { throw CancellationError() }
+                try await HakoHTTPLineStream.read(request, session: streamSession) { line in
+                    guard try await service.connectionID() == connectionID else { throw CancellationError() }
+                    try await receive(line)
+                }
+            }
+            group.addTask { [weak self] in
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(1))
+                    guard let self, try await self.connectionID() == connectionID else { throw CancellationError() }
+                }
+            }
+            defer { group.cancelAll() }
+            _ = try await group.next()
+        }
     }
 
     private func startListener(engine: FRPVisitor, epoch current: UUID) async throws {

@@ -8,6 +8,7 @@ struct InvestmentProfitCalendarTests {
         zeroGainIsACompleteRecord()
         yearsAndLeapDaysStaySeparate()
         emptyAndFuturePeriodsStayEmpty()
+        unfinishedTodayIsNotAHistoricalGap()
         try cashFlowsDoNotBecomeMonthlyProfit()
         print("Profit calendar: daily/monthly/yearly totals, partial periods, missing snapshots, zero gains, leap years, year boundaries and cash-flow exclusion passed")
     }
@@ -54,6 +55,7 @@ struct InvestmentProfitCalendarTests {
         let month = data.months[10].summary
         precondition(month.expectedDays == 9 && month.recordedDays == 7 && month.missingDays == 2)
         precondition(month.gain == nil && month.knownGain == 30 && data.summary.gain == nil)
+        precondition(month.missingDates == [day(2024, 11, 18), day(2024, 11, 19)])
         precondition(data.dailyGains[day(2024, 11, 18)] == nil && data.dailyGains[day(2024, 11, 19)] == nil,
                      "A missing snapshot and the following daily delta must not be invented")
         book.dailySnapshots!.values.removeValue(forKey: first)
@@ -87,6 +89,23 @@ struct InvestmentProfitCalendarTests {
         precondition(empty.months.count == 12 && empty.summary.gain == nil && empty.dailyGains.isEmpty)
         let future = InvestmentProfitCalendarData(book: fixture(from: today, through: today), yearContaining: day(2025, 1, 1), today: today)
         precondition(future.months.allSatisfy { $0.summary.expectedDays == 0 && $0.summary.gain == nil })
+    }
+
+    static func unfinishedTodayIsNotAHistoricalGap() {
+        let first = day(2026, 11, 29), yesterday = day(2026, 11, 30), today = day(2026, 12, 1)
+        var book = fixture(from: first, through: yesterday, gains: [first: 5, yesterday: 2])
+        let data = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        precondition(data.months[11].summary.expectedDays == 0 && data.months[11].summary.missingDates.isEmpty,
+                     "December 1 before its final snapshot is not a missing historical valuation")
+        precondition(data.months[10].summary.gain == 7 && data.summary.gain == 7)
+        precondition(data.dailyGains[today] == nil)
+        book.dailySnapshots!.values.removeValue(forKey: yesterday)
+        let missing = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        precondition(missing.summary.missingDates == [yesterday], "Yesterday remains a real gap; today does not")
+        precondition(missing.months[11].summary.missingDays == 0)
+        let second = day(2026, 12, 2)
+        let nextDay = InvestmentProfitCalendarData(book: book, yearContaining: second, today: second)
+        precondition(nextDay.months[11].summary.missingDates == [today], "An unfilled day becomes a gap only after it ends")
     }
 
     static func cashFlowsDoNotBecomeMonthlyProfit() throws {

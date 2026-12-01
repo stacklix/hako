@@ -14,6 +14,7 @@ struct InvestmentPerformanceChart: View {
         let start: Date
         let today: Date
         let range: InvestmentHistoryRange
+        let initialLoading: Bool
     }
     private struct Loaded { let request: Request; let history: InvestmentPerformanceHistory }
     private struct BenchmarkRequest: Equatable {
@@ -34,6 +35,8 @@ struct InvestmentPerformanceChart: View {
     let book: InvestmentBook
     let bookVersion: UUID
     let accountID: UUID?
+    let initialLoading: Bool
+    let skeletonAnimated: Bool
     let onLoadingChange: (Bool) -> Void
     @State private var metric = Metric.value
     @State private var range = InvestmentHistoryRange.month
@@ -48,8 +51,10 @@ struct InvestmentPerformanceChart: View {
     @State private var chartDay: Date?
     @State private var loaded: Loaded?
 
-    init(book: InvestmentBook, bookVersion: UUID, accountID: UUID? = nil, onLoadingChange: @escaping (Bool) -> Void = { _ in }) {
+    init(book: InvestmentBook, bookVersion: UUID, accountID: UUID? = nil, initialLoading: Bool = false,
+         skeletonAnimated: Bool = true, onLoadingChange: @escaping (Bool) -> Void = { _ in }) {
         self.book = book; self.bookVersion = bookVersion; self.accountID = accountID
+        self.initialLoading = initialLoading; self.skeletonAnimated = skeletonAnimated
         self.onLoadingChange = onLoadingChange
     }
 
@@ -57,7 +62,7 @@ struct InvestmentPerformanceChart: View {
         let today = InvestmentBook.day()
         let first = (accountID.flatMap { book.account($0)?.earliest } ?? book.earliest) ?? today
         let start = max(first, range.start(through: today, firstEntry: first))
-        let request = Request(version: bookVersion, accountID: accountID, start: start, today: today, range: range)
+        let request = Request(version: bookVersion, accountID: accountID, start: start, today: today, range: range, initialLoading: initialLoading)
         // Keep the existing curve visible while refreshed snapshots are being calculated.
         let history = loaded?.request.accountID == accountID && loaded?.request.range == range ? loaded?.history : nil
         let points = chartPoints(history?.samples ?? [])
@@ -74,13 +79,15 @@ struct InvestmentPerformanceChart: View {
                     selection: $range, isExpanded: $showsRanges) { $0.rawValue }
             }.zIndex(40)
             InvestmentChartTabs(title: "走势图类型", options: Metric.allCases, selection: $metric) { $0.rawValue }
+                .disabled(initialLoading)
             if metric == .rate { comparisonLegend }
-            if let selected, let history {
+            if let selected, let history, !initialLoading {
                 chart(points, reference: reference, selected: selected, start: start, end: history.samples.last(where: { $0.value != nil })?.day ?? today)
                 readout(selected, currency: history.currency, today: today)
                 if metric == .rate { comparisonReadout(selected, reference: reference) }
-            } else if history == nil {
-                Color.clear.frame(height: 200)
+            } else if initialLoading || history == nil {
+                InvestmentTrendPlaceholder(animated: skeletonAnimated)
+                InvestmentLoadingReadout(animated: skeletonAnimated)
             } else {
                 Text(metric == .rate ? "此区间暂无完整的收益率记录。" : "此区间暂无完整估值记录。")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 200)
@@ -129,7 +136,9 @@ struct InvestmentPerformanceChart: View {
         .onDisappear { showsRanges = false; showsBenchmarks = false }
         .task(id: request) { await load(request) }
         .onChange(of: loaded?.request == request, initial: true) { _, complete in onLoadingChange(!complete) }
-        .task(id: metric == .rate ? benchmarkRequest : nil) { if metric == .rate { await loadBenchmark(benchmarkRequest) } }
+        .task(id: metric == .rate && !initialLoading ? benchmarkRequest : nil) {
+            if metric == .rate && !initialLoading { await loadBenchmark(benchmarkRequest) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in benchmarkCredentialRevision = UUID() }
     }
 
@@ -319,6 +328,7 @@ struct InvestmentPerformanceChart: View {
     }
 
     private func load(_ request: Request) async {
+        guard !request.initialLoading else { return }
         guard loaded?.request != request else { return }
         let book = book
         let worker = Task.detached(priority: .userInitiated) {

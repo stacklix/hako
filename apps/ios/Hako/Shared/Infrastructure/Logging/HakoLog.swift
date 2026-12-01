@@ -1,6 +1,8 @@
 import Foundation
 
 enum HakoLogSource: String, Codable, CaseIterable, Sendable {
+    case victoriaLogs = "日志平台"
+    case mihomo = "Mihomo"
     case stockTrade = "A 股选股"
     case codeWorkshop = "代码工坊"
     case investment = "投资记账"

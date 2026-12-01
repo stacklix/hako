@@ -7,6 +7,7 @@ struct InvestmentProfitCalendarData: Sendable {
         let expectedDays: Int
         let recordedDays: Int
         let knownGain: Decimal?
+        var missingDates: [Date] = []
         var missingDays: Int { expectedDays - recordedDays }
         var gain: Decimal? { expectedDays > 0 && missingDays == 0 ? knownGain : nil }
     }
@@ -29,8 +30,8 @@ struct InvestmentProfitCalendarData: Sendable {
         let today = InvestmentBook.day(today)
         let year = calendar.dateInterval(of: .year, for: date)!
         start = year.start
-        let last = book.dailySnapshots?.values[today]?.valueUSD != nil ? today : InvestmentBook.addDays(-1, to: today)
-        let end = min(last, InvestmentBook.addDays(-1, to: year.end))
+        let confirmedEnd = book.dailySnapshots?.values[today]?.valueUSD != nil ? today : InvestmentBook.addDays(-1, to: today)
+        let end = min(confirmedEnd, InvestmentBook.addDays(-1, to: year.end))
         // One local replay for the entire year; changing the selected month/day
         // reuses these results and never starts a market data request.
         let gains = book.dailyGains(from: year.start, through: end)
@@ -40,18 +41,20 @@ struct InvestmentProfitCalendarData: Sendable {
             guard let earliest = book.earliest else {
                 return Summary(first: nil, last: nil, expectedDays: 0, recordedDays: 0, knownGain: nil)
             }
-            let first = max(start, InvestmentBook.day(earliest)), last = min(end, today)
+            let first = max(start, InvestmentBook.day(earliest)), last = min(end, confirmedEnd)
             guard first <= last else {
                 return Summary(first: nil, last: nil, expectedDays: 0, recordedDays: 0, knownGain: nil)
             }
             var day = first, expected = 0, recorded = 0, total: Decimal = 0
+            var missing: [Date] = []
             while day <= last {
                 expected += 1
                 if let gain = gains[day] { recorded += 1; total += gain }
+                else { missing.append(day) }
                 day = InvestmentBook.addDays(1, to: day)
             }
             return Summary(first: first, last: last, expectedDays: expected, recordedDays: recorded,
-                           knownGain: recorded > 0 ? total : nil)
+                           knownGain: recorded > 0 ? total : nil, missingDates: missing)
         }
 
         months = (0..<12).map { offset in

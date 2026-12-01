@@ -10,7 +10,7 @@ private final class QinglongTestNetwork: @unchecked Sendable {
     func value() -> Bool { lock.lock(); defer { lock.unlock() }; return local }
 }
 
-private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
+final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     static var handler: ((URLRequest) throws -> (Int, String))?
     static func respond(_ block: @escaping (URLRequest) throws -> (Int, String)) {
@@ -62,7 +62,7 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let network = QinglongTestNetwork()
         let connection = QinglongConnection(address: "https://panel.example.com/public/", clientID: "demo", clientSecret: "private-secret",
-            headers: [QinglongHeader(name: "X-App-Token", value: "public-header-secret"), QinglongHeader(name: "X-Public-Only", value: "public")],
+            headers: [QinglongHeader(name: "X-App-Id", value: "public-app"), QinglongHeader(name: "X-App-Token", value: "public-header-secret"), QinglongHeader(name: "X-Public-Only", value: "public")],
             allowHTTP: true, localAddress: "http://192.168.0.2:5700/local/open/",
             localHeaders: [QinglongHeader(name: "X-App-Token", value: "local-header-secret"), QinglongHeader(name: "X-Local-Only", value: "local")])
         let normalized = try connection.normalized()
@@ -79,6 +79,8 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
             let host = request.url!.host!, local = host == "192.168.0.2"
             calls.append(host)
             precondition(request.value(forHTTPHeaderField: "X-Proxy") == nil)
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == (local ? nil : "public-app"),
+                         "Public app authentication must never be sent to the local address")
             precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? "local-header-secret" : "public-header-secret"),
                          "Authentication and API calls must use headers for the selected address")
             precondition(request.value(forHTTPHeaderField: local ? "X-Public-Only" : "X-Local-Only") == nil,
@@ -134,6 +136,39 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         for secret in ["private-secret", "token-panel.example.com", "token-192.168.0.2", "public-header-secret", "local-header-secret"] {
             precondition(!logs.contains(secret))
         }
+    }
+    static func localOnlyAccess() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [QinglongMockProtocol.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        let connection = QinglongConnection(address: " \n ", clientID: "demo", clientSecret: "sample-secret",
+            headers: [.init(name: "X-App-Id", value: "unused-public")], allowHTTP: true,
+            localAddress: "http://192.168.0.2:5700/local/", localHeaders: [.init(name: "X-Service", value: "local")])
+        let normalized = try connection.normalized()
+        precondition(normalized.address.isEmpty && normalized.localAddress == "http://192.168.0.2:5700/local")
+        let restored = try JSONDecoder().decode(QinglongConnection.self, from: JSONEncoder().encode(normalized))
+        precondition(restored == normalized)
+        var requests = 0
+        QinglongMockProtocol.respond { request in
+            requests += 1
+            precondition(request.url?.host == "192.168.0.2")
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil)
+            precondition(request.value(forHTTPHeaderField: "X-Service") == "local")
+            if request.url!.path.hasSuffix("auth/token") {
+                return (200, "{\"code\":200,\"data\":{\"token\":\"local-only\",\"expiration\":9999999999}}")
+            }
+            return (200, "{\"code\":200,\"data\":[]}")
+        }
+        let outside = try QinglongClient(connection: connection, session: session, isLocal: { false })
+        do { _ = try await outside.call(["envs"]); fatalError("Local-only access outside trusted Wi-Fi must fail before dispatch") }
+        catch let failure as QinglongFailure { precondition(!failure.outcomeUnknown && failure.message.contains("可信 Wi-Fi")) }
+        precondition(requests == 0)
+        let inside = try QinglongClient(connection: connection, session: session, isLocal: { true })
+        _ = try await inside.call(["envs"])
+        precondition(requests == 2)
+        do { _ = try normalized.request(["envs"]); fatalError("A local-only configuration needs address selection before making a request") }
+        catch is QinglongFailure { }
+        var missing = connection; missing.localAddress = nil
+        do { _ = try missing.normalized(); fatalError("An address must be configured") } catch is QinglongFailure { }
     }
     @MainActor static func refreshHandoff() async {
         func waitUntil(_ condition: () -> Bool) async {
@@ -196,6 +231,8 @@ private final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
     static func main() async throws {
         await refreshHandoff()
         try await dualAddressAccess()
+        try await localOnlyAccess()
+        try await connectionRouting()
         let decoder = JSONDecoder()
         func json(_ value: String) throws -> QinglongJSON { try decoder.decode(QinglongJSON.self, from: Data(value.utf8)) }
         func reject(_ connection: QinglongConnection) {

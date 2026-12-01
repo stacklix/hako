@@ -14,7 +14,7 @@ final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
     init(connection: StockTradeConnection, session: URLSession? = nil) throws {
         self.connection = try connection.normalized()
         ownsSession = session == nil
-        self.session = session ?? HTTPTransport.makeSession(requestTimeout: 25, resourceTimeout: 60, useSystemProxy: false)
+        self.session = session ?? HTTPTransport.makeSession(requestTimeout: 25, resourceTimeout: 60)
     }
     deinit { if ownsSession { session.invalidateAndCancel() } }
 

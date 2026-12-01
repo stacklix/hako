@@ -35,12 +35,7 @@ struct CaddyProxyImportSheet: View {
                         Toggle("显示完整变更差异", isOn: $difference).arcaneRowSeparators()
                         Text(preview(plan)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).arcaneRowSeparators()
                     } header: { Text(difference ? "完整 Caddyfile 差异" : "生成后的完整 Caddyfile") } footer: {
-                        Text("这里直接显示 Header 真实值，仅用于核对；不会记录到 Hako 应用日志。结构化元数据默认折叠。")
-                    }
-                    Section {
-                        DisclosureGroup("结构化元数据") {
-                            Text(metadata(plan)).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                        }.arcaneRowSeparators()
+                        Text("这里直接显示 Header 真实值，仅用于核对；不会记录到 Hako 应用日志。")
                     }
                     Section {
                         Toggle("我已核对完整差异及未导入内容", isOn: $acknowledged).arcaneRowSeparators()
@@ -81,8 +76,5 @@ struct CaddyProxyImportSheet: View {
             return difference ? CaddyProxyDiff.text(old: plan.document.source, new: next) : next
         } catch { return (error as? CaddyProxyError)?.message ?? "无法生成导入预览。" }
     }
-    private func metadata(_ plan: CaddyImportPlan) -> String {
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(plan.configuration)).map { String(decoding: $0, as: UTF8.self) } ?? "无法生成元数据。"
-    }
+
 }

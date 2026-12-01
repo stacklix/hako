@@ -8,41 +8,61 @@ actor QinglongClient {
     private let session: URLSession
     private let ownsSession: Bool
     private let isLocal: @Sendable () async throws -> Bool
+    private let frp: (any FRPHTTPAccess)?
     private var tokens: [String: (value: String, expiration: TimeInterval)] = [:]
     private var authentications: [String: Task<(String, TimeInterval), Error>] = [:]
 
-    init(connection: QinglongConnection, session: URLSession? = nil,
+    private struct Selection: Sendable {
+        var connection: QinglongConnection
+        var proxy: FRPHTTPRoute?
+        var local = false
+        var cacheKey: String { (proxy?.id.uuidString ?? (local ? "local" : "public")) + "|" + connection.address }
+    }
+
+    init(connection: QinglongConnection, session: URLSession? = nil, frp: (any FRPHTTPAccess)? = nil,
          isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
         self.connection = try connection.normalized()
         self.isLocal = isLocal
+        self.frp = frp
         ownsSession = session == nil
         self.session = session ?? HTTPTransport.makeSession(requestTimeout: 30, resourceTimeout: 60)
     }
     deinit { for task in authentications.values { task.cancel() }; if ownsSession { session.invalidateAndCancel() } }
 
-    private func selectedConnection() async throws -> QinglongConnection {
+    private func selectedConnection() async throws -> Selection {
         let trusted = try await isLocal()
         try Task.checkCancellation()
         var value = connection
         if trusted, let localAddress = connection.localAddress {
             value.address = localAddress
             value.headers = connection.localHeaders ?? []
+            value.publicEnabled = true
+            return Selection(connection: value, local: true)
         }
-        return value
+        if connection.usesPublicConnection { return Selection(connection: value) }
+        if connection.localUsesProxy == true, let address = connection.localAddress {
+            guard let frp else { throw QinglongFailure(message: "内网代理不可用，请检查主应用的 FRP 配置。") }
+            let id = try await frp.prepareConnection()
+            try Task.checkCancellation()
+            value.address = address; value.headers = connection.localHeaders ?? []
+            value.publicEnabled = true
+            return Selection(connection: value, proxy: FRPHTTPRoute(access: frp, id: id), local: true)
+        }
+        throw QinglongFailure(message: "仅配置了内网地址，请连接已登记的可信 Wi-Fi，或启用内网代理后重试。")
     }
 
-    private func accessToken(for connection: QinglongConnection) async throws -> String {
-        let address = connection.address
-        if let token = tokens[address], token.expiration > Date().timeIntervalSince1970 + 60 { return token.value }
-        if let authentication = authentications[address] { return try await authentication.value.0 }
+    private func accessToken(for selection: Selection) async throws -> String {
+        let connection = selection.connection, key = selection.cacheKey
+        if let token = tokens[key], token.expiration > Date().timeIntervalSince1970 + 60 { return token.value }
+        if let authentication = authentications[key] { return try await authentication.value.0 }
         let session = self.session
         let task = Task<(String, TimeInterval), Error> {
             let request = try connection.request(["auth", "token"], query: [
                 URLQueryItem(name: "client_id", value: connection.clientID),
                 URLQueryItem(name: "client_secret", value: connection.clientSecret)])
             let (data, response) = try await HTTPTransport.metadataOnly.withValue(true) {
-                try await HTTPTransport.data(for: request, using: session, source: .qinglong,
-                    secrets: [connection.clientID, connection.clientSecret] + connection.headers.map(\.value), logBody: false)
+                try await Self.data(for: request, session: session, proxy: selection.proxy,
+                    secrets: [connection.clientID, connection.clientSecret] + connection.headers.map(\.value))
             }
             let root = try Self.response(data, response: response)
             let token = root["data"]["token"].text
@@ -51,16 +71,17 @@ actor QinglongClient {
             }
             return (token, TimeInterval(expiry))
         }
-        authentications[address] = task
+        authentications[key] = task
         do {
             let result = try await task.value
-            tokens[address] = (result.0, result.1); authentications[address] = nil
+            tokens[key] = (result.0, result.1); authentications[key] = nil
             return result.0
-        } catch { authentications[address] = nil; throw error }
+        } catch { authentications[key] = nil; throw error }
     }
 
     func testConnection() async throws {
         do { _ = try await accessToken(for: selectedConnection()) }
+        catch let failure as FRPHTTPUnavailable { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法连接青龙，请检查地址、网络与应用凭据。") }
@@ -69,10 +90,12 @@ actor QinglongClient {
     func call(_ path: [String], query: [URLQueryItem] = [], method: String = "GET", body: QinglongJSON? = nil) async throws -> QinglongJSON {
         try Task.checkCancellation()
         // Pin authentication and API dispatch to one address for this request.
-        let connection = try await selectedConnection()
+        let selection = try await selectedConnection()
+        let connection = selection.connection
         let credential: String
-        do { credential = try await accessToken(for: connection) }
+        do { credential = try await accessToken(for: selection) }
         catch is CancellationError { throw CancellationError() }
+        catch let failure as FRPHTTPUnavailable { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
         catch { throw QinglongFailure(message: "无法获取青龙访问令牌，请检查地址、网络和应用凭据。") }
@@ -86,17 +109,19 @@ actor QinglongClient {
         let started = Date()
         do {
             let (data, response) = try await HTTPTransport.metadataOnly.withValue(true) {
-                try await HTTPTransport.data(for: request, using: session, source: .qinglong,
-                    secrets: [connection.clientID, connection.clientSecret] + connection.headers.map(\.value), logBody: false)
+                try await Self.data(for: request, session: session, proxy: selection.proxy,
+                    secrets: [connection.clientID, connection.clientSecret] + connection.headers.map(\.value))
             }
             let root = try Self.response(data, response: response)
             try Task.checkCancellation()
             HakoLog.record(.qinglong, "青龙请求完成", detail: "\(method) \(path.first ?? "") · \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             return root
+        } catch let failure as FRPHTTPUnavailable {
+            throw QinglongFailure(message: failure.localizedDescription)
         } catch let failure as HTTPTransport.TransportFailure {
             throw QinglongFailure(message: failure.localizedDescription)
         } catch let failure as QinglongFailure {
-            if failure.status == 401 { tokens[connection.address] = nil }
+            if failure.status == 401 { tokens[selection.cacheKey] = nil }
             HakoLog.record(.qinglong, .warning, "青龙请求被拒绝", detail: "\(method) \(path.first ?? "") · \(failure.status ?? 0)")
             if method != "GET", failure.outcomeUnknown || failure.status == nil {
                 throw QinglongFailure(message: "操作结果未确认，请先刷新远端状态后再操作。", status: failure.status, outcomeUnknown: true)
@@ -107,6 +132,16 @@ actor QinglongClient {
             let unknown = method != "GET"
             throw QinglongFailure(message: unknown ? "请求结果尚未确认，请刷新远端状态后再操作，避免重复执行。" : "无法读取青龙数据，请检查网络后刷新。", outcomeUnknown: unknown)
         }
+    }
+
+    private static func data(for request: URLRequest, session: URLSession, proxy: FRPHTTPRoute?,
+                             secrets: [String]) async throws -> (Data, URLResponse) {
+        if let proxy {
+            return try await HTTPTransport.logSource.withValue(.qinglong) {
+                try await proxy.data(for: request, secrets: secrets)
+            }
+        }
+        return try await HTTPTransport.data(for: request, using: session, source: .qinglong, secrets: secrets, logBody: false)
     }
 
     private static func response(_ data: Data, response: URLResponse) throws -> QinglongJSON {

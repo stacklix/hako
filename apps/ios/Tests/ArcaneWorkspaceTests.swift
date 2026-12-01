@@ -63,7 +63,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let client = try ArcaneClient(connection: ArcaneConnection(name: "test", address: "https://arcane.example.com/proxy", apiKey: "test-key"), session: session)
-        let treeJSON = #"{"files":[{"name":"config.txt","relativePath":"nested/config.txt","size":3,"isDirectory":false,"isSymlink":false,"editable":true}],"fileTreeRevision":"r1","fileTreeTruncated":false}"#
+        let treeJSON = #"{"files":[{"name":"config.txt","relativePath":"nested/config.txt","size":3,"isDirectory":false,"isSymlink":false,"editable":true}],"fileTreeRevision":"","fileTreeTruncated":false}"#
         func envelope(_ text: String) -> Data { bytes("{\"success\":true,\"data\":\(text)}") }
         func failure(status: Int? = nil, unknown: Bool? = nil, _ block: () async throws -> Void) async {
             do { try await block(); fatalError("Expected workspace request failure") }
@@ -84,7 +84,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             return (200, envelope(treeJSON))
         }
         let tree = try await client.workspace("remote", project: "p1")
-        precondition(tree.fileTreeRevision == "r1" && tree.files.first?.relativePath == "nested/config.txt")
+        precondition(tree.files.first?.relativePath == "nested/config.txt")
         // Arcane 3.2 returns direct children only. Every navigation, including
         // a reload or returning to root, must request that folder explicitly.
         var listedFolders: [String] = []
@@ -97,7 +97,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             let directory = folder.isEmpty || folder == "data"
             let response: [String: Any] = ["files": [["name": relative.split(separator: "/").last.map(String.init)!,
                 "relativePath": relative, "size": 0, "isDirectory": directory, "isSymlink": false, "editable": true]],
-                "fileTreeRevision": "r1", "fileTreeTruncated": false]
+                "fileTreeRevision": "", "fileTreeTruncated": false]
             return (200, try JSONSerialization.data(withJSONObject: ["success": true, "data": response]))
         }
         for folder in ["", "data", "data/配置 #1", "data/配置 #1", "data", ""] {
@@ -122,7 +122,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
 
         var writes = 0
         WorkspaceMockProtocol.respond { request in
-            if request.httpMethod == "GET" { return (200, envelope(treeJSON.replacingOccurrences(of: "r1", with: "r2"))) }
+            if request.httpMethod == "GET" { return (200, envelope(treeJSON)) }
             writes += 1
             precondition(request.httpMethod == "PATCH" && request.url!.path.hasSuffix("/p1/workspace"))
             let type = request.value(forHTTPHeaderField: "Content-Type")!
@@ -136,15 +136,15 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             let manifestData = Data(manifestText.utf8.dropLast(2))
             let manifest = try JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
             let changes = manifest["fileChanges"] as! [[String: Any]]
-            precondition(manifest["fileTreeRevision"] as? String == "r1")
+            precondition(manifest["fileTreeRevision"] == nil && manifest.count == 1)
             precondition(changes[0]["relativePath"] as? String == path && changes[0]["operation"] as? String == "update_file")
             precondition(changes[0]["uploadIndex"] as? Int == 0 && changes[0]["baselineIndex"] as? Int == 1)
             precondition(parts[1].hasSuffix("\r\n\r\nnew😀\n\r\n") && parts[2].hasSuffix("\r\n\r\nold\r\n\r\n"), "Both desired and exact baseline bytes must be uploaded")
             return (200, envelope(#"{"message":"Project workspace updated successfully"}"#))
         }
-        let refreshedTree = try await client.saveWorkspaceFile("remote", project: "p1", path: path, revision: "r1", baseline: "old\r\n", content: "new😀\n")
-        precondition(writes == 1 && refreshedTree.fileTreeRevision == "r2")
-        await failure { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "../secret", revision: "r1", baseline: "", content: "new") }
+        let refreshedTree = try await client.saveWorkspaceFile("remote", project: "p1", path: path, baseline: "old\r\n", content: "new😀\n")
+        precondition(writes == 1 && refreshedTree.files.first?.relativePath == "nested/config.txt")
+        await failure { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "../secret", baseline: "", content: "new") }
         precondition(writes == 1)
 
         writes = 0
@@ -164,21 +164,21 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
             writes = 0
             WorkspaceMockProtocol.respond { _ in writes += 1; return (status, bytes("{}")) }
             await failure(status: status, unknown: status == 500) {
-                _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", revision: "r1", baseline: "old", content: "new")
+                _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", baseline: "old", content: "new")
             }
             precondition(writes == 1, "File writes must never retry automatically")
         }
         WorkspaceMockProtocol.respond { _ in (200, bytes("{}")) }
-        await failure(unknown: true) { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", revision: "r1", baseline: "old", content: "new") }
+        await failure(unknown: true) { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", baseline: "old", content: "new") }
         writes = 0
         WorkspaceMockProtocol.respond { request in
             if request.httpMethod == "GET" { return (503, bytes("{}")) }
             writes += 1
             return (200, envelope(#"{"message":"Project workspace updated successfully"}"#))
         }
-        await failure(unknown: true) { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", revision: "r1", baseline: "old", content: "new") }
+        await failure(unknown: true) { _ = try await client.saveWorkspaceFile("remote", project: "p1", path: "file.txt", baseline: "old", content: "new") }
         precondition(writes == 1, "A failed post-save refresh must never replay the acknowledged write")
-        let operationsJSON = #"{"files":[{"name":"config","relativePath":"config","size":0,"isDirectory":true,"isSymlink":false,"editable":true},{"name":"settings.yml","relativePath":"config/settings.yml","size":3,"isDirectory":false,"isSymlink":false,"editable":true},{"name":"blob.bin","relativePath":"blob.bin","size":3,"isDirectory":false,"isSymlink":false,"editable":false,"readOnlyReason":"binary"},{"name":"git","relativePath":"git","size":0,"isDirectory":true,"isSymlink":false,"editable":true},{"name":"owned.yml","relativePath":"git/owned.yml","size":3,"isDirectory":false,"isSymlink":false,"editable":false,"readOnlyReason":"gitops_managed"},{"name":"link","relativePath":"link","size":1,"isDirectory":false,"isSymlink":true,"editable":false,"readOnlyReason":"symlink"}],"fileTreeRevision":"ops-r1","fileTreeTruncated":false}"#
+        let operationsJSON = #"{"files":[{"modTime":"2026-11-29T10:00:00Z","mode":"drwxrwx---","name":"config","relativePath":"config","size":0,"isDirectory":true,"isSymlink":false,"editable":true},{"name":"settings.yml","relativePath":"config/settings.yml","size":3,"isDirectory":false,"isSymlink":false,"editable":true},{"name":"blob.bin","relativePath":"blob.bin","size":3,"isDirectory":false,"isSymlink":false,"editable":false,"readOnlyReason":"binary"},{"name":"git","relativePath":"git","size":0,"isDirectory":true,"isSymlink":false,"editable":true},{"name":"owned.yml","relativePath":"git/owned.yml","size":3,"isDirectory":false,"isSymlink":false,"editable":false,"readOnlyReason":"gitops_managed"},{"name":"link","relativePath":"link","size":1,"isDirectory":false,"isSymlink":true,"editable":false,"readOnlyReason":"symlink"}],"fileTreeRevision":"","fileTreeTruncated":false}"#
         let operationsTree = try decoder.decode(ArcaneWorkspace.self, from: bytes(operationsJSON))
         func file(_ path: String) -> ArcaneProjectFile {
             let entry = operationsTree.files.first { $0.id == path }!
@@ -207,6 +207,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         catch is ArcaneFailure { }
 
         let operations: [(ArcaneWorkspaceMutation, String, String, String, Int)] = [
+            (.createFile(parent: ""), "Caddyfile2", "create_file", "Caddyfile2", 1),
             (.createFile(parent: "config"), "配置 #1.yml", "create_file", "config/配置 #1.yml", 1),
             (.createFolder(parent: "config"), "子目录", "create_folder", "config/子目录", 0),
             (.rename(file("config/settings.yml")), "new.yml", "rename", "config/settings.yml", 0),
@@ -224,7 +225,7 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
                 precondition(parts.count == expectedUploads + 1)
                 let manifest = try JSONSerialization.jsonObject(with: Data(parts[0].components(separatedBy: "\r\n\r\n")[1].utf8.dropLast(2))) as! [String: Any]
                 let change = (manifest["fileChanges"] as! [[String: Any]])[0]
-                precondition(manifest["fileTreeRevision"] as? String == "ops-r1")
+                precondition(manifest["fileTreeRevision"] == nil && manifest.count == 1)
                 precondition(change["operation"] as? String == expectedOperation && change["relativePath"] as? String == expectedPath)
                 precondition(change["baselineIndex"] == nil)
                 if expectedOperation == "rename" { precondition(change["newName"] as? String == name && change["uploadIndex"] == nil) }
@@ -238,11 +239,56 @@ private final class WorkspaceMockProtocol: URLProtocol, @unchecked Sendable {
         }
         writes = 0
         WorkspaceMockProtocol.respond { request in
-            if request.httpMethod == "GET" { return (200, envelope(request.url!.path.hasSuffix("/compose") ? projectJSON : operationsJSON.replacingOccurrences(of: "ops-r1", with: "ops-r2"))) }
+            if request.httpMethod == "GET" { return (200, envelope(request.url!.path.hasSuffix("/compose") ? projectJSON : operationsJSON.replacingOccurrences(of: "\"size\":3", with: "\"size\":4"))) }
             writes += 1; return (200, envelope(operationsJSON))
         }
         await failure(status: 409) { _ = try await client.mutateWorkspace("remote", project: project, workspace: operationsTree, mutation: .createFolder(parent: ""), name: "new") }
         precondition(writes == 0, "A changed directory must never be mutated using a stale draft")
+        for changed in [
+            operationsJSON.replacingOccurrences(of: "2026-11-29T10:00:00Z", with: "2026-11-29T10:01:00Z"),
+            operationsJSON.replacingOccurrences(of: "drwxrwx---", with: "drwx------"),
+            operationsJSON.replacingOccurrences(of: "\"editable\":true", with: "\"editable\":false"),
+            operationsJSON.replacingOccurrences(of: "\"fileTreeTruncated\":false", with: "\"fileTreeTruncated\":true")
+        ] {
+            writes = 0
+            WorkspaceMockProtocol.respond { request in
+                if request.httpMethod == "GET" { return (200, envelope(request.url!.path.hasSuffix("/compose") ? projectJSON : changed)) }
+                writes += 1; return (200, envelope(operationsJSON))
+            }
+            await failure(status: 409) {
+                _ = try await client.mutateWorkspace("remote", project: project, workspace: operationsTree, mutation: .createFile(parent: ""), name: "Caddyfile2")
+            }
+            precondition(writes == 0, "Modification time, permissions and listing completeness must be checked even without a revision token")
+        }
+        let reordered = ArcaneWorkspace(files: operationsTree.files.reversed(), fileTreeTruncated: false)
+        precondition(operationsTree.matchesSnapshot(reordered), "Listing order alone does not change the folder snapshot")
+        let truncated = ArcaneWorkspace(files: operationsTree.files, fileTreeTruncated: true)
+        precondition(ArcaneWorkspaceMutation.createFile(parent: "").restriction(project: project, workspace: truncated) != nil)
+
+        // Real Arcane 3.2 listings contain an empty revision, including empty
+        // roots. PATCH uses ProjectWorkspaceUpdateManifest (fileChanges only).
+        let emptyJSON = #"{"files":[],"fileTreeRevision":"","fileTreeTruncated":false}"#
+        for folder in ["", "config/子目录"] {
+            var empty = try decoder.decode(ArcaneWorkspace.self, from: bytes(emptyJSON))
+            empty.folderPath = folder
+            writes = 0
+            WorkspaceMockProtocol.respond { request in
+                if request.httpMethod == "GET" {
+                    if request.url!.path.hasSuffix("/compose") { return (200, envelope(projectJSON)) }
+                    let requestedFolder = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems?.first { $0.name == "path" }?.value ?? ""
+                    precondition(requestedFolder == (writes == 0 ? folder : ""))
+                    return (200, envelope(emptyJSON))
+                }
+                writes += 1
+                let body = String(data: readBody(request), encoding: .utf8)!
+                precondition(!body.contains("fileTreeRevision"))
+                precondition(body.contains("create_file") && body.contains("Caddyfile2"))
+                return (200, envelope(#"{"message":"Project workspace updated successfully"}"#))
+            }
+            _ = try await client.mutateWorkspace("remote", project: project, workspace: empty,
+                mutation: .createFile(parent: folder), name: "Caddyfile2")
+            precondition(writes == 1, "Creating a file in a root or nested folder with an empty revision must send exactly one PATCH")
+        }
         for status in [403, 409, 500] {
             writes = 0
             WorkspaceMockProtocol.respond { request in

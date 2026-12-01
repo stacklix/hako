@@ -93,7 +93,7 @@ enum WorkshopReadIssue {
         return underlying.domain == NSURLErrorDomain && underlying.code == NSURLErrorCancelled
     }
 
-    static func suppressesErrorCard(for error: Error) -> Bool {
+    static func isMissingOperation(_ error: Error) -> Bool {
         (error as? WorkshopFailure)?.code == "codex_operation_missing"
     }
 
@@ -168,22 +168,50 @@ struct WorkshopAgent: Codable, Identifiable, Equatable, Sendable {
 
 }
 
+struct WorkshopWorktree: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let path: String
+    let branch: String
+    let isMain: Bool
+    let locked: Bool
+    let missing: Bool
+    var changes: Int? = nil
+
+    var name: String { branch.isEmpty ? "分离 HEAD" : branch }
+    static func normalized(_ path: String) -> String {
+        var value = path.replacingOccurrences(of: "\\", with: "/").lowercased()
+        if value.hasPrefix("//?/unc/") { value = "//" + value.dropFirst(8) }
+        else if value.hasPrefix("//?/") { value = String(value.dropFirst(4)) }
+        while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
+        return value
+    }
+    func contains(_ cwd: String) -> Bool {
+        let directory = Self.normalized(cwd), root = Self.normalized(path)
+        return directory == root || directory.hasPrefix(root == "/" ? root : root + "/")
+    }
+    static func defaultWorkspace(selectedID: String?, in values: [Self]) -> Self? {
+        values.first { $0.id == selectedID && !$0.missing } ?? values.first { $0.isMain && !$0.missing }
+    }
+}
+
 struct WorkshopApplication: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let path: String
+    var worktrees: [WorkshopWorktree]? = nil
 
     static func containing(_ cwd: String, in applications: [Self]) -> Self? {
         func normalized(_ path: String) -> String {
-            var value = path.replacingOccurrences(of: "\\", with: "/").lowercased()
-            while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
-            return value
+            WorkshopWorktree.normalized(path)
         }
         let directory = normalized(cwd)
-        return applications.filter {
-            let root = normalized($0.path)
-            return !root.isEmpty && (directory == root || directory.hasPrefix(root == "/" ? root : root + "/"))
-        }.max { normalized($0.path).count < normalized($1.path).count }
+        return applications.flatMap { application in
+            ([application.path] + (application.worktrees ?? []).map(\.path)).compactMap { path -> (Self, Int)? in
+                let root = normalized(path)
+                guard !root.isEmpty, directory == root || directory.hasPrefix(root == "/" ? root : root + "/") else { return nil }
+                return (application, root.count)
+            }
+        }.max { $0.1 < $1.1 }?.0
     }
 }
 
@@ -683,6 +711,7 @@ struct WorkshopArtifact: Codable, Identifiable, Hashable, Sendable {
 }
 
 struct WorkshopHistory: Decodable {
+    var title: String? = nil
     var parentThreadId: String? = nil
     let threadId: String
     let cwd: String
@@ -768,6 +797,7 @@ struct WorkshopReadState: Codable, Sendable {
 }
 
 struct WorkshopOperation: Codable, Equatable, Sendable {
+    var title: String? = nil
     let id: String
     let applicationId: String
     let threadId: String?
@@ -782,6 +812,7 @@ struct WorkshopOperation: Codable, Equatable, Sendable {
     var model: String? = nil
     var reasoningEffort: String? = nil
     var contextUsage: WorkshopContextUsage? = nil
+    var cwd: String? = nil
     var generation: WorkshopGenerationSettings { .init(model: model, reasoningEffort: reasoningEffort) }
     var active: Bool { ["starting", "running", "waiting", "stopping", "finishing"].contains(state) }
     var resultUnconfirmed: Bool { state == "unknown" }
@@ -905,10 +936,12 @@ struct WorkshopQueuedSend: Codable, Identifiable, Equatable, Sendable {
     let imageIds: [String]
     var questionId: String? = nil
     var reasoningEffort: String? = nil
+    var collaborationMode: WorkshopCollaborationMode? = nil
     var parameters: [String: Any] {
         var result: [String: Any] = ["operationId": operationId, "requestId": id, "message": message, "imageIds": imageIds]
         result["questionId"] = questionId
         result["reasoningEffort"] = reasoningEffort
+        result["collaborationMode"] = collaborationMode?.rawValue
         return result
     }
     var entry: WorkshopEntry { WorkshopEntry(kind: "followup", id: id,
@@ -953,11 +986,26 @@ struct WorkshopReceipt: Codable, Identifiable, Equatable, Sendable {
     var questionId: String? = nil
     var systemPrompt: String? = nil
     var reasoningEffort: String? = nil
+    var collaborationMode: WorkshopCollaborationMode? = nil
     var parentThreadId: String? = nil
+    var worktreeId: String? = nil
+    var cwd: String? = nil
+
+    var displayTitle: String {
+        guard title.isEmpty else { return title }
+        let preview = String(message.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(60))
+        return preview.isEmpty ? "新会话" : preview
+    }
 
     var entry: WorkshopEntry { WorkshopEntry(kind: "item", id: id,
         text: message + ((imageIds ?? []).isEmpty ? "" : "\n[图片 × \((imageIds ?? []).count)]"),
-        role: "user", state: "pending", truncated: false, questionId: questionId) }
+        role: "user", state: state == "unknown" ? "unknown" : "pending", truncated: false, questionId: questionId) }
+
+    func unconfirmed() -> Self {
+        var copy = self
+        copy.state = "unknown"
+        return copy
+    }
 
     var parameters: [String: Any] {
         var result: [String: Any] = ["requestId": id, "applicationId": applicationId, "name": title, "message": message]
@@ -967,10 +1015,12 @@ struct WorkshopReceipt: Codable, Identifiable, Equatable, Sendable {
         result["imageIds"] = imageIds
         result["serviceTier"] = serviceTier
         result["reasoningEffort"] = reasoningEffort
+        result["collaborationMode"] = collaborationMode?.rawValue
         result["questionId"] = questionId
         if originalThreadId == nil {
             result["systemPrompt"] = systemPrompt
             result["parentThreadId"] = parentThreadId
+            if parentThreadId == nil { result["worktreeId"] = worktreeId }
         }
         return result
     }
@@ -990,6 +1040,14 @@ enum WorkshopDeliveryState: Equatable, Sendable {
     var awaitingRetry: Bool {
         // A lost acknowledgement or restored receipt is not proof of failure.
         switch self { case .failed: true; default: false }
+    }
+    var manualRetryReason: String? {
+        // Only an explicit user action may retry a lost acknowledgement. The
+        // durable receipt keeps the same request ID and payload for deduplication.
+        switch self {
+        case .failed(let reason), .unconfirmed(let reason): reason
+        default: nil
+        }
     }
     var holdsOperation: Bool {
         switch self { case .waiting, .uploading, .failed: true; default: false }
@@ -1167,8 +1225,8 @@ struct WorkshopLocalSessions: Equatable {
             let index = result.firstIndex { $0.id == receipt.threadId || $0.operationId == receipt.id }
             let remote = index.map { result[$0] }
             if let remote, acknowledges(remote, activity: activity) { continue }
-            let local = WorkshopSession(id: receipt.threadId ?? remote?.id ?? "pending-" + receipt.id, title: remote?.title ?? receipt.title,
-                applicationId: receipt.applicationId, cwd: application.path,
+            let local = WorkshopSession(id: receipt.threadId ?? remote?.id ?? "pending-" + receipt.id, title: remote?.title ?? receipt.displayTitle,
+                applicationId: receipt.applicationId, cwd: remote?.cwd ?? receipt.cwd ?? application.path,
                 preview: receipt.threadId == nil ? "发送结果等待确认" :
                     (!activity.queued && remote?.operationId == receipt.id ? remote!.preview : activity.preview),
                 updatedAt: max(Int64(activity.date.timeIntervalSince1970), remote?.updatedAt ?? 0),
@@ -1274,11 +1332,34 @@ enum WorkshopPermission: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum WorkshopCollaborationMode: String, Codable, Sendable {
+    case `default`, plan
+}
+
+enum WorkshopPlanImplementation {
+    static let message = "按本会话中最新确认的计划开始实现，完成后运行必要验证并说明结果。"
+
+    static func replyID(mode: WorkshopCollaborationMode?, entries: [WorkshopEntry], footers: [String: WorkshopTurn]) -> String? {
+        guard mode == .plan, let latest = entries.last(where: { $0.role == "user" || $0.role == "assistant" }),
+              latest.role == "assistant", latest.kind != "imageGeneration",
+              !latest.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              footers[latest.id]?.state == "completed" else { return nil }
+        return latest.id
+    }
+
+    static func executionChoice(_ choice: WorkshopChoice) -> WorkshopChoice {
+        var result = choice
+        result.collaborationMode = .default
+        return result
+    }
+}
+
 struct WorkshopChoice: Codable, Equatable, Sendable {
     var model: String? = nil
     var permission: WorkshopPermission = .auto
     var serviceTier: String? = nil
     var reasoningEffort: String? = nil
+    var collaborationMode: WorkshopCollaborationMode? = nil
 }
 
 struct WorkshopGenerationDefaults: Codable, Equatable, Sendable {

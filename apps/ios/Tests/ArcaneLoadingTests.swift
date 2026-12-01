@@ -41,10 +41,10 @@ private final class ArcaneLoadingProbe: @unchecked Sendable {
             if folder == "denied" {
                 request.complete(#"{"success":false,"error":"permission denied"}"#, status: 403)
             } else if folder.isEmpty {
-                request.complete(#"{"success":true,"data":{"files":[],"fileTreeRevision":"empty-tree","fileTreeTruncated":false}}"#)
+                request.complete(#"{"success":true,"data":{"files":[],"fileTreeRevision":"","fileTreeTruncated":false}}"#)
             } else {
                 let child = folder == "data" ? "nested" : "config.txt"
-                request.complete("{\"success\":true,\"data\":{\"files\":[{\"name\":\"\(child)\",\"relativePath\":\"\(folder)/\(child)\",\"size\":0,\"isDirectory\":\(folder == "data"),\"isSymlink\":false,\"editable\":true}],\"fileTreeRevision\":\"empty-tree\",\"fileTreeTruncated\":false}}")
+                request.complete("{\"success\":true,\"data\":{\"files\":[{\"name\":\"\(child)\",\"relativePath\":\"\(folder)/\(child)\",\"size\":0,\"isDirectory\":\(folder == "data"),\"isSymlink\":false,\"editable\":true}],\"fileTreeRevision\":\"\",\"fileTreeTruncated\":false}}")
             }
         } else if path.hasSuffix("/projects/missing-env/workspace/file") {
             request.complete(#"{"success":true,"data":{"relativePath":"config/server.json","content":"{}\n","mimeType":"application/json","size":3,"editable":true}}"#)
@@ -247,6 +247,14 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         let newResult = await new.value
         precondition(newResult?.id == "new" && data.details?.id == "new" && !data.loading)
 
+        let background = Task { await data.refresh(client: client, environment: "0", container: "new") }
+        try await waitFor("/containers/new", count: 2)
+        precondition(!data.loading && data.details?.id == "new",
+                     "A background detail refresh must preserve visible content and enabled action appearance")
+        probe.complete("/containers/new", index: 1, id: "new")
+        _ = await background.value
+        precondition(!data.loading && data.details?.id == "new")
+
         let cancelled = Task { await data.refresh(client: client, environment: "0", container: "cancelled") }
         try await waitFor("/containers/cancelled")
         cancelled.cancel()
@@ -268,6 +276,14 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         _ = await staleFailure.value
         precondition(data.details?.id == "latest" && data.error == nil, "Stale errors must not replace newer data")
 
+        let kept = Task { await data.refresh(client: client, environment: "0", container: "kept") }
+        try await waitFor("/containers/kept")
+        data.reset(keepingDetails: true)
+        precondition(data.details?.id == "latest" && !data.loading, "Retargeting after an operation must retain the page until fresh details arrive")
+        probe.complete("/containers/kept", id: "obsolete")
+        _ = await kept.value
+        precondition(data.details?.id == "latest", "A pre-retarget completion cannot overwrite retained details")
+
         let replaced = Task { await data.refresh(client: client, environment: "0", container: "replaced") }
         try await waitFor("/containers/replaced")
         data.reset()
@@ -277,7 +293,9 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
 
         let target = try JSONDecoder().decode(ArcaneContainerDetails.self, from: Data(#"{"id":"operation-source","name":"/service","state":{"status":"running","running":true}}"#.utf8))
         let environment = store.environment!
-        store.start(.redeploy, container: target, environment: environment)
+        let firstOperation = store.start(.redeploy, container: target, environment: environment)
+        precondition(firstOperation != nil && store.operationResult?.id == firstOperation && store.operationResult?.phase == .running)
+        precondition(store.activeOperationSource == .management)
         precondition(store.operationStatus(environmentID: "remote", containerID: target.id)?.text == "更新中…")
         precondition(store.operationStatus(environmentID: "0", containerID: target.id) == nil)
         precondition(store.operationStatus(environmentID: "remote", containerID: "other-container") == nil)
@@ -286,10 +304,13 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         probe.complete("/operation-source/redeploy", id: "operation-replacement")
         try await waitFor("/remote/containers", count: 4)
         precondition(store.pending == nil && store.operationRunning)
+        precondition(store.operationResult?.phase == .running, "Loading must stay active until the post-operation list refresh completes")
         precondition(store.operationStatus(environmentID: "remote", containerID: "operation-replacement")?.running == true,
                      "Operation status must follow the replacement ID until the list refresh finishes")
         probe.complete("/remote/containers", index: 2, id: "operation-replacement", list: true)
         try await waitForCompletion(store)
+        precondition(store.operationResult?.id == firstOperation && store.operationResult?.phase == .succeeded)
+        precondition(store.activeOperationSource == nil, "The corresponding button must stop loading after completion")
         precondition(store.operationStatus(environmentID: "remote", containerID: "operation-replacement") == nil)
         probe.holdContainers(false)
 
@@ -301,6 +322,7 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         try await waitForCompletion(store)
         precondition(store.operationStatus(environmentID: "remote", containerID: target.id)?.text == "更新结果待确认",
                      "An uncertain outcome must not keep displaying an active update")
+        precondition(store.operationResult?.phase == .failed, "Unknown results end loading and show an error rather than success")
         store.acknowledgeUnknownOperation()
         precondition(store.operationStatus(environmentID: "remote", containerID: target.id) == nil)
         let restartTarget = try JSONDecoder().decode(ArcaneContainerDetails.self, from: Data(#"{"id":"restart-source","name":"/service","state":{"status":"running","running":true,"startedAt":"2026-10-29T16:00:00Z"}}"#.utf8))
@@ -321,6 +343,7 @@ private final class ArcaneLoadingProtocol: URLProtocol, @unchecked Sendable {
         probe.complete("/containers/restart-source", index: 1, id: "restart-source", startedAt: "2026-10-29T17:00:00.123456789Z")
         try await waitForVerification(store)
         precondition(store.pending == nil && defaults.data(forKey: "arcane.pending-operation") == nil)
+        precondition(store.operationResult?.phase == .succeeded, "Read-only restart verification can confirm completion without repeating the action")
         precondition(store.operationStatus(environmentID: "remote", containerID: restartTarget.id) == nil)
         precondition(probe.writeCount() == writesBeforeVerification, "Verification must only read status; never repeat the restart")
 

@@ -134,10 +134,10 @@ import UIKit
         return value
     }
 
-    func create(agent: WorkshopAgent, application: WorkshopApplication, title: String, parentThreadId: String? = nil, initialChoice: WorkshopChoice? = nil) -> WorkshopConversation {
+    func create(agent: WorkshopAgent, application: WorkshopApplication, title: String, parentThreadId: String? = nil, initialChoice: WorkshopChoice? = nil, worktree: WorkshopWorktree? = nil) -> WorkshopConversation {
         resetContext()
         let value = WorkshopConversation(store: store, agent: agent, application: application, title: title,
-            parentThreadId: parentThreadId, initialChoice: initialChoice)
+            parentThreadId: parentThreadId, initialChoice: initialChoice, worktree: worktree)
         retain(value)
         return value
     }
@@ -204,6 +204,7 @@ import UIKit
     private func updateNetworkVisibility() {
         let foreground = visibility.foreground
         for item in conversations.values { item.conversation.networkVisible = foreground.contains(item.conversation.id) }
+        synchronization.setVisibleConversations(foreground)
     }
 
     private func resetContext() {

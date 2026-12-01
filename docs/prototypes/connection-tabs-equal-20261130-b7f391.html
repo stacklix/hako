@@ -1,0 +1,83 @@
+<div id="connection-tabs-c91e72" class="viz-dotted-background">
+<style>
+#connection-tabs-c91e72{color-scheme:light dark;padding:12px;--page:light-dark(#f2f2f7,#151517);--surface:light-dark(#fff,#242427);--ink:light-dark(#161618,#f1f2f3);--sub:light-dark(#77777f,#aaaab0);--line:light-dark(#e5e5eb,#39393e);--control:light-dark(#e5e5eb,#333338);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink)}
+#connection-tabs-c91e72 *{box-sizing:border-box}
+#connection-tabs-c91e72 [hidden]{display:none!important}
+#connection-tabs-c91e72 .preview{max-width:410px;margin:0 auto 14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#connection-tabs-c91e72 select{font:inherit;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 12px}
+#connection-tabs-c91e72 .phone{max-width:410px;margin:auto;background:var(--page);border-radius:24px;padding:0 18px 24px;overflow:hidden}
+#connection-tabs-c91e72 button{font:inherit;color:inherit;cursor:var(--cursor-interactive,pointer)}
+#connection-tabs-c91e72 .toolbar{height:80px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+#connection-tabs-c91e72 .toolbar h1{font-size:19px;font-weight:600;margin:0}
+#connection-tabs-c91e72 .circle{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:transparent;display:grid;place-items:center}
+#connection-tabs-c91e72 .circle i{width:22px;height:22px}
+#connection-tabs-c91e72 section{margin:16px 0 22px}
+#connection-tabs-c91e72 h2{font-size:13px;font-weight:500;color:var(--sub);margin:0 16px 7px}
+#connection-tabs-c91e72 .group{background:var(--surface);border-radius:18px;padding:0 16px}
+#connection-tabs-c91e72 .field{display:block;padding:12px 0;border-bottom:1px solid var(--line)}
+#connection-tabs-c91e72 .field:last-child{border:0}
+#connection-tabs-c91e72 .caption{display:block;font-size:13px;color:var(--sub);margin-bottom:5px}
+#connection-tabs-c91e72 input[type=text]{font:inherit;border:0;background:transparent;color:var(--ink);width:100%;min-width:0;padding:3px 0;outline-offset:4px}
+#connection-tabs-c91e72 input::placeholder{color:var(--sub);opacity:.65}
+#connection-tabs-c91e72 .secret{display:flex;align-items:center;gap:12px}
+#connection-tabs-c91e72 .masked{-webkit-text-security:disc}
+#connection-tabs-c91e72 .eye{border:0;background:transparent;color:var(--sub);min-width:44px;min-height:34px;display:grid;place-items:center}
+#connection-tabs-c91e72 .tabs{display:flex;border-bottom:1px solid var(--line);margin-bottom:16px}
+#connection-tabs-c91e72 .tabs button{position:relative;flex:1 1 0;min-width:0;min-height:46px;padding:0 12px;border:0;background:transparent;color:var(--sub);text-align:center}
+#connection-tabs-c91e72 .tabs button[aria-selected=true]{color:var(--ink);font-weight:500}
+#connection-tabs-c91e72 .tabs button[aria-selected=true]:after{content:"";position:absolute;bottom:-1px;left:50%;transform:translateX(-50%);width:32px;height:2px;border-radius:2px;background:var(--ink)}
+#connection-tabs-c91e72 .switch-row{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:56px;border-bottom:1px solid var(--line)}
+#connection-tabs-c91e72 input[type=checkbox]{appearance:none;flex-shrink:0;width:44px;height:27px;border-radius:18px;background:var(--control);padding:3px;margin:0;cursor:var(--cursor-interactive,pointer)}
+#connection-tabs-c91e72 input[type=checkbox]:after{content:"";display:block;width:21px;height:21px;border-radius:50%;background:light-dark(#fff,#eee)}
+#connection-tabs-c91e72 input[type=checkbox]:checked{background:light-dark(#303035,#777782)}
+#connection-tabs-c91e72 input[type=checkbox]:checked:after{transform:translateX(17px)}
+#connection-tabs-c91e72 .header-summary{display:flex;justify-content:space-between;font-size:13px;color:var(--sub);padding-top:14px}
+#connection-tabs-c91e72 .header-entry{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;padding:12px 0}
+#connection-tabs-c91e72 .header-entry small{display:block;color:var(--sub);font-size:12px}
+#connection-tabs-c91e72 .add{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;border:0;background:transparent;font-size:15px}
+#connection-tabs-c91e72 .foot{font-size:12px;color:var(--sub);margin:8px 16px 0;line-height:1.65}
+#connection-tabs-c91e72 .test{width:100%;min-height:44px;border:1px solid light-dark(#bbbcc5,#585860);border-radius:10px;background:transparent;font-size:15px;font-weight:500;margin-top:18px}
+#connection-tabs-c91e72 .test:disabled{opacity:.45;cursor:default}
+#connection-tabs-c91e72 .result{font-size:13px;margin:8px 0;color:var(--sub)}
+#connection-tabs-c91e72 .editor{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+#connection-tabs-c91e72 .editor-actions{display:flex;gap:12px;margin-top:12px}
+#connection-tabs-c91e72 .editor-actions button{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+#connection-tabs-c91e72 .editor-actions button:last-child{background:var(--ink);color:var(--surface)}
+#connection-tabs-c91e72 .notice{padding:14px 0;font-size:13px;color:var(--sub)}
+</style>
+<div class="preview"><label for="ct-app">预览应用</label><select id="ct-app"><option value="qinglong">青龙面板</option><option value="router">路由器管理</option></select></div>
+<main class="phone">
+<header class="toolbar"><button class="circle" aria-label="关闭"><i data-lucide="x" aria-hidden="true"></i></button><h1>连接设置</h1><button class="circle" aria-label="保存设置"><i data-lucide="check" aria-hidden="true"></i></button></header>
+<section><div class="group"><label class="field"><span class="caption">名称</span><input type="text" id="ct-name" value="家中青龙" autocomplete="off"></label></div></section>
+<section id="ct-credentials"><h2 id="ct-credential-title">青龙应用凭据</h2><div class="group"><label class="field" id="ct-client-field"><span class="caption">Client ID</span><input type="text" value="qinglong-demo" autocomplete="off" spellcheck="false"></label><div class="field"><label class="caption" for="ct-secret" id="ct-secret-label">Client Secret</label><div class="secret"><input type="text" class="masked" id="ct-secret" value="preview-credential" autocomplete="off" spellcheck="false"><button class="eye" aria-label="显示凭据"><i data-lucide="eye" aria-hidden="true"></i></button></div></div></div><p class="foot" id="ct-credential-foot">公网和内网共用此应用凭据，保存在本机钥匙串。</p></section>
+<div class="tabs" role="tablist" aria-label="网络地址配置"><button type="button" role="tab" id="ct-public-tab" aria-controls="ct-public" aria-selected="true">公网</button><button type="button" role="tab" id="ct-local-tab" aria-controls="ct-local" aria-selected="false">内网</button></div>
+<div id="ct-public" role="tabpanel" aria-labelledby="ct-public-tab">
+<div class="group"><label class="switch-row"><span>使用公网连接</span><input type="checkbox" id="ct-enabled" checked></label><div id="ct-public-fields"><label class="field"><span class="caption">访问地址</span><input type="text" id="ct-public-url" value="https://qinglong.example.com" inputmode="url" autocomplete="off"></label><label class="field"><span class="caption">X-App-Id</span><input type="text" placeholder="输入应用 ID（可选）" autocomplete="off" spellcheck="false"></label><div class="field"><label class="caption" for="ct-token">X-App-Token</label><div class="secret"><input type="text" id="ct-token" class="masked" value="preview-token" autocomplete="off" spellcheck="false"><button class="eye" aria-label="显示 X-App-Token"><i data-lucide="eye" aria-hidden="true"></i></button></div></div><div class="header-summary"><span>自定义请求头</span><span id="ct-public-count">1 项</span></div><div id="ct-public-headers"></div><button class="add" data-add="public"><i data-lucide="plus" aria-hidden="true"></i>添加请求头</button></div><div class="notice" id="ct-paused" hidden>公网已关闭，地址、认证和请求头均已保留。</div></div>
+<p class="foot">认证与请求头仅发送到公网地址。关闭公网连接会保留全部配置。</p>
+<button class="test" data-test="public">测试公网连接</button><div class="result" id="ct-public-result" role="status"></div><p class="foot">直接测试公网地址，使用上方凭据和公网认证。</p>
+</div>
+<div id="ct-local" role="tabpanel" aria-labelledby="ct-local-tab" hidden>
+<div class="group"><label class="field"><span class="caption">访问地址（可选）</span><input type="text" id="ct-local-url" value="http://192.168.0.10:5700" inputmode="url" autocomplete="off"></label><label class="switch-row"><span>可用代理</span><input type="checkbox" id="ct-proxy" checked></label><div class="header-summary"><span>自定义请求头</span><span id="ct-local-count">未配置</span></div><div id="ct-local-headers"></div><button class="add" data-add="local"><i data-lucide="plus" aria-hidden="true"></i>添加请求头</button></div>
+<p class="foot">可信内网直连；公网未配置或已关闭且不在内网时，开启后可使用主应用 FRP / SOCKS5。失败不切换或重发。</p>
+<button class="test" data-test="local">测试内网连接</button><div class="result" id="ct-local-result" role="status"></div><p class="foot">只测试内网地址，按上述条件选择直连或代理；不发送公网认证。</p>
+</div>
+<div class="editor" id="ct-editor" hidden><h2 id="ct-editor-title">请求头</h2><div class="group"><label class="field"><span class="caption">Header 名称</span><input type="text" id="ct-header-name" placeholder="例如 X-Service" autocomplete="off"></label><label class="field"><span class="caption">Header 值</span><input type="text" id="ct-header-value" class="masked" autocomplete="off"></label></div><div class="editor-actions"><button id="ct-editor-cancel">取消</button><button id="ct-editor-save">完成</button></div></div>
+<div class="result" id="ct-status" role="status"></div>
+</main>
+</div>
+<script>
+(()=>{const root=document.getElementById('connection-tabs-c91e72'),$=id=>root.querySelector('#ct-'+id);let app='qinglong',tab='public',editing=null;const headers={qinglong:{public:[{name:'X-Service',value:'qinglong'}],local:[]},router:{public:[{name:'X-Service',value:'router'}],local:[]}};
+function remember(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{application:app,tab},privateContent:{}}).catch(()=>{});}
+function chooseTab(next){tab=next;for(const scope of ['public','local']){$(scope).hidden=scope!==tab;$(scope+'-tab').setAttribute('aria-selected',scope===tab);} $('editor').hidden=true;remember();}
+for(const scope of ['public','local'])$(scope+'-tab').onclick=()=>chooseTab(scope);
+function drawHeaders(){for(const scope of ['public','local']){const list=headers[app][scope];$(scope+'-count').textContent=list.length?list.length+' 项':'未配置';$(scope+'-headers').replaceChildren();list.forEach((entry,index)=>{const b=document.createElement('button');b.className='header-entry';const text=document.createElement('span'),title=document.createElement('span'),sub=document.createElement('small');title.textContent=entry.name;sub.textContent='值已隐藏';text.append(title,sub);const arrow=document.createElement('span');arrow.textContent='›';b.append(text,arrow);b.onclick=()=>openEditor(scope,index);$(scope+'-headers').append(b);});}}
+function openEditor(scope,index=null){editing={scope,index};const entry=index===null?{name:'',value:''}:headers[app][scope][index];$('header-name').value=entry.name;$('header-value').value=entry.value;$('editor-title').textContent=(scope==='public'?'公网':'内网')+' · '+(index===null?'添加请求头':'编辑请求头');$('editor').hidden=false;$('header-name').focus();}
+root.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openEditor(b.dataset.add));$('editor-cancel').onclick=()=>{$('editor').hidden=true;};$('editor-save').onclick=()=>{if(!$('header-name').value.trim()){ $('header-name').focus();return;}const entry={name:$('header-name').value.trim(),value:$('header-value').value};if(editing.index===null)headers[app][editing.scope].push(entry);else headers[app][editing.scope][editing.index]=entry;drawHeaders();$('editor').hidden=true;};
+$('app').onchange=()=>{app=$('app').value;const router=app==='router';$('name').value=router?'家中路由器':'家中青龙';$('credential-title').textContent=router?'路由器登录凭据':'青龙应用凭据';$('client-field').hidden=router;$('secret-label').textContent=router?'管理员密码':'Client Secret';$('credential-foot').textContent=router?'公网和内网共用管理员密码，保存在本机钥匙串。':'公网和内网共用此应用凭据，保存在本机钥匙串。';$('public-url').value=router?'https://router.example.com':'https://qinglong.example.com';$('local-url').value=router?'http://192.168.0.1':'http://192.168.0.10:5700';$('public-result').textContent='';$('local-result').textContent='';drawHeaders();remember();};
+$('enabled').onchange=()=>{$('public-fields').hidden=!$('enabled').checked;$('paused').hidden=$('enabled').checked;root.querySelector('[data-test=public]').disabled=!$('enabled').checked;$('public-result').textContent='';};
+root.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const field=b.previousElementSibling;field.classList.toggle('masked');b.setAttribute('aria-pressed',!field.classList.contains('masked'));});
+root.querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>{const scope=b.dataset.test;$(scope+'-result').textContent=$(scope+'-url').value.trim()?'原型演示：'+(scope==='public'?'公网':'内网')+'验证通过':'请先填写访问地址';});
+root.querySelector('[aria-label="保存设置"]').onclick=()=>{$('status').textContent='原型演示：配置已保存';};root.querySelector('[aria-label="关闭"]').onclick=()=>{$('status').textContent='原型演示：关闭设置';};
+const saved=window.openai?.widgetState?.modelContent;if(saved?.application==='router'){$('app').value='router';$('app').onchange();}if(saved?.tab==='local')chooseTab('local');window.addEventListener('openai:set_globals',e=>{const state=e.detail?.globals?.widgetState?.modelContent;if(state?.tab)chooseTab(state.tab);});drawHeaders();
+})();
+</script>

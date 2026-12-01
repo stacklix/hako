@@ -26,6 +26,29 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var allowHTTP = false
     var localAddress: String?
     var localHeaders: [QinglongHeader]?
+    var localUsesProxy: Bool?
+    var publicEnabled: Bool?
+    var usesPublicConnection: Bool { publicEnabled ?? !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Restrict a settings test to its tab; never select the other address.
+    func forConnectionTest(local: Bool) throws -> Self {
+        var result = self
+        if local {
+            guard !(localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw QinglongFailure(message: "请先填写内网访问地址。")
+            }
+            result.localUsesProxy = localUsesProxy == true && !usesPublicConnection
+            result.publicEnabled = false
+            result.address = ""
+            result.headers = []
+        } else {
+            guard usesPublicConnection else { throw QinglongFailure(message: "请先开启公网连接。") }
+            result.localAddress = nil
+            result.localHeaders = nil
+            result.localUsesProxy = false
+        }
+        return try result.normalized()
+    }
+    static let reservedHeaderNames: Set<String> = ["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"]
 
     func normalized() throws -> Self {
         var result = self
@@ -35,25 +58,31 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         guard !result.name.isEmpty, !result.clientID.isEmpty, !result.clientSecret.isEmpty else {
             throw QinglongFailure(message: "请填写连接名称、Client ID 和 Client Secret。")
         }
-        result.address = try normalizeAddress(address)
+        if usesPublicConnection { result.address = try normalizeAddress(address) }
+        else if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.address = "" }
         if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.localAddress = try normalizeAddress(localAddress)
         } else { result.localAddress = nil }
-        result.headers = try Self.normalizedHeaders(headers)
+        guard result.usesPublicConnection || result.localAddress != nil else {
+            throw QinglongFailure(message: "请至少启用公网连接并填写地址，或填写内网访问地址。")
+        }
+        guard localUsesProxy != true || result.localAddress != nil else {
+            throw QinglongFailure(message: "使用内网代理前，请填写内网访问地址。")
+        }
+        if usesPublicConnection { result.headers = try Self.normalizedHeaders(headers) }
         result.localHeaders = try localHeaders.map { try Self.normalizedHeaders($0) }
         return result
     }
 
     private static func normalizedHeaders(_ headers: [QinglongHeader]) throws -> [QinglongHeader] {
         let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-        let reserved = Set(["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"])
         var seen = Set<String>()
         var result: [QinglongHeader] = []
         for var header in headers {
             header.name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if header.name.isEmpty && header.value.isEmpty { continue }
             guard !header.name.isEmpty, header.name.unicodeScalars.allSatisfy(allowed.contains),
-                  !reserved.contains(header.name.lowercased()), seen.insert(header.name.lowercased()).inserted,
+                  !reservedHeaderNames.contains(header.name.lowercased()), seen.insert(header.name.lowercased()).inserted,
                   !header.value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
                 throw QinglongFailure(message: "自定义请求头名称无效、重复或与内置请求头冲突；值不能包含换行。")
             }
@@ -83,7 +112,10 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         guard path.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("/") && !$0.contains("\\") }) else {
             throw QinglongFailure(message: "接口路径无效。")
         }
-        var url = URL(string: value.address)!.appendingPathComponent("open")
+        guard value.usesPublicConnection, !value.address.isEmpty, let baseURL = URL(string: value.address) else {
+            throw QinglongFailure(message: "未选择可用的青龙访问地址。")
+        }
+        var url = baseURL.appendingPathComponent("open")
         for component in path { url.appendPathComponent(component) }
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         if !query.isEmpty { parts.queryItems = query }

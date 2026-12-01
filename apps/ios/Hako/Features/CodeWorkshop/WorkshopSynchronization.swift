@@ -18,6 +18,7 @@ import Foundation
     private var deadline: ContinuousClock.Instant?
     private var expiration: Task<Void, Never>?
     private var foreground = true
+    private var visibleConversations: Set<UUID> = []
 
     init(grace: Duration = .seconds(60),
          now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -68,6 +69,12 @@ import Foundation
 
     func setForeground(_ active: Bool) { foreground = active; reconcile() }
 
+    func setVisibleConversations(_ ids: Set<UUID>) {
+        guard visibleConversations != ids else { return }
+        visibleConversations = ids
+        reconcile()
+    }
+
     // Replace only read loops on a route change. Keep owners and conversation objects.
     func restart() {
         for value in running.values { value.task.cancel() }
@@ -78,7 +85,8 @@ import Foundation
         let leased = !owners.isEmpty || deadline.map { now() < $0 } == true
         let conversationVisible = owners.values.contains(true)
         for (id, item) in work {
-            guard foreground && leased && (item.kind == .conversation || !conversationVisible) else {
+            let visible = item.kind == .conversation ? visibleConversations.contains(id) : !conversationVisible
+            guard foreground && leased && visible else {
                 running[id]?.task.cancel()
                 continue
             }

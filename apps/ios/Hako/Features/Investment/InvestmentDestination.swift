@@ -184,6 +184,7 @@ struct InvestmentHoldingView: View {
     @State private var showsAdjustment = false
     @State private var showsMarginTransfer = false
     @State private var showsFuturesSettlement = false
+    @State private var showsCostAdjustment = false
     @State private var depositAction: DepositAction?
     @State private var showsDepositTerms = false
     @Environment(\.dismiss) private var dismiss
@@ -225,6 +226,9 @@ struct InvestmentHoldingView: View {
         }
         .sheet(isPresented: $showsFuturesSettlement) {
             InvestmentFuturesSettlementEditor(store: store, account: account, asset: asset)
+        }
+        .sheet(isPresented: $showsCostAdjustment) {
+            InvestmentCostAdjustmentEditor(store: store, account: account, asset: asset)
         }
     }
 
@@ -327,6 +331,12 @@ struct InvestmentHoldingView: View {
                 }.buttonStyle(.plain)
             }
             adjustmentAction
+            if position.quantity > 0, [.stock, .etf, .fund].contains(asset.kind) {
+                Divider()
+                Button { showsCostAdjustment = true } label: {
+                    InvestmentPageRow(title: "调整成本价", symbol: "slider.horizontal.3")
+                }.buttonStyle(.plain)
+            }
             if asset.kind == .wealth {
                 Divider()
                 Button { depositAction = .init(kind: .income) } label: {

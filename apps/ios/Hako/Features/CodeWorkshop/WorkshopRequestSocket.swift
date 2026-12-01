@@ -204,6 +204,10 @@ actor WorkshopSocketDecoder {
     private var reader: Task<Void, Never>?
     private var idle: Task<Void, Never>?
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
+    // Bound all calls, not just image chunks. Keep a sent request's slot until
+    // its reply arrives, even if the view cancels its local continuation.
+    private var requestSlots: Set<String> = []
+    private var requestWaiters: [(id: String, continuation: CheckedContinuation<Void, Error>)] = []
     private var requestStarted: [String: Date] = [:]
     private var silentRequests: Set<String> = []
     private var connectedAt: Date?
@@ -295,7 +299,7 @@ actor WorkshopSocketDecoder {
     func send(_ method: String, computerID: String? = nil, params: [String: Any] = [:]) async throws -> Data {
         // Uploads and downloads share a small transfer budget, leaving request
         // slots available for messages, approvals and state reconciliation.
-        let transfer = method == "image.read" || method == "artifact.read"
+        let transfer = method == "image.read" || method == "artifact.read" || method == "files.image.read"
         if transfer { try await acquireBinarySlot() }
         defer { if transfer { releaseBinarySlot() } }
         let id = UUID().uuidString
@@ -344,9 +348,45 @@ actor WorkshopSocketDecoder {
         else { binaryWaiters.removeFirst().continuation.resume() }
     }
 
+    private func acquireRequestSlot(_ id: String) async throws {
+        try Task.checkCancellation()
+        if requestSlots.count < 8 { requestSlots.insert(id); return }
+        let deadline = Task {
+            do { try await Task.sleep(for: requestTimeout) } catch { return }
+            cancelRequestWaiter(id, error: URLError(.timedOut))
+        }
+        defer { deadline.cancel() }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled { continuation.resume(throwing: CancellationError()); return }
+                requestWaiters.append((id, continuation))
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancelRequestWaiter(id, error: CancellationError()) }
+        }
+    }
+
+    private func cancelRequestWaiter(_ id: String, error: Error) {
+        guard let index = requestWaiters.firstIndex(where: { $0.id == id }) else { return }
+        requestWaiters.remove(at: index).continuation.resume(throwing: error)
+    }
+
+    private func releaseRequestSlot(_ id: String) {
+        guard requestSlots.remove(id) != nil else { return }
+        if !requestWaiters.isEmpty {
+            let next = requestWaiters.removeFirst()
+            requestSlots.insert(next.id)
+            next.continuation.resume()
+        }
+    }
+
     private func perform(_ message: URLSessionWebSocketTask.Message, id: String, reportFailure: Bool = true) async throws -> Data {
         let socket = try await connection()
+        try await acquireRequestSlot(id)
+        var dispatched = false
+        defer { if !dispatched { releaseRequestSlot(id) } }
         try Task.checkCancellation()
+        guard self.socket === socket else { throw CancellationError() }
         idle?.cancel()
         let deadline = Task {
             try await Task.sleep(for: requestTimeout)
@@ -356,12 +396,14 @@ actor WorkshopSocketDecoder {
         defer { deadline.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
+                dispatched = true
                 pending[id] = continuation
                 requestStarted[id] = .now
                 if !reportFailure { silentRequests.insert(id) }
                 Task {
-                    guard pending[id] != nil else { return }
+                    guard pending[id] != nil else { releaseRequestSlot(id); return }
                     guard self.socket === socket else {
+                        releaseRequestSlot(id)
                         finish(id, with: .failure(URLError(.networkConnectionLost)))
                         return
                     }
@@ -414,6 +456,7 @@ actor WorkshopSocketDecoder {
                             try Task.checkCancellation()
                             guard let self, self.socket === opened else { return }
                             guard ["result", "failure", "event", "unwatched"].contains(frame.kind), let id = frame.id else { throw CocoaError(.coderReadCorrupt) }
+                            if frame.kind == "result" || frame.kind == "failure" { self.releaseRequestSlot(id) }
                             if let stream = self.streams[id] {
                                 if frame.kind == "failure" {
                                     self.streams[id] = nil
@@ -482,6 +525,9 @@ actor WorkshopSocketDecoder {
         opening?.cancel(); opening = nil
         reader?.cancel(); reader = nil
         socket?.closeWorkshop(); socket = nil
+        requestSlots.removeAll()
+        let queuedRequests = requestWaiters; requestWaiters.removeAll()
+        for entry in queuedRequests { entry.continuation.resume(throwing: error) }
         let waiting = binaryWaiters; binaryWaiters.removeAll()
         for entry in waiting { entry.continuation.resume(throwing: error) }
         let subscriptions = streams; streams.removeAll()

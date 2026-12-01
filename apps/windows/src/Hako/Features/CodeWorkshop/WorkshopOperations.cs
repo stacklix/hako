@@ -34,6 +34,7 @@ internal sealed class WorkshopJob
     public string InputMessage { get; set; } = "";
     public bool IsCompaction { get; set; }
     public string SessionName { get; set; } = "未命名会话";
+    public bool AutomaticTitle { get; set; }
     public string ReplySummary { get; set; } = "";
     public string[] ImageIds { get; set; } = [];
     public string? QuestionId { get; set; }
@@ -43,6 +44,7 @@ internal sealed class WorkshopJob
     public string Permission { get; set; } = "auto";
     public string ServiceTier { get; set; } = "";
     public string ReasoningEffort { get; set; } = "";
+    public string CollaborationMode { get; set; } = "";
     public string? EffectiveModel { get; set; }
     public string? EffectiveReasoningEffort { get; set; }
     public WorkshopContextUsage? ContextUsage { get; set; }
@@ -123,12 +125,11 @@ internal sealed partial class CodeWorkshop
         SignalChange();
     }
 
-    public Task<object?> StartAsync(JsonElement parameters, CancellationToken token)
+    public async Task<object?> StartAsync(JsonElement parameters, CancellationToken token)
     {
-        CodexJson.Keys(parameters, "requestId", "applicationId", "threadId", "name", "message", "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId");
+        CodexJson.Keys(parameters, "requestId", "applicationId", "threadId", "name", "message", "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId", "worktreeId", "collaborationMode");
         var id = OperationId(parameters, "requestId");
         var applicationId = CodexJson.Required(parameters, "applicationId", 16);
-        var cwd = ResolveApplication(applicationId);
         var images = ImageIds(parameters);
         var questionId = CodexJson.Text(parameters, "questionId");
         if (questionId.Length > 200) throw CodexJson.Invalid();
@@ -138,6 +139,7 @@ internal sealed partial class CodeWorkshop
         if (model.Length > 200) throw CodexJson.Invalid();
         var serviceTier = CodexJson.Text(parameters, "serviceTier");
         var reasoningEffort = ReasoningEffort(parameters);
+        var collaborationMode = CollaborationMode(parameters);
         if (serviceTier.Length > 100) throw CodexJson.Invalid();
         var permission = CodexJson.Text(parameters, "permission");
         if (permission.Length == 0) permission = "auto";
@@ -153,9 +155,12 @@ internal sealed partial class CodeWorkshop
         var name = CodexJson.Text(parameters, "name");
         if (name.Length > 120) throw CodexJson.Invalid();
         var identity = applicationId + "\n" + threadId + "\n" + name + "\n" + message;
-        foreach (var key in new[] { "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId" })
+        foreach (var key in new[] { "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId", "worktreeId", "collaborationMode" })
             if (parameters.TryGetProperty(key, out var option)) identity += "\n" + key + ":" + option.GetRawText();
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        var worktreeId = CodexJson.Text(parameters, "worktreeId");
+        if (worktreeId.Length > 16 || threadId.Length > 0 && worktreeId.Length > 0) throw CodexJson.Invalid();
+        string cwd = "";
         token.ThrowIfCancellationRequested();
         lock (gate)
         {
@@ -167,7 +172,30 @@ internal sealed partial class CodeWorkshop
             {
                 var old = GetJob(id);
                 if (old.Fingerprint != fingerprint) throw new WorkshopException("codex_request_conflict", "请求 ID 已用于其他消息，请先确认原消息结果。");
-                return Task.FromResult<object?>(Summary(old));
+                return Summary(old);
+            }
+            if (threadId.Length > 0 && jobs.Values.Any(job => (job.Active || job.State is "queued" or "paused" or "steering") && job.ThreadId == threadId))
+                throw new WorkshopException("codex_busy", "此会话已有执行中或待处理的任务，请在该任务中追加消息。");
+            if (threadId.Length > 0 && changingArchive.Contains(threadId))
+                throw new WorkshopException("codex_busy", "会话正在归档或删除，请稍后再发送消息。");
+            RequireThreadAccess(threadId);
+            var sourceThread = parentThreadId.Length > 0 ? parentThreadId : threadId;
+            if (sourceThread.Length > 0)
+                cwd = threadWorkspaces.GetValueOrDefault(sourceThread) ?? jobs.Values.Where(job => job.ThreadId == sourceThread && job.Cwd.Length > 0)
+                    .OrderByDescending(job => job.QueueOrder).Select(job => job.Cwd).FirstOrDefault() ?? "";
+        }
+        // Existing/forked sessions resolve their native cwd in the worker. A
+        // metadata outage must not prevent durable acceptance or change cwd.
+        if (threadId.Length == 0 && parentThreadId.Length == 0) cwd = await ResolveWorkspaceAsync(parameters, token);
+        using var workspace = cwd.Length == 0 ? null : AcquireWorkspace(cwd);
+        lock (gate)
+        {
+            // Concurrent retries may both have read workspace metadata.
+            if (jobs.ContainsKey(id) || File.Exists(JobPath(id)))
+            {
+                var old = GetJob(id);
+                if (old.Fingerprint != fingerprint) throw new WorkshopException("codex_request_conflict", "请求 ID 已用于其他消息。");
+                return Summary(old);
             }
             if (threadId.Length > 0 && changingArchive.Contains(threadId))
                 throw new WorkshopException("codex_busy", "会话正在归档，请稍后再发送消息。");
@@ -182,8 +210,9 @@ internal sealed partial class CodeWorkshop
                 SystemPrompt = systemPrompt,
                 ParentThreadId = parentThreadId.Length > 0 ? parentThreadId : null,
                 ThreadId = threadId.Length > 0 ? threadId : null, InputMessage = message, ImageIds = images,
-                SessionName = name.Length > 0 ? NotificationText(name, 120) : "未命名会话",
-                Model = model, Permission = permission, ServiceTier = serviceTier, ReasoningEffort = reasoningEffort, QueueOrder = DateTime.UtcNow.Ticks };
+                SessionName = name.Length > 0 ? NotificationText(name, 120) : NotificationText(message.Length > 0 ? message : "新会话", 120),
+                AutomaticTitle = name.Length == 0 && threadId.Length == 0 && parentThreadId.Length == 0,
+                Model = model, Permission = permission, ServiceTier = serviceTier, ReasoningEffort = reasoningEffort, CollaborationMode = collaborationMode, QueueOrder = DateTime.UtcNow.Ticks };
             Persist(job);
             jobs.Add(id, job);
             try { Append(job, new("item", id, message + (images.Length > 0 ? $"\n[图片 × {images.Length}]" : ""), "user", QuestionId: job.QuestionId)); }
@@ -195,27 +224,29 @@ internal sealed partial class CodeWorkshop
                 throw new WorkshopException("codex_storage_failed", job.Message);
             }
             job.Worker = Task.Run(() => ExecuteAsync(job, name, message, model, permission, images, serviceTier));
-            return Task.FromResult<object?>(Summary(job));
+            return Summary(job);
         }
     }
 
     private static long? ProcessingFinishedAt(WorkshopJob job) =>
         job.State is "completed" or "failed" or "interrupted" && job.FinishedAt > 0 ? job.FinishedAt : null;
 
-    private static object Summary(WorkshopJob job) => new { job.Id, job.ApplicationId, job.ThreadId, job.TurnId,
-        job.State, job.Message, job.StartedAt, finishedAt = ProcessingFinishedAt(job),
+    private static object Summary(WorkshopJob job) => new { job.Id, job.ApplicationId, job.ThreadId, job.TurnId, cwd = job.Cwd.Length == 0 ? null : job.Cwd,
+        job.State, job.Message, job.StartedAt, title = job.SessionName, finishedAt = ProcessingFinishedAt(job),
         model = job.EffectiveModel, reasoningEffort = job.EffectiveReasoningEffort };
 
     private async Task ExecuteAsync(WorkshopJob job, string name, string message, string model, string permission, string[] images, string serviceTier)
     {
         var startupStage = "启动 Codex";
         CodexAppServer? predictionServer = null;
+        FileStream? workspace = null;
         try
         {
+            if (job.ThreadId is null && job.ParentThreadId is null) workspace = AcquireWorkspace(job.Cwd);
             CancelPredictions(job.ThreadId);
             RequireThreadAccess(job.ThreadId);
             using var acquisition = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token, job.WorkerWait.Token);
-            var configuration = JsonSerializer.Serialize(new { permission, model, serviceTier, job.ReasoningEffort });
+            var configuration = JsonSerializer.Serialize(new { permission, model, serviceTier, job.ReasoningEffort, job.CollaborationMode });
             await using (var worker = await workers.AcquireAsync(job.ThreadId, configuration, acquisition.Token))
             {
                 var server = worker.Server;
@@ -244,7 +275,11 @@ internal sealed partial class CodeWorkshop
                             var parent = await ThreadAsync(job.ParentThreadId, false, stopping.Token);
                             if (ApplicationFor(CodexJson.Text(parent, "cwd"))?.Id != job.ApplicationId || SidechatRoot(job.ParentThreadId) is not null)
                                 throw new WorkshopException("codex_workspace_invalid", "侧聊来源与所选主会话不一致。");
-                            job.Cwd = CodexJson.Text(parent, "cwd");
+                            var parentCwd = CodexJson.Text(parent, "cwd");
+                            if (job.Cwd.Length > 0 && !string.Equals(NormalizeWorkspacePath(job.Cwd), NormalizeWorkspacePath(parentCwd), StringComparison.OrdinalIgnoreCase))
+                                throw new WorkshopException("codex_workspace_invalid", "来源会话的工作目录已变化，请刷新后重试。");
+                            job.Cwd = parentCwd;
+                            workspace = AcquireWorkspace(job.Cwd);
                             options["cwd"] = job.Cwd;
                             options["threadId"] = job.ParentThreadId;
                             options["excludeTurns"] = true;
@@ -289,7 +324,10 @@ internal sealed partial class CodeWorkshop
                         var thread = await ThreadAsync(job.ThreadId, false, stopping.Token);
                         var cwd = CodexJson.Text(thread, "cwd");
                         if (ApplicationFor(cwd)?.Id != job.ApplicationId) throw new WorkshopException("codex_workspace_invalid", "会话与所选应用不一致，请刷新会话列表。");
+                        if (job.Cwd.Length > 0 && !string.Equals(NormalizeWorkspacePath(job.Cwd), NormalizeWorkspacePath(cwd), StringComparison.OrdinalIgnoreCase))
+                            throw new WorkshopException("codex_workspace_invalid", "会话的工作目录已变化，请刷新后重试。");
                         job.Cwd = cwd;
+                        workspace = AcquireWorkspace(cwd);
                         var threadName = CodexJson.Text(thread, "name");
                         var preview = CodexJson.Text(thread, "preview");
                         job.SessionName = NotificationText(threadName.Length > 0 ? threadName : preview.Length > 0 ? preview : "未命名会话", 120);
@@ -330,6 +368,7 @@ internal sealed partial class CodeWorkshop
                         if (model.Length > 0) turnOptions["model"] = model;
                         if (serviceTier.Length > 0) turnOptions["serviceTier"] = serviceTier;
                         if (job.ReasoningEffort.Length > 0) turnOptions["effort"] = job.ReasoningEffort;
+                        AddCollaborationMode(turnOptions, job, settings);
                         startupStage = "启动轮次";
                         JsonElement turn = default;
                         try { turn = await server.RequestAsync("turn/start", turnOptions, stopping.Token); }
@@ -409,6 +448,7 @@ internal sealed partial class CodeWorkshop
                 { queryLog.Write("operation/reconcile", 0, 0, recoveryError.GetType().Name); }
             }
         }
+        finally { workspace?.Dispose(); }
     }
 
     private void BindTurn(WorkshopJob job, string turnId)
@@ -604,7 +644,7 @@ internal sealed partial class CodeWorkshop
                 cursor += size; bytes += size;
             }
             var approvals = job.Approvals.Values.Select(value => value.Approval).Take(1).ToArray();
-            var files = artifacts.Values.Where(value => value.ThreadId == job.ThreadId).Take(20).ToArray();
+            var files = job.ThreadId is null ? [] : DiscoverArtifacts(job.ThreadId, job.Cwd, events);
             object Page() => new
             {
                 operation = GroupSummary(root), events, cursor, hasMore = cursor < stream.Length,
@@ -612,11 +652,11 @@ internal sealed partial class CodeWorkshop
             };
             while (JsonSerializer.SerializeToUtf8Bytes(Page(), WorkshopProtocol.Json).Length > 56 * 1024)
             {
-                if (files.Length > 0) { files = files[..^1]; continue; }
-                if (events.Count == 0) throw new WorkshopException("codex_response_large", "Codex 的交互请求超出消息限制，请在电脑上处理该请求。");
+                if (events.Count <= 1) throw new WorkshopException("codex_response_large", "Codex 的交互请求超出消息限制，请在电脑上处理该请求。");
                 cursor -= lineSizes[^1];
                 lineSizes.RemoveAt(lineSizes.Count - 1);
                 events.RemoveAt(events.Count - 1);
+                files = job.ThreadId is null ? [] : DiscoverArtifacts(job.ThreadId, job.Cwd, events);
             }
             return Page();
         }

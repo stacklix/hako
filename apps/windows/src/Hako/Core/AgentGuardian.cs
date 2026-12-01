@@ -23,6 +23,8 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
     private string? lastMessage;
     private int lastRunningProcess;
     private Task? updateWork;
+    private Task<AgentUpdateCandidate?>? githubWork;
+    private string? localRevision;
     private DateTime pendingRevision;
     private string Root => AgentGuardianControl.DirectoryFor(options.ProfileDirectory);
     private string PathFor(string name) => System.IO.Path.Combine(Root, name);
@@ -86,8 +88,11 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
     {
         if (!CanAcquireUpdateLock()) { Status("maintenance", "正在更新，暂停拉起主 Agent。"); return; }
         if (File.Exists(PathFor("transaction.json"))) { await RecoverAsync(token); return; }
-        var hasPending = File.Exists(PathFor("pending-update.json"));
-        if (hasPending && File.GetLastWriteTimeUtc(PathFor("pending-update.json")) != pendingRevision)
+        var local = AgentInstallQueue.Next(options.ProfileDirectory);
+        if (local?.Id != localRevision) { localRevision = local?.Id; nextUpdate = default; }
+        if (githubWork?.IsCompleted == true) nextUpdate = default;
+        var hasPending = local is not null || File.Exists(PathFor("pending-update.json"));
+        if (File.Exists(PathFor("pending-update.json")) && File.GetLastWriteTimeUtc(PathFor("pending-update.json")) != pendingRevision)
         { pendingRevision = File.GetLastWriteTimeUtc(PathFor("pending-update.json")); nextUpdate = default; }
         if (DateTimeOffset.UtcNow >= nextUpdate && (updateWork is null || updateWork.IsCompleted))
         {
@@ -144,15 +149,28 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
     }
     private async Task CheckUpdatesAsync(CancellationToken token)
     {
+        AgentUpdateCandidate? candidate = null;
         try
         {
-            var candidate = Pending() ?? await source.LatestAsync(token);
+            candidate = AgentInstallQueue.Next(options.ProfileDirectory)?.Candidate ?? Pending();
+            if (candidate is null)
+            {
+                // A slow release check never holds a local installation behind GitHub.
+                githubWork ??= source.LatestAsync(token);
+                if (!githubWork.IsCompleted) return;
+                var completed = githubWork; githubWork = null;
+                candidate = await completed;
+            }
             if (candidate is not null) await TryUpdateAsync(candidate, token);
             else updateState = "no_release";
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or System.Net.Http.HttpRequestException or OperationCanceledException or
             UnauthorizedAccessException or InvalidOperationException or Win32Exception or TimeoutException or ArgumentException or FormatException or System.Collections.Generic.KeyNotFoundException)
-        { updateState = "source_unavailable"; lastMessage = "更新检查未完成，将稍后重试（" + error.GetType().Name + "）。"; }
+        {
+            updateState = "source_unavailable"; lastMessage = "更新检查未完成，将稍后重试（" + error.GetType().Name + "）。";
+            if (candidate?.InstallationId is not null && !File.Exists(PathFor("transaction.json")) && error is not OperationCanceledException)
+                AgentInstallQueue.Report(options.ProfileDirectory, candidate, "failed", "候选更新检查失败，未替换主程序。", error: error.Message);
+        }
     }
     private AgentUpdateCandidate? Pending()
     {
@@ -171,31 +189,54 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
         if (File.Exists(options.TargetPath) && Hash(options.TargetPath) == candidate.Sha256)
         {
             using var cleanupLease = AcquireUpdateLock();
-            if (cleanupLease is not null) ClearPending(candidate.Sha256);
+            if (cleanupLease is null) return;
+            ClearPending(candidate.Sha256);
+            if (candidate.InstallationId is not null)
+            {
+                var ready = await Cli(options.TargetPath, ["status"], token);
+                if (!ready.Running) { await LaunchAsync(token); ready = await Cli(options.TargetPath, ["status"], token); }
+                if (!ready.Ok || !ready.Running) throw new IOException("Installed Agent is not ready.");
+                AgentInstallQueue.Report(options.ProfileDirectory, candidate, "complete", "此版本已安装，正式程序已就绪。", ready.ProcessId);
+            }
             updateState = "current"; return;
         }
-        if (saved.RejectedHash == candidate.Sha256) { updateState = "rejected"; return; }
+        if (saved.RejectedHash == candidate.Sha256 && candidate.InstallationId is null) { updateState = "rejected"; return; }
         if (candidate.BuildId != 0 && candidate.BuildId <= saved.InstalledBuild) { updateState = "current"; return; }
         var installedVersion = File.Exists(options.TargetPath) ? ReleaseVersion(productVersion is null
             ? FileVersionInfo.GetVersionInfo(options.TargetPath).ProductVersion : productVersion(options.TargetPath)) : null;
         var candidateVersion = ReleaseVersion(candidate.Version);
         if (candidateVersion is null || installedVersion is not null && candidateVersion <= installedVersion)
-        { updateState = "older_release"; return; }
+        {
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "failed", "候选版本必须高于已安装版本；相同版本的不同产物不能覆盖安装。",
+                error: "release_version_not_newer");
+            updateState = "older_release"; return;
+        }
         // The candidate itself supplies the compatibility contract, before any stop or replacement.
+        AgentInstallQueue.Report(options.ProfileDirectory, candidate, "checking", "正在由候选程序检查服务端兼容性。", error: null);
         var preflight = await Cli(candidate.Path, ["--check-server-version"], token);
-        if (!preflight.Ok) { updateState = "waiting_server"; lastMessage = "候选更新尚未通过服务端版本检查，保留当前 Agent。"; return; }
+        if (!preflight.Ok) {
+            updateState = "waiting_server"; lastMessage = "候选更新尚未通过服务端版本检查，保留当前 Agent。";
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "waiting_server", preflight.Message ?? lastMessage); return;
+        }
         using var ownership = AcquireUpdateLock();
-        if (ownership is null) { updateState = "maintenance"; return; }
-        if (candidate.BuildId == 0 && Pending()?.Sha256 != candidate.Sha256) return;
-        if (candidate.BuildId != 0 && File.Exists(PathFor("pending-update.json"))) return;
+        if (ownership is null) {
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "queued", "正在等待另一个更新事务完成。");
+            updateState = "maintenance"; return;
+        }
+        if (candidate.InstallationId is { } localId && AgentInstallQueue.Read(options.ProfileDirectory, localId)?.Finished != false) return;
+        if (candidate.BuildId == 0 && candidate.InstallationId is null && Pending()?.Sha256 != candidate.Sha256) return;
+        if (candidate.BuildId != 0 && (File.Exists(PathFor("pending-update.json")) || AgentInstallQueue.Next(options.ProfileDirectory) is not null)) return;
         preflight = await Cli(candidate.Path, ["--check-server-version"], token);
-        if (!preflight.Ok) { updateState = "waiting_server"; return; }
+        if (!preflight.Ok) {
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "waiting_server", preflight.Message ?? "服务端版本尚不兼容，继续等待。");
+            updateState = "waiting_server"; return;
+        }
         var session = ReadSession();
         using var current = FindProcess(session);
         var pending = candidate.BuildId == 0 ? AgentGuardianControl.Read<AgentPendingUpdate>(PathFor("pending-update.json")) : null;
         var laterManualStop = pending is not null && Paused(session) &&
             (session?.EndedAt > pending.CreatedAt || File.Exists(PathFor("paused.json")) && File.GetLastWriteTimeUtc(PathFor("paused.json")) > pending.CreatedAt.UtcDateTime);
-        var restart = current is not null || !Paused(session) || pending?.RestartAfterUpdate == true && !laterManualStop;
+        var restart = candidate.InstallationId is not null || current is not null || !Paused(session) || pending?.RestartAfterUpdate == true && !laterManualStop;
         var record = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(options.TargetPath)!, "updates", "guardian-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(record);
         var backup = System.IO.Path.Combine(record, "Kage-previous.exe");
@@ -203,12 +244,15 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
         if (oldHash.Length != 0) File.Copy(options.TargetPath, backup);
         var journal = new Journal(backup, oldHash, candidate, restart, DateTimeOffset.UtcNow);
         AgentGuardianControl.Write(PathFor("transaction.json"), journal);
+        AgentInstallQueue.Report(options.ProfileDirectory, candidate, "stopping", "兼容性检查通过，正在停止旧版程序。", backup: backup);
         AgentGuardianControl.BeginMaintenance(options.ProfileDirectory, current?.Id ?? 0);
         try
         {
             await NotifyAsync(journal, "started", false);
             if (current is not null) await StopAsync(current, token);
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "installing", "正在校验并替换正式安装文件。");
             Replace(candidate.Path, candidate.Sha256);
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "starting", "正在启动新版并回查本机接口。");
             if (restart) await LaunchAsync(token);
             Save(saved with { InstalledBuild = Math.Max(saved.InstalledBuild, candidate.BuildId), RejectedHash = null, Failures = 0 });
             AgentGuardianControl.Write(PathFor("installed.json"), new AgentInstallStamp(candidate.Sha256, DateTimeOffset.UtcNow));
@@ -216,8 +260,9 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
             ClearPending(candidate.Sha256);
             FinishTransaction();
             await NotifyAsync(journal, "completed", restart);
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "complete", "新版已安装，正式程序已通过启动回查。", ReadSession()?.ProcessId, backup);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             try { await RollbackAsync(journal, CancellationToken.None); }
             finally { await NotifyAsync(journal, "failed", false); }
@@ -225,6 +270,7 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
             ClearPending(candidate.Sha256);
             updateState = "rolled_back"; lastMessage = "候选更新启动失败，已恢复原文件。";
             FinishTransaction();
+            AgentInstallQueue.Report(options.ProfileDirectory, candidate, "rolled_back", lastMessage, ReadSession()?.ProcessId, backup, error.Message);
         }
     }
     private async Task RecoverAsync(CancellationToken token)
@@ -238,6 +284,7 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
         Save(saved with { RejectedHash = journal.Candidate.Sha256 });
         ClearPending(journal.Candidate.Sha256);
         FinishTransaction();
+        AgentInstallQueue.Report(options.ProfileDirectory, journal.Candidate, "recovered", "上次更新中断，已恢复原版本。", ReadSession()?.ProcessId, journal.Backup, "installation_interrupted");
         updateState = "recovered";
         Status("recovered", "已恢复上次中断的更新事务。");
     }
@@ -316,7 +363,7 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
         }
         finally { if (!ready && !process.HasExited) { process.Kill(); await process.WaitForExitAsync(CancellationToken.None); } }
     }
-    private sealed record Reply(bool Ok, bool Running, int ProcessId);
+    private sealed record Reply(bool Ok, bool Running, int ProcessId, string? Message = null);
     private async Task<Reply> Cli(string executable, string[] arguments, CancellationToken token)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
@@ -335,7 +382,8 @@ internal sealed class AgentGuardian(AgentGuardianOptions options, IAgentUpdateSo
         var running = false; var id = 0;
         if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
         { if (data.TryGetProperty("running", out var value)) running = value.GetBoolean(); if (data.TryGetProperty("processId", out value) && value.ValueKind == JsonValueKind.Number) id = value.GetInt32(); }
-        return new Reply(ok, running, id);
+        return new Reply(ok, running, id, root.TryGetProperty("error", out var failure) && failure.ValueKind == JsonValueKind.Object
+            && failure.TryGetProperty("message", out var message) ? message.GetString() : null);
     }
     private Session? ReadSession() => AgentGuardianControl.Read<Session>(System.IO.Path.Combine(options.ProfileDirectory, "logs", "agent-session.json"));
     private Process? FindProcess(Session? session)

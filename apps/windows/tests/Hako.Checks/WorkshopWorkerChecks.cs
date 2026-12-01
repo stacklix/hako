@@ -189,11 +189,15 @@ internal static class WorkshopWorkerChecks
                             Check(CodexJson.Text(prediction, "sourceTurnId") == CodexJson.Text(operation, "turnId"), "Prediction crossed turn boundaries");
                     } while (CodexJson.Text(prediction, "text") != "查看修改");
                 }
+                var named = Json((await service.OperationAsync(Json(new { operationId = first.Job }), default))!).GetProperty("operation");
+                Check(CodexJson.Text(named, "title") == "自动生成标题", "Unnamed session did not receive a generated title");
+                await service.RenameAsync(Json(new { threadId = first.Thread, applicationId, name = "我的标题" }), default);
                 // The fixture reports Held even while idle, matching a real retained writer.
                 var access = Json((await service.ThreadAccessAsync(Json(new { threadId = first.Thread, applicationId }), default))!);
                 Check(CodexJson.Text(access, "state") == "workshop", "Idle owned writer was mistaken for an external client");
                 var before = starts;
                 await Send(first.Thread);
+                Check(File.ReadAllText(Path.Combine(project, "name-" + first.Thread)) == "我的标题", "Later rounds replaced a manual title");
                 Check(starts == before, "Second round restarted the worker or metadata process");
                 var queuedId = Guid.NewGuid().ToString();
                 var waiting = await Send(first.Thread, "wait");
@@ -215,6 +219,44 @@ internal static class WorkshopWorkerChecks
                 var logs = Directory.GetFiles(directory, "*.rpc").SelectMany(File.ReadAllLines).ToArray();
                 Check(logs.Count(line => line == "thread/start " + first.Thread) == 1 &&
                     !logs.Contains("thread/resume " + first.Thread), "Retained rounds unnecessarily resumed/reloaded the thread");
+            }
+            await using (var service = new CodeWorkshop(Path.Combine(directory, "titles"), code, directory, Start, _ => CodexWriterState.Free))
+            {
+                async Task<JsonElement> Ready(string id)
+                {
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    while (true)
+                    {
+                        var operation = Json((await service.OperationAsync(Json(new { operationId = id }), deadline.Token))!).GetProperty("operation");
+                        if (CodexJson.Text(operation, "state") == "completed" && !operation.GetProperty("predictionPending").GetBoolean()) return operation;
+                        await Task.Delay(10, deadline.Token);
+                    }
+                }
+                var explicitId = Guid.NewGuid().ToString();
+                await service.StartAsync(Json(new { requestId = explicitId, applicationId, name = "自定义名称", message = "complete" }), default);
+                var explicitTitle = await Ready(explicitId);
+                Check(CodexJson.Text(explicitTitle, "title") == "自定义名称", "Explicit creation title was replaced");
+                var hold = Path.Combine(project, "title-hold");
+                var entered = Path.Combine(project, "title-entered");
+                File.WriteAllText(hold, "hold");
+                try
+                {
+                    var pendingId = Guid.NewGuid().ToString();
+                    await service.StartAsync(Json(new { requestId = pendingId, applicationId, message = "complete" }), default);
+                    var done = await Wait(service, pendingId, "completed");
+                    using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+                        while (!File.Exists(entered)) await Task.Delay(10, deadline.Token);
+                    var thread = CodexJson.Text(done, "threadId");
+                    await service.RenameAsync(Json(new { threadId = thread, applicationId, name = "手动命名优先" }), default);
+                    File.Delete(hold);
+                    var renamed = await Ready(pendingId);
+                    Check(CodexJson.Text(renamed, "title") == "手动命名优先" &&
+                        File.ReadAllText(Path.Combine(project, "name-" + thread)) == "手动命名优先", "In-flight generation overwrote a manual rename");
+                    var requests = Directory.GetFiles(directory, "*.rpc").SelectMany(File.ReadAllLines).ToArray();
+                    Check(requests.Count(line => line == "turn/start " + thread) == 1, "Naming inserted an extra actionable conversation turn");
+                }
+                finally { File.Delete(hold); File.Delete(entered); }
+                Console.WriteLine("PASS: automatic first-content titles, explicit creation names, manual rename during sampling and no extra user turn");
             }
             // On a new service, a previously persisted thread must resume once.
             await using (var service = new CodeWorkshop(Path.Combine(directory, "reopened"), code, directory, Start, _ => CodexWriterState.Free))
@@ -370,18 +412,29 @@ internal static class WorkshopWorkerChecks
             }
             var threadId = CodexJson.Text(parameters, "threadId");
             File.AppendAllText(log, method + " " + (method == "thread/start" ? loaded : threadId) + "\n");
-            var thread = new { id = threadId.Length > 0 ? threadId : loaded, cwd = project, name = "Retained fixture", status = new { type = "idle" } };
+            var namedId = threadId.Length > 0 ? threadId : loaded;
+            var namePath = Path.Combine(project, "name-" + namedId);
+            if (method == "thread/name/set") File.WriteAllText(namePath, CodexJson.Text(parameters, "name"));
+            var thread = new { id = namedId, cwd = project, name = File.Exists(namePath) ? File.ReadAllText(namePath) : "", status = new { type = "idle" } };
             if (method == "turn/start")
             {
                 Check(loaded == threadId, "Turn was started without loading the target thread");
                 turn = Environment.ProcessId + "-" + ++sequence;
+            }
+            if (method == "thread/sample" && CodexJson.Text(parameters, "prompt").Contains("JSON object", StringComparison.Ordinal) &&
+                File.Exists(Path.Combine(project, "title-hold")))
+            {
+                File.WriteAllText(Path.Combine(project, "title-entered"), "entered");
+                while (File.Exists(Path.Combine(project, "title-hold"))) await Task.Delay(10);
             }
             object result = method switch
             {
                 "probe" => new { pid = Environment.ProcessId },
                 "thread/start" or "thread/resume" => new { thread, model = "fixture", reasoningEffort = "medium" },
                 "thread/read" => new { thread },
-                "thread/sample" => new { sourceTurnId = CodexJson.Text(parameters, "expectedTurnId"), text = "查看修改" },
+                "thread/sample" => new { sourceTurnId = CodexJson.Text(parameters, "expectedTurnId"), text =
+                    CodexJson.Text(parameters, "prompt").Contains("JSON object", StringComparison.Ordinal)
+                        ? "{\"title\":\"自动生成标题\",\"nextMessage\":\"查看修改\"}" : "查看修改" },
                 "turn/start" => new { turn = new { id = turn, status = "inProgress" } },
                 "thread/turns/list" => new { data = Array.Empty<object>(), nextCursor = (string?)null },
                 _ => new { }

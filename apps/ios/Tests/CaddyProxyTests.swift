@@ -9,7 +9,7 @@ import Foundation
             catch { fatalError("Unexpected error type") }
         }
         var api = CaddyProxyRule(id: "api", name: "API", match: .init(pathMode: .prefix, path: "/foo", headers: [.init(name: "x-app-token", value: "fixture.a+b*value")]), stripPrefix: true)
-        var console = CaddyProxyRule(id: "console", name: "Console", match: .init(pathMode: .any, path: "", headers: [.init(name: "X-App-Token", value: "other"), .init(name: "X-Service", value: "console")]))
+        var console = CaddyProxyRule(id: "console", name: "Console", match: .init(pathMode: .any, path: "", headers: [.init(name: "X-App-Token", value: "other"), .init(name: "X-App-Id", value: "console")]))
         console.enabled = false
         var config = CaddyProxyConfiguration(sites: [.init(id: "public", name: "Public", listen: ":18081", rules: [api, console]), .init(id: "lan", name: "LAN", listen: ":18082", rules: [.init(id: "api", name: "LAN API")])])
         _ = try config.validated()
@@ -27,17 +27,34 @@ import Foundation
         let winner = config.sites[0].rules.first { $0.matches(path: "/foo", headers: headers) }
         precondition(winner?.id == "api")
         precondition(config.protectedRequestHeaders.filter { $0 == "X-App-Token" }.count == 1)
-        precondition(!config.protectedRequestHeaders.contains("X-Service"), "Service is explicitly allowed in access logs")
+        precondition(!config.protectedRequestHeaders.contains("X-App-Id"), "Service is explicitly allowed in access logs")
 
         var service = CaddyProxyRule.new(.service)
         service.id = "service"; service.name = "Qinglong"; service.service = "qinglong"; service.token = "fixture-token"
+        service.upstream = .init(host: "qinglong", port: 5700)
+        try service.validate()
+        let generatedToken = CaddyProxyToken.generate()
+        precondition(generatedToken.utf8.count == 64 && generatedToken.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) })
+        var generatedRule = service
+        generatedRule.token = generatedToken
+        try generatedRule.validate()
+        precondition(generatedRule.authorizes(headers: ["X-App-Id": service.service, "X-App-Token": generatedToken]))
+        precondition(!generatedRule.authorizes(headers: ["X-App-Id": service.service, "X-App-Token": "wrong"]))
+        let restoredRule = try JSONDecoder().decode(CaddyProxyRule.self, from: JSONEncoder().encode(generatedRule))
+        precondition(restoredRule.token == generatedToken, "Generated token survives draft serialization without changing its format")
         var publicPath = CaddyProxyRule(id: "public-path", name: "Public", match: .init(pathMode: .prefix, path: "/foo"))
         let site = CaddyProxySite(id: "priority", name: "Priority", listen: ":18083", rules: [publicPath, service, api])
-        let serviceHeaders = ["x-service": "qinglong", "x-app-token": "fixture-token"]
+        let serviceHeaders = ["x-app-id": "qinglong", "x-app-token": "fixture-token"]
         precondition(site.selectedRule(path: "/foo", headers: serviceHeaders)?.id == "service", "Service wins even when path was earlier")
         precondition(service.authorizes(headers: serviceHeaders))
-        precondition(!service.authorizes(headers: ["X-Service": "qinglong", "X-App-Token": "wrong"]))
-        precondition(site.selectedRule(path: "/foo", headers: ["X-Service": "unknown"]) == nil, "Unknown Service must never reach public paths")
+        precondition(!service.authorizes(headers: ["X-App-Id": "qinglong", "X-App-Token": "wrong"]))
+        precondition(site.selectedRule(path: "/foo", headers: ["X-App-Id": "unknown"]) == nil, "Unknown Service must never reach public paths")
+        precondition(site.selectedRule(path: "/foo", headers: ["x-aPP-iD": "qinglong"])?.id == service.id, "App ID Header names are case insensitive")
+        precondition(CaddyProxySite(rules: [service]).selectedRule(path: "/foo", headers: ["X-Service": "qinglong"]) == nil, "Old Header names must not select an application")
+        var legacy = service
+        legacy.match.headers[legacy.match.headers.firstIndex { $0.name == "X-App-Id" }!].name = "X-Service"
+        do { try legacy.validate(); fatalError("Old routing Header accepted") }
+        catch let error as CaddyProxyError { precondition(error.message == "无法识别此规则配置。") }
         precondition(site.selectedRule(path: "/foo", headers: [:])?.id == publicPath.id)
         precondition(site.selectedRule(path: "/foobar", headers: [:]) == nil)
         precondition(!api.authorizes(headers: [:]))
@@ -61,23 +78,26 @@ import Foundation
         precondition(generated.contains(#"`literal\slash"quote`"#), "Token characters must remain literal")
         precondition(generated.hasPrefix(empty.prefix) && generated.hasSuffix(empty.suffix), "Keep unmanaged bytes including CRLF")
         let document = try CaddyProxyDocument(source: generated)
-        precondition(document.configuration == config)
+        let rereadGenerated = try document.generated(document.configuration)
+        precondition(rereadGenerated == generated, "Directly parsed tables must regenerate without losing names, disabled rows or options")
         let regenerated = try document.generated(config)
         precondition(regenerated == generated, "Generation must be idempotent")
         precondition(generated.components(separatedBy: "(access_log)").count == 2)
         precondition(generated.components(separatedBy: "reverse_proxy ").count == 3, "One shared HTTP proxy per listener, not per service")
         precondition(!generated.contains("handle @r"))
-        precondition(generated.components(separatedBy: "    map ").count == 5, "Only two routing maps per listener")
+        precondition(generated.components(separatedBy: "\tmap ").count == 5, "Only two routing maps per listener")
         precondition(!generated.contains("hako_spublic_backend"), "Request-local parameter names stay readable")
         precondition(generated.contains("map {path}") && generated.contains("(/|$)"))
         precondition(generated.contains("uri @strip_path strip_prefix") && generated.contains("{vars.prefix}"))
-        precondition(generated.contains("map {header.X-Service}") && generated.contains("fixture.a+b*value"))
+        precondition(generated.contains("map {header.X-App-Id}") && generated.contains("fixture.a+b*value"))
         precondition(!generated.contains("import access_log hako_spublic_rconsole"), "Disabled rules are absent from routing")
         precondition(generated.contains("request>headers>Authorization delete"))
         precondition(generated.contains("request>headers>Proxy-Authorization delete"))
         precondition(generated.contains("request>headers>Cookie delete"))
         precondition(generated.contains("resp_headers>Set-Cookie delete"), "Caddy's response fields are resp_headers")
-        precondition(!generated.contains("request>headers>X-Service delete"))
+        precondition(!generated.contains("request>headers>X-App-Id delete"))
+        precondition(generated.contains("log_append <X-App-Id {header.X-App-Id}") && generated.contains("-X-App-Id"))
+        precondition(!generated.contains("X-Service"), "Generated routing, logging and Header removal must all use X-App-Id")
         for key in ["hako_spublic_access", "hako_slan_access"] {
             precondition(generated.contains("import access_log " + key) && generated.contains("log_name " + key))
         }
@@ -85,15 +105,39 @@ import Foundation
         precondition(!generated.contains("log_name @") && !generated.contains("{rule}"))
         precondition(generated.contains("log_append <service {service}"))
         let preview = try document.preview(config)
-        precondition(preview.contains("map {header.X-Service}") && !preview.contains(CaddyProxyDocument.metadata))
+        precondition(preview.contains("map {header.X-App-Id}") && !preview.contains("# hako:config "))
         precondition(preview.contains(CaddyProxyDocument.quote("fixture.a+b*value")), "Preview uses the real escaped Header value")
         precondition(!preview.contains("handwritten prefix") && !preview.contains("handwritten suffix"))
         let fullPreview = try document.preview(config, scope: .full)
         precondition(fullPreview.hasPrefix(empty.prefix) && fullPreview.hasSuffix(empty.suffix))
-        let shownMetadata = try document.preview(config, includeMetadata: true)
-        precondition(shownMetadata.contains(CaddyProxyDocument.metadata))
-        let encoded = try JSONEncoder().encode(config).base64EncodedString()
-        precondition(!preview.contains(encoded), "Opaque metadata is collapsed by default")
+        precondition(!generated.contains("# hako:config "), "No encoded configuration is generated")
+        precondition(generated.contains("# disabled"), "Disabled rows stay readable in the actual file")
+        precondition(document.configuration.sites[0].rules.contains { !$0.enabled && $0.service == "console" })
+        let handwritten = generated.replacingOccurrences(of: "127.0.0.1:8080", with: "192.168.0.9:9090").replacingOccurrences(of: "\tmap ", with: "  map ")
+        let edited = try CaddyProxyDocument(source: handwritten)
+        precondition(edited.configuration.sites[1].rules[0].upstream.host == "192.168.0.9" && edited.configuration.sites[1].rules[0].upstream.port == 9090, "Manual table changes are read directly")
+        precondition(edited.original(scope: .full) == handwritten && edited.original(scope: .managed).contains("192.168.0.9:9090"))
+        let unchangedPreview = try edited.preview(edited.configuration, scope: .full)
+        precondition(unchangedPreview == handwritten, "Unedited rules must not invent formatting-only differences while Apply is disabled")
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "level INFO", with: "level DEBUG")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "request>headers>X-App-Token delete", with: "request>headers>X-Other delete")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "respond @denied \"Unauthorized\" 401", with: "respond @denied \"Unauthorized\" 403")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "# disabled", with: "# disabled malformed")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "map {header.X-App-Id}", with: "map {header.Unknown}")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "(/|$)", with: ".*")) }
+        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "reverse_proxy {vars.backend}", with: "reverse_proxy {vars.backend} other:80")) }
+        var secure = service; secure.upstream = .init(scheme: "https", host: "::1", port: 8443); secure.removeMatchHeaders = false
+        var exactRewrite = api; exactRewrite.match.pathMode = .exact
+        var disabledPath = literal; disabledPath.enabled = false
+        var rootPath = api; rootPath.match.path = "/"; rootPath.stripPrefix = false
+        for rules in [[], [secure], [rootPath], [api], [exactRewrite], [api, disabledPath, secure], [disabledPath, console]] as [[CaddyProxyRule]] {
+            let value = CaddyProxyConfiguration(sites: [.init(id: "variants", name: "入口 名称", listen: ":18084", rules: rules)])
+            let text = try empty.generated(value)
+            let parsed = try CaddyProxyDocument(source: text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n"))
+            let result = try parsed.generated(parsed.configuration)
+            precondition(result.replacingOccurrences(of: "\r\n", with: "\n") == text.replacingOccurrences(of: "\r\n", with: "\n"), "HTTP/HTTPS, IPv6, root/exact/prefix, disabled-only, mixed removal and empty tables must round trip")
+            precondition(parsed.configuration.sites[0].rules.filter { !$0.enabled }.count == rules.filter { !$0.enabled }.count)
+        }
         let sorted = config.sites[0].rules.reversed()
         config.sites[0].rules = Array(sorted)
         config.sites[0].rules[config.sites[0].rules.firstIndex { $0.id == "console" }!].enabled = true
@@ -101,6 +145,16 @@ import Foundation
         precondition(ordered.range(of: #"`~^/a\.b\+(/|$)`"#)!.lowerBound < ordered.range(of: #""~^/foo(/|$)""#)!.lowerBound, "Path priority stays in table order")
         let diff = CaddyProxyDiff.text(old: "keep\nold\ntail", new: "keep\nnew\ntail")
         precondition(diff.contains("− old") && diff.contains("+ new") && diff.contains("  tail"))
+        let shownLines = CaddyProxyDiff.displayLines(diff, diff: true)
+        precondition(shownLines.map(\.text) == ["keep", "old", "new", "tail"])
+        precondition(shownLines.map(\.number) == [1, nil, 2, 3])
+        precondition(shownLines.map(\.kind) == [.context, .removed, .added, .context])
+        precondition(shownLines.map(\.sign) == ["", "−", "+", ""])
+        let literalLines = CaddyProxyDiff.displayLines("+ literal-token\r\n  indent\r\n", diff: false)
+        precondition(literalLines.map(\.text) == ["+ literal-token", "  indent", ""] && literalLines.allSatisfy { $0.kind == .context }, "Preview text must not be interpreted as a diff")
+        let privateDiff = CaddyProxyDiff.text(old: "  token fixture-before", new: "  token fixture-after")
+        precondition(CaddyProxyDiff.displayLines(privateDiff, diff: true).map(\.text) == ["  token fixture-before", "  token fixture-after"], "Token values and original indentation remain visible in differences")
+        precondition(CaddyProxyDiff.displayLines("此范围内没有配置变化。", diff: true).first?.number == nil)
         rejects { _ = try CaddyProxyDocument(source: original + "# hako:caddy version=1\n") }
         rejects { _ = try CaddyProxyDocument(source: original.replacingOccurrences(of: "version=1", with: "version=2")) }
         rejects { _ = try CaddyProxyDocument(source: original.replacingOccurrences(of: "# hako:managed-end", with: "")) }
@@ -122,9 +176,24 @@ import Foundation
         try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: fixture) }
         let fake = fixture.appendingPathComponent("caddy")
-        try Data("#!/bin/sh\ncase \"$1\" in\n validate) [ \"$CADDY_TEST_FAIL\" != validate ] ;;\n reload) [ \"$CADDY_TEST_FAIL\" != reload ] ;;\n *) exit 2 ;;\nesac\n".utf8).write(to: fake)
+        let fakeCaddy = """
+        #!/bin/sh
+        case "$1" in
+          adapt)
+            [ "$CADDY_TEST_FAIL" != adapt ] || exit 1
+            if [ "$CADDY_TEST_FAIL" = changed ] && grep -q '# formatted' "$3"; then printf '{"changed":true}'; else printf '{}'; fi ;;
+          fmt)
+            [ "$CADDY_TEST_FAIL" != format ] || exit 1
+            if [ "$CADDY_TEST_FAIL" = changed ]; then printf '\n# formatted\n' >> "$3"; fi ;;
+          validate) [ "$CADDY_TEST_FAIL" != validate ] ;;
+          reload) [ "$CADDY_TEST_FAIL" != reload ] ;;
+          *) exit 2 ;;
+        esac
+
+        """
+        try Data(fakeCaddy.utf8).write(to: fake)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
-        for (name, failure, external, expected) in [("success", "", false, 0), ("conflict", "", true, 41), ("validate", "validate", false, 43), ("reload", "reload", false, 47)] {
+        for (name, failure, external, expected) in [("success", "", false, 0), ("conflict", "", true, 41), ("adapt", "adapt", false, 43), ("format", "format", false, 42), ("changed", "changed", false, 42), ("validate", "validate", false, 43), ("reload", "reload", false, 47)] {
             let dir = fixture.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let file = dir.appendingPathComponent("Caddyfile")
@@ -145,6 +214,14 @@ import Foundation
         }
         precondition(CaddyProxyApply.failure(47, token: "test").outcomeUnknown == true)
         precondition(CaddyProxyApply.failure(43, token: "test").outcomeUnknown != true)
+        precondition(CaddyProxyApply.failure(42, token: "test").outcomeUnknown != true)
+        if CommandLine.arguments.count > 2 {
+            let input = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)
+            let formatted = try CaddyProxyDocument(source: input)
+            let repeated = try CaddyProxyDocument(source: formatted.generated(formatted.configuration))
+            precondition(repeated.configuration == formatted.configuration, "Native caddy fmt output remains directly editable")
+            print("PASS: Native formatted Caddyfile readback")
+        }
         if CommandLine.arguments.count > 1 { try Data(ordered.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1])) }
         print("PASS: Service-first map selection, auth, public paths, ordering, boundaries, Token privacy, markers, external content, conflict and apply phases")
     }

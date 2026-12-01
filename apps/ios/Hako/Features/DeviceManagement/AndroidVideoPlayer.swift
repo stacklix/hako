@@ -50,7 +50,6 @@ private struct AndroidVideoDescriptor: Decodable {
     private let transport: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil; config.httpShouldSetCookies = false
-        config.connectionProxyDictionary = [:]
         return URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }()
     func connect(agent: ConsoleAgent, device: KageAndroidDevice, serial: String?) {

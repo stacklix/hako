@@ -23,13 +23,23 @@ struct ArcaneContainerView: View {
     @State private var revision = UUID()
     @State private var confirming: ArcaneAction?
     @State private var confirmingDeletion = false
-    @State private var confirmingImageUpdate = false
     @State private var exportedLog: URL?
     @State private var exporting = false
     @State private var fileEditor: ArcaneFileEditorSession?
     @State private var fileChanged = false
     @State private var fileMutation: ArcaneFileMutationSession?
     @State private var terminalSession: ArcaneTerminalPresentation?
+    @State private var composeDeploymentDetails: ArcaneContainerDetails?
+    @State private var containerConfirmation: ArcaneContainerConfirmationSession?
+    @State private var caddyRuleDraft: CaddyProxyRuleDraft?
+    @State private var caddySiteDraft: CaddyProxySite?
+    @State private var selectedCaddySite = ""
+    @State private var showingCaddyPrivacy = false
+    @State private var confirmingCaddyReload = false
+    @State private var caddyMatchTest: CaddyProxyMatchTestSession?
+    @State private var caddyPreviewing = false
+    @State private var applyCaddyAfterPreview = false
+    @State private var confirmingCaddyApply = false
 
     init(store: ArcaneStore, environment: ArcaneEnvironment, container: ArcaneContainer, initialTab: String = "overview") {
         self.store = store; self.environment = environment; self.container = container
@@ -42,7 +52,7 @@ struct ArcaneContainerView: View {
     private var resourceSample: ArcaneResourceSample? {
         live.sample ?? (containerID == container.id ? container.resourceSample : nil)
     }
-    private var active: Bool { visible && scenePhase == .active && operationStatus?.running != true }
+    private var active: Bool { visible && scenePhase == .active && !store.operationRunning && composeDeploymentDetails == nil && containerConfirmation == nil }
     private var taskKey: String { "\(active)-\(containerID)" }
     private var status: String { details?.state?.status ?? container.state ?? "" }
     private var isRunning: Bool { details?.state?.running ?? (status == "running") }
@@ -53,9 +63,17 @@ struct ArcaneContainerView: View {
     private var statsKey: String { taskKey + "-\(isRunning)-\(revision)" }
     private var logsKey: String { taskKey + "-\(tab)-\(following)-\(revision)" }
     private var managementProtected: Bool { details?.redeployDisabled ?? container.redeployDisabled ?? false }
-    private var canAct: Bool { details != nil && !managementProtected && !loading && !store.operationRunning && !store.fileSaveRunning && store.terminalSessionID == nil && store.pending == nil && store.projectPending == nil && !checkingUpdate && !exporting }
+    private var canAct: Bool { details?.id == containerID && !managementProtected && !loading && !store.operationRunning && !store.fileSaveRunning && store.terminalSessionID == nil && store.pending == nil && store.projectPending == nil && !checkingUpdate && !exporting }
     private var operationStatus: ArcaneOperationStatus? {
         store.operationStatus(environmentID: environment.id, containerID: containerID)
+    }
+    private var composeDeploying: Bool {
+        guard store.operationRunning, let record = store.activeComposeDeployment,
+              record.connectionID == store.connection?.id, record.agentID == environment.id else { return false }
+        return record.projectName == (details?.project ?? container.project)
+    }
+    private func actionRunning(_ action: ArcaneAction, source: ArcaneOperationSource = .management) -> Bool {
+        operationStatus?.action == action && operationStatus?.running == true && store.activeOperationSource == source
     }
 
     private var content: some View {
@@ -107,7 +125,11 @@ struct ArcaneContainerView: View {
                     workingDir: details?.composeInfo?.workingDir ?? container.labels?["com.docker.compose.project.working_dir"], refreshID: revision,
                     scrollToFile: scrollToFile, openEditor: { fileEditor = $0 }, openMutation: { fileMutation = $0 })
             } else if tab == "proxy", caddy.available, let details {
-                CaddyProxySection(store: store, data: caddy, agent: environment.id, details: details)
+                CaddyProxySection(store: store, data: caddy, agent: environment.id, details: details,
+                    selectedSite: $selectedCaddySite,
+                    openRule: { caddyRuleDraft = $0 }, openPreview: { caddyPreviewing = true }, openMatchTest: { caddyMatchTest = $0 },
+                    openSite: { caddySiteDraft = $0 }, openPrivacy: { showingCaddyPrivacy = true },
+                    openReload: { confirmingCaddyReload = true })
             } else if tab == "commands", let details {
                 if details.labels?["com.docker.compose.service"] == "caddy", details.project != nil {
                     Section("Caddy 配置") {
@@ -130,12 +152,12 @@ struct ArcaneContainerView: View {
                 Section {
                     if details.state?.status == "running" {
                         HStack(spacing: 12) {
-                            Button { confirming = .restart } label: {
-                                Label("重启", systemImage: "arrow.clockwise")
+                            Button { containerConfirmation = .init(action: .restart, container: details) } label: {
+                                ArcaneActionProgressLabel(title: "重启", systemImage: "arrow.clockwise", running: actionRunning(.restart), progressTitle: "重启中…")
                                     .frame(maxWidth: .infinity)
                             }.buttonStyle(ArcaneActionButtonStyle())
-                            Button(role: .destructive) { confirming = .stop } label: {
-                                Label("停止", systemImage: "stop")
+                            Button(role: .destructive) { containerConfirmation = .init(action: .stop, container: details) } label: {
+                                ArcaneActionProgressLabel(title: "停止", systemImage: "stop", running: actionRunning(.stop), progressTitle: "停止中…")
                                     .frame(maxWidth: .infinity)
                             }.buttonStyle(ArcaneActionButtonStyle(destructive: true)).disabled(details.blockedReason(for: .stop) != nil)
                         }
@@ -157,10 +179,10 @@ struct ArcaneContainerView: View {
                             .listRowSeparator(.visible, edges: .bottom)
                     }
                     if details.project != nil {
-                        ArcaneComposeRedeployRow(store: store, agent: environment, details: details, enabled: canAct)
+                        ArcaneComposeRedeployRow(store: store, enabled: canAct, running: composeDeploying) { composeDeploymentDetails = details }
                     } else {
-                        Button { confirming = .redeploy } label: {
-                            Label("拉取镜像并重建此容器", systemImage: "arrow.triangle.2.circlepath")
+                        Button { containerConfirmation = .init(action: .redeploy, container: details) } label: {
+                            ArcaneActionProgressLabel(title: "拉取镜像并重建此容器", systemImage: "arrow.triangle.2.circlepath", running: actionRunning(.redeploy), progressTitle: "重新部署中…")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(ArcaneActionButtonStyle())
@@ -175,6 +197,9 @@ struct ArcaneContainerView: View {
                         .buttonStyle(ArcaneActionButtonStyle(destructive: true))
                         .disabled(!canAct || !["exited", "created", "dead"].contains(details.state?.status ?? ""))
                         .arcaneRowSeparators()
+                    if let message = store.operationMessage {
+                        Text(message).font(.footnote).arcaneRowSeparators()
+                    }
                 } header: {
                     Text("管理")
                 } footer: {
@@ -210,7 +235,7 @@ struct ArcaneContainerView: View {
     }
 
     private var updateBadge: some View {
-        Button { confirmingImageUpdate = true } label: {
+        Button(action: openImageUpdate) {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.down.circle")
                 Text("有更新")
@@ -219,22 +244,64 @@ struct ArcaneContainerView: View {
         .buttonStyle(.borderless)
         .disabled(!canAct)
         .accessibilityLabel("有更新，更新并重启容器")
-        .alert("更新并重启？", isPresented: $confirmingImageUpdate) {
-            Button("更新并重启") {
-                guard canAct, let details, update?.hasUpdate == true,
-                      update?.error?.isEmpty != false else { return }
-                store.start(.redeploy, container: details, environment: environment)
-            }
-            Button("取消", role: .cancel) { }
-        } message: {
-            Text(verbatim: confirmationMessage(.redeploy))
-        }
+    }
+
+    private func openImageUpdate() {
+        guard canAct, let details, update?.hasUpdate == true,
+              update?.error?.isEmpty != false else { return }
+        containerConfirmation = .init(action: .redeploy, container: details, source: .imageUpdate)
     }
 
     var body: some View {
         content
         .navigationTitle(details?.displayName ?? container.name)
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(item: $composeDeploymentDetails) { details in
+            ArcaneComposeDeploymentConfirmation(store: store, agent: environment, details: details) { composeDeploymentDetails = nil }
+                .presentationBackground(.clear)
+        }
+        .fullScreenCover(item: $containerConfirmation) { session in
+            ArcaneContainerActionConfirmation(store: store, agent: environment, session: session) { containerConfirmation = nil }
+                .presentationBackground(.clear)
+        }
+        .sheet(item: $caddySiteDraft) { draft in
+            CaddyProxySiteSheet(initial: draft, existing: caddy.configuration.sites) { value in
+                var next = caddy.configuration
+                if let i = next.sites.firstIndex(where: { $0.id == value.id }) { next.sites[i] = value }
+                else { next.sites.append(value) }
+                try await caddy.saveConfiguration(next)
+                selectedCaddySite = value.id; caddySiteDraft = nil
+            } remove: {
+                var next = caddy.configuration; next.sites.removeAll { $0.id == draft.id }
+                try await caddy.saveConfiguration(next); caddySiteDraft = nil
+            }
+        }
+        .sheet(isPresented: $showingCaddyPrivacy) {
+            CaddyProxyPrivacySheet(protectedRequestHeaders: caddy.configuration.protectedRequestHeaders)
+        }
+        .sheet(item: $caddyRuleDraft) { draft in
+            CaddyProxyRuleSheet(initial: draft.rule, existing: caddy.configuration.sites.first { $0.id == draft.site }?.rules ?? []) { value in
+                var next = caddy.configuration
+                guard let i = next.sites.firstIndex(where: { $0.id == draft.site }) else { throw CaddyProxyError("监听入口已改变，请重新打开规则。") }
+                if let r = next.sites[i].rules.firstIndex(where: { $0.id == value.id }) { next.sites[i].rules[r] = value }
+                else { next.sites[i].rules.append(value) }
+                try await caddy.saveConfiguration(next)
+                caddyRuleDraft = nil
+            } remove: {
+                var next = caddy.configuration
+                if let i = next.sites.firstIndex(where: { $0.id == draft.site }) { next.sites[i].rules.removeAll { $0.id == draft.rule.id } }
+                try await caddy.saveConfiguration(next)
+                caddyRuleDraft = nil
+            }
+        }
+        .sheet(item: $caddyMatchTest) { session in
+            CaddyProxyMatchTest(site: session.site)
+        }
+        .sheet(isPresented: $caddyPreviewing, onDismiss: {
+            if applyCaddyAfterPreview { applyCaddyAfterPreview = false; confirmingCaddyApply = true }
+        }) {
+            CaddyProxyPreview(data: caddy) { applyCaddyAfterPreview = true; caddyPreviewing = false }
+        }
         .toolbar {
             if !pinPreview {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -271,6 +338,19 @@ struct ArcaneContainerView: View {
             if tab != "files" { await refreshDetails() }
             revision = UUID()
         }
+        .alert("重新读取服务器配置？", isPresented: $confirmingCaddyReload) {
+            Button("重新读取", role: caddy.dirty ? .destructive : nil) {
+                guard let details else { return }
+                Task { do { await caddy.load(client: try store.client(), agent: environment.id, details: details, discard: true) } catch { } }
+            }.disabled(details == nil || caddy.applying || caddy.loading)
+            Button("取消", role: .cancel) { }
+        } message: { Text(caddy.dirty ? "这会丢弃当前未应用草稿。" : "若此前应用结果未确认，还需核对 Caddy 的实际运行状态。") }
+        .alert("检查并应用配置？", isPresented: $confirmingCaddyApply) {
+            Button("应用") { if let details { Task { await caddy.apply(store: store, agent: environment.id, details: details) } } }.disabled(details == nil || !caddy.canApply)
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("Agent：\(environment.displayName)\n项目：\(details?.project ?? "未知")\n文件：Caddyfile\n将检查外部修改，校验完整配置，然后备份、写入并重载。不会重启或停止容器。")
+        }
         .alert(confirming?.confirmationTitle ?? "确认容器操作", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { action in
             if let details {
                 Button(action.title, role: action == .stop ? .destructive : nil) {
@@ -294,8 +374,11 @@ struct ArcaneContainerView: View {
         .onChange(of: store.lastChange?.id) { _, _ in
             guard let change = store.lastChange, change.environmentID == environment.id, change.originalID == containerID else { return }
             guard let replacement = change.replacementID else { dismiss(); return }
-            containerID = replacement; data.reset(); update = nil; showVariableValues = false
-            live.reset(); revision = UUID()
+            if replacement != containerID {
+                containerID = replacement; data.reset(keepingDetails: true); update = nil; showVariableValues = false
+                live.reset()
+            }
+            revision = UUID()
         }
         .task(id: taskKey) {
             guard active else { return }
@@ -430,12 +513,9 @@ struct ArcaneContainerView: View {
                     .disabled(checkingUpdate || store.operationRunning)
                 }
                 if update?.hasUpdate == true, update?.error?.isEmpty != false, !managementProtected {
-                    Button { confirming = .redeploy } label: {
-                        HStack(spacing: 6) {
-                            if operationStatus?.action == .redeploy, store.operationRunning { ProgressView() }
-                            else { Image(systemName: "arrow.down.circle") }
-                            Text(operationStatus?.action == .redeploy && store.operationRunning ? "更新中…" : "更新并重启")
-                        }.frame(maxWidth: .infinity)
+                    Button(action: openImageUpdate) {
+                        ArcaneActionProgressLabel(title: "更新并重启", systemImage: "arrow.down.circle", running: actionRunning(.redeploy, source: .imageUpdate), progressTitle: "更新中…")
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(ArcaneActionButtonStyle())
                     .disabled(!canAct)
@@ -527,7 +607,7 @@ struct ArcaneContainerView: View {
     }
 
     private func refreshDetails() async {
-        guard operationStatus?.running != true else { return }
+        guard !store.operationRunning, composeDeploymentDetails == nil, containerConfirmation == nil else { return }
         do {
             if let value = await data.refresh(client: try store.client(), environment: environment.id, container: containerID) {
                 update = value.updateInfo?.forContainer(value.id); error = nil

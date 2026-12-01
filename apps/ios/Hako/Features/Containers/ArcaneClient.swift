@@ -144,26 +144,24 @@ final class ArcaneClient: @unchecked Sendable {
         return try decodeWriteResponse(try await send(request), as: ArcaneProjectDocument.self)
     }
 
-    func saveWorkspaceFile(_ environment: String, project: String, path: String, revision: String,
+    func saveWorkspaceFile(_ environment: String, project: String, path: String,
                            baseline: String, content: String) async throws -> ArcaneWorkspace {
         try ArcaneWorkspacePath.validate(path)
-        guard !revision.isEmpty else { throw ArcaneFailure(message: "缺少项目文件版本，请重新读取目录后再保存。") }
-        let manifest = ArcaneWorkspaceManifest(fileTreeRevision: revision, fileChanges: [.init(relativePath: path)])
+        let manifest = ArcaneWorkspaceManifest(fileChanges: [.init(relativePath: path)])
         return try await updateWorkspace(environment, project: project, manifest: manifest, uploads: [Data(content.utf8), Data(baseline.utf8)])
     }
 
     func mutateWorkspace(_ environment: String, project: ArcaneProjectDocument, workspace: ArcaneWorkspace,
                          mutation: ArcaneWorkspaceMutation, name: String) async throws -> ArcaneWorkspace {
         _ = try mutation.plan(name: name, project: project, workspace: workspace)
-        guard !workspace.fileTreeRevision.isEmpty else { throw ArcaneFailure(message: "缺少目录版本，请重新读取目录。") }
         async let document = projectDocument(environment, project: project.id)
         async let tree = self.workspace(environment, project: project.id, folder: workspace.folderPath)
         let (currentProject, currentTree) = try await (document, tree)
-        guard currentTree.fileTreeRevision == workspace.fileTreeRevision else {
+        guard currentProject.path == project.path, currentTree.matchesSnapshot(workspace) else {
             throw ArcaneFailure(message: "目录已被其他操作修改，请重新读取目录后再操作。", status: 409)
         }
         let plan = try mutation.plan(name: name, project: currentProject, workspace: currentTree)
-        let manifest = ArcaneWorkspaceManifest(fileTreeRevision: currentTree.fileTreeRevision, fileChanges: [plan.change])
+        let manifest = ArcaneWorkspaceManifest(fileChanges: [plan.change])
         return try await updateWorkspace(environment, project: project.id, manifest: manifest, uploads: plan.uploads)
     }
 
@@ -184,11 +182,11 @@ final class ArcaneClient: @unchecked Sendable {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         // v3 acknowledges the write with a message, not a workspace tree.
-        // Keep the new revision for the next edit without replaying the write.
+        // Refresh the folder after acknowledgement without replaying the write.
         _ = try decodeWriteResponse(try await send(request), as: ArcaneWriteMessage.self)
         do { return try await workspace(environment, project: project) }
         catch {
-            throw ArcaneFailure(message: "文件操作已完成，但无法读取最新目录版本。请重新读取服务器内容后继续。", outcomeUnknown: true)
+            throw ArcaneFailure(message: "文件操作已完成，但无法读取最新目录内容。请重新读取服务器内容后继续。", outcomeUnknown: true)
         }
     }
 

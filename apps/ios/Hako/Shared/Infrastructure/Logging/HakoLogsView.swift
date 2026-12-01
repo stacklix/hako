@@ -47,7 +47,7 @@ struct HakoLogsView: View {
                 Button {
                     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
                     let text = HakoLogExport.text(title: title, entries: allEntries, version: version)
-                    UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+                    HakoClipboard.copy(text, source: "应用日志", sensitive: false, localOnly: true)
                     copied = true
                 } label: {
                     Label(copied ? "已复制全部日志" : "复制全部日志", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -124,7 +124,7 @@ struct HakoLogDetailView: View {
             if !entry.detail.isEmpty {
                 Section {
                     Button {
-                        UIPasteboard.general.setItems([["public.utf8-plain-text": entry.detail]], options: [.localOnly: true])
+                        HakoClipboard.copy(entry.detail, source: "应用日志", sensitive: false, localOnly: true)
                         copied = true
                     } label: {
                         Label(copied ? "已复制" : "复制正文", systemImage: copied ? "checkmark" : "doc.on.doc")

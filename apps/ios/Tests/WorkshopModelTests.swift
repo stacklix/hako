@@ -1,6 +1,63 @@
 import Foundation
 
 @main struct WorkshopModelTests {
+    static func planImplementation() throws {
+        let turn = WorkshopTurn(id: "plan-turn", state: "completed", startedAt: 1, completedAt: 2, durationMs: 1000)
+        let reply = WorkshopEntry(kind: "reply", id: "plan-reply", text: "先调整布局，再验证", role: "assistant",
+            state: "", truncated: false, turnId: turn.id, turn: turn)
+        let user = WorkshopEntry(kind: "message", id: "question", text: "再调整一下", role: "user", state: "pending", truncated: false)
+        let footers = WorkshopTurn.footers(in: [reply])
+        precondition(WorkshopPlanImplementation.replyID(mode: .plan, entries: [reply], footers: footers) == reply.id)
+        precondition(WorkshopPlanImplementation.replyID(mode: .default, entries: [reply], footers: footers) == nil)
+        precondition(WorkshopPlanImplementation.replyID(mode: .plan, entries: [reply, user], footers: footers) == nil,
+            "An older plan cannot be confirmed after another message has been sent")
+        precondition(WorkshopPlanImplementation.replyID(mode: .plan, entries: [reply], footers: [:]) == nil,
+            "Streaming or unsuccessful turns cannot offer implementation")
+        let image = WorkshopEntry(kind: "imageGeneration", id: "image", text: "image", role: "assistant", state: "", truncated: false)
+        precondition(WorkshopPlanImplementation.replyID(mode: .plan, entries: [reply, image], footers: footers) == nil)
+        let choice = WorkshopChoice(model: "fixture-model", permission: .auto, serviceTier: "fast", reasoningEffort: "high", collaborationMode: .plan)
+        let execution = WorkshopPlanImplementation.executionChoice(choice)
+        precondition(execution.collaborationMode == .default && choice.collaborationMode == .plan)
+        precondition(execution.model == choice.model && execution.permission == choice.permission &&
+            execution.serviceTier == choice.serviceTier && execution.reasoningEffort == choice.reasoningEffort)
+        var receipt = WorkshopReceipt(id: "implement", agentId: "agent", applicationId: "app", originalThreadId: "thread",
+            title: "Plan", message: WorkshopPlanImplementation.message, createdAt: .now, state: "pending")
+        receipt.collaborationMode = execution.collaborationMode
+        let restored = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(receipt))
+        precondition(restored.parameters["collaborationMode"] as? String == "default" && restored.id == receipt.id,
+            "Implementation retries must retain their original ID and execution mode")
+    }
+    static func workspaces() throws {
+        let automatic = WorkshopReceipt(id: "auto", agentId: "agent", applicationId: "app", originalThreadId: nil,
+            title: "", message: "优化工坊连接\n复用快捷命令", createdAt: .now, state: "pending")
+        precondition(automatic.parameters["name"] as? String == "", "Automatic names must not set the content preview as an explicit native title")
+        precondition(automatic.displayTitle == "优化工坊连接 复用快捷命令")
+        let restoredAutomatic = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(automatic))
+        precondition(restoredAutomatic.title.isEmpty && restoredAutomatic.parameters["name"] as? String == "")
+        let main = WorkshopWorktree(id: "main", path: "C:\\Code\\hako", branch: "master", isMain: true, locked: false, missing: false)
+        let linked = WorkshopWorktree(id: "linked", path: "C:\\Code\\hako-feature", branch: "feature/search", isMain: false, locked: false, missing: false)
+        let missing = WorkshopWorktree(id: "missing", path: "C:\\Code\\gone", branch: "gone", isMain: false, locked: false, missing: true)
+        let values = [main, linked, missing]
+        precondition(WorkshopWorktree.defaultWorkspace(selectedID: "linked", in: values) == linked)
+        precondition(WorkshopWorktree.defaultWorkspace(selectedID: nil, in: values) == main)
+        precondition(WorkshopWorktree.defaultWorkspace(selectedID: "missing", in: values) == main)
+        precondition(linked.contains("c:/code/HAKO-feature/src"))
+        precondition(linked.contains("\\\\?\\C:\\Code\\hako-feature\\src"))
+        precondition(!main.contains(linked.path), "Sibling worktrees must not match by path prefix")
+        let application = WorkshopApplication(id: "app", name: "hako", path: main.path, worktrees: values)
+        precondition(WorkshopApplication.containing(linked.path, in: [application]) == application)
+        var receipt = WorkshopReceipt(id: "request", agentId: "agent", applicationId: "app", originalThreadId: nil,
+            title: "Search", message: "Implement", createdAt: .now, state: "pending", worktreeId: linked.id, cwd: linked.path)
+        precondition(receipt.parameters["worktreeId"] as? String == "linked")
+        let restored = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(receipt))
+        precondition(restored.worktreeId == linked.id && restored.cwd == linked.path,
+            "Retry and app restart must retain the original selected workspace")
+        receipt.parentThreadId = "parent"
+        precondition(receipt.parameters["worktreeId"] == nil, "Sidechats inherit the parent workspace")
+        let continuation = WorkshopReceipt(id: "next", agentId: "agent", applicationId: "app", originalThreadId: "thread",
+            title: "Search", message: "Continue", createdAt: .now, state: "pending", worktreeId: main.id)
+        precondition(continuation.parameters["worktreeId"] == nil, "Existing sessions must keep their own native cwd")
+    }
     static func predictions() {
         let prediction = WorkshopInputPrediction(sourceTurnId: "latest", text: "查看修改")
         var state = WorkshopComposerPrediction()
@@ -95,6 +152,7 @@ import Foundation
     }
 
     static func main() throws {
+        try workspaces()
         try completedTurnFooters()
         try executionPlans()
         try inlineAgents()
@@ -237,9 +295,31 @@ import Foundation
         freshListRow.access = WorkshopThreadAccess(state: "occupied", checkedAt: 300)
         precondition(!WorkshopCatalog.sameListContent([originalListRow], [freshListRow]),
             "Writer conflicts must still update the list immediately")
-        precondition(WorkshopReadIssue.suppressesErrorCard(for: WorkshopFailure(code: "codex_operation_missing", message: "missing")))
-        precondition(!WorkshopReadIssue.suppressesErrorCard(for: WorkshopFailure(code: "codex_workspace_invalid", message: "invalid")))
-        precondition(!WorkshopReadIssue.suppressesErrorCard(for: URLError(.timedOut)))
+        precondition(WorkshopReadIssue.isMissingOperation(WorkshopFailure(code: "codex_operation_missing", message: "missing")))
+        precondition(!WorkshopReadIssue.isMissingOperation(WorkshopFailure(code: "codex_workspace_invalid", message: "invalid")))
+        precondition(!WorkshopReadIssue.isMissingOperation(URLError(.timedOut)))
+        let missingReceipt = WorkshopReceipt(id: "missing", agentId: "desktop", applicationId: "app",
+            originalThreadId: "thread", threadId: "thread", title: "Task", message: "Preserve this input",
+            createdAt: .now, state: "pending", imageIds: ["photo"])
+        let unresolved = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(missingReceipt.unconfirmed()))
+        precondition(unresolved.state == "unknown" && unresolved.entry.state == "unknown")
+        precondition(unresolved.id == missingReceipt.id && unresolved.message == missingReceipt.message &&
+            unresolved.imageIds == missingReceipt.imageIds && unresolved.originalThreadId == missingReceipt.originalThreadId,
+            "A missing task must preserve the original request and attachments without claiming delivery")
+        var missingActivity = WorkshopLocalSessions()
+        missingActivity.record(missingReceipt, isNew: true)
+        let actualSession = WorkshopSession(id: "thread", title: "Task", applicationId: "app", cwd: "/app",
+            preview: "Previous completed reply", updatedAt: 1, state: "completed", operationId: "actual-task")
+        let actualApplication = WorkshopApplication(id: "app", name: "App", path: "/app")
+        precondition(missingActivity.merging([actualSession], agentId: "desktop", applications: [actualApplication], archived: false).first?.operationId == "missing")
+        missingActivity.record(unresolved, isNew: false)
+        missingActivity.reject(operationId: unresolved.id, agentId: unresolved.agentId)
+        precondition(missingActivity.merging([actualSession], agentId: "desktop", applications: [actualApplication], archived: false) == [actualSession],
+            "Preserving a missing request must release its stale activity without changing the real conversation result")
+        var unresolvedOutbox = WorkshopOutbox()
+        unresolvedOutbox.restore(unresolved.id)
+        precondition(unresolvedOutbox.nextQueued([unresolved.id]) == nil && !unresolvedOutbox.holdsOperation(unresolved.id),
+            "An unresolved request must neither resend automatically nor block history synchronization")
         precondition(WorkshopReadIssue.isCancellation(CancellationError()))
         precondition(WorkshopReadIssue.isCancellation(URLError(.cancelled)))
         precondition(!WorkshopReadIssue.isCancellation(URLError(.networkConnectionLost)))
@@ -280,7 +360,9 @@ import Foundation
         precondition(!outbox.holdsOperation("first"), "Once submitted, uncertain results must be checked on the server")
         outbox.failed("first", message: "Reply lost", submitted: true); outbox.finish("first")
         precondition(outbox.states["first"]?.awaitingRetry == false,
-            "A lost acknowledgement must not offer retry before failure is confirmed")
+            "A lost acknowledgement must never enter automatic retries")
+        precondition(outbox.states["first"]?.manualRetryReason == "Reply lost",
+            "A lost acknowledgement must expose an explicit retry using its durable request identity")
         precondition(!outbox.holdsOperation("first") && outbox.nextQueued(["first", "second"]) == nil)
         outbox.acknowledge("first"); outbox.progress(0.8, id: "first")
         precondition(outbox.states["first"] == nil && outbox.nextQueued(["second"]) == "second",
@@ -288,11 +370,23 @@ import Foundation
         outbox.restore("second")
         precondition(outbox.nextQueued(["second"]) == nil && outbox.states["second"]?.awaitingRetry == false,
             "Reopening must preserve uncertain requests without automatically resending them")
+        precondition(outbox.states["second"]?.manualRetryReason != nil,
+            "Reopening an uncertain send must preserve its manual retry entry point")
+        for state in [WorkshopDeliveryState.waiting, .uploading(0.5), .sending] {
+            precondition(state.manualRetryReason == nil, "An in-flight send must not offer another retry")
+        }
+        precondition(WorkshopDeliveryState.failed("Upload failed").manualRetryReason == "Upload failed")
         let savedSend = WorkshopReceipt(id: "request", agentId: "agent", applicationId: "app", originalThreadId: nil,
             threadId: nil, title: "Session", message: "图片说明", createdAt: .now, state: "pending", imageIds: ["image-a", "image-b"])
         let restoredSend = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(savedSend))
         precondition(restoredSend.entry.id == "request" && restoredSend.entry.role == "user" &&
             restoredSend.entry.text == "图片说明\n[图片 × 2]", "The first pending bubble must survive reopening with its image references")
+        var resolvedSend = restoredSend
+        resolvedSend.threadId = "resolved-native-thread"
+        precondition(NSDictionary(dictionary: resolvedSend.parameters).isEqual(to: restoredSend.parameters),
+            "Retry must preserve the original payload even after the native thread is discovered")
+        precondition(resolvedSend.parameters["requestId"] as? String == "request" && resolvedSend.imageIds == savedSend.imageIds,
+            "Retry must reuse the original request ID and all image references")
         let generationHistory = try JSONDecoder().decode(WorkshopHistory.self, from: Data(
             #"{"threadId":"thread","cwd":"project","entries":[],"artifacts":[],"model":"session-model","reasoningEffort":"max"}"#.utf8))
         precondition(generationHistory.generation.model == "session-model" && generationHistory.generation.effortLabel == "Max")
@@ -869,7 +963,21 @@ import Foundation
         precondition(queuedRetry.parameters["operationId"] as? String == "original-operation")
         precondition(queuedRetry.parameters["reasoningEffort"] as? String == "high")
         precondition(queuedRetry.entry.role == "user" && queuedRetry.entry.state == "pending")
+        var planChoice = WorkshopChoice()
+        planChoice.collaborationMode = .plan
+        let restoredPlanChoice = try JSONDecoder().decode(WorkshopChoice.self, from: JSONEncoder().encode(planChoice))
+        precondition(restoredPlanChoice.collaborationMode == .plan)
+        var planReceipt = WorkshopReceipt(id: "plan", agentId: "agent", applicationId: "app", originalThreadId: nil,
+            title: "Plan", message: "Plan", createdAt: .now, state: "pending")
+        planReceipt.collaborationMode = .plan
+        let restoredPlanReceipt = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(planReceipt))
+        precondition(restoredPlanReceipt.parameters["collaborationMode"] as? String == "plan", "Retries must preserve the sent mode")
+        var planQueued = queued
+        planQueued.collaborationMode = .default
+        let restoredPlanQueued = try JSONDecoder().decode(WorkshopQueuedSend.self, from: JSONEncoder().encode(planQueued))
+        precondition(restoredPlanQueued.parameters["collaborationMode"] as? String == "default", "Queued messages must explicitly reset Plan when disabled")
         predictions()
+        try planImplementation()
         print("PASS: immediate new-session listing, catalog reconciliation, activity ordering, unread expiry, stable request identity and composer predictions")
     }
 }

@@ -214,7 +214,7 @@ private struct HakoCodeEditorTextView: UIViewRepresentable {
     }
 }
 
-private final class HakoEditorKeyboardState: ObservableObject {
+@MainActor private final class HakoEditorKeyboardState: ObservableObject {
     weak var textView: UITextView?
     @Published var focused = false
 
@@ -224,7 +224,7 @@ private final class HakoEditorKeyboardState: ObservableObject {
             guard let text = view.text, !text.isEmpty else {
                 return .init(title: "无内容", succeeded: false, announcement: "文件为空，没有可复制的内容")
             }
-            UIPasteboard.general.string = text
+            HakoClipboard.copy(text, source: "文件编辑器")
             return .init(title: "已复制", succeeded: true, announcement: "已复制全部内容")
         }
         if action == "收起键盘" {

@@ -174,7 +174,7 @@ struct AssistantToolDetail<Source: AssistantToolSource>: View {
                 Text(title).font(.subheadline.weight(.medium))
                 Spacer()
                 Button {
-                    UIPasteboard.general.string = value
+                    HakoClipboard.copy(value, source: "助手结果")
                     copied = kind
                 } label: {
                     Label(copied == kind ? "已复制" : "复制", systemImage: copied == kind ? "checkmark" : "doc.on.doc")

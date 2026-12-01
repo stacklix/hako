@@ -52,121 +52,127 @@ struct QinglongSettingsView: View {
 struct QinglongConnectionEditor: View {
     @ObservedObject var store: QinglongStore
     @Environment(\.dismiss) private var dismiss
-    let embedded: Bool
+    let initial: QinglongConnection
     @State private var draft: QinglongConnection
     @State private var testing = false
-    @State private var headersEnabled: Bool
-    @State private var localHeadersEnabled: Bool
-    @State private var testResult: String?
+    @State private var local = false
+    @State private var testResults: [Bool: String] = [:]
+    @State private var testErrors: [Bool: String] = [:]
+    @State private var testFeedback: [Bool: HakoConnectionTestFeedback] = [:]
     @State private var error: String?
-    @State private var deleting = false
-    init(store: QinglongStore, initial: QinglongConnection, embedded: Bool = false) {
-        self.store = store; self.embedded = embedded; _draft = State(initialValue: initial)
-        _headersEnabled = State(initialValue: !initial.headers.isEmpty)
-        _localHeadersEnabled = State(initialValue: !(initial.localHeaders ?? []).isEmpty)
+    @State private var editingHeader: HakoConnectionHeaderSelection?
+
+    init(store: QinglongStore, initial: QinglongConnection) {
+        self.store = store; self.initial = initial; _draft = State(initialValue: initial)
     }
     var body: some View {
-        QinglongSheet("连接设置", disabled: testing || store.busy, embedded: embedded, save: save) {
-            Section {
-            QinglongTextField("连接名称", text: $draft.name)
-            QinglongTextField("公网访问地址", text: $draft.address, keyboard: .URL)
-            QinglongTextField("内网访问地址（可选）", text: Binding(get: { draft.localAddress ?? "" }, set: { draft.localAddress = $0 }), keyboard: .URL)
-            QinglongTextField("Client ID", text: $draft.clientID)
-            QinglongTextField("Client Secret", text: $draft.clientSecret, secure: true)
-            } footer: {
-                Text("两个地址应指向同一青龙面板并共用应用凭据。可信 Wi-Fi 下使用内网地址，其他网络使用公网地址；未填内网地址时使用公网地址。连接失败不会切换地址。可信 Wi-Fi 在主应用“设置 → 网络配置 → 可信 WIFI 登记”中配置。")
-            }
-            headerSection("公网自定义请求头", enabled: $headersEnabled, headers: $draft.headers,
-                          footer: "仅访问公网地址时发送。")
-            headerSection("内网自定义请求头", enabled: $localHeadersEnabled,
-                          headers: Binding(get: { draft.localHeaders ?? [] }, set: { draft.localHeaders = $0 }),
-                          footer: "仅访问内网地址时发送，与公网请求头分别设置。")
-            if [draft.address, draft.localAddress ?? ""].contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") }) {
-                Section { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
-            }
-            Section {
-                HStack(spacing: 12) {
-                    Button(testing ? "正在测试…" : "测试连接", action: test)
-                        .buttonStyle(HakoActionButtonStyle())
-                    if store.configuration.connections.contains(where: { $0.id == draft.id }) {
-                        Button(role: .destructive) { deleting = true } label: {
-                            Text("删除此连接").foregroundStyle(.white)
-                        }
-                        .buttonStyle(HakoActionButtonStyle(backgroundColor: .red))
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-            if testResult != nil || error != nil {
+        SettingsSheet(title: "连接设置", hasChanges: draft != initial, isBusy: testing || store.busy,
+                      saveEnabled: (try? draft.normalized()) != nil, onSave: save) {
+            Form {
+                Section { QinglongTextField("连接名称", text: $draft.name) }
                 Section {
-                    if let testResult {
-                        Text(testResult).font(.footnote).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if let error {
-                        Text(error).font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    QinglongTextField("Client ID", text: $draft.clientID)
+                    QinglongTextField("Client Secret", text: $draft.clientSecret, secure: true)
+                } header: { Text("青龙应用凭据") } footer: {
+                    Text("公网和内网共用此应用凭据，保存在本机钥匙串。两个地址应指向同一青龙面板。")
+                }
+                Section {
+                    HakoUnderlineTabs(title: "网络地址配置", options: [false, true], selection: $local) {
+                        $0 ? "内网" : "公网"
                     }
                 }
-            }
-        }
-        .disabled(testing || store.busy)
-        .onChange(of: connectionDraft) { _, _ in testResult = nil; error = nil }
-        .hakoDeleteConfirmation(Text("删除此连接？"), isPresented: $deleting,
-                                disabled: testing || store.busy) {
-            do { try store.remove(draft.id); dismiss() } catch { self.error = error.localizedDescription }
-        }
-    }
-    private func headerSection(_ title: String, enabled: Binding<Bool>, headers: Binding<[QinglongHeader]>, footer: String) -> some View {
-        Section {
-            Toggle("添加自定义请求头", isOn: enabled).font(.subheadline)
-                .accessibilityLabel(title)
-                .onChange(of: enabled.wrappedValue) { _, value in
-                    if value && headers.wrappedValue.isEmpty { headers.wrappedValue.append(QinglongHeader()) }
-                }
-            if enabled.wrappedValue {
-                ForEach(headers) { $header in
-                    VStack(alignment: .leading, spacing: 8) {
-                        QinglongTextField("Header 名称", text: $header.name)
-                        QinglongTextField("Header 值", text: $header.value, secure: true)
-                        if headers.wrappedValue.count > 1 {
-                            Button("移除此请求头", role: .destructive) {
-                                headers.wrappedValue.removeAll { $0.id == header.id }
-                            }.font(.caption)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if !local {
+                    Section {
+                        Toggle("使用公网连接", isOn: Binding(get: { draft.usesPublicConnection }, set: { draft.publicEnabled = $0 }))
+                        if draft.usesPublicConnection {
+                            QinglongTextField("访问地址", text: $draft.address, keyboard: .URL)
+                            HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网", showsAuthentication: true) {
+                                editingHeader = HakoConnectionHeaderSelection(header: $0, local: false)
+                            }
+                        } else {
+                            Text("已停用 · 已保留地址、认证与请求头").font(.footnote).foregroundStyle(.secondary)
                         }
+                    } footer: {
+                        Text(draft.usesPublicConnection ? "认证信息与请求头仅发送到公网地址。关闭公网连接会保留全部配置。" : "公网已停用，地址、认证和请求头均保留；再次开启即可使用。")
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                } else {
+                    Section {
+                        QinglongTextField("访问地址（可选）", text: Binding(get: { draft.localAddress ?? "" },
+                                                                         set: { draft.localAddress = $0 }), keyboard: .URL)
+                        Toggle("可用代理", isOn: Binding(get: { draft.localUsesProxy ?? false }, set: { draft.localUsesProxy = $0 }))
+                            .accessibilityLabel("内网连接使用主应用 FRP / SOCKS5 代理")
+                        HakoConnectionHTTPFields(headers: headerBinding(local: true), scope: "内网") {
+                            editingHeader = HakoConnectionHeaderSelection(header: $0, local: true)
+                        }
+                    } footer: {
+                        Text("在可信内网时始终直连。离开内网后优先使用已开启的公网；仅在公网未配置或已关闭且开启代理时，通过主应用 FRP / SOCKS5 访问内网。失败不切换或重发，内网请求头不继承公网认证。")
+                    }
                 }
-                Button("添加另一条请求头", systemImage: "plus") {
-                    headers.wrappedValue.append(QinglongHeader())
-                }.buttonStyle(QinglongInlineButtonStyle())
+                if (local ? draft.localAddress ?? "" : (draft.usesPublicConnection ? draft.address : ""))
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
+                    Section { Toggle("允许不加密的 HTTP 连接", isOn: $draft.allowHTTP).font(.subheadline) }
+                }
+                VStack(spacing: 0) {
+                    Button(action: test) {
+                        HakoConnectionTestLabel(local: local, testing: testing, feedback: testFeedback[local])
+                    }
+                        .buttonStyle(HakoActionButtonStyle(primary: false, outlined: true))
+                        .disabled((try? draft.forConnectionTest(local: local)) == nil)
+                }
+                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                Text(local ? "只测试内网地址；按当前网络与代理条件连接，不发送公网认证。" : "直接测试公网地址，使用上方凭据和公网认证。测试不保存配置。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if testResults[local] != nil || testErrors[local] != nil || error != nil {
+                    Section {
+                        if let testResult = testResults[local] { Text(testResult).font(.footnote).textSelection(.enabled) }
+                        if let error = error ?? testErrors[local] { Text(error).font(.footnote).foregroundStyle(.orange).textSelection(.enabled) }
+                    }
+                }
             }
-        } header: { Text(title) } footer: { Text(footer) }
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .disabled(testing || store.busy)
+            // One stable presenter for both sections, outside Form's dynamic rows.
+            .sheet(item: $editingHeader) { selection in
+                HakoConnectionHeaderEditor(initial: selection.header, scope: selection.local ? "内网" : "公网",
+                    headers: headerBinding(local: selection.local),
+                    reservedNames: QinglongConnection.reservedHeaderNames.union(
+                        selection.local ? [] : HakoConnectionHeader.authenticationNames))
+            }
+        }
+        .onChange(of: draft) { _, _ in testResults = [:]; testErrors = [:]; testFeedback = [:]; error = nil }
+
     }
-    private var connectionDraft: QinglongConnection {
-        var value = draft
-        if !headersEnabled { value.headers = [] }
-        if !localHeadersEnabled { value.localHeaders = nil }
-        return value
+    private func headerBinding(local: Bool) -> Binding<[HakoConnectionHeader]> {
+        Binding(get: {
+            (local ? draft.localHeaders ?? [] : draft.headers).map {
+                HakoConnectionHeader(id: $0.id, name: $0.name, value: $0.value)
+            }
+        }, set: { values in
+            let headers = values.map { QinglongHeader(id: $0.id, name: $0.name, value: $0.value) }
+            if local { draft.localHeaders = headers } else { draft.headers = headers }
+        })
     }
     private func save() {
-        do { try store.save(connectionDraft); dismiss() }
+        do { try store.save(draft); dismiss() }
         catch { self.error = error.localizedDescription }
     }
     private func test() {
-        testing = true; error = nil; testResult = nil
+        let selectedLocal = local
+        testing = true; error = nil; testResults[selectedLocal] = nil; testErrors[selectedLocal] = nil; testFeedback[selectedLocal] = nil
         Task {
             defer { testing = false }
             do {
-                let api = try QinglongStore.makeClient(connectionDraft); try await api.testConnection()
-                testResult = "当前网络连接成功，应用凭据有效；另一地址尚未验证。"
-            } catch { self.error = error.localizedDescription }
+                let api = try QinglongStore.makeClient(draft.forConnectionTest(local: selectedLocal)); try await api.testConnection()
+                testResults[selectedLocal] = "\(selectedLocal ? "内网" : "公网")连接成功，应用凭据有效。本次测试未保存配置。"
+                testFeedback[selectedLocal] = HakoConnectionTestFeedback(succeeded: true)
+            } catch {
+                testErrors[selectedLocal] = error.localizedDescription
+                testFeedback[selectedLocal] = HakoConnectionTestFeedback(succeeded: false)
+            }
         }
     }
 }
@@ -177,10 +183,8 @@ struct QinglongTextField: View {
     var secure = false
     var keyboard: UIKeyboardType = .default
     var wholeRowFocus = false
-    @State private var showsSecret = false
     @FocusState private var inputFocused: Bool
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.scenePhase) private var scenePhase
     init(_ title: String, text: Binding<String>, secure: Bool = false, keyboard: UIKeyboardType = .default, wholeRowFocus: Bool = false) {
         self.title = title; _text = text; self.secure = secure; self.keyboard = keyboard
         self.wholeRowFocus = wholeRowFocus
@@ -189,20 +193,7 @@ struct QinglongTextField: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             if secure {
-                HStack(spacing: 8) {
-                    Group {
-                        if showsSecret { TextField("", text: $text) }
-                        else { SecureField("", text: $text) }
-                    }
-                    .accessibilityLabel(title).textContentType(nil)
-                    Button { showsSecret.toggle() } label: {
-                        Image(systemName: showsSecret ? "eye.slash" : "eye")
-                            .foregroundStyle(.secondary).frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel((showsSecret ? "隐藏" : "显示") + title)
-                }
+                HakoConnectionSecretInput(text: $text, label: title)
             } else {
                 TextField("", text: $text).keyboardType(keyboard).accessibilityLabel(title)
                     .focused($inputFocused)
@@ -215,8 +206,6 @@ struct QinglongTextField: View {
         .simultaneousGesture(TapGesture().onEnded {
             if wholeRowFocus && !secure && enabled { inputFocused = true }
         })
-        .onChange(of: scenePhase) { _, phase in if phase != .active { showsSecret = false } }
-        .onDisappear { showsSecret = false }
     }
 }
 

@@ -13,6 +13,26 @@ protocol FRPHTTPAccess: Sendable {
     func data(for request: URLRequest, connectionID: UUID, secrets: [String]) async throws -> (Data, URLResponse)
 }
 
+/// Pin one child operation to the host's current authenticated SOCKS5 connection.
+/// Never reconnect or replay midway through authentication, prerequisite reads or writes.
+struct FRPHTTPRoute: Sendable {
+    let access: any FRPHTTPAccess
+    let id: UUID
+
+    func data(for request: URLRequest, secrets: [String]) async throws -> (Data, URLResponse) {
+        guard try await access.connectionID() == id else {
+            throw FRPHTTPUnavailable(message: "FRP 连接已变更，请刷新后重试。")
+        }
+        let response = try await access.data(for: request, connectionID: id, secrets: secrets)
+        // After dispatch, a lost identity is no longer a proven pre-send failure.
+        // A child write must retain its uncertain-outcome handling.
+        do {
+            guard try await access.connectionID() == id else { throw CancellationError() }
+        } catch { throw CancellationError() }
+        return response
+    }
+}
+
 // Shared connection completion with individually cancellable waiters. A completed
 // result is retained so a fast connection cannot race ahead of its first waiter.
 @MainActor final class FRPConnectionReadiness {

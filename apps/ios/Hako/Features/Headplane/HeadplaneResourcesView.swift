@@ -210,10 +210,10 @@ struct HeadplaneCreateKeyView: View {
     var body: some View {
         HeadplaneSheet(title: result == nil ? "创建接入密钥" : "密钥已生成", busy: store.busy) {
             if let result {
-                Text("请妥善保存，此处关闭后不会保留完整密钥。").font(.footnote).foregroundStyle(HeadplaneStyle.muted)
+                Text("请妥善保存。复制后可在快捷访问的剪贴板历史中再次复制。").font(.footnote).foregroundStyle(HeadplaneStyle.muted)
                 Text(result).font(.system(.caption, design: .monospaced)).textSelection(.enabled).headplaneCard()
                 Button(copied ? "已复制" : "复制密钥") {
-                    UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: result]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                    HakoClipboard.copy(result, source: "组网接入密钥", sensitive: true, localOnly: true, expirationDate: Date().addingTimeInterval(120))
                     copied = true
                 }.buttonStyle(HeadplaneButtonStyle(primary: true))
             } else {

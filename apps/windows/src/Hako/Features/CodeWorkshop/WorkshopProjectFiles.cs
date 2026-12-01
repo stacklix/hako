@@ -34,22 +34,22 @@ internal sealed class WorkshopProjectFiles
         {
             if (method == "files.list")
             {
-                CodexJson.Keys(p, "applicationId", "path", "offset", "query");
+                CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "path", "offset", "query");
                 return List(root, CodexJson.Text(p, "path"), Integer(p, "offset"), CodexJson.Text(p, "query"), token);
             }
             if (method == "files.modified")
             {
-                CodexJson.Keys(p, "applicationId", "offset");
+                CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "offset");
                 return await ModifiedAsync(root, Integer(p, "offset"), token);
             }
             if (method == "files.read")
             {
-                CodexJson.Keys(p, "applicationId", "path", "offset", "revision");
+                CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "path", "offset", "revision");
                 return Read(root, CodexJson.Required(p, "path", 2048), Integer(p, "offset"), CodexJson.Text(p, "revision"));
             }
             if (method == "files.image.read")
             {
-                CodexJson.Keys(p, "applicationId", "path", "offset", "revision");
+                CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "path", "offset", "revision");
                 return await ReadImageAsync(root, CodexJson.Required(p, "path", 2048), Integer(p, "offset"), CodexJson.Text(p, "revision"), token);
             }
             await gate.WaitAsync(token);
@@ -264,7 +264,7 @@ internal sealed class WorkshopProjectFiles
         var id = CodexJson.Required(p, "transferId", 36); if (!Guid.TryParse(id, out _)) throw CodexJson.Invalid();
         if (method == "files.write.begin")
         {
-            CodexJson.Keys(p, "applicationId", "transferId", "path", "revision", "sha256", "size", "encoding");
+            CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "transferId", "path", "revision", "sha256", "size", "encoding");
             var relative = CodexJson.Required(p, "path", 2048); var revision = Digest(p, "revision");
             var hash = Digest(p, "sha256"); var size = Integer(p, "size"); var encoding = CodexJson.Required(p, "encoding", 20);
             if (size > TextLimit) throw new WorkshopException("file_too_large", "文本文件超过 256 KB。");
@@ -285,7 +285,7 @@ internal sealed class WorkshopProjectFiles
         if (!uploads.TryGetValue(id, out var upload) || upload.Root != root) throw new WorkshopException("file_transfer_missing", "保存传输已失效，请重新读取文件后再保存。");
         if (method == "files.write.chunk")
         {
-            CodexJson.Keys(p, "applicationId", "transferId", "offset", "data");
+            CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "transferId", "offset", "data");
             var offset = Integer(p, "offset"); byte[] bytes;
             try { bytes = Convert.FromBase64String(CodexJson.Required(p, "data", 12_000)); }
             catch (FormatException) { throw CodexJson.Invalid(); }
@@ -298,7 +298,7 @@ internal sealed class WorkshopProjectFiles
             return new { offset = upload.Offset };
         }
         if (method != "files.write.commit") throw new WorkshopException("unsupported_method", "不支持此文件操作。");
-        CodexJson.Keys(p, "applicationId", "transferId");
+        CodexJson.Keys(p, "applicationId", "threadId", "worktreeId", "transferId");
         if (upload.Offset != upload.Size || Hash(upload.Bytes) != upload.Hash || TextEncoding(upload.Bytes) != upload.Encoding) throw CodexJson.Invalid();
         var target = Resolve(root, upload.Path);
         var latest = Bytes(target);
@@ -325,6 +325,10 @@ internal sealed class WorkshopProjectFiles
 internal sealed partial class CodeWorkshop
 {
     private readonly WorkshopProjectFiles projectFiles = new();
-    internal Task<object?> FilesAsync(string method, JsonElement parameters, CancellationToken token) =>
-        projectFiles.CallAsync(method, ResolveApplication(CodexJson.Required(parameters, "applicationId", 100)), parameters, token);
+    internal async Task<object?> FilesAsync(string method, JsonElement parameters, CancellationToken token)
+    {
+        var path = await ResolveWorkspaceAsync(parameters, token);
+        using var workspace = AcquireWorkspace(path);
+        return await projectFiles.CallAsync(method, path, parameters, token);
+    }
 }

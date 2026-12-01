@@ -95,15 +95,22 @@ struct ArcaneFileEditorSession: Identifiable {
 
 struct ArcaneWorkspace: Decodable {
     let files: [ArcaneWorkspaceEntry]
-    let fileTreeRevision: String
     let fileTreeTruncated: Bool
     // Request context, not part of Arcane's response. A listing contains only
     // the immediate children of this folder, not the entire project tree.
     var folderPath = ""
-    private enum CodingKeys: String, CodingKey { case files, fileTreeRevision, fileTreeTruncated }
+    private enum CodingKeys: String, CodingKey { case files, fileTreeTruncated }
+
+    // Project workspace listings have no revision token in Arcane 3.2.
+    // Compare the loaded folder metadata before a mutation instead. This is
+    // a preflight check; the server still enforces destination conflicts.
+    func matchesSnapshot(_ other: Self) -> Bool {
+        folderPath == other.folderPath && fileTreeTruncated == other.fileTreeTruncated
+            && files.sorted { $0.id < $1.id } == other.files.sorted { $0.id < $1.id }
+    }
 }
 
-struct ArcaneWorkspaceEntry: Decodable, Identifiable {
+struct ArcaneWorkspaceEntry: Decodable, Identifiable, Equatable {
     let name: String
     let relativePath: String
     let size: Int64
@@ -111,6 +118,8 @@ struct ArcaneWorkspaceEntry: Decodable, Identifiable {
     let isSymlink: Bool
     let editable: Bool
     let readOnlyReason: String?
+    var modTime: String? = nil
+    var mode: String? = nil
     var id: String { relativePath }
 }
 
@@ -152,7 +161,6 @@ enum ArcaneWorkspacePath {
 }
 
 struct ArcaneWorkspaceManifest: Encodable {
-    let fileTreeRevision: String
     let fileChanges: [Change]
     struct Change: Encodable {
         var operation = "update_file"
@@ -191,6 +199,7 @@ enum ArcaneWorkspaceMutation {
 
     func restriction(project: ArcaneProjectDocument, workspace: ArcaneWorkspace) -> String? {
         if project.isArchived == true { return "项目已归档，不能修改文件或目录。" }
+        if workspace.fileTreeTruncated { return "当前目录列表不完整，无法核对文件冲突。请先在 Arcane 中调整目录条目限制后重新读取。" }
         if case .rename(let file) = self {
             if file.kind != .workspace { return "Compose、.env 等核心配置由 Arcane 保护，不支持重命名。" }
             guard let current = workspace.files.first(where: { $0.id == file.id }), current.isDirectory == file.isDirectory else {

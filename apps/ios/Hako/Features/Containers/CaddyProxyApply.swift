@@ -25,6 +25,7 @@ enum CaddyProxyApply {
                        lock: String = "/data/.hako-caddy-apply.lock") throws -> String {
         try CaddyProxyValidation.identifier(token)
         guard baseline.utf8.count <= 131_072, proposed.utf8.count <= 131_072 else { throw CaddyProxyError("配置过大，尚未执行应用。") }
+        let document = try CaddyProxyDocument(source: proposed)
         let q = ArcaneCommandDefinition.quote
         func write(_ value: String, name: String) -> String {
             let bytes = Array(Data(value.utf8).base64EncodedString())
@@ -45,7 +46,15 @@ enum CaddyProxyApply {
         candidate=$(mktemp "${cfg}.hako-XXXXXX") || exit 44
         \(write(baseline, name: "baseline"))
         \(write(proposed, name: "candidate"))
+        \(write(document.prefix, name: "prefix"))
+        \(write(document.original(scope: .managed), name: "managed"))
+        \(write(document.suffix, name: "suffix"))
         cmp -s "$cfg" "$work/baseline" || exit 41
+        caddy adapt --config "$candidate" --adapter caddyfile > "$work/before.json" 2>/dev/null || exit 43
+        caddy fmt --overwrite "$work/managed" >/dev/null 2>&1 || exit 42
+        cat "$work/prefix" "$work/managed" "$work/suffix" > "$candidate" || exit 44
+        caddy adapt --config "$candidate" --adapter caddyfile > "$work/after.json" 2>/dev/null || exit 42
+        cmp -s "$work/before.json" "$work/after.json" || exit 42
         caddy validate --config "$candidate" --adapter caddyfile >/dev/null 2>&1 || exit 43
         cmp -s "$cfg" "$work/baseline" || exit 41
         mkdir -p "$backups" && chmod 700 "$backups" || exit 45
@@ -64,6 +73,7 @@ enum CaddyProxyApply {
         let message: String
         switch code {
         case 41: message = "Caddyfile 已被外部修改，尚未写入。草稿已保留，请重新读取并核对差异。"
+        case 42: message = "Caddy 格式化失败，或格式化前后配置不等价，尚未写入。请检查 Caddy 版本和文件语法。"
         case 43: message = "Caddy 配置校验失败，尚未写入。请检查规则及 Caddy 版本支持的模块。"
         case 44: message = "无法准备临时配置，请检查 /tmp、Caddyfile 和容器用户的读写权限。尚未写入。"
         case 45: message = "备份失败，尚未写入。请检查 /data 的空间及权限。"
@@ -74,6 +84,6 @@ enum CaddyProxyApply {
         }
         let suffix = [46, 47].contains(code) ? "备份：\(backupRoot)/\(token).Caddyfile" : ""
         return ArcaneFailure(message: message + (suffix.isEmpty ? "" : "\n" + suffix), status: code == 41 ? 409 : nil,
-            outcomeUnknown: ![41, 43, 44, 45, 49].contains(code))
+            outcomeUnknown: ![41, 42, 43, 44, 45, 49].contains(code))
     }
 }

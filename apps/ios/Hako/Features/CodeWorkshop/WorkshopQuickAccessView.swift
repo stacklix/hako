@@ -15,6 +15,147 @@ struct WorkshopSessionStatusIcon: View {
     }
 }
 
+// This flow owns its selection so opening it never changes the main workshop's
+// current computer or project.
+private struct WorkshopQuickSessionView: View {
+    @ObservedObject private var store = WorkshopRuntime.shared.store
+    @StateObject private var worktrees = WorkshopWorktrees()
+    @State private var agentID = ""
+    @State private var applicationID = ""
+    @State private var applications: [WorkshopApplication] = []
+    @State private var loading = false
+    @State private var catalogRequest = UUID()
+    @State private var failure: String?
+    @State private var name = ""
+    @State private var conversation: WorkshopConversation?
+
+    private var agents: [WorkshopAgent] { store.agents.filter { $0.online && $0.supported } }
+    private var agent: WorkshopAgent? { agents.first { $0.id == agentID } }
+    private var application: WorkshopApplication? { applications.first { $0.id == applicationID } }
+    private var availableWorktrees: [WorkshopWorktree] {
+        guard !loading, let agent, let application,
+              worktrees.matches(store: store, agent: agent, application: application) else { return [] }
+        return worktrees.values.filter { !$0.missing }
+    }
+    private var tree: WorkshopWorktree? {
+        WorkshopWorktree.defaultWorkspace(selectedID: worktrees.selectedID, in: availableWorktrees)
+    }
+    private var ready: Bool {
+        guard !loading, failure == nil, !worktrees.busy, worktrees.error == nil,
+              let agent, let application, worktrees.matches(store: store, agent: agent, application: application) else { return false }
+        return tree != nil
+    }
+
+    var body: some View {
+        Group {
+            if let conversation {
+                SettingsSheet(title: conversation.title) {
+                    WorkshopConversationView(conversation: conversation)
+                }
+            } else {
+                selection
+            }
+        }
+    }
+
+    private var selection: some View {
+        SettingsSheet(title: "新建会话", hasChanges: !name.isEmpty || worktrees.selectedID != nil,
+            saveEnabled: ready, onSave: create, saveAccessibilityLabel: "开始会话") {
+            Form {
+                Section {
+                    Picker("电脑", selection: $agentID) {
+                        Text("请选择电脑").tag("")
+                        ForEach(agents) { Text($0.name).tag($0.id) }
+                    }
+                    Picker("项目", selection: $applicationID) {
+                        Text("请选择项目").tag("")
+                        ForEach(applications) { Text($0.name).tag($0.id) }
+                    }.disabled(loading || agent == nil)
+                    Picker("工作区", selection: Binding(
+                        get: { tree?.id ?? "" }, set: { worktrees.selectedID = $0 }
+                    )) {
+                        if availableWorktrees.isEmpty { Text("未选择工作区").tag("") }
+                        ForEach(availableWorktrees) { tree in
+                            Text(tree.name + (tree.isMain ? " · 主工作区" : "")).tag(tree.id)
+                        }
+                    }.disabled(loading || worktrees.busy || availableWorktrees.isEmpty)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("工作目录").font(.subheadline).foregroundStyle(.secondary)
+                        Text(tree?.path ?? "未选择工作区").font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("会话名称").font(.subheadline).foregroundStyle(.secondary)
+                        TextField("选填，根据对话内容自动命名", text: $name).accessibilityLabel("会话名称，选填")
+                            .onChange(of: name) { _, value in
+                                var shortened = String(value.prefix(120))
+                                while shortened.utf16.count > 120 { shortened.removeLast() }
+                                if shortened != value { name = shortened }
+                            }
+                    }
+                }
+                Section {
+                    if agents.isEmpty {
+                        Text("暂无在线且支持代码工坊的电脑，请先连接电脑后重试。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("刷新电脑") { Task { await store.loadComputers() } }
+                    } else if loading || worktrees.busy {
+                        ProgressView(loading ? "正在读取项目…" : "正在读取工作区…")
+                    } else if let error = failure ?? worktrees.error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Button("重新读取") { Task { await loadApplications() } }
+                    } else if agent != nil && applications.isEmpty {
+                        Text("此电脑尚未发现项目。").font(.footnote).foregroundStyle(.secondary)
+                    } else if application != nil && !ready {
+                        Text("此项目没有可用的工作区。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("创建会话", action: create)
+                        .buttonStyle(HakoActionButtonStyle()).disabled(!ready)
+                    Text("默认使用主工作区。会话创建后固定绑定该目录。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear {
+            if agentID.isEmpty {
+                agentID = agents.first { $0.id == store.selectedAgentID }?.id ?? agents.first?.id ?? ""
+            }
+        }
+        .task(id: agentID) { await loadApplications() }
+        .task(id: agentID + "|" + applicationID) {
+            guard !loading, let agent, let application else { return }
+            await worktrees.load(store: store, agent: agent, application: application)
+        }
+    }
+
+    private func loadApplications() async {
+        let request = UUID()
+        catalogRequest = request
+        let requestAgentID = agentID
+        applications = []; applicationID = ""; failure = nil
+        guard let agent else { loading = false; return }
+        loading = true
+        defer { if catalogRequest == request { loading = false } }
+        do {
+            let catalog: WorkshopCatalog = try await store.call(agent, "applications.list")
+            try Task.checkCancellation()
+            guard catalogRequest == request, agentID == requestAgentID else { return }
+            applications = catalog.applications
+            applicationID = (agentID == store.selectedAgentID ? applications.first { $0.id == store.selectedApplicationID } : nil)?.id
+                ?? applications.first?.id ?? ""
+        } catch is CancellationError { }
+        catch { if catalogRequest == request, agentID == requestAgentID { failure = error.localizedDescription } }
+    }
+
+    private func create() {
+        guard conversation == nil, ready, let agent, var application, let tree else { return }
+        application.worktrees = worktrees.values
+        conversation = WorkshopRuntime.shared.create(agent: agent, application: application,
+            title: name.trimmingCharacters(in: .whitespacesAndNewlines), worktree: tree)
+    }
+}
+
 struct WorkshopPinnedSessionIcon: View {
     let page: HakoPinnedPage
     @ObservedObject private var store = WorkshopRuntime.shared.store
@@ -38,57 +179,72 @@ struct WorkshopQuickAccessView: View {
     @State private var refreshing = false
     @State private var loadingMore = false
     @State private var failure: String?
+    @State private var creating = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { timeline in
-            let items = store.quickAccessItems(at: timeline.date)
-            List {
-                if items.isEmpty {
-                    if refreshing {
-                        ProgressView("正在读取工坊会话…").frame(maxWidth: .infinity, minHeight: 120)
-                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button("新建会话", systemImage: "plus") { creating = true }
+                    .font(.subheadline).frame(minHeight: 44)
+                    .disabled(!store.authenticated)
+                    .accessibilityLabel("新建工坊会话")
+            }.padding(.horizontal, 20)
+            TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                let items = store.quickAccessItems(at: timeline.date)
+                List {
+                    if items.isEmpty {
+                        if refreshing {
+                            ProgressView("正在读取工坊会话…").frame(maxWidth: .infinity, minHeight: 120)
+                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        } else {
+                            ContentUnavailableView(store.authenticated ? "暂无工坊会话" : "请先登录服务器",
+                                systemImage: "terminal", description: Text(store.authenticated ?
+                                    "电脑在线后会显示各项目的会话。" : "在主应用设置中连接服务器后查看工坊会话。"))
+                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        }
                     } else {
-                        ContentUnavailableView(store.authenticated ? "暂无工坊会话" : "请先登录服务器",
-                            systemImage: "terminal", description: Text(store.authenticated ?
-                                "电脑在线后会显示各项目的会话。" : "在主应用设置中连接服务器后查看工坊会话。"))
-                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                    }
-                } else {
-                    Section {
-                        ForEach(items) { value in
-                            if let page = WorkshopPinContributor.page(for: value.item.session, agent: value.agent,
-                                application: value.application, namespace: store.networkNamespace.consoleDigest) {
-                                row(value, page: page)
+                        Section {
+                            ForEach(items) { value in
+                                if let page = WorkshopPinContributor.page(for: value.item.session, agent: value.agent,
+                                    application: value.application, namespace: store.networkNamespace.consoleDigest) {
+                                    row(value, page: page)
+                                }
                             }
                         }
                     }
-                }
-                if let failure {
-                    Section {
-                        Text(failure).font(.footnote).foregroundStyle(.secondary)
-                        Button("重新加载") { Task { await refresh(discover: true) } }.disabled(refreshing || loadingMore)
-                    }.listRowBackground(HakoStyle.card)
-                }
-                if store.quickAccessHasMore {
-                    Button {
-                        Task { await refresh(more: true) }
-                    } label: {
-                        HStack {
-                            Text("加载更早的会话")
-                            Spacer()
-                            if loadingMore { ProgressView() }
-                        }.frame(minHeight: 44)
+                    if let failure {
+                        Section {
+                            Text(failure).font(.footnote).foregroundStyle(.secondary)
+                            Button("重新加载") { Task { await refresh(discover: true) } }.disabled(refreshing || loadingMore)
+                        }.listRowBackground(HakoStyle.card)
                     }
-                    .disabled(refreshing || loadingMore)
-                    .listRowBackground(HakoStyle.card)
+                    if store.quickAccessHasMore {
+                        Button {
+                            Task { await refresh(more: true) }
+                        } label: {
+                            HStack {
+                                Text("加载更早的会话")
+                                Spacer()
+                                if loadingMore { ProgressView() }
+                            }.frame(minHeight: 44)
+                        }
+                        .disabled(refreshing || loadingMore)
+                        .listRowBackground(HakoStyle.card)
+                    }
                 }
+                .listStyle(.insetGrouped).scrollContentBackground(.hidden)
+                .contentMargins(.top, 8, for: .scrollContent)
+                .refreshable { await refresh(discover: true) }
             }
-            .listStyle(.insetGrouped).scrollContentBackground(.hidden)
-            .refreshable { await refresh(discover: true) }
         }
-        .task(id: store.scope + "|\(scenePhase == .active)") {
+        .sheet(isPresented: $creating) {
+            WorkshopQuickSessionView().id(store.scope)
+        }
+        .onChange(of: store.scope) { _, _ in creating = false }
+        .task(id: store.scope + "|\(scenePhase == .active)|\(creating)") {
             failure = nil; refreshing = false; loadingMore = false
-            guard scenePhase == .active else { return }
+            guard scenePhase == .active, !creating else { return }
             await store.prepareNetwork()
             store.beginVisit()
             if !store.authenticated { await store.restore() }

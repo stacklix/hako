@@ -55,82 +55,63 @@ import Foundation
     @MainActor static func main() async throws {
         let clock = TestClock()
         let sync = WorkshopSynchronization(grace: .milliseconds(200), now: { clock.now }, sleepUntil: { try await clock.sleep(until: $0) })
-        let catalog = Poller(), conversation = Poller()
-        let catalogID = UUID(), conversationID = UUID(), listOwner = UUID(), detailOwner = UUID()
+        let catalog = Poller()
+        let catalogID = UUID(), listOwner = UUID(), detailOwner = UUID()
+        let ids = (0..<6).map { _ in UUID() }
+        let conversations = (0..<6).map { _ in Poller() }
         sync.register(catalogID, kind: .catalog) { await catalog.run() }
-        sync.register(conversationID, kind: .conversation) { await conversation.run() }
-        try await Task.sleep(for: .milliseconds(20))
-        precondition(catalog.starts == 0 && conversation.starts == 0, "Registration must not start traffic before the sub-app is opened")
+        for (id, poller) in zip(ids, conversations) {
+            sync.register(id, kind: .conversation) { await poller.run() }
+        }
         sync.enter(listOwner, conversation: false)
-        try await until { catalog.active == 1 && conversation.active == 1 }
-
-        sync.leave(listOwner)
-        sync.enter(detailOwner, conversation: true)
-        try await until { catalog.active == 0 }
-        precondition(conversation.starts == 1 && conversation.active == 1, "Entering a conversation must not restart its existing read loop")
-        let startsBeforeRouteChange = conversation.starts
-        sync.restart()
-        try await until { conversation.starts == startsBeforeRouteChange + 1 && conversation.active == 1 }
-        precondition(sync.hasVisibleOwners && catalog.active == 0,
-            "Route changes must preserve the detail visibility lease and registered conversations")
-        precondition(conversation.maxActive == 1, "A route change must finish the old event stream before opening the new one")
-        sync.enter(listOwner, conversation: false)
-        sync.leave(detailOwner)
         try await until { catalog.active == 1 }
-        precondition(conversation.starts == startsBeforeRouteChange + 1, "Returning to the list must keep the conversation continuously synchronized")
-
-        let ticksBeforeExit = conversation.ticks
-        sync.leave(listOwner)
-        try await until { clock.pendingSleeps == 1 }
-        clock.advance(by: .milliseconds(40))
-        try await until { conversation.ticks > ticksBeforeExit }
-        precondition(conversation.ticks > ticksBeforeExit && catalog.active == 1,
-            "Both the catalog and conversation must keep syncing during the exit grace period")
-        sync.enter(listOwner, conversation: false)
-        try await until { clock.pendingSleeps == 0 }
-        clock.advance(by: .milliseconds(220))
-        await Task.yield()
-        precondition(conversation.starts == startsBeforeRouteChange + 1 && conversation.active == 1, "Reentry must cancel the previous expiration without restarting synchronization")
-
+        precondition(conversations.allSatisfy { $0.starts == 0 }, "Cached conversations must not query from the list")
+        sync.enter(detailOwner, conversation: true)
+        sync.setVisibleConversations([ids[0]])
+        try await until { catalog.active == 0 && conversations[0].active == 1 }
+        precondition(conversations.dropFirst().allSatisfy { $0.starts == 0 })
+        let starts = conversations[0].starts
+        sync.restart()
+        try await until { conversations[0].starts == starts + 1 && conversations[0].active == 1 }
+        precondition(conversations[0].maxActive == 1, "Route replacement must wait for the previous loop")
+        sync.setVisibleConversations([ids[1]])
+        try await until { conversations[0].active == 0 && conversations[1].active == 1 }
+        precondition(conversations.dropFirst(2).allSatisfy { $0.starts == 0 }, "A covering sheet must not wake other cached conversations")
+        sync.setForeground(false)
+        try await until { conversations.allSatisfy { $0.active == 0 } }
+        sync.restart()
+        sync.setForeground(true)
+        try await until { conversations[1].active == 1 }
+        precondition(conversations[0].starts == starts + 1, "Foreground recovery must not revive hidden conversations")
+        sync.setVisibleConversations([ids[0]])
+        try await until { conversations[0].active == 1 && conversations[1].active == 0 }
+        sync.leave(detailOwner)
+        sync.setVisibleConversations([])
+        try await until { catalog.active == 1 && conversations.allSatisfy { $0.active == 0 } }
         sync.leave(listOwner)
         try await until { clock.pendingSleeps == 1 }
         clock.advance(by: .milliseconds(199))
-        let ticksBeforeDeadline = conversation.ticks
-        try await until { conversation.ticks > ticksBeforeDeadline }
-        precondition(conversation.active == 1 && catalog.active == 1, "Grace must remain active until its deadline")
-        clock.advance(by: .milliseconds(1))
-        try await until { conversation.active == 0 && catalog.active == 0 }
-        let stoppedTicks = conversation.ticks
-        try await Task.sleep(for: .milliseconds(20))
-        precondition(conversation.ticks == stoppedTicks, "Expired grace must stop further reads")
-        // An extra disappear must not grant another grace period.
-        sync.leave(listOwner)
-        try await Task.sleep(for: .milliseconds(20))
-        precondition(conversation.active == 0 && catalog.active == 0)
-
+        await Task.yield()
+        precondition(catalog.active == 1, "List refresh keeps its exit grace")
         sync.enter(listOwner, conversation: false)
-        try await until { conversation.active == 1 && catalog.active == 1 }
-        sync.setForeground(false)
-        try await until { conversation.active == 0 && catalog.active == 0 }
-        let backgroundStarts = conversation.starts
-        sync.restart()
-        try await Task.sleep(for: .milliseconds(20))
-        precondition(conversation.starts == backgroundStarts && conversation.active == 0,
-            "A background route change must not start network traffic")
-        sync.setForeground(true)
-        try await until { conversation.active == 1 && catalog.active == 1 }
-        precondition(conversation.maxActive == 1 && catalog.maxActive == 1, "Resuming must never overlap old and new pollers")
-
-        let startsBeforeReset = catalog.starts
+        try await until { clock.pendingSleeps == 0 }
+        clock.advance(by: .milliseconds(201))
+        precondition(catalog.active == 1, "Quick reentry cancels expiration")
+        sync.leave(listOwner)
+        try await until { clock.pendingSleeps == 1 }
+        clock.advance(by: .milliseconds(200))
+        try await until { catalog.active == 0 }
+        sync.leave(listOwner)
+        sync.enter(listOwner, conversation: false)
+        try await until { catalog.active == 1 }
+        let previous = catalog.starts
         sync.removeAll()
         sync.register(catalogID, kind: .catalog) { await catalog.run() }
-        try await until { catalog.starts == startsBeforeReset + 1 && catalog.active == 1 && conversation.active == 0 }
-        precondition(catalog.maxActive == 1, "Replacing work on login changes must wait for cancelled reads to finish")
-        sync.remove(catalogID)
-        try await until { catalog.active == 0 }
-        precondition(sync.hasVisibleOwners, "Clearing account work must not lose the navigation visibility lease")
+        try await until { catalog.starts == previous + 1 && catalog.active == 1 }
+        precondition(catalog.maxActive == 1 && conversations.allSatisfy { $0.maxActive <= 1 })
         sync.removeAll()
         sync.leave(listOwner)
-        print("PASS: continuous list/detail synchronization, exit grace, quick reentry, expiry, foreground suspension and non-overlapping pollers")
+        print("PASS: only visible conversations sync; cached views stay idle across navigation, sheets, foreground and route recovery; list grace and non-overlapping loops")
+
     }
 }

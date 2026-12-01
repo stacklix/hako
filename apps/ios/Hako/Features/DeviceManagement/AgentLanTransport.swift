@@ -59,7 +59,6 @@ struct AgentLanDescriptor: Decodable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        configuration.connectionProxyDictionary = [:]
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 12
         return URLSession(configuration: configuration, delegate: NoRedirectDelegate(), delegateQueue: nil)

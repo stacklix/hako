@@ -1,0 +1,172 @@
+<div id="hako-quick-d8b241" class="viz-dotted-background">
+<style>
+#hako-quick-d8b241{padding:18px 0;color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#hako-quick-d8b241 *{box-sizing:border-box}
+#hako-quick-d8b241 [hidden]{display:none!important}
+#hako-quick-d8b241 .phone{--page:light-dark(#f3f3f8,#111113);--surface:light-dark(#fff,#1c1c1e);--ink:light-dark(#171719,#f4f4f5);--muted:light-dark(#74747c,#aaaab2);--line:light-dark(#dfdfe6,#36363d);--blue:light-dark(#0879d1,#69b7ff);--green:light-dark(#28814b,#76d798);--orange:light-dark(#b66b12,#edbb72);--dim:light-dark(#0004,#0008);background:var(--page);color:var(--ink);max-width:390px;margin:auto;min-height:800px;position:relative;overflow:hidden;border:1px solid var(--line);border-radius:28px;font-size:15px;line-height:1.45}
+#hako-quick-d8b241 button,#hako-quick-d8b241 input,#hako-quick-d8b241 select,#hako-quick-d8b241 textarea{font:inherit;color:inherit}
+#hako-quick-d8b241 button{border:0;background:none;min-height:44px;cursor: pointer}
+#hako-quick-d8b241 button:focus-visible,#hako-quick-d8b241 input:focus-visible,#hako-quick-d8b241 select:focus-visible,#hako-quick-d8b241 textarea:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#hako-quick-d8b241 .underlying{padding:30px 18px}
+#hako-quick-d8b241 .underlying h2{font-size:29px;font-weight:600;margin:10px 0 24px}
+#hako-quick-d8b241 .underlying p{padding:18px 0;color:var(--muted)}
+#hako-quick-d8b241 .scrim{position:absolute;inset:0;background:var(--dim)}
+#hako-quick-d8b241 .drawer{position:relative;margin-left:52px;min-height:798px;background:var(--page);border-radius:24px 0 0 24px;display:flex;flex-direction:column}
+#hako-quick-d8b241 .underlying{position:absolute;inset:0}
+#hako-quick-d8b241 .head{display:flex;align-items:center;justify-content:space-between;padding:28px 18px 12px;gap:8px}
+#hako-quick-d8b241 h1{font-size:28px;font-weight:600;letter-spacing:-.7px;margin:0}
+#hako-quick-d8b241 .circle{width:38px;min-height:38px;border-radius:50%;background:var(--surface);font-size:23px;flex-shrink:0}
+#hako-quick-d8b241 .tabs{display:flex;align-items:center;gap:24px;margin:0 18px;border-bottom:1px solid var(--line)}
+#hako-quick-d8b241 .tab{position:relative;color:var(--muted);padding:0 0 12px;font-size:14px;white-space:nowrap}
+#hako-quick-d8b241 .tab[aria-selected=true]{color:var(--ink);font-weight:600}
+#hako-quick-d8b241 .tab[aria-selected=true]:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--ink)}
+#hako-quick-d8b241 .count{font-size:12px;color:var(--muted);margin-left:4px}
+#hako-quick-d8b241 .add-row{padding:2px 18px;display:flex;justify-content:flex-end}
+#hako-quick-d8b241 .add{font-size:14px;color:var(--blue);display:flex;gap:5px;align-items:center}
+#hako-quick-d8b241 .plus{font-size:23px;font-weight:400;line-height:1}
+#hako-quick-d8b241 .entries{margin:4px 16px 16px;background:var(--surface);border-radius:19px;overflow:hidden}
+#hako-quick-d8b241 .entry{display:flex;align-items:center;gap:8px;margin:0 14px;border-bottom:1px solid var(--line);min-width:0}
+#hako-quick-d8b241 .entry:last-child{border:0}
+#hako-quick-d8b241 .session{display:flex;gap:10px;align-items:center;min-width:0;text-align:left;flex:1;padding:14px 0;min-height:83px}
+#hako-quick-d8b241 .terminal{font-family:ui-monospace,monospace;display:grid;place-items:center;background:var(--page);border-radius:10px;width:34px;height:34px;flex-shrink:0;font-size:16px;font-weight:600}
+#hako-quick-d8b241 .terminal.running{color:var(--green)}
+#hako-quick-d8b241 .terminal.unread{color:var(--blue)}
+#hako-quick-d8b241 .terminal.draft{color:var(--orange)}
+#hako-quick-d8b241 .titles{min-width:0;display:flex;flex-direction:column;gap:4px}
+#hako-quick-d8b241 .title{font-size:14px;font-weight:500;overflow-wrap:anywhere}
+#hako-quick-d8b241 .subtitle{font-size:12px;color:var(--muted)}
+#hako-quick-d8b241 .pin{color:var(--muted);width:32px;flex-shrink:0;padding:0;display:grid;place-items:center}
+#hako-quick-d8b241 .pin[aria-pressed=true]{color:var(--ink)}
+#hako-quick-d8b241 .pin i,#hako-quick-d8b241 .pin svg{width:16px;height:16px}
+#hako-quick-d8b241 .foot{margin-top:auto;padding:10px 18px 24px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px}
+#hako-quick-d8b241 .gear{font-size:20px;width:38px}
+#hako-quick-d8b241 .sheet{position:absolute;inset:16px 0 0;z-index:2;border-radius:25px 25px 0 0;background:var(--page);padding-bottom:24px;display:flex;flex-direction:column}
+#hako-quick-d8b241 .handle{height:5px;width:32px;margin:9px auto 4px;border-radius:4px;background:var(--line)}
+#hako-quick-d8b241 .sheet-bar{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;gap:10px;align-items:center;padding:10px 18px 24px}
+#hako-quick-d8b241 .sheet-bar h2{font-size:17px;font-weight:600;text-align:center;margin:0}
+#hako-quick-d8b241 .check{font-size:22px}
+#hako-quick-d8b241 .form{padding:12px 20px;display:flex;flex-direction:column;gap:16px}
+#hako-quick-d8b241 .group{background:var(--surface);border-radius:20px;padding:0 17px}
+#hako-quick-d8b241 .field{display:flex;flex-direction:column;gap:7px;padding:15px 0;border-bottom:1px solid var(--line)}
+#hako-quick-d8b241 .field:last-child{border:0}
+#hako-quick-d8b241 .field>span{font-size:13px;color:var(--muted)}
+#hako-quick-d8b241 input,#hako-quick-d8b241 select,#hako-quick-d8b241 textarea{background:transparent;border:0;width:100%;min-height:27px;padding:0;font-size:16px}
+#hako-quick-d8b241 input::placeholder,#hako-quick-d8b241 textarea::placeholder{color:var(--muted);opacity:.6}
+#hako-quick-d8b241 select option{background:var(--surface);color:var(--ink)}
+#hako-quick-d8b241 .primary{background:var(--ink);color:var(--page);border-radius:10px;min-height:44px;width:100%;font-size:15px;font-weight:500;padding:10px 15px}
+#hako-quick-d8b241 .hint{font-size:13px;color:var(--muted);margin:0;padding:0 4px}
+#hako-quick-d8b241 .directory{font-size:12px;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+#hako-quick-d8b241 .empty-thread{flex:1;display:grid;place-content:center;gap:8px;text-align:center;padding:22px}
+#hako-quick-d8b241 .empty-thread p{margin:0;color:var(--muted);font-size:13px}
+#hako-quick-d8b241 .composer{margin:16px 18px 0;padding:14px;border-radius:20px;background:var(--surface)}
+#hako-quick-d8b241 .composer textarea{resize:none;min-height:66px}
+#hako-quick-d8b241 .composer-line{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px}
+#hako-quick-d8b241 .compose-send{color:var(--blue)}
+#hako-quick-d8b241 .empty-pin{color:var(--muted);padding:30px 18px;font-size:14px}
+@media(max-width:360px){#hako-quick-d8b241 .drawer{margin-left:36px}#hako-quick-d8b241 .tabs{gap:18px}}
+</style>
+<div class="phone" aria-label="Hako 快捷访问与新建会话原型">
+  <div class="underlying" aria-hidden="true"><h2>Hako</h2><p>代码工坊</p><p>容器管理</p><p>组网管理</p></div>
+  <div class="scrim"></div>
+  <aside class="drawer" aria-label="快捷访问">
+    <header class="head"><h1>快捷访问</h1><button class="circle" aria-label="关闭快捷访问" data-action="close-drawer">×</button></header>
+    <div class="tabs" role="tablist" aria-label="快捷访问分类">
+      <button class="tab" role="tab" id="quick-workshop-d8b241" aria-controls="quick-workshop-panel-d8b241" aria-selected="true" data-tab="workshop">工坊会话</button>
+      <button class="tab" role="tab" id="quick-pinned-d8b241" aria-controls="quick-pinned-panel-d8b241" aria-selected="false" data-tab="pinned">已固定<span class="count" data-pin-count>2</span></button>
+    </div>
+    <div role="tabpanel" id="quick-workshop-panel-d8b241" aria-labelledby="quick-workshop-d8b241">
+      <div class="add-row"><button class="add" data-action="new"><span class="plus" aria-hidden="true">＋</span>新建会话</button></div>
+      <div class="entries" data-sessions></div>
+    </div>
+    <div role="tabpanel" id="quick-pinned-panel-d8b241" aria-labelledby="quick-pinned-d8b241" hidden><div class="entries" data-pinned></div></div>
+    <footer class="foot"><span>点选页面，快速查看</span><span class="gear" aria-label="主应用设置">⚙</span></footer>
+  </aside>
+  <section class="sheet" role="dialog" aria-modal="true" aria-label="新建会话" data-sheet="create" hidden>
+    <div class="handle"></div>
+    <header class="sheet-bar"><button class="circle" aria-label="关闭新建会话" data-action="cancel">×</button><h2>新建会话</h2><button class="circle check" aria-label="开始会话" data-action="create">✓</button></header>
+    <div class="form">
+      <div class="group">
+        <label class="field"><span>电脑</span><select data-computer><option>Windows 电脑</option><option>开发电脑</option></select></label>
+        <label class="field"><span>项目</span><select data-project><option value="hako">Hako</option><option value="cerno">Cerno</option></select></label>
+        <label class="field"><span>工作区</span><select data-workspace><option value="main">主工作区</option><option value="feature">feature/sidebar</option></select></label>
+        <div class="field"><span>工作目录</span><div class="directory" data-directory>C:\Code\hako</div></div>
+      </div>
+      <div class="group">
+        <label class="field"><span>会话名称</span><input data-name maxlength="120" placeholder="选填，根据对话内容自动命名" autocomplete="off"></label>
+      </div>
+      <button class="primary" data-action="create">创建会话</button>
+      <p class="hint">默认使用主工作区。会话创建后固定绑定该目录。</p>
+    </div>
+  </section>
+  <section class="sheet" role="dialog" aria-modal="true" aria-label="会话" data-sheet="conversation" hidden>
+    <div class="handle"></div>
+    <header class="sheet-bar"><button class="circle" aria-label="关闭会话" data-action="cancel">×</button><h2 data-conversation-title>新会话</h2><span></span></header>
+    <div class="empty-thread"><strong data-conversation-project>Hako</strong><p>开始新的对话</p></div>
+    <div class="composer"><textarea placeholder="描述你想完成的任务…" aria-label="会话消息"></textarea><div class="composer-line"><span>Codex · 主工作区</span><span class="compose-send" aria-label="发送">↑</span></div></div>
+  </section>
+  <button data-action="open-drawer" class="primary" style="position:absolute;left:20px;right:20px;top:110px;width:calc(100% - 40px)" hidden>打开快捷访问</button>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('hako-quick-d8b241');
+const q=s=>root.querySelector(s);
+const items=[
+ {title:'快捷访问与新建会话',project:'Hako',state:'running',pinned:true},
+ {title:'反向代理配置优化',project:'Hako',state:'draft',pinned:false},
+ {title:'网关日志查询',project:'Cerno',state:'unread',pinned:true},
+ {title:'连接状态检查',project:'Hako',state:'',pinned:false}
+];
+let activeTab='workshop';
+function showSheet(name){
+ root.querySelectorAll('[data-sheet]').forEach(el=>el.hidden=el.dataset.sheet!==name);
+ q('.drawer').inert=!!name;
+ if(name)q('[data-sheet="'+name+'"]').querySelector('button').focus();
+}
+function renderRows(container,values){
+ container.replaceChildren();
+ values.forEach(item=>{
+  const row=document.createElement('div');row.className='entry';
+  const open=document.createElement('button');open.className='session';
+  const terminal=document.createElement('span');terminal.className='terminal '+item.state;terminal.textContent='›_';terminal.setAttribute('aria-hidden','true');
+  const titles=document.createElement('span');titles.className='titles';
+  const title=document.createElement('span');title.className='title';title.textContent=item.title;
+  const subtitle=document.createElement('span');subtitle.className='subtitle';subtitle.textContent=item.project+' · '+({running:'处理中',draft:'有草稿',unread:'未读','':'已读'}[item.state]||'新会话');
+  titles.append(title,subtitle);open.append(terminal,titles);
+  open.onclick=()=>openConversation(item);
+  const pin=document.createElement('button');pin.className='pin';pin.setAttribute('aria-pressed',String(item.pinned));pin.setAttribute('aria-label',(item.pinned?'取消固定':'固定')+item.title);
+  pin.innerHTML='<i data-lucide="pin" aria-hidden="true"></i>';
+  pin.onclick=()=>{item.pinned=!item.pinned;render();};
+  row.append(open,pin);container.append(row);
+ });
+ if(globalThis.lucide)lucide.createIcons({attrs:{width:16,height:16}});
+}
+function render(){
+ root.querySelectorAll('[data-tab]').forEach(el=>el.setAttribute('aria-selected',String(el.dataset.tab===activeTab)));
+ q('#quick-workshop-panel-d8b241').hidden=activeTab!=='workshop';
+ q('#quick-pinned-panel-d8b241').hidden=activeTab!=='pinned';
+ q('[data-pin-count]').textContent=items.filter(v=>v.pinned).length;
+ renderRows(q('[data-sessions]'),items);renderRows(q('[data-pinned]'),items.filter(v=>v.pinned));
+}
+function directory(){q('[data-directory]').textContent=q('[data-workspace]').value==='main'?'C:\\Code\\'+q('[data-project]').value:'C:\\Worktrees\\'+q('[data-project]').value+'-sidebar';}
+function openConversation(item){q('[data-conversation-title]').textContent=item.title;q('[data-conversation-project]').textContent=item.project;showSheet('conversation');}
+root.addEventListener('click',e=>{
+ const button=e.target.closest('[data-action]');if(!button)return;
+ switch(button.dataset.action){
+  case'new':q('[data-name]').value='';q('[data-workspace]').value='main';directory();showSheet('create');break;
+  case'cancel':showSheet('');break;
+  case'create':{
+   const item={title:q('[data-name]').value.trim()||'新会话',project:q('[data-project]').selectedOptions[0].textContent,state:'',pinned:false};items.unshift(item);render();openConversation(item);break;
+  }
+  case'close-drawer':q('.drawer').hidden=true;q('.scrim').hidden=true;q('[data-action="open-drawer"]').hidden=false;break;
+  case'open-drawer':q('.drawer').hidden=false;q('.scrim').hidden=false;q('[data-action="open-drawer"]').hidden=true;break;
+ }
+});
+root.querySelectorAll('[data-tab]').forEach(el=>el.onclick=()=>{activeTab=el.dataset.tab;render();});
+q('[data-workspace]').onchange=directory;
+q('[data-project]').onchange=()=>{q('[data-workspace]').value='main';directory();};
+q('[data-computer]').onchange=()=>{q('[data-workspace]').value='main';directory();};
+root.addEventListener('keydown',e=>{if(e.key==='Escape')showSheet('');});
+render();directory();showSheet("create");
+})();
+</script>
+</div>

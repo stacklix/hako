@@ -583,6 +583,17 @@ func validateInvestmentLinks(ctx context.Context, tx *sql.Tx, owner string) erro
 			return errInvestmentInvalid
 		}
 	}
+	var invalid bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM investment_events e JOIN investment_assets a ON a.book_id=e.book_id AND a.id=e.asset_id
+		JOIN investment_accounts c ON c.book_id=e.book_id AND c.id=e.account_id
+		WHERE e.book_id=? AND e.event_type='cost_adjustment'
+		AND (a.asset_type NOT IN ('stock','etf','fund') OR a.settlement_unit<>c.currency))`, owner).Scan(&invalid); err != nil {
+		return err
+	}
+	if invalid {
+		return errInvestmentInvalid
+	}
 	return nil
 }
 
@@ -618,6 +629,9 @@ func (t investmentTable) prepareRow(row investmentRow) error {
 			return errInvestmentInvalid
 		}
 	}
+	if row["event_type"] == "cost_adjustment" && !validCostAdjustment(row) {
+		return errInvestmentInvalid
+	}
 	normalizeInvestmentNumbers(row)
 	if kind, exists := row["asset_type"]; exists && !slices.Contains([]string{
 		"stock", "etf", "fund", "future", "crypto", "generic", "insurance", "wealth", "deposit", "certificate",
@@ -631,7 +645,7 @@ func (t investmentTable) prepareRow(row investmentRow) error {
 	}
 	if kind, exists := row["event_type"]; exists && !slices.Contains([]string{
 		"deposit", "withdrawal", "adjustment", "opening", "buy", "sell", "transfer_out", "transfer_in", "income",
-		"dividend", "bonus_shares", "staking_reward", "spot_adjustment", "derivative_margin", "derivative_settlement", "derivative_trade", "insurance_withdrawal",
+		"dividend", "bonus_shares", "staking_reward", "spot_adjustment", "derivative_margin", "derivative_settlement", "derivative_trade", "insurance_withdrawal", "cost_adjustment",
 	}, kind) {
 		return errInvestmentInvalid
 	}

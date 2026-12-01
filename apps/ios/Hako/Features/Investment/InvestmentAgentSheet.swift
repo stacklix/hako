@@ -26,6 +26,7 @@ struct InvestmentAgentSheet: View {
     @State private var exportDocument: InvestmentExportDocument?
     @State private var exporting = false
     @State private var showsExporter = false
+    @State private var viewingPreviewItem = false
     @FocusState private var composing: Bool
 
     init(store: InvestmentStore, agent: InvestmentAgentSession) {
@@ -68,6 +69,7 @@ struct InvestmentAgentSheet: View {
                 entries: { try await agent.historyEntries() }, messages: { try await agent.historyMessages($0) }, resume: { id in
                     guard await agent.openHistory(id) else { return false }
                     selectedPhotos = []; expandedThinking = []; composing = false
+                    viewingPreviewItem = false
                     scrollFollowing = ConversationScrollFollowing()
                     scrollPosition = ScrollPosition(edge: .bottom)
                     return true
@@ -120,7 +122,8 @@ struct InvestmentAgentSheet: View {
                 if let proposal = agent.proposal {
                     InvestmentAgentPreview(proposal: proposal, committing: agent.committing, busy: agent.working, stale: agent.stale,
                         edit: { editing = proposal }, discard: agent.discard,
-                        confirm: { Task { await agent.commit(proposal.id) } }, regenerate: { Task { await regenerate(proposal) } })
+                        confirm: { Task { await agent.commit(proposal.id) } }, regenerate: { Task { await regenerate(proposal) } },
+                        onSelection: { viewingPreviewItem = true })
                         .id(proposal.id)
                 }
                 if agent.canExport {
@@ -158,6 +161,7 @@ struct InvestmentAgentSheet: View {
                 let layout = ConversationScrollFollowing.Layout(contentHeight: geometry.contentSize.height,
                     viewportHeight: geometry.visibleRect.height, visibleBottom: geometry.visibleRect.maxY)
                 scrollFollowing.endInteraction(atBottom: layout.atBottom)
+                if layout.atBottom { viewingPreviewItem = false }
             }
         }
         .onChange(of: agent.streamContent.text) { _, _ in
@@ -167,7 +171,10 @@ struct InvestmentAgentSheet: View {
             if expandedThinking.contains(agent.streamContent.id) { followLatest() }
         }
         .onChange(of: agent.messages.last?.id, initial: true) { _, _ in
-            if agent.messages.last?.isUser == true { scrollFollowing = ConversationScrollFollowing() }
+            if agent.messages.last?.isUser == true {
+                scrollFollowing = ConversationScrollFollowing()
+                viewingPreviewItem = false
+            }
             followLatest()
         }
         .onChange(of: agent.toolCalls) { _, _ in followLatest() }
@@ -177,7 +184,7 @@ struct InvestmentAgentSheet: View {
     }
 
     private func followLatest() {
-        if scrollFollowing.shouldFollowUpdates, selectedTool == nil, editing == nil, imagePreview == nil,
+        if !viewingPreviewItem, scrollFollowing.shouldFollowUpdates, selectedTool == nil, editing == nil, imagePreview == nil,
            agent.messages.last.map({ expandedThinking.contains($0.id) }) != true {
             scrollPosition.scrollTo(edge: .bottom)
         }
@@ -218,7 +225,7 @@ struct InvestmentAgentSheet: View {
                         if agent.select(choice, replyingTo: item.id) { composing = false }
                     } : nil, confirmation: item.receipt.map { receipt in
                         .init(itemSymbols: Dictionary(receipt.buyItemIndices.map { ($0, "arrow.down.left") }, uniquingKeysWith: { first, _ in first }))
-                    })
+                    }, onPreviewSelection: { viewingPreviewItem = true })
                 } else {
                     Text(verbatim: item.text).textSelection(.enabled)
                 }
@@ -291,6 +298,7 @@ struct InvestmentAgentSheet: View {
         Task {
             guard await agent.startNewConversation() else { return }
             selectedPhotos = []; expandedThinking = []; composing = false
+            viewingPreviewItem = false
             scrollFollowing = ConversationScrollFollowing()
             scrollPosition = ScrollPosition(edge: .bottom)
         }
@@ -347,8 +355,8 @@ private struct InvestmentAgentPreview: View {
     let discard: () -> Void
     let confirm: () -> Void
     let regenerate: () -> Void
-    @State private var page = 0
-    private let pageSize = 8
+    let onSelection: () -> Void
+    @State private var selectedItem = ""
 
     var body: some View {
         let preview = proposal.preview
@@ -365,18 +373,13 @@ private struct InvestmentAgentPreview: View {
                     .foregroundStyle(.primary)
                     .background(.orange.opacity(0.18), in: Capsule())
             }
-            ForEach(preview.items.dropFirst(page * pageSize).prefix(pageSize)) { item in
+            AssistantPreviewTabs(items: preview.items.map {
+                .init(id: $0.id, title: $0.title, type: AssistantPreviewType($0.typeTitle))
+            }, selection: Binding(get: { currentItem(in: preview)?.id ?? "" }, set: { selectedItem = $0 }), onSelection: onSelection)
+            if let item = currentItem(in: preview) {
+                Text("第 \((preview.items.firstIndex { $0.id == item.id } ?? 0) + 1) \(item.transaction ? "笔" : "项") / 共 \(preview.items.count) \(preview.items.allSatisfy(\.transaction) ? "笔" : "项")")
+                    .font(.caption).foregroundStyle(.secondary)
                 formItem(item)
-            }
-            if preview.items.count > pageSize {
-                HStack {
-                    Button("上一页") { page -= 1 }.disabled(page == 0)
-                    Spacer()
-                    Text("第 \(page + 1) 页").font(.caption)
-                    Spacer()
-                    Button("下一页") { page += 1 }.disabled((page + 1) * pageSize >= preview.items.count)
-                }
-                .font(.footnote)
             }
             if proposal.snapshotsOnly {
                 Text("先补查缺失行情和汇率，再重算快照；仍缺少输入的日期会标记为不完整。确认后一起保存。")
@@ -398,9 +401,13 @@ private struct InvestmentAgentPreview: View {
                 } else if proposal.actions.contains(where: \.deletesData) {
                     HakoDeleteButton(title: proposal.actions.allSatisfy(\.deletesData) ? "确认删除" : "确认执行", action: confirm)
                 } else {
-                    Button("确认记账", action: confirm)
+                    Button(preview.items.count > 1 ? "确认全部记账" : "确认记账", action: confirm)
                         .buttonStyle(HakoActionButtonStyle())
                 }
+            }
+            if preview.items.count > 1 {
+                Text("确认将执行全部 \(preview.items.count) 项，切换 Tab 仅查看明细。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .disabled(committing || busy)
@@ -408,9 +415,17 @@ private struct InvestmentAgentPreview: View {
         .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 14))
     }
 
+    private func currentItem(in preview: InvestmentAgentProposal.Preview) -> InvestmentAgentProposal.Preview.Item? {
+        preview.items.first { $0.id == selectedItem } ?? preview.items.first
+    }
+
     private func formItem(_ item: InvestmentAgentProposal.Preview.Item) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("\(item.operation.rawValue) · \(item.title)").font(.headline)
+            HStack(alignment: .top, spacing: 8) {
+                AssistantPreviewTypeBadge(type: AssistantPreviewType(item.typeTitle))
+                Text("\(item.operation.rawValue) · \(item.title)").font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ForEach(item.groups) { group in
                 VStack(alignment: .leading, spacing: 12) {
                     if !group.title.isEmpty {

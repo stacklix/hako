@@ -11,26 +11,84 @@ import Combine
     @Published private(set) var document: CaddyProxyDocument?
     @Published private(set) var importPlan: CaddyImportPlan?
     @Published private(set) var pendingImport = false
-    @Published var configuration = CaddyProxyConfiguration()
+    @Published private(set) var draftMessage: String?
+    @Published private(set) var draftError: String?
+    @Published private(set) var draftConflict = false
+    @Published private(set) var savingDraft = false
+    @Published var configuration = CaddyProxyConfiguration() { didSet { scheduleDraftSave() } }
     private var context: String?
     private var projectID: String?
     private var workingDirectory: String?
     private var ticket: UUID?
+    private var draftReadFailed = false
+    private var draftRevision = UUID()
+    private let drafts = CaddyProxyDraftPersistence.shared
     var dirty: Bool { pendingImport || (document.map { configuration != $0.configuration } ?? false) }
-    var editable: Bool { document != nil && !loading && !applying && !uncertain }
+    var editable: Bool { document != nil && !loading && !applying && !uncertain && !draftReadFailed }
+    var canApply: Bool { editable && dirty && !draftConflict && !savingDraft }
+
+    func ruleHasDraft(_ rule: CaddyProxyRule, siteID: String) -> Bool {
+        guard let document else { return true }
+        return CaddyProxySavedDraft.ruleHasChanges(rule, siteID: siteID, baseline: document.configuration, current: configuration)
+    }
+
+    private func enqueueDraft() throws -> Task<Void, Error>? {
+        guard !loading, !applying, !pendingImport, let context, let document else { return nil }
+        guard !draftReadFailed else { throw CaddyProxyError("无法读取已有本地草稿，原记录未改动，请重新读取后重试。") }
+        let snapshot = dirty || uncertain ? CaddyProxySavedDraft(scope: context, baseline: document.source,
+            configuration: configuration, uncertain: uncertain, savedAt: .now) : nil
+        let revision = UUID(); draftRevision = revision
+        let task = try drafts.write(snapshot, scope: context)
+        savingDraft = true
+        Task { [weak self] in
+            do {
+                try await task.value
+                guard let self, self.context == context, self.draftRevision == revision else { return }
+                self.savingDraft = false; self.draftError = nil
+                self.draftMessage = snapshot == nil ? nil : self.draftConflict ?
+                    "草稿已保存在本机；服务器 Caddyfile 已变化，禁止直接应用。请先核对，或重新读取并丢弃草稿。" :
+                    self.uncertain ? "草稿已保存在本机，但应用结果未确认，请先核对 Caddyfile 与运行状态。" :
+                    "草稿已保存在本机，尚未应用到 Caddyfile。"
+            } catch {
+                guard let self, self.context == context, self.draftRevision == revision else { return }
+                self.savingDraft = false
+                self.draftError = "本地草稿保存失败，修改仍在当前页面，请重试保存。"
+            }
+        }
+        return task
+    }
+    private func scheduleDraftSave() {
+        do { _ = try enqueueDraft() }
+        catch { savingDraft = false; draftError = "本地草稿尚未保存，请检查配置后重试。" }
+    }
+    func flushDraft() async throws {
+        do { try await enqueueDraft()?.value }
+        catch { throw CaddyProxyError("无法保存本地草稿，编辑页已保留，请重试。") }
+    }
+    func saveConfiguration(_ next: CaddyProxyConfiguration) async throws {
+        guard editable else { throw CaddyProxyError("当前配置不可编辑，请重新读取后重试。") }
+        let previous = configuration
+        configuration = next
+        do { try await flushDraft() }
+        catch { configuration = previous; throw error }
+    }
 
     static func scope(connection: String, agent: String, details: ArcaneContainerDetails) -> String {
         [connection, agent, details.id, details.project ?? "", details.labels?["com.docker.compose.service"] ?? ""].joined(separator: "\u{1f}")
     }
 
     func load(client: ArcaneClient, agent: String, details: ArcaneContainerDetails, discard: Bool = false, importExisting: Bool = false) async {
-        let scope = Self.scope(connection: client.connection.id, agent: agent, details: details)
+        let scope = Self.scope(connection: client.connection.id + "\u{1e}" + client.connection.address, agent: agent, details: details)
         guard !applying else { return }
         if context == scope && !discard && (dirty || uncertain) { return }
         let current = UUID(); ticket = current
-        if context != scope { document = nil; available = false; configuration = .init(); context = scope; uncertain = false; importPlan = nil; pendingImport = false }
+        loading = true
+        if context != scope {
+            document = nil; available = false; configuration = .init(); context = scope; uncertain = false; importPlan = nil; pendingImport = false
+            draftConflict = false; draftReadFailed = false; draftMessage = nil; draftError = nil; savingDraft = false; draftRevision = UUID()
+        }
         if discard { document = nil; importPlan = nil; pendingImport = false }
-        loading = true; error = nil
+        error = nil
         defer { if ticket == current { loading = false } }
         guard details.labels?["com.docker.compose.service"] == "caddy", let name = details.project else { available = false; return }
         do {
@@ -44,16 +102,29 @@ import Combine
             try Task.checkCancellation()
             guard ticket == current else { return }
             guard let content = loaded.2.content, loaded.2.viewable else { throw CaddyProxyError("项目根目录 Caddyfile 不可读取。") }
+            var savedDraft: CaddyProxySavedDraft?
+            if !discard && !importExisting {
+                do { savedDraft = try await drafts.read(scope: scope); draftReadFailed = false }
+                catch { draftReadFailed = true; draftError = "无法读取本地草稿，原记录未改动；请重新读取后重试。" }
+                guard ticket == current else { return }
+            }
             available = CaddyProxyDocument.optedIn(content)
-            guard available || importExisting else { document = nil; return }
+            guard available || importExisting || savedDraft != nil else { document = nil; return }
             guard loaded.2.editable else { throw CaddyProxyError("Caddyfile 已被设为只读或由 Git 同步管理，不能在此接管。") }
             let project = try await HTTPTransport.metadataOnly.withValue(true) { try await client.projectDocument(agent, project: loaded.0.id) }
             try Task.checkCancellation()
             guard ticket == current else { return }
             guard project.name == name else { throw CaddyProxyError("Arcane 返回的项目名称不一致，请重新读取。") }
             guard project.isArchived != true, project.gitOpsManagedBy?.isEmpty != false else { throw CaddyProxyError("项目已归档或由 Git 同步管理，不能应用配置。") }
-            if importExisting {
-                if let managed = try? CaddyProxyDocument(source: content), content.contains(CaddyProxyDocument.metadata) {
+            if let savedDraft {
+                document = try CaddyProxyDocument(source: savedDraft.baseline)
+                configuration = savedDraft.configuration
+                uncertain = savedDraft.uncertain; pendingImport = false; importPlan = nil; available = true
+                draftConflict = savedDraft.conflicts(with: content)
+                draftMessage = draftConflict ? "已恢复本地草稿；服务器 Caddyfile 已变化，禁止直接应用。请先核对，或重新读取并丢弃草稿。" :
+                    (savedDraft.uncertain ? "已恢复本地草稿，但上次应用结果未确认，请先核对 Caddyfile 与运行状态。" : "已恢复本地草稿，尚未应用到 Caddyfile。")
+            } else if importExisting {
+                if let managed = try? CaddyProxyDocument(source: content), !managed.configuration.sites.isEmpty {
                     document = managed; configuration = managed.configuration; importPlan = nil; pendingImport = false; available = true
                 } else {
                     let plan = try CaddyFileImporter.plan(source: content)
@@ -63,8 +134,14 @@ import Combine
                 let parsed = try CaddyProxyDocument(source: content)
                 document = parsed; configuration = parsed.configuration; importPlan = nil; pendingImport = false
             }
+            if discard {
+                try await drafts.write(nil, scope: scope).value
+                guard ticket == current else { return }
+                draftConflict = false; draftReadFailed = false; draftMessage = nil; draftError = nil
+            }
             projectID = loaded.0.id
-            workingDirectory = loaded.1; uncertain = false
+            workingDirectory = loaded.1
+            if savedDraft == nil { uncertain = false }
             message = importExisting && !pendingImport ? "文件已由 Hako 管理，可在反向代理页核对。未重复执行导入或重载。" : nil
         } catch is CancellationError { }
         catch {
@@ -76,13 +153,13 @@ import Combine
     }
 
     func apply(store: ArcaneStore, agent: String, details: ArcaneContainerDetails) async {
-        guard editable, dirty, let document, let projectID else { return }
+        guard canApply, let document, let projectID else { return }
         applying = true; error = nil; message = "正在检查文件与容器…"
-        defer { applying = false }
+        defer { applying = false; scheduleDraftSave() }
         do {
             let client = try store.client()
             guard let workingDirectory else { throw CaddyProxyError("容器未提供 Compose 工作目录，无法可靠核对 Caddyfile 挂载。") }
-            guard context == Self.scope(connection: client.connection.id, agent: agent, details: details) else {
+            guard context == Self.scope(connection: client.connection.id + "\u{1e}" + client.connection.address, agent: agent, details: details) else {
                 throw CaddyProxyError("连接、Agent 或容器已改变，请重新读取。")
             }
             let proposed = try document.generated(configuration)
@@ -90,7 +167,7 @@ import Combine
             defer { store.endTerminalSession(lease) }
             try await HTTPTransport.metadataOnly.withValue(true) {
                 let current = try await client.details(agent, id: details.id)
-                guard Self.scope(connection: client.connection.id, agent: agent, details: current) == context,
+                guard Self.scope(connection: client.connection.id + "\u{1e}" + client.connection.address, agent: agent, details: current) == context,
                       current.state?.status == "running", current.state?.running != false else { throw CaddyProxyError("容器身份或运行状态已改变，请刷新后再应用。") }
                 try CaddyProxyApply.checkMounts(current, workingDirectory: workingDirectory)
                 let project = try await client.projectDocument(agent, project: projectID)
@@ -106,9 +183,20 @@ import Combine
                 // output, Caddy diagnostics or encoded configuration in logs.
                 let code = try await ArcaneCommandExecutor.run(channel: channel, command: command, maxScriptBytes: 900_000) { _ in }
                 guard code == 0 else { throw CaddyProxyApply.failure(code, token: token) }
-                self.document = try CaddyProxyDocument(source: proposed)
+                // fmt is performed by the target Caddy binary. Read the exact
+                // saved file rather than retaining the pre-format candidate.
+                let saved: ArcaneWorkspaceContent
+                do { saved = try await client.workspaceFile(agent, project: projectID, path: "Caddyfile") }
+                catch { throw ArcaneFailure(message: "配置已写入并重载，但无法重新读取格式化后的文件。请重新读取核对，勿重复应用。", outcomeUnknown: true) }
+                guard let content = saved.content,
+                      let parsed = try? CaddyProxyDocument(source: content),
+                      try CaddyProxyDocument.managed(parsed.configuration) == CaddyProxyDocument.managed(configuration) else {
+                    throw ArcaneFailure(message: "配置已写入并重载，但重新读取的文件与本次规则不一致。请核对文件，勿重复应用。", outcomeUnknown: true)
+                }
+                self.document = parsed
                 self.configuration = self.document!.configuration
                 available = true; pendingImport = false; importPlan = nil
+                draftConflict = false
                 message = "配置已校验、备份并写入，Caddy 重载成功。\n备份：\(CaddyProxyApply.backupRoot)/\(token).Caddyfile"
             }
         } catch {

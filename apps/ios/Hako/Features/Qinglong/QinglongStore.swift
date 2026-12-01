@@ -38,7 +38,7 @@ enum QinglongCredentials {
     var connection: QinglongConnection? { configuration.connections.first { $0.id == configuration.selectedID } }
 
     static func makeClient(_ connection: QinglongConnection) throws -> QinglongClient {
-        try QinglongClient(connection: connection, isLocal: {
+        try QinglongClient(connection: connection, frp: AppServices.frpHTTP(), isLocal: {
             try await Self.trustedNetwork()
         })
     }

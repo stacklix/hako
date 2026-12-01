@@ -10,7 +10,8 @@ using System.Threading.Tasks;
 
 namespace Hako.Platform;
 
-internal sealed record CommandTaskRequest(string Id, string ApplicationId, string Name, string Command, int TimeoutSeconds, bool AllowBackgroundProcesses);
+internal sealed record CommandTaskRequest(string Id, string ApplicationId, string Name, string Command, int TimeoutSeconds, bool AllowBackgroundProcesses,
+    string? ThreadId = null, string? WorktreeId = null);
 internal sealed record CommandTaskState(string Id, string ApplicationId, string Name, string Command, string Directory,
     string State, long StartedAt, bool AllowBackgroundProcesses, long? FinishedAt = null, int? ExitCode = null, string? Error = null, bool CanStop = true)
 {
@@ -56,26 +57,29 @@ internal sealed class CommandTasks : IAsyncDisposable
         if (!Guid.TryParseExact(id, "D", out _)) throw CodexJson.Invalid();
         return Path.Combine(root, id.ToLowerInvariant());
     }
-    internal Task<object?> CallAsync(string method, JsonElement parameters, CancellationToken token)
+    internal async Task<object?> CallAsync(string method, JsonElement parameters, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        string? workingDirectory = null;
+        if (method == "commands.start" && !System.IO.Directory.Exists(DirectoryFor(CodexJson.Required(parameters, "requestId", 36))))
+            workingDirectory = await projects.ResolveWorkspaceAsync(parameters, token);
         lock (gate)
         {
             if (scope != CommandHost.Scope(new Hako.Core.AgentSettingsStore(profile))) throw new WorkshopException("command_context_changed", "电脑账号配置已改变，请重新打开快捷命令。");
             object result = method switch
             {
-                "commands.start" => Start(parameters),
+                "commands.start" => Start(parameters, workingDirectory),
                 "commands.read" => Page(parameters),
                 "commands.stop" => Stop(parameters),
                 "commands.list" => List(parameters),
                 _ => throw new WorkshopException("unsupported_method", "执行器不支持此操作。")
             };
-            return Task.FromResult<object?>(result);
+            return result;
         }
     }
-    private object Start(JsonElement parameters)
+    private object Start(JsonElement parameters, string? workingDirectory)
     {
-        CodexJson.Keys(parameters, "requestId", "applicationId", "name", "command", "timeoutSeconds", "allowBackgroundProcesses");
+        CodexJson.Keys(parameters, "requestId", "applicationId", "name", "command", "timeoutSeconds", "allowBackgroundProcesses", "threadId", "worktreeId");
         var id = CodexJson.Required(parameters, "requestId", 36).ToLowerInvariant();
         var directory = DirectoryFor(id);
         var application = CodexJson.Required(parameters, "applicationId", 16);
@@ -86,7 +90,9 @@ internal sealed class CommandTasks : IAsyncDisposable
         var background = CodexJson.Field(parameters, "allowBackgroundProcesses");
         if (background.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw CodexJson.Invalid();
         var allowBackgroundProcesses = background.GetBoolean();
-        var request = new CommandTaskRequest(id, application, name, command, timeout, allowBackgroundProcesses);
+        var request = new CommandTaskRequest(id, application, name, command, timeout, allowBackgroundProcesses,
+            parameters.TryGetProperty("threadId", out var thread) ? thread.GetString() : null,
+            parameters.TryGetProperty("worktreeId", out var tree) ? tree.GetString() : null);
         if (System.IO.Directory.Exists(directory))
         {
             var original = JsonSerializer.Deserialize<CommandTaskRequest>(File.ReadAllBytes(Path.Combine(directory, "request.json")), WorkshopProtocol.Json);
@@ -96,7 +102,8 @@ internal sealed class CommandTasks : IAsyncDisposable
         if (draining || File.Exists(Hako.Core.AgentGuardianControl.FileFor(profile, "stop")))
             throw new WorkshopException("command_host_stopping", "守护进程正在等待任务结束，暂不接受新命令。现有任务仍可查看或取消。");
         if (HasRunning) throw new WorkshopException("command_busy", "电脑已有命令任务正在执行，请先查看该任务。");
-        var workingDirectory = projects.ResolveApplication(application);
+        if (workingDirectory is null) throw CodexJson.Invalid();
+        using var acceptance = projects.AcquireWorkspace(workingDirectory);
         var shell = FindPowerShell();
         var state = new CommandTaskState(id, application, name, command, workingDirectory, "starting", Now(), allowBackgroundProcesses);
         if (JsonSerializer.SerializeToUtf8Bytes(state, WorkshopProtocol.Json).Length > 48 * 1024)
@@ -108,7 +115,11 @@ internal sealed class CommandTasks : IAsyncDisposable
         File.WriteAllText(Path.Combine(staging, "output.log"), "", new UTF8Encoding(false));
         System.IO.Directory.Move(staging, directory);
         var cancellation = new CancellationTokenSource();
-        var worker = Task.Run(() => ExecuteAsync(directory, state, shell, timeout, cancellation.Token));
+        var workspace = projects.AcquireWorkspace(workingDirectory);
+        var worker = Task.Run(async () =>
+        {
+            using (workspace) await ExecuteAsync(directory, state, shell, timeout, cancellation.Token);
+        });
         running.Add(id, new Running(cancellation, worker));
         return state;
     }

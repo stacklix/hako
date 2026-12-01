@@ -16,7 +16,7 @@ struct ConsoleApplicationSecretView: View {
                 if valid {
                     Section {
                         Label("Client Secret 仅显示这一次", systemImage: "key.horizontal").font(.headline)
-                        Text("请保存到应用后端。关闭后无法再次查看；遗失时需要轮换。")
+                        Text("请保存到应用后端。复制后可在快捷访问的剪贴板历史中再次复制；遗失时需要轮换。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Section(credential.application.name) {
@@ -40,7 +40,7 @@ struct ConsoleApplicationSecretView: View {
                     Section {
                         Button {
                             guard valid else { return }
-                            UIPasteboard.general.setItems([["public.utf8-plain-text": credential.application.configuration(issuer: credential.issuer, secret: credential.secret)]], options: [.localOnly: true])
+                            HakoClipboard.copy(credential.application.configuration(issuer: credential.issuer, secret: credential.secret), source: "应用接入凭据", sensitive: true, localOnly: true)
                             copied = true
                         } label: { Label(copied ? "已复制完整接入配置" : "复制完整接入配置", systemImage: copied ? "checkmark" : "doc.on.doc") }
                         Button { confirmingClose = true } label: { Label("已保存，完成", systemImage: "checkmark") }
@@ -58,7 +58,7 @@ struct ConsoleApplicationSecretView: View {
             .alert("已保存 Client Secret？", isPresented: $confirmingClose) {
                 Button("已保存并关闭") { dismiss() }
                 Button("继续查看", role: .cancel) { }
-            } message: { Text("关闭后无法再次查看，遗失时只能轮换生成新的 Secret。") }
+            } message: { Text("请确认已保存或复制接入配置；遗失时需要轮换生成新的 Secret。") }
         }
         .interactiveDismissDisabled()
         .onChange(of: client.context) { _, _ in revealed = false; dismiss() }

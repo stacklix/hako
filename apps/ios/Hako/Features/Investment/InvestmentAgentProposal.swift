@@ -266,6 +266,12 @@ extension InvestmentAgentProposal {
             let transaction: Bool
             let groups: [Group]
             let sourceIDs: Set<String>
+
+            var typeTitle: String {
+                guard transaction else { return title }
+                let field = groups.prefix { !$0.title.hasPrefix("同时") }.flatMap(\.fields).first { $0.id == "event_type" }
+                return field?.after ?? field?.before ?? title
+            }
         }
 
         let items: [Item]

@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor enum WorkshopLocalSocket {
-    // A literal LAN endpoint must not be sent through a system HTTP/PAC proxy.
-    private static let session = HTTPTransport.makeSession(requestTimeout: 8, useSystemProxy: false)
+    // LAN sockets follow the system HTTP/PAC policy, like the other child apps.
+    private static let session = HTTPTransport.makeSession(requestTimeout: 8)
 
     static func open(_ endpoints: [LocalNetworkEndpoint], computerID: String) async throws -> (any WorkshopSocketConnection, Data) {
         var failure: Error = URLError(.cannotConnectToHost)
@@ -41,7 +41,7 @@ import Foundation
                 try Task.checkCancellation()
                 stage = "protocol"
                 try WorkshopSocketFrame.requireWelcome(hello)
-                HakoLog.record(.codeWorkshop, "局域网连接握手成功", detail: "route=direct; proxy=disabled")
+                HakoLog.record(.codeWorkshop, "局域网连接握手成功", detail: "route=direct; proxyPolicy=system")
                 return (socket, hello)
             } catch {
                 socket.closeWorkshop()
@@ -51,7 +51,7 @@ import Foundation
                 let response = (socket.response as? HTTPURLResponse).map { String($0.statusCode) } ?? "none"
                 let underlying = (failure as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
                 HakoLog.record(.codeWorkshop, Task.isCancelled ? .warning : .error, "局域网连接握手失败",
-                    detail: "stage=\(stage); route=direct; proxy=disabled; elapsedMs=\(milliseconds); http=\(response); error=\(WorkshopSocketDiagnostics.error(failure)); underlying=\(underlying.map { WorkshopSocketDiagnostics.error($0) } ?? "none")")
+                    detail: "stage=\(stage); route=direct; proxyPolicy=system; elapsedMs=\(milliseconds); http=\(response); error=\(WorkshopSocketDiagnostics.error(failure)); underlying=\(underlying.map { WorkshopSocketDiagnostics.error($0) } ?? "none")")
                 throw failure
             }
         } onCancel: { socket.cancel(with: .goingAway, reason: nil) }

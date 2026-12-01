@@ -7,6 +7,7 @@ import CryptoKit
     let agent: WorkshopAgent
     let application: WorkshopApplication
     let threadId: String?
+    let worktreeId: String?
     @Published private(set) var directories: [String: [WorkshopProjectFile]] = [:]
     @Published private(set) var modified: [WorkshopProjectFile] = []
     @Published private(set) var searchResults: [WorkshopProjectFile] = []
@@ -17,11 +18,14 @@ import CryptoKit
     @Published var error: String?
     private var searchID = UUID()
 
-    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, threadId: String? = nil) {
+    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, threadId: String? = nil, worktreeId: String? = nil) {
         self.store = store; self.agent = agent; self.application = application; self.threadId = threadId
+        self.worktreeId = worktreeId
     }
     func request<T: Decodable>(_ method: String, _ params: [String: Any] = [:]) async throws -> T {
         var params = params; params["applicationId"] = application.id
+        params["threadId"] = threadId
+        if threadId == nil { params["worktreeId"] = worktreeId }
         return try await store.call(agent, method, params)
     }
     private func pages(_ method: String, _ params: [String: Any] = [:]) async throws -> (entries: [WorkshopProjectFile], truncated: Bool) {

@@ -77,10 +77,17 @@ import Foundation
         precondition(!proposed.contains("import access_log original"))
         precondition(proposed.contains("request>headers>X-App-Token delete"))
         let reread = try CaddyProxyDocument(source: proposed)
-        precondition(reread.configuration == plan.configuration)
+        let regenerated = try reread.generated(reread.configuration)
+        precondition(regenerated == proposed, "Imported Caddyfile must be directly editable without a separate configuration copy")
+        let mapSource = try CaddyProxyDocument.managed(plan.configuration)
+        let mapImport = try CaddyFileImporter.plan(source: mapSource)
+        let mapFile = try mapImport.proposed
+        let mapDocument = try CaddyProxyDocument(source: mapFile)
+        precondition(mapDocument.configuration.sites.count == plan.configuration.sites.count && mapImport.ruleCount == plan.ruleCount)
+        precondition(!mapFile.contains("# hako:config "))
         precondition(plan.retained.count == 1 && !plan.notices.isEmpty)
         let preview = try plan.document.preview(plan.configuration, scope: .full)
-        precondition(preview.contains("fixture-secret") && !preview.contains(CaddyProxyDocument.metadata))
+        precondition(preview.contains("fixture-secret") && !preview.contains("# hako:config "))
         let diff = CaddyProxyDiff.text(old: source, new: preview)
         precondition(diff.contains("fixture-secret") && diff.contains("# hako:managed-begin"))
         rejects(proposed)
@@ -95,6 +102,36 @@ import Foundation
         let simple = "app.example.com {\n reverse_proxy 127.0.0.1:9000\n}\n"
         let simplePlan = try CaddyFileImporter.plan(source: simple)
         precondition(simplePlan.configuration.sites[0].rules[0].match.pathMode == .any)
+        let appID = """
+        app-id.example.com {
+            @app {
+                header X-App-Id qinglong
+                header X-App-Token fixture-app-token
+            }
+            route {
+                handle @app {
+                    request_header -X-App-Id
+                    request_header -X-App-Token
+                    reverse_proxy qinglong:5700
+                }
+                handle {
+                    respond "Unauthorized" 401
+                }
+            }
+        }
+
+        """
+        let appPlan = try CaddyFileImporter.plan(source: appID)
+        let appRule = appPlan.configuration.sites[0].rules[0]
+        precondition(appRule.kind == .service && appRule.service == "qinglong" && appRule.removeMatchHeaders)
+        let appSource = try appPlan.proposed
+        precondition(appSource.contains("map {header.X-App-Id}") && !appSource.contains("X-Service"))
+        let oldHeader = appID.replacingOccurrences(of: "X-App-Id", with: "X-Service")
+        do { _ = try CaddyFileImporter.plan(source: oldHeader); fatalError("Old Header automatically imported") }
+        catch let error as CaddyProxyError { precondition(!error.message.contains("X-Service") && !error.message.contains("请手动")) }
+        let retainedOld = try CaddyFileImporter.plan(source: simple + oldHeader)
+        let retainedSource = try retainedOld.proposed
+        precondition(retainedOld.configuration.sites.count == 1 && retainedSource.contains(oldHeader), "Unsupported old Header blocks remain untouched")
         let exact = try CaddyFileImporter.plan(source: "exact.example.com {\n handle /foo/ {\n reverse_proxy localhost:8080\n }\n}\n")
         precondition(exact.configuration.sites[0].rules[0].match.pathMode == .exact && exact.configuration.sites[0].rules[0].match.path == "/foo/")
         for prefix in [CaddyProxyDocument.marker + "\n", CaddyProxyDocument.marker + "\n" + CaddyProxyDocument.begin + "\n" + CaddyProxyDocument.end + "\n"] {

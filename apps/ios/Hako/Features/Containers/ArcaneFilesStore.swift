@@ -97,7 +97,6 @@ import Combine
     @Published private(set) var mimeType = ""
     @Published private(set) var uncertain = false
     private var baseline = ""
-    private var revision = ""
     private var connectionID: String?
     private var loadedEnvironment: String?
     private var loadedProject: String?
@@ -128,12 +127,9 @@ import Combine
                 return
             }
             if file.kind == .workspace {
-                async let tree = client.workspace(environment, project: project.id)
-                async let contents = client.workspaceFile(environment, project: project.id, path: file.relativePath)
-                let (workspace, value) = try await (tree, contents)
+                let value = try await client.workspaceFile(environment, project: project.id, path: file.relativePath)
                 try Task.checkCancellation()
                 guard readTicket == ticket else { return }
-                revision = workspace.fileTreeRevision
                 draft = value.content ?? ""
                 viewable = value.viewable
                 editable = value.editable && value.viewable && project.isArchived != true
@@ -171,9 +167,8 @@ import Combine
             var committed = proposed
             try await store.withFileSave {
                 if file.kind == .workspace {
-                    let value = try await client.saveWorkspaceFile(environment, project: project.id, path: file.relativePath,
-                        revision: revision, baseline: baseline, content: proposed)
-                    revision = value.fileTreeRevision
+                    _ = try await client.saveWorkspaceFile(environment, project: project.id, path: file.relativePath,
+                        baseline: baseline, content: proposed)
                 } else {
                     let value = try await client.saveProjectFile(environment, project: project.id, kind: file.kind,
                         baseline: baseline, content: proposed)

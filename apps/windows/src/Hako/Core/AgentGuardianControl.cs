@@ -62,6 +62,7 @@ internal sealed record AgentGuardianOptions(string TargetPath, string ProfileDir
     }
 }
 
-internal sealed record AgentUpdateCandidate(string Path, string Sha256, long BuildId, string Version, DateTimeOffset? PublishedAt = null);
+internal sealed record AgentUpdateCandidate(string Path, string Sha256, long BuildId, string Version, DateTimeOffset? PublishedAt = null,
+    string? InstallationId = null);
 internal sealed record AgentPendingUpdate(string Path, string Sha256, string Version, DateTimeOffset CreatedAt, bool RestartAfterUpdate);
 internal sealed record AgentInstallStamp(string Sha256, DateTimeOffset InstalledAt);

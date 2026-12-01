@@ -396,7 +396,11 @@ struct InvestmentAgentAction: Codable {
         }
         if let asset = book.asset(event.assetID), asset.kind.usesBalance || asset.kind == .insurance,
            [.buy, .sell, .opening].contains(type) { event.quantity = 1 }
-        event.price = try price(for: book.asset(event.assetID)?.kind, fallback: event.price)
+        if type == .costAdjustment, let value = text("price") {
+            event.price = try InvestmentPrecision.parseCost(value)
+        } else {
+            event.price = try price(for: book.asset(event.assetID)?.kind, fallback: event.price)
+        }
         event.margin = try decimal("margin", fallback: event.margin)
         if values["fee"] != nil { event.fee = try number("fee") }
         if type == .insuranceWithdrawal, values["settled_amount"] != nil {

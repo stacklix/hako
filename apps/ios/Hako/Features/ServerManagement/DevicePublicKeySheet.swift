@@ -43,7 +43,7 @@ struct DevicePublicKeySheet: View {
                 Section {
                     Button {
                         do {
-                            UIPasteboard.general.string = try client.publicKeyForExport()
+                            try HakoClipboard.copy(client.publicKeyForExport(), source: "设备公钥")
                             copied = true
                         } catch { client.message = error.localizedDescription }
                     } label: {

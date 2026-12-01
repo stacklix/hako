@@ -7,6 +7,11 @@ struct SwissArmyKnifeRandomStringView: View {
     @State private var result = ""
     @State private var copied = false
     @State private var generationError: String?
+    @State private var savedSets: [RandomStringPunctuationSet] = []
+    @State private var libraryReady = false
+    @State private var libraryError: String?
+    @State private var savingSet: RandomStringPunctuationSet?
+    @State private var showingSets = false
     @FocusState private var editingLength: Bool
     @FocusState private var editingSymbols: Bool
 
@@ -62,6 +67,36 @@ struct SwissArmyKnifeRandomStringView: View {
                                 .focused($editingSymbols)
                                 .accessibilityLabel("自定义标点集合")
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                        if !savedSets.isEmpty {
+                            Menu {
+                                ForEach(savedSets) { entry in
+                                    Button(entry.name) { useSet(entry) }
+                                }
+                            } label: { Label("使用已保存集合", systemImage: "text.badge.checkmark") }
+                            .disabled(!libraryReady)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                        }
+                        Button {
+                            savingSet = RandomStringPunctuationSet(symbols: options.customPunctuation)
+                        } label: { Label("保存为命名集合", systemImage: "square.and.arrow.down") }
+                        .disabled(!libraryReady || (try? RandomStringPunctuationSet.normalizedSymbols(options.customPunctuation)) == nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                        Button { showingSets = true } label: { Label("管理已保存集合", systemImage: "list.bullet") }
+                            .disabled(!libraryReady)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                        if let libraryError {
+                            Text(libraryError).font(.footnote).foregroundStyle(.red)
+                            Button("重新读取集合", action: loadSets)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("实际使用（\(configuration.punctuationCharacters.count) 个）")
@@ -81,11 +116,13 @@ struct SwissArmyKnifeRandomStringView: View {
                 }
             }
 
-            Section {
-                if let message = configuration.validationMessage ?? generationError {
-                    Text(message)
-                        .font(.footnote).foregroundStyle(.red)
-                }
+            if let message = configuration.validationMessage ?? generationError {
+                Text(message)
+                    .font(.footnote).foregroundStyle(.red)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            VStack {
                 Button {
                     editingLength = false
                     editingSymbols = false
@@ -101,10 +138,11 @@ struct SwissArmyKnifeRandomStringView: View {
                 }
                 .buttonStyle(HakoActionButtonStyle())
                 .disabled(configuration.validationMessage != nil)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if !result.isEmpty {
                 Section {
@@ -115,7 +153,7 @@ struct SwissArmyKnifeRandomStringView: View {
                         .accessibilityLabel("生成结果")
                         .accessibilityValue(result)
                     Button {
-                        UIPasteboard.general.string = result
+                        HakoClipboard.copy(result, source: "随机字符串", sensitive: true)
                         copied = true
                     } label: {
                         Label(copied ? "已复制" : "复制字符串", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -137,5 +175,39 @@ struct SwissArmyKnifeRandomStringView: View {
                 Button("完成") { editingLength = false; editingSymbols = false }
             }
         }
+        .task { if !libraryReady { loadSets() } }
+        .sheet(item: $savingSet) { entry in RandomStringPunctuationSetEditor(initial: entry, save: saveSet) }
+        .sheet(isPresented: $showingSets) {
+            RandomStringPunctuationLibraryView(sets: $savedSets, use: useSet, save: saveSet, remove: removeSet)
+        }
+    }
+
+    private func loadSets() {
+        do {
+            savedSets = try RandomStringPunctuationLibrary.load()
+            libraryReady = true; libraryError = nil
+        } catch {
+            libraryReady = false
+            libraryError = "无法读取本机标点集合，原有内容未改动。"
+        }
+    }
+
+    private func useSet(_ entry: RandomStringPunctuationSet) {
+        options.punctuationPreset = .custom
+        options.customPunctuation = entry.symbols
+        editingSymbols = false
+    }
+
+    private func saveSet(_ entry: RandomStringPunctuationSet) throws {
+        guard libraryReady else { throw RandomStringGenerator.GenerationError.invalidOptions("请先成功读取本机集合。") }
+        var proposed = savedSets
+        if let index = proposed.firstIndex(where: { $0.id == entry.id }) { proposed[index] = entry }
+        else { proposed.append(entry) }
+        savedSets = try RandomStringPunctuationLibrary.save(proposed)
+    }
+
+    private func removeSet(_ entry: RandomStringPunctuationSet) throws {
+        guard libraryReady else { throw RandomStringGenerator.GenerationError.invalidOptions("请先成功读取本机集合。") }
+        savedSets = try RandomStringPunctuationLibrary.save(savedSets.filter { $0.id != entry.id })
     }
 }

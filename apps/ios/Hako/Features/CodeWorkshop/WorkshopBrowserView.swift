@@ -53,7 +53,7 @@ struct WorkshopBrowserView: View {
                         .accessibilityLabel(session.loading ? "停止加载网页" : "重新加载网页")
                     Spacer()
                     Button {
-                        UIPasteboard.general.string = session.url.absoluteString
+                        HakoClipboard.copy(session.url.absoluteString, source: "工坊浏览器地址")
                         UIAccessibility.post(notification: .announcement, argument: "已复制网页链接")
                     } label: { Image(systemName: "link") }
                         .accessibilityLabel("复制网页链接")

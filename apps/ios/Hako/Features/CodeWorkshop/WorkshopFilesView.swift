@@ -11,8 +11,8 @@ struct WorkshopFilesView: View {
     @State private var showingRecent = false
     @State private var selectedFile: WorkshopProjectFile?
 
-    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, threadId: String? = nil) {
-        _client = StateObject(wrappedValue: WorkshopFilesData(store: store, agent: agent, application: application, threadId: threadId))
+    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, threadId: String? = nil, worktreeId: String? = nil) {
+        _client = StateObject(wrappedValue: WorkshopFilesData(store: store, agent: agent, application: application, threadId: threadId, worktreeId: worktreeId))
     }
     private struct Row: Identifiable {
         let file: WorkshopProjectFile
@@ -49,7 +49,7 @@ struct WorkshopFilesView: View {
         }
         .sheet(item: $selectedFile, onDismiss: { Task { await client.refresh() } }) { file in
             if WorkshopProjectImage.supports(file.path) {
-                WorkshopLinkedFileView(store: client.store, agent: client.agent, application: client.application, file: file, threadId: client.threadId)
+                WorkshopLinkedFileView(store: client.store, agent: client.agent, application: client.application, file: file, threadId: client.threadId, worktreeId: client.worktreeId)
             } else { WorkshopProjectFileEditor(client: client, file: file) }
         }
     }
@@ -193,9 +193,9 @@ struct WorkshopLinkedFileView: View {
     @StateObject private var imageData = WorkshopProjectImageData()
     let file: WorkshopProjectFile
 
-    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, file: WorkshopProjectFile, threadId: String? = nil) {
+    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, file: WorkshopProjectFile, threadId: String? = nil, worktreeId: String? = nil) {
         self.file = file
-        _client = StateObject(wrappedValue: WorkshopFilesData(store: store, agent: agent, application: application, threadId: threadId))
+        _client = StateObject(wrappedValue: WorkshopFilesData(store: store, agent: agent, application: application, threadId: threadId, worktreeId: worktreeId))
     }
 
     var body: some View {
@@ -240,7 +240,7 @@ struct WorkshopLinkedFileView: View {
         defer { loading = false }
         do {
             let ticket = client.store.scope
-            let bytes = try await client.store.projectImage(path: path, application: client.application, agent: client.agent, threadId: client.threadId)
+            let bytes = try await client.store.projectImage(path: path, application: client.application, agent: client.agent, threadId: client.threadId, worktreeId: client.worktreeId)
             let decoded = try await Task.detached(priority: .userInitiated) {
                 guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
                       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [

@@ -1,0 +1,158 @@
+<div id="hako-caddy-preview-4a92" class="viz-dotted-background">
+<style>
+#hako-caddy-preview-4a92{color-scheme:light dark;padding:18px 0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#hako-caddy-preview-4a92 *{box-sizing:border-box}
+#hako-caddy-preview-4a92 [hidden]{display:none!important}
+#hako-caddy-preview-4a92 .screen{--page:light-dark(#f4f4f8,#111113);--surface:light-dark(#fff,#1c1c1e);--ink:light-dark(#171719,#f4f4f5);--muted:light-dark(#73737b,#b0b0b8);--line:light-dark(#e2e2e8,#3b3b40);--segment:light-dark(#e8e8ed,#2b2b30);--active:light-dark(#fff,#505056);--accent:light-dark(#156bba,#8bc8ff);--add:light-dark(#e6f5ec,#133725);--add-ink:light-dark(#19603a,#a2e0b9);--del:light-dark(#fbe9e9,#421f24);--del-ink:light-dark(#9b3035,#f7b6bb);color:var(--ink);background:var(--page);max-width:440px;margin:auto;border:1px solid var(--line);border-radius:26px;padding:18px 16px 24px;font-size:15px;line-height:1.5;position:relative}
+#hako-caddy-preview-4a92 button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;min-height:44px}
+#hako-caddy-preview-4a92 button:focus-visible,#hako-caddy-preview-4a92 summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#hako-caddy-preview-4a92 .bar{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:20px}
+#hako-caddy-preview-4a92 h1{font-size:17px;font-weight:600;text-align:center;margin:0;white-space:nowrap}
+#hako-caddy-preview-4a92 .close{display:grid;place-items:center;width:44px;border-radius:50%;background:var(--surface)}
+#hako-caddy-preview-4a92 .scope-wrap{position:relative}
+#hako-caddy-preview-4a92 .scope{display:flex;align-items:center;gap:4px;color:var(--accent);font-size:13px;padding:4px 0 4px 6px;white-space:nowrap}
+#hako-caddy-preview-4a92 .scope :is(i,svg){width:15px;height:15px}
+#hako-caddy-preview-4a92 .menu{position:absolute;right:0;top:48px;width:236px;max-width:calc(100vw - 72px);z-index:4;background:var(--surface);border:1px solid var(--line);border-radius:17px;box-shadow:0 10px 30px #0002;padding:7px}
+#hako-caddy-preview-4a92 .menu-title{font-size:12px;color:var(--muted);padding:5px 10px 7px;margin:0}
+#hako-caddy-preview-4a92 .choice{width:100%;text-align:left;display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px}
+#hako-caddy-preview-4a92 .choice:hover{background:var(--page)}
+#hako-caddy-preview-4a92 .choice span{display:block}
+#hako-caddy-preview-4a92 .choice small{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+#hako-caddy-preview-4a92 .choice :is(i,svg){margin-left:auto;flex-shrink:0;width:18px;height:18px;color:var(--accent)}
+#hako-caddy-preview-4a92 .tabs{display:flex;padding:3px;gap:3px;background:var(--segment);border-radius:11px}
+#hako-caddy-preview-4a92 .tabs button{flex:1;min-width:0;min-height:36px;border-radius:8px;font-size:14px;font-weight:500;padding:5px 4px}
+#hako-caddy-preview-4a92 .tabs [aria-selected=true]{background:var(--active);box-shadow:0 1px 3px #0001}
+#hako-caddy-preview-4a92 .notice{font-size:12px;color:var(--muted);margin:12px 2px 16px}
+#hako-caddy-preview-4a92 .filebar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+#hako-caddy-preview-4a92 .filebar span:first-child{color:var(--ink);font-weight:500}
+#hako-caddy-preview-4a92 .codebox{background:var(--surface);border-radius:16px;overflow:hidden}
+#hako-caddy-preview-4a92 .code{padding:10px 0;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#hako-caddy-preview-4a92 .code-line{display:grid;grid-template-columns:28px 16px minmax(0,1fr);padding:0 12px 0 5px;min-height:20px}
+#hako-caddy-preview-4a92 .line-no{text-align:right;padding-right:8px;color:var(--muted);user-select:none}
+#hako-caddy-preview-4a92 .line-sign{color:var(--muted);user-select:none}
+#hako-caddy-preview-4a92 .line-content{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+#hako-caddy-preview-4a92 .comment{color:var(--muted)}
+#hako-caddy-preview-4a92 .added{background:var(--add);color:var(--add-ink)}
+#hako-caddy-preview-4a92 .removed{background:var(--del);color:var(--del-ink)}
+#hako-caddy-preview-4a92 .added .line-sign{color:var(--add-ink)}
+#hako-caddy-preview-4a92 .removed .line-sign{color:var(--del-ink)}
+#hako-caddy-preview-4a92 .metadata{background:var(--surface);border-radius:14px;margin-top:14px;padding:0 13px}
+#hako-caddy-preview-4a92 summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;cursor:pointer;font-size:13px}
+#hako-caddy-preview-4a92 summary::-webkit-details-marker{display:none}
+#hako-caddy-preview-4a92 summary :is(i,svg){width:16px;height:16px;color:var(--muted)}
+#hako-caddy-preview-4a92 details[open] summary :is(i,svg){transform:rotate(90deg)}
+#hako-caddy-preview-4a92 .metadata pre{font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:3px 0 14px;color:var(--muted)}
+#hako-caddy-preview-4a92 .primary{width:100%;background:var(--ink);color:var(--surface);border-radius:10px;min-height:46px;font-size:15px;font-weight:500;padding:11px 14px;margin-top:18px}
+#hako-caddy-preview-4a92 .closed{text-align:center;padding:32px 8px}
+#hako-caddy-preview-4a92 .closed h2{font-size:18px;margin:0 0 8px}
+#hako-caddy-preview-4a92 .closed p{color:var(--muted);font-size:13px;margin:0}
+#hako-caddy-preview-4a92 .overlay{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;background:#0005;border-radius:26px;padding:24px}
+#hako-caddy-preview-4a92 .alert{width:100%;max-width:300px;background:var(--surface);border-radius:20px;padding:20px;text-align:center;box-shadow:0 12px 36px #0003}
+#hako-caddy-preview-4a92 .alert h2{font-size:17px;margin:0 0 10px}
+#hako-caddy-preview-4a92 .alert p{font-size:13px;margin:0 0 16px;color:var(--muted)}
+#hako-caddy-preview-4a92 .alert-actions{display:flex;gap:10px;border-top:1px solid var(--line);padding-top:8px}
+#hako-caddy-preview-4a92 .alert-actions button{flex:1;color:var(--accent);font-weight:500}
+#hako-caddy-preview-4a92 .status{font-size:12px;color:var(--muted);text-align:center;margin:12px 0 0}
+@media(max-width:360px){#hako-caddy-preview-4a92 .screen{padding:16px 12px 20px;border-radius:20px}#hako-caddy-preview-4a92 .bar{gap:4px}#hako-caddy-preview-4a92 h1{font-size:16px}#hako-caddy-preview-4a92 .code{font-size:11px}#hako-caddy-preview-4a92 .code-line{grid-template-columns:24px 14px minmax(0,1fr);padding-right:8px}}
+</style>
+<main class="screen" aria-label="Caddy 配置预览">
+  <section class="preview-screen">
+    <header class="bar">
+      <button type="button" class="close" aria-label="关闭配置预览"><i data-lucide="x" aria-hidden="true"></i></button>
+      <h1>Caddyfile</h1>
+      <div class="scope-wrap">
+        <button type="button" class="scope" aria-label="配置范围：管理区域" aria-expanded="false" aria-controls="cp4-menu"><span class="scope-label">管理区域</span><i data-lucide="chevron-down" aria-hidden="true"></i></button>
+        <div id="cp4-menu" class="menu" role="menu" aria-label="查看范围" hidden>
+          <p class="menu-title">查看范围</p>
+          <button type="button" class="choice" data-scope="managed" role="menuitemradio" aria-checked="true"><span>管理区域<small>仅 Hako 生成的配置</small></span><i data-lucide="check" aria-hidden="true"></i></button>
+          <button type="button" class="choice" data-scope="full" role="menuitemradio" aria-checked="false"><span>全部配置<small>包含保留的手写内容</small></span><i data-lucide="check" aria-hidden="true" hidden></i></button>
+        </div>
+      </div>
+    </header>
+    <div class="tabs" role="tablist" aria-label="查看方式">
+      <button type="button" id="cp4-preview-tab" role="tab" data-mode="preview" aria-selected="true" aria-controls="cp4-content">配置预览</button>
+      <button type="button" id="cp4-diff-tab" role="tab" data-mode="diff" aria-selected="false" aria-controls="cp4-content">变更对比</button>
+    </div>
+    <p class="notice">预览显示 Token 明文；访问日志仍会过滤 Token。</p>
+    <section class="codebox" id="cp4-content" role="tabpanel" aria-labelledby="cp4-preview-tab">
+      <div class="filebar"><span>Caddyfile</span><span class="code-caption">Hako 管理区域</span></div>
+      <div class="code" aria-label="配置内容"></div>
+    </section>
+    <details class="metadata"><summary><span class="metadata-label">结构化元数据</span><i data-lucide="chevron-right" aria-hidden="true"></i></summary><pre class="metadata-content"></pre></details>
+    <button type="button" class="primary apply">校验并应用</button>
+    <p class="status" aria-live="polite" hidden></p>
+  </section>
+  <section class="closed" hidden><h2>反向代理</h2><p>ugnas-docker · caddy</p><button type="button" class="primary reopen">预览并应用</button></section>
+  <section class="overlay" role="dialog" aria-modal="true" aria-label="应用配置确认" hidden><div class="alert"><h2>检查并应用配置？</h2><p>ugnas-docker · caddy<br>检查外部修改，校验 Caddyfile，<br>备份后写入并重载。<br><br>此原型不会修改真实服务器。</p><div class="alert-actions"><button type="button" class="cancel">取消</button><button type="button" class="confirm">应用</button></div></div></section>
+</main>
+<script>
+(()=>{
+  const root=document.getElementById('hako-caddy-preview-4a92');
+  const q=s=>root.querySelector(s),qa=s=>Array.from(root.querySelectorAll(s));
+  let scope='managed',mode='preview';
+  const managed=[
+    '# hako:managed-begin',
+    ':6000 {',
+    '    map {header.X-Service} {backend} {expected_token} {',
+    '        qinglong qinglong:5700 "demo-qinglong-token"',
+    '        lingrove 192.168.0.10:8011 "demo-lingrove-token"',
+    '        default "" ""',
+    '    }',
+    '',
+    '    @denied expression `{backend} == "" || {header.X-App-Token} != {expected_token}`',
+    '    route {',
+    '        respond @denied "Unauthorized" 401',
+    '        vars backend {backend}',
+    '        request_header -X-Service',
+    '        request_header -X-App-Token',
+    '        reverse_proxy {vars.backend}',
+    '    }',
+    '}',
+    '# hako:managed-end'
+  ];
+  const manualBefore=['# hako:caddy version=1','# 保留的手写注释',''];
+  const manualAfter=['','# 保留的手写站点',':8088 {','    respond "manual service"','}'];
+  const oldLine=managed[4].replace(':8011',':8001');
+  const metadata={version:2,sites:[{id:'gateway-6000',name:'Service Gateway',listen:':6000',rules:[{name:'qinglong',enabled:true,service:'qinglong',token:'demo-qinglong-token',upstream:{host:'qinglong',port:5700}},{name:'lingrove',enabled:true,service:'lingrove',token:'demo-lingrove-token',upstream:{host:'192.168.0.10',port:8011}}]}]};
+  function closeMenu(focus=false){q('.menu').hidden=true;q('.scope').setAttribute('aria-expanded','false');if(focus)q('.scope').focus();}
+  function render(){
+    const label=scope==='managed'?'管理区域':'全部配置';
+    q('.scope-label').textContent=label;q('.scope').setAttribute('aria-label','配置范围：'+label);
+    qa('[data-scope]').forEach(b=>{const selected=b.dataset.scope===scope;b.setAttribute('aria-checked',String(selected));b.querySelector('i,svg').toggleAttribute('hidden',!selected);});
+    qa('[data-mode]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.mode===mode)));
+    q('#cp4-content').setAttribute('aria-labelledby',mode==='preview'?'cp4-preview-tab':'cp4-diff-tab');
+    q('.code-caption').textContent=mode==='diff'?'新增 1 行 · 删除 1 行':scope==='managed'?'Hako 管理区域':'完整 Caddyfile';
+    const lines=[];
+    if(scope==='full')manualBefore.forEach(text=>lines.push({text}));
+    managed.forEach((text,i)=>{
+      if(mode==='diff'&&i===4)lines.push({text:oldLine,type:'removed',sign:'−'});
+      lines.push({text,type:mode==='diff'&&i===4?'added':'',sign:mode==='diff'&&i===4?'+':''});
+    });
+    if(scope==='full')manualAfter.forEach(text=>lines.push({text}));
+    const code=q('.code');code.replaceChildren();
+    let number=0;
+    lines.forEach(line=>{
+      const row=document.createElement('div');row.className='code-line'+(line.type?' '+line.type:'')+(line.text.startsWith('#')?' comment':'');
+      const n=document.createElement('span');n.className='line-no';n.textContent=line.type==='removed'?'':String(++number);n.setAttribute('aria-hidden','true');
+      const sign=document.createElement('span');sign.className='line-sign';sign.textContent=line.sign||'';sign.setAttribute('aria-hidden','true');
+      const content=document.createElement('span');content.className='line-content';content.textContent=line.text||' ';
+      row.append(n,sign,content);code.append(row);
+    });
+    q('.metadata-label').textContent=mode==='diff'?'结构化元数据差异':'结构化元数据';
+    q('.metadata-content').textContent=mode==='diff'?'- "port": 8001\n+ "port": 8011':JSON.stringify(metadata,null,2);
+  }
+  q('.scope').onclick=()=>{const opening=q('.menu').hidden;q('.menu').hidden=!opening;q('.scope').setAttribute('aria-expanded',String(opening));};
+  qa('[data-scope]').forEach(b=>b.onclick=()=>{scope=b.dataset.scope;render();closeMenu(true);});
+  qa('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;closeMenu();render();});
+  q('.tabs').onkeydown=e=>{if(!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();const tabs=qa('[data-mode]');mode=mode==='preview'?'diff':'preview';render();tabs.find(b=>b.dataset.mode===mode).focus();};
+  root.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!q('.overlay').hidden){q('.overlay').hidden=true;q('.apply').focus();}else closeMenu(true);}if(!q('.menu').hidden&&['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const items=qa('[data-scope]');const i=items.indexOf(document.activeElement);items[(i+(e.key==='ArrowDown'?1:items.length-1)+items.length)%items.length].focus();}});
+  root.addEventListener('click',e=>{if(!q('.scope-wrap').contains(e.target))closeMenu();});
+  q('.close').onclick=()=>{closeMenu();q('.preview-screen').hidden=true;q('.closed').hidden=false;};
+  q('.reopen').onclick=()=>{scope='managed';mode='preview';q('.metadata').open=false;q('.status').hidden=true;render();q('.closed').hidden=true;q('.preview-screen').hidden=false;};
+  q('.apply').onclick=()=>{closeMenu();q('.overlay').hidden=false;q('.cancel').focus();};
+  q('.cancel').onclick=()=>{q('.overlay').hidden=true;q('.apply').focus();};
+  q('.confirm').onclick=()=>{q('.overlay').hidden=true;q('.status').textContent='原型演示完成，未修改真实服务器。';q('.status').hidden=false;q('.apply').focus();};
+  render();
+})();
+</script>
+</div>

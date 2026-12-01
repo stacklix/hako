@@ -10,7 +10,7 @@ private final class RouterTestNetwork: @unchecked Sendable {
     func value() -> Bool { lock.lock(); defer { lock.unlock() }; return local }
 }
 
-private final class RouterMockProtocol: URLProtocol {
+final class RouterMockProtocol: URLProtocol {
     nonisolated(unsafe) static var handle: ((URLRequest) throws -> (Int, Data))?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -163,6 +163,8 @@ private final class RouterMockProtocol: URLProtocol {
 
         try await directPublicAccess()
         try await dualAddressAccess()
+        try await localOnlyAccess()
+        try await connectionRouting()
         print("Router public/private selection, pinned operations, isolated sessions, password login/stok renewal, no proxy, single-dispatch writes, parsing and redaction passed")
     }
     static func storedConfiguration() throws {
@@ -257,7 +259,7 @@ private final class RouterMockProtocol: URLProtocol {
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let network = RouterTestNetwork()
         let connection = RouterConnection(address: "https://router.example.com:9443/public/", password: "admin", localAddress: "http://192.168.0.1/local/",
-            headers: [.init(name: "X-App-Token", value: "public-header-secret"), .init(name: "X-Public-Only", value: "public-only-secret")],
+            headers: [.init(name: "X-App-Id", value: "public-app"), .init(name: "X-App-Token", value: "public-header-secret"), .init(name: "X-Public-Only", value: "public-only-secret")],
             localHeaders: [.init(name: "X-App-Token", value: "local-header-secret"), .init(name: "X-Local-Only", value: "local-only-secret")])
         let normalized = try connection.normalized()
         precondition(normalized.localAddress == "http://192.168.0.1/local")
@@ -269,6 +271,8 @@ private final class RouterMockProtocol: URLProtocol {
         var logins: [String: Int] = [:], calls: [String] = []
         RouterMockProtocol.handle = { request in
             let host = request.url!.host!, local = host == "192.168.0.1"
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == (local ? nil : "public-app"),
+                         "Public app authentication must never be sent to the local address")
             precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? "local-header-secret" : "public-header-secret"))
             precondition(request.value(forHTTPHeaderField: local ? "X-Public-Only" : "X-Local-Only") == nil)
             precondition(request.value(forHTTPHeaderField: local ? "X-Local-Only" : "X-Public-Only") == (local ? "local-only-secret" : "public-only-secret"))
@@ -321,6 +325,35 @@ private final class RouterMockProtocol: URLProtocol {
         for value in ["public-header-secret", "local-header-secret", "public-only-secret", "local-only-secret"] {
             precondition(!logs.contains(value), "Custom header values must not be logged")
         }
+    }
+    static func localOnlyAccess() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+        let connection = RouterConnection(address: " \n ", password: "admin", localAddress: "http://192.168.0.1/local/",
+            headers: [.init(name: "X-App-Id", value: "unused-public")],
+            localHeaders: [.init(name: "X-Service", value: "local")])
+        let normalized = try connection.normalized()
+        precondition(normalized.address.isEmpty && normalized.localAddress == "http://192.168.0.1/local")
+        let restored = try JSONDecoder().decode(RouterConnection.self, from: JSONEncoder().encode(normalized))
+        precondition(restored == normalized)
+        var requests = 0
+        RouterMockProtocol.handle = { request in
+            requests += 1
+            precondition(request.url?.host == "192.168.0.1")
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil)
+            precondition(request.value(forHTTPHeaderField: "X-Service") == "local")
+            var response = fixture(); response["stok"] = "local-only"
+            return (200, try JSONSerialization.data(withJSONObject: response))
+        }
+        let outside = try RouterClient(connection: connection, session: session, isLocal: { false })
+        do { _ = try await outside.read(); fatalError("Local-only access outside trusted Wi-Fi must fail before dispatch") }
+        catch let failure as RouterFailure { precondition(!failure.outcomeUnknown && failure.message.contains("可信 Wi-Fi")) }
+        precondition(requests == 0)
+        let inside = try RouterClient(connection: connection, session: session, isLocal: { true })
+        _ = try await inside.read()
+        precondition(requests == 2)
+        var missing = connection; missing.localAddress = nil
+        expectFailure { _ = try missing.normalized() }
     }
     static func tryValue<T>(_ body: () throws -> T) -> T { try! body() }
 }

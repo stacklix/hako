@@ -10,19 +10,49 @@ struct AssistantReplyView: View {
     let html: AssistantHTML
     var onChoice: ((AssistantReplyChoices.Choice) -> Void)? = nil
     var confirmation: Confirmation? = nil
+    var onPreviewSelection: () -> Void = {}
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var fontSize = 14.0
+    @State private var selectedItem = "0"
 
     var body: some View {
-        let page = document
-        AssistantHTMLLayout(document: page, onChoice: onChoice.map { action in
+        if confirmation != nil, let preview = AssistantConfirmedPreview(html) {
+            let item = preview.items.first { String($0.id) == selectedItem } ?? preview.items[0]
+            VStack(alignment: .leading, spacing: 12) {
+                rendered(preview.header)
+                AssistantPreviewTabs(items: preview.items.map {
+                    .init(id: String($0.id), title: $0.title, type: $0.type)
+                }, selection: $selectedItem, onSelection: onPreviewSelection)
+                .padding(.horizontal, 14)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("\(item.id + 1) / \(preview.items.count)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 8) {
+                        AssistantPreviewTypeBadge(type: item.type)
+                        Text(item.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Label(preview.header.fragment.contains("<h2>已记账</h2>") ? "此笔已记账" : "此项已执行", systemImage: "checkmark.circle")
+                        .font(.caption).foregroundStyle(.green)
+                    rendered(item.body)
+                }
+                .padding(.horizontal, 14).padding(.bottom, 14)
+            }
+            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 14))
+        } else {
+            rendered(html)
+        }
+    }
+
+    private func rendered(_ html: AssistantHTML) -> some View {
+        let page = document(html)
+        return AssistantHTMLLayout(document: page, onChoice: onChoice.map { action in
             { index in
                 if let choice = AssistantReplyChoices(html).choices.first(where: { $0.id == index }) { action(choice) }
             }
         }).id(page)
     }
 
-    private var document: String {
+    private func document(_ html: AssistantHTML) -> String {
         let dark = colorScheme == .dark
         let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
         func css(_ color: Color) -> String {

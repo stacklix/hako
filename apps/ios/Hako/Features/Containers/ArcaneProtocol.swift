@@ -360,6 +360,22 @@ struct ArcaneOperationStatus {
     }
 }
 
+struct ArcaneContainerConfirmationSession: Identifiable {
+    let id = UUID()
+    let action: ArcaneAction
+    let container: ArcaneContainerDetails
+    var source: ArcaneOperationSource = .management
+}
+
+enum ArcaneOperationSource: Equatable { case management, imageUpdate }
+
+struct ArcaneOperationResult: Equatable {
+    enum Phase: Equatable { case running, succeeded, failed }
+    let id: String
+    let phase: Phase
+    var message: String? = nil
+}
+
 struct ArcanePendingOperation: Codable, Identifiable {
     var id = UUID().uuidString
     let connectionID: String

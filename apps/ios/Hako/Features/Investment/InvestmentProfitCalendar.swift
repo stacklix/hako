@@ -5,6 +5,7 @@ struct InvestmentProfitCalendar: View {
         let version: UUID
         let year: Date
         let today: Date
+        let initialLoading: Bool
     }
     private struct Loaded {
         let request: Request
@@ -13,6 +14,8 @@ struct InvestmentProfitCalendar: View {
 
     let book: InvestmentBook
     let bookVersion: UUID
+    var initialLoading = false
+    var skeletonAnimated = true
     var onLoadingChange: (Bool) -> Void = { _ in }
     @AppStorage("investment.overview.profitCalendar.monthly") private var showsMonths = false
     @State private var period = InvestmentBook.day()
@@ -27,12 +30,12 @@ struct InvestmentProfitCalendar: View {
     private var firstYear: Date { calendar.dateInterval(of: .year, for: min(book.earliest ?? today, today))!.start }
 
     var body: some View {
-        let request = Request(version: bookVersion, year: year, today: today)
+        let request = Request(version: bookVersion, year: year, today: today, initialLoading: initialLoading)
         let data = loaded?.request.year == request.year ? loaded?.data : nil
         let selected = data?.months.first { $0.start == month }
         return InvestmentCard {
             header.zIndex(40)
-            if let data, let selected {
+            if let data, let selected, !initialLoading {
                 let summary = showsMonths ? data.summary : selected.summary
                 periodSummary(summary)
                 if showsMonths { months(data.months) }
@@ -41,7 +44,7 @@ struct InvestmentProfitCalendar: View {
                 if showsMonths { monthDetail(selected) }
                 else { dayDetail(data.dailyGains[selectedDay]) }
             } else {
-                Color.clear.frame(height: 300)
+                InvestmentCalendarPlaceholder(animated: skeletonAnimated)
             }
             Text("按人民币汇总每日盈亏，资金进出不计入收益。不含今日盘中暂估；缺少完整估值时显示「—」。")
                 .font(.caption2).foregroundStyle(.secondary)
@@ -107,7 +110,10 @@ struct InvestmentProfitCalendar: View {
                 Text("单位：CNY").font(.caption2).foregroundStyle(.secondary)
             }
             if summary.missingDays > 0 {
-                Text("缺少 \(summary.missingDays) 天完整估值，暂不汇总。")
+                Text(missingDescription(summary) + "，暂不汇总。")
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else if summary.expectedDays == 0 {
+                Text("暂无已确认的日终记录，不含今日盘中暂估。")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }.padding(.bottom, 7)
@@ -126,7 +132,8 @@ struct InvestmentProfitCalendar: View {
                         Text(amount(gain)).font(.subheadline.weight(.medium)).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.65)
                         if current {
-                            Text("截至\(calendar.component(.day, from: today))日").font(.caption2).foregroundStyle(.secondary)
+                            Text(item.summary.last.map { "截至\(calendar.component(.day, from: $0))日" } ?? "暂无日终记录")
+                                .font(.caption2).foregroundStyle(.secondary)
                         } else if item.summary.missingDays > 0 {
                             Text("缺\(item.summary.missingDays)天").font(.caption2).foregroundStyle(.secondary)
                         }
@@ -196,7 +203,7 @@ struct InvestmentProfitCalendar: View {
                 Text("暂无账本记录").font(.caption2).foregroundStyle(.secondary)
             }
             if month.summary.missingDays > 0 {
-                Text("缺少 \(month.summary.missingDays) 天完整估值" +
+                Text(missingDescription(month.summary) +
                      (month.summary.knownGain.map { "；已知日期盈亏 " + InvestmentText.money($0, .cny, signed: true) } ?? ""))
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -216,8 +223,16 @@ struct InvestmentProfitCalendar: View {
                 Spacer(minLength: 4)
                 Text(amount(gain)).foregroundStyle(InvestmentText.tint(gain)).monospacedDigit()
             }.font(.caption)
-            if gain == nil { Text("待补齐正式收盘价、汇率或快照").font(.caption2).foregroundStyle(.secondary) }
+            if gain == nil {
+                Text(selectedDay == today ? "今日尚无已确认的日终快照，不含盘中暂估。" : "待补齐正式收盘价、汇率或快照")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func missingDescription(_ summary: InvestmentProfitCalendarData.Summary) -> String {
+        let dates = summary.missingDates.prefix(3).map { InvestmentText.date($0) }.joined(separator: "、")
+        return "缺少 \(summary.missingDays) 天完整估值（" + dates + (summary.missingDays > 3 ? "等" : "") + "）"
     }
 
     private func amount(_ gain: Decimal?) -> String {
@@ -246,6 +261,7 @@ struct InvestmentProfitCalendar: View {
     }
 
     private func load(_ request: Request) async {
+        guard !request.initialLoading else { return }
         guard loaded?.request != request else { return }
         let book = book
         let worker = Task.detached(priority: .userInitiated) {

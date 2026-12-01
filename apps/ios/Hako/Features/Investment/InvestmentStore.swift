@@ -52,6 +52,7 @@ final class InvestmentStore: ObservableObject {
     private var loaded = false
     @Published private(set) var ledgerRevision = UUID()
     private let updatePipeline = InvestmentUpdatePipeline()
+    private let automaticRefreshHistory = InvestmentAutomaticRefreshHistory()
     private var forceLatestRequested = false
     private var updateStatusOwner: UUID?
     private lazy var updateProgress = InvestmentRefreshProgress { [weak self] in self?.snapshotUpdateStatus = $0 }
@@ -612,7 +613,9 @@ final class InvestmentStore: ObservableObject {
             }
             let last = min(InvestmentBook.snapshotMonthEnd(containing: cursor), processingEnd)
             let window = cursor...last
-            let progressItem = updateProgress.begin(String(records.day.string(from: cursor).prefix(7)))
+            let firstDay = records.day.string(from: cursor)
+            let lastDay = records.day.string(from: last)
+            let progressItem = updateProgress.begin(firstDay == lastDay ? firstDay : firstDay + " 至 " + lastDay)
             defer { updateProgress.end(progressItem) }
             let calculationEnd = min(end, last)
             var source = book
@@ -928,15 +931,34 @@ final class InvestmentStore: ObservableObject {
     private func requestInvestmentUpdate(forceLatest: Bool = false) async {
         guard !Task.isCancelled else { return }
         discardExpiredSession()
+        // Restoring the confirmed disk ledger does not start the update pipeline.
+        // It lets a reopened app validate the persisted completion's revision.
+        if !forceLatest, !loaded, !updatePipeline.isRunning,
+           automaticRefreshHistory.isRecent(scope: dataCacheScope) { await load(scheduleSnapshots: false) }
+        guard !Task.isCancelled else { return }
+        if !forceLatest, !updatePipeline.isRunning, (try? await reuseRecentAutomaticUpdate()) == true { return }
         forceLatestRequested = forceLatestRequested || forceLatest
         let scope = dataCacheScope
         let attempts = InvestmentRefreshAttempts()
         await updatePipeline.run { [weak self] synchronize in
             guard let self, scope == self.dataCacheScope else { return }
+            // Repeated entry/foreground events join the active pass. Once it has
+            // completed, the pending automatic recheck can use that completion.
+            if !self.forceLatestRequested, (try? await self.reuseRecentAutomaticUpdate()) == true { return }
             await InvestmentDiagnostics.run("顺序更新投资账本", independent: true) {
                 await self.runInvestmentUpdate(synchronize: synchronize, scope: scope, attempts: attempts)
             }
         }
+    }
+
+    private func reuseRecentAutomaticUpdate() async throws -> Bool {
+        guard loaded, !cacheWasCleared, let state = serverState,
+              automaticRefreshHistory.isRecent(scope: dataCacheScope, revision: state.revision) else { return false }
+        // Midnight may change the local display date during the cooldown. This
+        // only rebuilds the presentation, without history checks or API calls.
+        if presentation.day != InvestmentBook.day() { try await publish(book, context: serverContext) }
+        HakoExecutionDiagnostics.record("复用投资更新记录", detail: "最近一次更新流程已在 5 分钟内完成，跳过自动历史检查和最新报价更新；下拉刷新可立即更新。")
+        return true
     }
 
     private func runInvestmentUpdate(synchronize: Bool, scope: String, attempts: InvestmentRefreshAttempts) async {
@@ -958,6 +980,7 @@ final class InvestmentStore: ObservableObject {
                 }) { phase in
                     switch phase {
                     case .synchronize:
+                        lastServerReadSucceeded = false
                         await load(force: true, scheduleSnapshots: false)
                         guard loaded else { throw InvestmentError.invalid(loadError ?? "账本尚未加载。") }
                     case .history:
@@ -985,6 +1008,12 @@ final class InvestmentStore: ObservableObject {
                     }
                 }
             if !failures.isEmpty { quoteStatus = Array(Set(failures)).sorted().joined(separator: "；") }
+            // Partial/unpublished history remains pending, but a drained pass
+            // still counts as an attempt. Never mark queued/cancelled work fresh.
+            if !Task.isCancelled, scope == dataCacheScope, lastServerReadSucceeded,
+               let state = serverState {
+                automaticRefreshHistory.complete(scope: scope, revision: state.revision)
+            }
         } catch is CancellationError { return }
         catch { quoteStatus = error.localizedDescription }
     }
@@ -992,6 +1021,7 @@ final class InvestmentStore: ObservableObject {
     /// Only the explicit rebuild action invokes this repair. Revoke incorrect
     /// complete rows before a provider failure can interrupt price supplementation.
     func recalculateHistoricalSnapshots() async throws -> InvestmentDailySnapshotReport {
+        automaticRefreshHistory.invalidate(scope: dataCacheScope)
         try await loadForSynchronization()
         let statusOwner = UUID()
         updateStatusOwner = statusOwner
@@ -1150,6 +1180,7 @@ final class InvestmentStore: ObservableObject {
 
     func deleteLocalData(category: InvestmentDataCategory? = nil, rows: [InvestmentCachedRow]? = nil) async throws {
         try await diskCache.remove(scope: dataCacheScope, category: category, rows: rows)
+        automaticRefreshHistory.invalidate(scope: dataCacheScope)
         cacheWasCleared = true
     }
 

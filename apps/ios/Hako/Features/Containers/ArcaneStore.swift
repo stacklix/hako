@@ -23,11 +23,15 @@ struct ArcaneContainerChange {
     @Published private(set) var updateCheckFailed = false
     @Published private(set) var pending: ArcanePendingOperation?
     @Published private(set) var projectPending: ArcaneComposePending?
+    @Published private(set) var composeDeploymentResult: ArcaneComposeDeploymentResult?
+    @Published private(set) var activeComposeDeployment: ArcaneComposePending?
     @Published private(set) var operationRunning = false
     @Published private(set) var verifyingOperation = false
     @Published private(set) var fileSaveRunning = false
     @Published private(set) var terminalSessionID: UUID?
     @Published private(set) var activeOperation: ArcanePendingOperation?
+    @Published private(set) var activeOperationSource: ArcaneOperationSource?
+    @Published private(set) var operationResult: ArcaneOperationResult?
     @Published private(set) var operationMessage: String?
     @Published private(set) var operationLogs: [String] = []
     @Published private(set) var lastChange: ArcaneContainerChange?
@@ -220,9 +224,10 @@ struct ArcaneContainerChange {
         updateCheckMessage = nil; updateCheckFailed = false
     }
 
-    func start(_ action: ArcaneAction, container: ArcaneContainerDetails, environment: ArcaneEnvironment) {
-        guard pending == nil, projectPending == nil, !operationRunning, !fileSaveRunning, terminalSessionID == nil else { return }
-        if let reason = container.blockedReason(for: action) { operationMessage = reason; return }
+    @discardableResult func start(_ action: ArcaneAction, container: ArcaneContainerDetails, environment: ArcaneEnvironment,
+                                 source: ArcaneOperationSource = .management) -> String? {
+        if let reason = fileSaveBlockReason { operationMessage = reason; return nil }
+        if let reason = container.blockedReason(for: action) { operationMessage = reason; return nil }
         do {
             let client = try client()
             cancelUpdateCheck()
@@ -232,16 +237,21 @@ struct ArcaneContainerChange {
             // Persist before sending: app termination or background suspension must not cause an automatic retry.
             defaults.set(try JSONEncoder().encode(operation), forKey: Self.pendingKey)
             pending = operation; activeOperation = operation; operationRunning = true
+            activeOperationSource = source
+            operationResult = .init(id: operation.id, phase: .running)
             lastChange = nil
             operationMessage = "正在\(action.title)：\(operation.containerName)"
             operationLogs = []
             actionTask = Task {
+                var succeeded = false
                 let baseline = try? await client.activities(operation.environmentID)
                 let observer = Task {
                     if let baseline { await observeOperation(operation, client: client, baseline: Set(baseline.map(\.id))) }
                 }
                 defer {
                     observer.cancel(); operationRunning = false; activeOperation = nil; actionTask = nil
+                    activeOperationSource = nil
+                    operationResult = .init(id: operation.id, phase: succeeded ? .succeeded : .failed, message: operationMessage)
                     verifyPendingRestart(client: client, environment: operation.environmentID)
                 }
                 do {
@@ -249,6 +259,7 @@ struct ArcaneContainerChange {
                     // A successful mutation response confirms completion; activity progress alone never does.
                     clearPending()
                     operationMessage = "\(action.title)已完成：\(operation.containerName)"
+                    succeeded = true
                     lastChange = ArcaneContainerChange(environmentID: operation.environmentID, originalID: operation.containerID, replacementID: newID)
                     await refresh()
                 } catch {
@@ -256,7 +267,8 @@ struct ArcaneContainerChange {
                     if (error as? ArcaneFailure)?.outcomeUnknown != true { clearPending() }
                 }
             }
-        } catch { operationMessage = error.localizedDescription }
+            return operation.id
+        } catch { operationMessage = error.localizedDescription; return nil }
     }
 
     var fileSaveBlockReason: String? {
@@ -292,23 +304,30 @@ struct ArcaneContainerChange {
         operationMessage = nil; operationLogs = []
     }
 
-    func startComposeDeployment(_ target: ArcaneComposeTarget, pull: Bool) {
-        guard connection?.id == target.connectionID else { operationMessage = "Arcane 连接已改变，尚未提交 Compose 部署。请重新确认目标。"; return }
-        if let reason = fileSaveBlockReason { operationMessage = reason; return }
+    @discardableResult func startComposeDeployment(_ target: ArcaneComposeTarget, pull: Bool) -> UUID? {
+        guard connection?.id == target.connectionID else { operationMessage = "Arcane 连接已改变，尚未提交 Compose 部署。请重新确认目标。"; return nil }
+        if let reason = fileSaveBlockReason { operationMessage = reason; return nil }
         do {
             let client = try client()
             let record = ArcaneComposePending(connectionID: target.connectionID, agentID: target.agent.id, agentName: target.agent.displayName,
                 projectID: target.project.id, projectName: target.project.name, containerID: target.container.id, containerName: target.container.displayName, pull: pull)
             defaults.set(try JSONEncoder().encode(record), forKey: Self.projectPendingKey)
             projectPending = record; operationRunning = true; lastChange = nil; cancelUpdateCheck()
+            activeComposeDeployment = record
+            composeDeploymentResult = .init(id: record.id, phase: .deploying)
             operationLogs = []
             operationMessage = "正在\(pull ? "拉取镜像并部署" : "应用 Compose 配置")：\(record.agentName) / \(record.projectName)"
             actionTask = Task {
-                defer { operationRunning = false; actionTask = nil }
+                var succeeded = false
+                defer {
+                    operationRunning = false; actionTask = nil; activeComposeDeployment = nil
+                    composeDeploymentResult = .init(id: record.id, phase: succeeded ? .succeeded : .failed, message: operationMessage)
+                }
                 do {
                     try await client.deployCompose(target, pull: pull)
                     clearProjectPending()
                     operationMessage = "Compose 部署已完成：\(record.agentName) / \(record.projectName)"
+                    succeeded = true
                 } catch {
                     operationMessage = (error as? ArcaneFailure)?.message ?? "Compose 部署结果未确认，请核对 Arcane 活动与容器状态。"
                     if let failure = error as? ArcaneFailure, failure.outcomeUnknown != true { clearProjectPending() }
@@ -321,7 +340,8 @@ struct ArcaneContainerChange {
                 }
                 await refresh()
             }
-        } catch { operationMessage = "无法准备 Compose 部署，尚未提交。" }
+            return record.id
+        } catch { operationMessage = "无法准备 Compose 部署，尚未提交。"; return nil }
     }
 
     private func clearProjectPending() {
@@ -351,6 +371,7 @@ struct ArcaneContainerChange {
                       operation.restartObserved(in: details) else { return }
                 clearPending()
                 operationMessage = "已核对：\(operation.containerName) 的启动时间已更新，当前运行中。"
+                operationResult = .init(id: operation.id, phase: .succeeded, message: operationMessage)
             } catch { } // Keep the record if status cannot be read or doesn't prove a restart.
         }
     }
@@ -380,9 +401,10 @@ struct ArcaneContainerChange {
     @Published private(set) var error: String?
     private var refreshTicket: UUID?
 
-    func reset() {
+    func reset(keepingDetails: Bool = false) {
         refreshTicket = nil
-        details = nil; loading = false; error = nil
+        if !keepingDetails { details = nil }
+        loading = false; error = nil
     }
 
     // A new visible-page task supersedes a cancelled request immediately. Old
@@ -390,7 +412,9 @@ struct ArcaneContainerChange {
     func refresh(client: ArcaneClient, environment: String, container: String) async -> ArcaneContainerDetails? {
         let ticket = UUID()
         refreshTicket = ticket
-        loading = true
+        // Background polling retains usable details and must not toggle all
+        // action buttons into their disabled/loading appearance every 10s.
+        loading = details == nil
         defer { if refreshTicket == ticket { loading = false } }
         do {
             let value = try await client.details(environment, id: container)

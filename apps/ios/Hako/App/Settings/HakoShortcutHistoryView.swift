@@ -210,10 +210,10 @@ private struct HakoShortcutRunView: View {
                         let header = ["执行 ID：" + run.id.uuidString, "状态：" + run.status.rawValue,
                                       "应用版本：" + version + " (" + build + ")",
                                       "触发来源：" + (run.triggerSource?.title ?? "未记录")]
-                        UIPasteboard.general.string = ([run.name] + header + run.steps.map { step in
+                        HakoClipboard.copy(([run.name] + header + run.steps.map { step in
                             HakoExecutionLogExport.text(title: step.name, metadata: ["状态：" + step.status.rawValue, step.message ?? ""],
                                 events: step.events ?? [], startedAt: step.startedAt, finishedAt: step.finishedAt, capacity: HakoShortcutHistory.eventCapacity)
-                        }).joined(separator: "\n\n")
+                        }).joined(separator: "\n\n"), source: "快捷指令日志")
                         copiedLogs = true
                     } label: {
                         Label(copiedLogs ? "已复制全部子任务日志" : "复制全部子任务日志", systemImage: copiedLogs ? "checkmark" : "doc.on.doc")
@@ -296,7 +296,7 @@ private struct HakoShortcutStepView: View {
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
-                        UIPasteboard.general.string = logText(step)
+                        HakoClipboard.copy(logText(step), source: "快捷指令日志")
                         copiedLog = true
                     } label: {
                         Label(copiedLog ? "已复制全量日志" : "复制全量日志", systemImage: copiedLog ? "checkmark" : "doc.on.doc")

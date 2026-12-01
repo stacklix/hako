@@ -1,5 +1,33 @@
 import Foundation
 
+/// A completed automatic pass has its own cooldown, independently of per-symbol
+/// quote freshness. Persist it so reopening the sub-app also avoids local work.
+@MainActor
+final class InvestmentAutomaticRefreshHistory {
+    private struct Completion: Codable {
+        let date: Date
+        let revision: Int64
+    }
+    private let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    func isRecent(scope: String, revision: Int64? = nil, now: Date = Date()) -> Bool {
+        guard let data = defaults.data(forKey: key(scope)),
+              let completion = try? JSONDecoder().decode(Completion.self, from: data),
+              revision == nil || completion.revision == revision else { return false }
+        let age = now.timeIntervalSince(completion.date)
+        return age >= 0 && age < 300
+    }
+
+    func complete(scope: String, revision: Int64, now: Date = Date()) {
+        guard let data = try? JSONEncoder().encode(Completion(date: now, revision: revision)) else { return }
+        defaults.set(data, forKey: key(scope))
+    }
+
+    func invalidate(scope: String) { defaults.removeObject(forKey: key(scope)) }
+    private func key(_ scope: String) -> String { "investment.automaticRefreshCompletion." + scope }
+}
+
 @MainActor
 enum InvestmentRefreshCoordinator {
     /// Wait without dropping a requested refresh, but never carry it into a new login scope.
@@ -24,7 +52,7 @@ final class InvestmentUpdatePipeline {
         case synchronize, history, plans, snapshots, latest, presentation
         var progress: String? {
             switch self {
-            case .history: return "补充历史行情"
+            case .history: return "检查历史行情"
             case .plans: return "处理定投"
             case .snapshots: return "计算历史快照"
             case .latest: return "更新最新报价"
@@ -132,6 +160,7 @@ final class InvestmentRefreshProgress {
         let names = Set(items.values).sorted()
         var detail = names.prefix(3).joined(separator: "、")
         if names.count > 3 { detail += "等\(names.count)项" }
-        changed(.init(stage: stage, detail: detail.isEmpty ? nil : detail))
+        let title = stage == InvestmentUpdatePipeline.Stage.history.progress && !names.isEmpty ? "补充历史行情" : stage
+        changed(.init(stage: title, detail: detail.isEmpty ? nil : detail))
     }
 }

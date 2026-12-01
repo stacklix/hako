@@ -2,9 +2,12 @@ import SwiftUI
 import UIKit
 
 private struct ArcaneActionLabelStyle: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth: CGFloat = 18
+
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
             configuration.icon
+                .frame(width: iconWidth)
             configuration.title
         }
     }
@@ -27,6 +30,22 @@ struct ArcaneActionButtonStyle: ButtonStyle {
             .foregroundStyle(color)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+struct ArcaneActionProgressLabel: View {
+    let title: String
+    let systemImage: String
+    let running: Bool
+    let progressTitle: String
+
+    var body: some View {
+        Label {
+            Text(running ? progressTitle : title)
+        } icon: {
+            if running { ProgressView().controlSize(.mini) }
+            else { Image(systemName: systemImage) }
+        }
     }
 }
 

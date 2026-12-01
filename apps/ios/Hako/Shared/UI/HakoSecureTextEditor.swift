@@ -6,6 +6,11 @@ struct HakoSecureTextEditor: UIViewRepresentable {
     @Binding var text: String
     let isSecure: Bool
     let label: String
+    // Some connection credentials must stay outside the system password/save flow.
+    // Their masking is still owned by HakoSecureTextBuffer, never by UIKit glyphs.
+    var usesSecureInputTraits = true
+    // Optional so existing editors keep their native focus behavior.
+    var isFocused: Binding<Bool>?
     @Environment(\.isEnabled) private var enabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -29,6 +34,7 @@ struct HakoSecureTextEditor: UIViewRepresentable {
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
         view.writingToolsBehavior = .none
+        view.textContentType = nil
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
     }
@@ -44,6 +50,13 @@ struct HakoSecureTextEditor: UIViewRepresentable {
         let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
         if view.font != font { view.font = font }
         context.coordinator.render(in: view)
+        if let isFocused {
+            if enabled && isFocused.wrappedValue && !view.isFirstResponder {
+                view.becomeFirstResponder()
+            } else if (!enabled || !isFocused.wrappedValue) && view.isFirstResponder {
+                view.resignFirstResponder()
+            }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
@@ -70,9 +83,10 @@ struct HakoSecureTextEditor: UIViewRepresentable {
             let wasApplying = applying
             applying = true
             defer { applying = wasApplying }
-            if view.isSecureTextEntry != buffer.isSecure {
+            let secureInput = buffer.isSecure && parent.usesSecureInputTraits
+            if view.isSecureTextEntry != secureInput {
                 // UITextView uses this trait for input privacy, but does not obscure its glyphs.
-                view.isSecureTextEntry = buffer.isSecure
+                view.isSecureTextEntry = secureInput
                 view.undoManager?.removeAllActions()
                 if view.isFirstResponder { view.reloadInputViews() }
             }
@@ -96,6 +110,14 @@ struct HakoSecureTextEditor: UIViewRepresentable {
         func textViewDidChangeSelection(_ view: UITextView) {
             guard !applying else { return }
             buffer.select(view.selectedRange)
+        }
+
+        func textViewDidBeginEditing(_ view: UITextView) {
+            if let focus = parent.isFocused, !focus.wrappedValue { focus.wrappedValue = true }
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            if let focus = parent.isFocused, focus.wrappedValue { focus.wrappedValue = false }
         }
 
         func textViewDidChange(_ view: UITextView) {

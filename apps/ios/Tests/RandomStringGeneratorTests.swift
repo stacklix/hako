@@ -96,6 +96,49 @@ import Foundation
                 precondition(result.contains { group.contains($0) })
             }
         }
-        print("Random string generator tests passed")
+        try savedPunctuationSets()
+        print("Random string generator and saved punctuation collection tests passed")
+    }
+
+    static func savedPunctuationSets() throws {
+        let suite = "hako-random-string-tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let empty = try RandomStringPunctuationLibrary.load(defaults: defaults)
+        precondition(empty.isEmpty)
+        let first = RandomStringPunctuationSet(name: "  Server Key  ", symbols: "!!--!_")
+        let second = RandomStringPunctuationSet(name: "URL", symbols: "-_.~")
+        let saved = try RandomStringPunctuationLibrary.save([first, second], defaults: defaults)
+        precondition(saved[0].id == first.id && saved[0].name == "Server Key" && saved[0].symbols == "!-_")
+        precondition(saved[1] == second)
+        let reopened = UserDefaults(suiteName: suite)!
+        let restored = try RandomStringPunctuationLibrary.load(defaults: reopened)
+        precondition(restored == saved, "A reopened library restores all named sets")
+        var edited = saved; edited[0].symbols = "!@#"
+        try RandomStringPunctuationLibrary.save(edited, defaults: defaults)
+        let restoredEdit = try RandomStringPunctuationLibrary.load(defaults: defaults)
+        precondition(restoredEdit == edited, "Editing retains the collection identity")
+        let baseline = defaults.data(forKey: RandomStringPunctuationLibrary.storageKey)
+        for invalid in [RandomStringPunctuationSet(name: "", symbols: "!"),
+                        RandomStringPunctuationSet(name: "Bad", symbols: "!a"),
+                        RandomStringPunctuationSet(name: "Bad", symbols: " "),
+                        RandomStringPunctuationSet(name: "Bad", symbols: "！"),
+                        RandomStringPunctuationSet(name: "Bad", symbols: "")] {
+            do { try RandomStringPunctuationLibrary.save(edited + [invalid], defaults: defaults); preconditionFailure("Invalid set saved") }
+            catch is RandomStringGenerator.GenerationError { }
+            precondition(defaults.data(forKey: RandomStringPunctuationLibrary.storageKey) == baseline)
+        }
+        for duplicate in [RandomStringPunctuationSet(name: "SERVER KEY", symbols: "?"), edited[0]] {
+            do { try RandomStringPunctuationLibrary.save(edited + [duplicate], defaults: defaults); preconditionFailure("Duplicate set saved") }
+            catch is RandomStringGenerator.GenerationError { }
+            precondition(defaults.data(forKey: RandomStringPunctuationLibrary.storageKey) == baseline)
+        }
+        try RandomStringPunctuationLibrary.save(edited.filter { $0.id != first.id }, defaults: defaults)
+        let afterDeletion = try RandomStringPunctuationLibrary.load(defaults: defaults)
+        precondition(afterDeletion == [second], "Deleting one set preserves the other")
+        defaults.set(Data("invalid JSON".utf8), forKey: RandomStringPunctuationLibrary.storageKey)
+        do { _ = try RandomStringPunctuationLibrary.load(defaults: defaults); preconditionFailure("Corrupt data must not become an empty library") }
+        catch is DecodingError { }
+        precondition(defaults.data(forKey: RandomStringPunctuationLibrary.storageKey) == Data("invalid JSON".utf8))
     }
 }

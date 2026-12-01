@@ -9,6 +9,8 @@ enum HakoApplications {
             HeadplaneApplicationModule.module,
             RouterApplicationModule.module,
             QinglongApplicationModule.module,
+            MihomoApplicationModule.module,
+            VictoriaLogsApplicationModule.module,
             CloudServersApplicationModule.module,
             ContainersApplicationModule.module,
             DeviceManagementApplicationModule.module,
@@ -65,6 +67,8 @@ enum HakoApplications {
         case codeWorkshop = "代码工坊"
         case router = "路由器"
         case swissArmyKnife = "瑞士军刀"
+        case mihomo = "Mihomo 管理"
+        case victoriaLogs = "日志"
 
         var id: Self { self }
         var title: String { self == .swissArmyKnife ? "随手工具" : rawValue }
@@ -91,6 +95,7 @@ enum HakoApplications {
     @MainActor static let pins: HakoPinRegistry = {
         let registry = HakoPinRegistry()
         for contribute in registration.pins { contribute(registry) }
+        registry.registerCollection(id: "clipboard", title: "剪贴板") { _ in AnyView(HakoClipboardHistoryView()) }
         return registry
     }()
 

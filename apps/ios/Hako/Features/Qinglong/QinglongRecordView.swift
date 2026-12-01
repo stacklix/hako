@@ -322,7 +322,7 @@ struct QinglongExecutionLog: View {
                         Spacer(minLength: 0)
                         Button {
                             guard !text.isEmpty else { return }
-                            UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+                            HakoClipboard.copy(text, source: "青龙执行日志", sensitive: false, localOnly: true)
                             copied = true
                         } label: {
                             Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")

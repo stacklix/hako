@@ -30,6 +30,13 @@ struct ArcaneComposePending: Codable, Identifiable {
     let pull: Bool
 }
 
+struct ArcaneComposeDeploymentResult: Equatable {
+    enum Phase: Equatable { case deploying, succeeded, failed }
+    let id: UUID
+    let phase: Phase
+    var message: String? = nil
+}
+
 enum ArcaneComposeResponse {
     private struct Terminal: Decodable { let done: Bool }
     static func confirm(_ data: Data) throws {

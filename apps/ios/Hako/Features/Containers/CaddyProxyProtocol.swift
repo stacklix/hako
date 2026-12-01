@@ -1,11 +1,32 @@
 import Foundation
 
+enum CaddyProxyToken {
+    /// Same format as `openssl rand -hex 32`: 32 system-random bytes, lowercase hex, no newline.
+    static func generate() -> String {
+        var random = SystemRandomNumberGenerator()
+        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &random)) }.joined()
+    }
+}
+
+// Owned by the container detail screen so a lazy list refresh cannot remove
+// the presenting view. Each opening has its own identity and value snapshot.
+struct CaddyProxyRuleDraft: Identifiable {
+    let id = UUID()
+    let site: String
+    let rule: CaddyProxyRule
+}
+
+// A match-test presentation owns the selected draft snapshot for its lifetime.
+// Polling or rebuilding the list must not replace its presenter or inputs.
+struct CaddyProxyMatchTestSession: Identifiable {
+    let id = UUID()
+    let site: CaddyProxySite
+}
+
 struct CaddyProxyConfiguration: Codable, Equatable {
-    var version = 2
     var sites: [CaddyProxySite] = []
 
     func validated() throws -> Self {
-        guard version == 2 else { throw CaddyProxyError("管理区域的结构化配置不是当前 Service 优先 map 格式，请手动更新；原文件未修改。") }
         guard sites.count <= 20, Set(sites.map(\.id)).count == sites.count,
               Set(sites.map { $0.listen.lowercased() }).count == sites.count else {
             throw CaddyProxyError("监听入口过多、ID 重复或监听地址重复。")
@@ -22,7 +43,7 @@ struct CaddyProxyConfiguration: Codable, Equatable {
             let services = site.rules.filter { $0.kind == .service }.map(\.service)
             let paths = site.rules.filter { $0.kind == .path }.map { $0.match.pathMode == .any || ($0.match.pathMode == .prefix && $0.match.path == "/") ? "all" : "\($0.match.pathMode.rawValue):\($0.match.path)" }
             guard Set(services).count == services.count, Set(paths).count == paths.count else {
-                throw CaddyProxyError("同一入口内的 Service 值或路径条件重复。")
+                throw CaddyProxyError("同一入口内的 App ID或路径条件重复。")
             }
         }
         return self
@@ -32,7 +53,7 @@ struct CaddyProxyConfiguration: Codable, Equatable {
     // request does not replace deleting it from every access logger.
     var protectedRequestHeaders: [String] {
         let defaults = ["Authorization", "Proxy-Authorization", "Cookie", "X-App-Token"]
-        let names = defaults + sites.flatMap { $0.rules.flatMap { $0.match.headers.map(\.name) } }.filter { $0.caseInsensitiveCompare("X-Service") != .orderedSame }
+        let names = defaults + sites.flatMap { $0.rules.flatMap { $0.match.headers.map(\.name) } }.filter { $0.caseInsensitiveCompare("X-App-Id") != .orderedSame }
         return Array(Set(names.map(CaddyProxyValidation.canonicalHeader))).sorted()
     }
 
@@ -57,7 +78,7 @@ struct CaddyProxySite: Codable, Equatable, Identifiable {
     var fallback = CaddyProxyFallback()
 
     func selectedRule(path: String, headers: [String: String]) -> CaddyProxyRule? {
-        let service = headers.first { $0.key.caseInsensitiveCompare("X-Service") == .orderedSame }?.value ?? ""
+        let service = headers.first { $0.key.caseInsensitiveCompare("X-App-Id") == .orderedSame }?.value ?? ""
         if !service.isEmpty { return rules.first { $0.enabled && $0.kind == .service && $0.service == service } }
         return rules.first { rule in
             guard rule.enabled, rule.kind == .path else { return false }
@@ -77,7 +98,7 @@ struct CaddyProxyFallback: Codable, Equatable {
 
 struct CaddyProxyRule: Codable, Equatable, Identifiable {
     enum Kind: String, CaseIterable { case service, path
-        var title: String { self == .service ? "Service 规则" : "路径规则" }
+        var title: String { self == .service ? "应用规则" : "路径规则" }
     }
     var id = UUID().uuidString.lowercased()
     var name = "新规则"
@@ -96,10 +117,10 @@ struct CaddyProxyRule: Codable, Equatable, Identifiable {
         return remaining.isEmpty ? "/" : remaining
     }
 
-    var kind: Kind { match.headers.contains { $0.name.caseInsensitiveCompare("X-Service") == .orderedSame } ? .service : .path }
+    var kind: Kind { match.headers.contains { $0.name.caseInsensitiveCompare("X-App-Id") == .orderedSame } ? .service : .path }
     var service: String {
-        get { match.headers.first { $0.name.caseInsensitiveCompare("X-Service") == .orderedSame }?.value ?? "" }
-        set { setHeader("X-Service", value: newValue) }
+        get { match.headers.first { $0.name.caseInsensitiveCompare("X-App-Id") == .orderedSame }?.value ?? "" }
+        set { setHeader("X-App-Id", value: newValue) }
     }
     var requiresToken: Bool {
         get { match.headers.contains { $0.name.caseInsensitiveCompare("X-App-Token") == .orderedSame } }
@@ -114,7 +135,9 @@ struct CaddyProxyRule: Codable, Equatable, Identifiable {
         else { match.headers.append(.init(name: name, value: value)) }
     }
     static func new(_ kind: Kind) -> Self {
-        var rule = Self()
+        var rule = Self(name: "")
+        rule.upstream.host = ""
+        rule.upstream.port = 0
         if kind == .service { rule.service = ""; rule.match.pathMode = .any; rule.match.path = "" }
         rule.requiresToken = true
         return rule
@@ -132,9 +155,9 @@ struct CaddyProxyRule: Codable, Equatable, Identifiable {
             }
         }
         guard !stripPrefix || (kind == .path && match.pathMode != .any && match.path != "/") else { throw CaddyProxyError("移除前缀需要具体的路径条件，不能用于 Service 或根路径。") }
-        guard match.headers.allSatisfy({ ["x-service", "x-app-token"].contains($0.name.lowercased()) }),
+        guard match.headers.allSatisfy({ ["x-app-id", "x-app-token"].contains($0.name.lowercased()) }),
               kind != .service || (match.pathMode == .any && CaddyProxyValidation.matches(service, "^[A-Za-z0-9_-]{1,128}$")) else {
-            throw CaddyProxyError("map 模式仅支持 X-Service 选择服务及 X-App-Token 认证；Service 规则不再叠加路径条件。")
+            throw CaddyProxyError("无法识别此规则配置。")
         }
         guard match.headers.count <= 20,
               Set(match.headers.map { $0.name.lowercased() }).count == match.headers.count else {

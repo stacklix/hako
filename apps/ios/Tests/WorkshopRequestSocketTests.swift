@@ -147,6 +147,7 @@ import FoundationNetworking
         reconnecting.close()
         try await checkEventBatches(welcome: welcome)
         try await checkDownloads()
+        try await checkRequestBudget(welcome: welcome)
         let imageID = "11111111-1111-4111-8111-111111111111"
         let image = Data(repeating: 123, count: 200_000)
         var initializations = 0, activeChunks = 0, maximumInFlight = 0
@@ -219,6 +220,68 @@ import FoundationNetworking
         print("PASS: binary upload window, resume offsets, raw JPEG bytes, monotonic progress and draining cancellation")
         print("PASS: shared calls/streams, per-view cancellation, timeout isolation, foreground lifetime and reconnect cursors")
         print("PASS: Workshop-only handshake, independent call schema, multiplexing and out-of-order reply identity")
+    }
+
+    static func until(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !condition() {
+            precondition(ContinuousClock.now < deadline, "Request budget did not reach expected state")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    static func checkRequestBudget(welcome: Data) async throws {
+        let transport = WorkshopTestSocket()
+        var current = transport
+        let client = WorkshopRequestSocket(context: { "account" }, open: { (current, welcome) })
+        let calls = (0..<8).map { n in Task { try await client.send("history.read", params: ["test": n]) } }
+        try await until { transport.sent.count == 8 }
+        let cancelled = Task { try await client.send("history.read", params: ["test": 99]) }
+        let queued = Task { try await client.send("applications.list") }
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(transport.sent.count == 8, "A burst must queue instead of exceeding eight wire requests")
+        cancelled.cancel(); _ = try? await cancelled.value
+        for call in calls { call.cancel() }
+        for call in calls { _ = try? await call.value }
+        try await Task.sleep(for: .milliseconds(10))
+        precondition(transport.sent.count == 8, "Local cancellation must not pretend the computer finished its work")
+        try transport.push(["kind":"result", "id":transport.sent[0]["id"]!, "result":["ok":true]])
+        try await until { transport.sent.count == 9 }
+        precondition(transport.sent[8]["method"] as? String == "applications.list", "A cancelled waiter must never be sent")
+        try transport.push(["kind":"result", "id":transport.sent[8]["id"]!, "result":["ok":true]])
+        _ = try await queued.value
+        for frame in transport.sent[1..<8] {
+            try transport.push(["kind":"failure", "id":frame["id"]!, "error":["code":"query_timeout", "message":"test"]])
+        }
+        // Both successful and failed late replies release their wire reservations.
+        let next = (0..<8).map { _ in Task { try await client.send("history.read") } }
+        try await until { transport.sent.count == 17 }
+        let waiting = Task { try await client.send("history.read") }
+        try await Task.sleep(for: .milliseconds(10))
+        client.close()
+        for task in next { _ = try? await task.value }
+        do { _ = try await waiting.value; preconditionFailure("Closing must fail queued requests") } catch { }
+        current = WorkshopTestSocket()
+        let fresh = Task { try await client.send("models.list") }
+        try await until { current.sent.count == 1 }
+        try current.push(["kind":"result", "id":current.sent[0]["id"]!, "result":["ok":true]])
+        _ = try await fresh.value
+        client.close()
+
+        let slow = WorkshopTestSocket()
+        let timed = WorkshopRequestSocket(context: { "account" }, open: { (slow, welcome) }, requestTimeout: .milliseconds(40))
+        let expired = (0..<8).map { _ in Task { try await timed.send("history.read") } }
+        try await until { slow.sent.count == 8 }
+        for task in expired { _ = try? await task.value }
+        do { _ = try await timed.send("history.read"); preconditionFailure("Queue wait must have a deadline") } catch { }
+        precondition(slow.sent.count == 8, "Timeout must not free unanswered requests and flood the computer")
+        try slow.push(["kind":"result", "id":slow.sent[0]["id"]!, "result":["ok":true]])
+        let recovered = Task { try await timed.send("history.read") }
+        try await until { slow.sent.count == 9 }
+        try slow.push(["kind":"result", "id":slow.sent[8]["id"]!, "result":["ok":true]])
+        _ = try await recovered.value
+        timed.close()
+        print("PASS: shared eight-request budget, queued cancellation, late replies, timeout bounds, failure release and clean reconnection")
     }
 
     static func checkDownloads() async throws {

@@ -28,22 +28,41 @@ struct InvestmentOverview: View {
     var showsArchived = false
     var insuranceGainBasis: InvestmentInsuranceGainBasis = .cashValue
     var updateStatus: InvestmentRefreshStatus?
+    var isLoading = false
+    var loadError: String?
+    var retry: () -> Void = {}
     let openAccount: (UUID) -> Void
     @State private var accountsExpanded = false
     @State private var trendLoading = true
     @State private var calendarLoading = true
+    @State private var slowLoading = false
 
     private var today: Date { InvestmentBook.day() }
 
     var body: some View {
         InvestmentScroll {
             summary
-            InvestmentPerformanceChart(book: book, bookVersion: bookVersion, onLoadingChange: { trendLoading = $0 })
+            InvestmentPerformanceChart(book: book, bookVersion: bookVersion, initialLoading: isLoading,
+                                       skeletonAnimated: loadError == nil, onLoadingChange: { trendLoading = $0 })
             InvestmentCard {
-                InvestmentAccountAnalysis(rows: presentation.accountAnalysis.filter { showsArchived || !$0.isArchived },
-                                          day: presentation.confirmedDay ?? InvestmentBook.addDays(-1, to: today))
+                if isLoading {
+                    Text("账户资产与盈亏").font(.headline)
+                    InvestmentLoadingReadout(animated: loadError == nil).padding(.vertical, 12)
+                } else {
+                    InvestmentAccountAnalysis(rows: presentation.accountAnalysis.filter { showsArchived || !$0.isArchived },
+                                              day: presentation.confirmedDay ?? InvestmentBook.addDays(-1, to: today))
+                }
             }
-            InvestmentProfitCalendar(book: book, bookVersion: bookVersion, onLoadingChange: { calendarLoading = $0 })
+            InvestmentProfitCalendar(book: book, bookVersion: bookVersion, initialLoading: isLoading,
+                                      skeletonAnimated: loadError == nil, onLoadingChange: { calendarLoading = $0 })
+        }
+        .task(id: isLoading && loadError == nil) {
+            slowLoading = false
+            guard isLoading, loadError == nil else { return }
+            // A one-shot presentation delay; it never schedules a refresh or API request.
+            do { try await Task.sleep(for: .seconds(8)); try Task.checkCancellation() }
+            catch { return }
+            slowLoading = true
         }
     }
 
@@ -79,36 +98,57 @@ struct InvestmentOverview: View {
         let dayGain = presentation.dailyGain
         let dollars = presentation.dollars
         let historicalGain = presentation.historicalGain(insuranceBasis: insuranceGainBasis)
-        let status = updateStatus ?? (trendLoading ? .init(stage: "更新投资趋势") : calendarLoading ? .init(stage: "汇总盈亏月历") : nil)
-        var progressText = AttributedString(status?.text ?? "更新完成")
-        if let detail = status?.detail, let range = progressText.range(of: detail) {
-            progressText[range].foregroundColor = .accentColor
-        }
+        let status: InvestmentRefreshStatus? = isLoading ? .init(stage: "读取账本") :
+            updateStatus ?? (trendLoading ? .init(stage: "更新投资趋势") : calendarLoading ? .init(stage: "汇总盈亏月历") : nil)
         return InvestmentCard {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("总资产 · CNY").font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
-                    Text(progressText).font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2, reservesSpace: true).minimumScaleFactor(0.8)
-                        .multilineTextAlignment(.trailing)
-                        .opacity(status == nil ? 0 : 1)
-                        .accessibilityHidden(status == nil)
+                    InvestmentLoadingStatus(status: status, failed: isLoading && loadError != nil)
                 }
                 Text(InvestmentText.money(current?.value, .cny))
                     .font(.title2.weight(.semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(InvestmentLoadingPlaceholder(isLoading: isLoading, width: 230, height: 25, animated: loadError == nil))
                 Text("折合美元 · " + InvestmentText.money(dollars, .usd))
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(InvestmentLoadingPlaceholder(isLoading: isLoading, width: 155, height: 10, animated: loadError == nil))
             }
             HStack {
                 InvestmentMetric(title: "当日盈亏（暂估）", value: InvestmentText.money(dayGain, .cny, signed: true),
-                                 color: InvestmentTrendStyle.tint(dayGain))
+                                 color: InvestmentTrendStyle.tint(dayGain), loading: isLoading, loadingAnimated: loadError == nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 10)
                 InvestmentMetric(title: "历史总盈亏", value: InvestmentText.money(historicalGain, .cny, signed: true),
-                                 color: InvestmentTrendStyle.tint(historicalGain))
+                                 color: InvestmentTrendStyle.tint(historicalGain), loading: isLoading, loadingAnimated: loadError == nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !book.accounts.isEmpty {
+            if isLoading {
+                Divider()
+                if let error = loadError {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(error).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("重试", action: retry).font(.caption).frame(minHeight: 44)
+                    }
+                } else if slowLoading {
+                    HStack {
+                        Text("连接较慢，正在继续读取").font(.caption).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("重新读取", action: retry).font(.caption)
+                    }.frame(minHeight: 44)
+                } else {
+                    HStack {
+                        Text("账户当日盈亏").font(.subheadline.weight(.medium))
+                        Spacer(minLength: 8)
+                        InvestmentSkeletonLine(width: 48, height: 9)
+                        InvestmentChevron()
+                    }.frame(minHeight: 44)
+                }
+            } else if !book.accounts.isEmpty {
                 Divider()
                 DisclosureGroup(isExpanded: $accountsExpanded) { accounts } label: {
                     HStack {
@@ -118,9 +158,11 @@ struct InvestmentOverview: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.tint(.primary)
             }
-            if book.accounts.isEmpty {
-                Text("在投资记账设置中添加账户，开始记录资产。").font(.caption).foregroundStyle(.secondary)
-            } else if current == nil {
+            if !isLoading && book.accounts.isEmpty {
+                Divider()
+                Text("在投资记账设置中添加账户，开始记录资产。")
+                    .font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
+            } else if !isLoading && current == nil {
                 Text("部分持仓缺少报价或外币汇率，暂无法汇总。").font(.caption).foregroundStyle(.secondary)
             }
         }

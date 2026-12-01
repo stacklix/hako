@@ -187,8 +187,7 @@ struct InvestmentAPIUsageChart: View {
                     .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
             Button {
-                UIPasteboard.general.setItems([["public.utf8-plain-text": failure.diagnosticText]],
-                                              options: [.localOnly: true])
+                HakoClipboard.copy(failure.diagnosticText, source: "API 错误信息", sensitive: false, localOnly: true)
             } label: {
                 Label("复制错误信息", systemImage: "doc.on.doc")
             }

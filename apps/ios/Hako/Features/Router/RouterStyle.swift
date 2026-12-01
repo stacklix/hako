@@ -81,10 +81,10 @@ enum RouterPage: String, CaseIterable, Identifiable {
     }
     var resources: [RouterResource] {
         switch self {
-        case .overview: [.hardware, .capabilities, .wan, .ports, .mesh]
+        case .overview: [.hardware, .wan, .mesh]
         case .devices: []
-        case .network: [.wireless, .guest, .dhcp, .ports, .mesh]
-        case .tools: [.upnp]
+        case .network: [.ports]
+        case .tools: []
         }
     }
 }

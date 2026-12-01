@@ -57,6 +57,25 @@ internal sealed class GuardianBroker : IAsyncDisposable
     {
         if (request.Version != 1) throw new AgentActionException("unsupported_method", "不支持的本机通信版本。");
         if (request.Kind == "status") { await publish(Snapshot()); return; }
+        if (request.Kind == "installation")
+        {
+            var id = request.Parameters.GetProperty("id").GetString() ?? "";
+            if (request.Method == "read")
+                await publish(AgentInstallQueue.Read(profile, id) ?? throw new AgentActionException("installation_missing", "尚未找到升级任务，请继续查询。"));
+            else if (request.Method == "retry") await publish(await AgentInstallQueue.RetryAsync(profile, id, token));
+            else if (request.Method == "submit")
+            {
+                var options = AgentGuardianControl.Read<AgentGuardianOptions>(AgentGuardianControl.FileFor(profile, "config.json"))
+                    ?? throw new InvalidDataException("Missing guardian installation configuration.");
+                if (!string.Equals(System.IO.Path.GetFullPath(options.ProfileDirectory), System.IO.Path.GetFullPath(profile), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Guardian profile mismatch.");
+                await publish(await AgentInstallQueue.SubmitAsync(options, id,
+                    request.Parameters.GetProperty("path").GetString() ?? "",
+                    request.Parameters.GetProperty("sha256").GetString() ?? "", token));
+            }
+            else throw new AgentActionException("unsupported_method", "未知升级请求。");
+            return;
+        }
         if (request.Kind == "admin" && request.Method.StartsWith("admin.", StringComparison.Ordinal))
         { await publish(await dispatcher.InvokeAsync(request.Method, request.Version, request.Parameters, token)); return; }
         if (request.Kind is not ("connect" or "disconnect")) throw new AgentActionException("unsupported_method", "未知的守护请求。");

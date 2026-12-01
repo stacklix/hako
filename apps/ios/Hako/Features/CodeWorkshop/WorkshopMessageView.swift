@@ -192,7 +192,7 @@ private struct WorkshopMessageCopy: ViewModifier {
 
     private func copy() {
         guard !text.isEmpty else { return }
-        UIPasteboard.general.string = text
+        HakoClipboard.copy(text, source: "工坊消息")
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         UIAccessibility.post(notification: .announcement, argument: "已复制整条消息")
     }
@@ -216,7 +216,7 @@ private struct WorkshopInlineProse: View {
                     openURL(url)
                     return .handled
                 }
-                UIPasteboard.general.string = code
+                HakoClipboard.copy(code, source: "工坊消息")
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 UIAccessibility.post(notification: .announcement, argument: "已复制")
                 return .handled
@@ -343,7 +343,7 @@ private struct WorkshopCodeSnippet: View {
     }
 
     private func copy() {
-        UIPasteboard.general.string = code
+        HakoClipboard.copy(code, source: "工坊消息")
         copied = true
     }
 }
@@ -377,14 +377,15 @@ struct WorkshopUserMessage: View {
                     .modifier(WorkshopMessageCopy(text: caption.text))
                     .accessibilityHint("双击复制整条消息，长按可选择文本")
             }
-            ForEach(photos) { photo in
-                if let image = UIImage(data: photo.data) {
-                    Button { selected = photo } label: {
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(maxWidth: entry.role == "assistant" ? .infinity : 220, maxHeight: entry.role == "assistant" ? 440 : 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).accessibilityLabel("查看图片")
+            if photos.count > 1 {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 10, alignment: .topLeading)],
+                          alignment: .leading, spacing: 10) {
+                    ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                        thumbnail(photo, index: index)
+                    }
                 }
+            } else if let photo = photos.first {
+                thumbnail(photo, index: 0)
             }
             if loading { ProgressView("正在加载图片…").font(.caption) }
             if let failure {
@@ -393,7 +394,21 @@ struct WorkshopUserMessage: View {
             }
         }
         .task(id: "\(threadId ?? ""):\(entry.id):\(caption.count):\(imageIDs.joined(separator: ",")):\(photoRetry)") { await loadPhotos() }
-        .sheet(item: $selected) { photo in WorkshopPhotoPreview(photo: photo) }
+        .sheet(item: $selected) { photo in WorkshopPhotoPreview(photo: photo, photos: photos) }
+    }
+
+    @ViewBuilder private func thumbnail(_ photo: WorkshopPhoto, index: Int) -> some View {
+        if let image = UIImage(data: photo.data) {
+            Button { selected = photo } label: {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: photos.count > 1 ? 140 : entry.role == "assistant" ? .infinity : 220,
+                           maxHeight: photos.count > 1 ? 180 : entry.role == "assistant" ? 440 : 180,
+                           alignment: .topLeading)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain)
+                .accessibilityLabel("查看第 \(index + 1) 张图片，共 \(photos.count) 张")
+                .accessibilityHint(photos.count > 1 ? "打开后可左右滑动查看其他图片" : "打开图片预览")
+        }
     }
 
     @MainActor private func loadPhotos() async {

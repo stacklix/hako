@@ -6,8 +6,12 @@ import Combine
     let store: WorkshopStore
     let agent: WorkshopAgent
     let application: WorkshopApplication
+    let requestedWorktreeId: String?
+    @Published private(set) var cwd: String
+    var worktree: WorkshopWorktree? { application.worktrees?.filter { $0.contains(cwd) }.max { $0.path.count < $1.path.count } }
     let parentThreadId: String?
     @Published private(set) var title: String
+    private var automaticTitle: Bool
     let scope: String
     @Published private(set) var threadId: String? { didSet { persistDraft() } }
     @Published private(set) var isArchived: Bool
@@ -20,6 +24,7 @@ import Combine
     @Published private(set) var historyCursor: String?
     @Published private(set) var busy = false
     @Published private(set) var access: WorkshopThreadAccess?
+    @Published private(set) var takeoverNotice: String?
     @Published private(set) var loadingHistory = false
     @Published private(set) var uncertain = false
     let composerInput = WorkshopComposerInput()
@@ -114,6 +119,7 @@ import Combine
         }
         if connectionIssue != nil { return "会话暂未同步，自动重试中" }
         if operation?.resultUnconfirmed == true { return "本轮结果待确认" }
+        if let takeoverNotice { return takeoverNotice }
         return nil
     }
     private var cacheLoad: Task<WorkshopTranscript?, Never>?
@@ -121,10 +127,14 @@ import Combine
     private var presentationTask: Task<Void, Never>?
     private var presentationRevision = 0
 
-    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, session: WorkshopSession? = nil, title: String? = nil, archived: Bool = false, parentThreadId: String? = nil, initialChoice: WorkshopChoice? = nil) {
+    init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, session: WorkshopSession? = nil, title: String? = nil, archived: Bool = false, parentThreadId: String? = nil, initialChoice: WorkshopChoice? = nil, worktree: WorkshopWorktree? = nil) {
         self.store = store; self.agent = agent; self.application = application
+        requestedWorktreeId = worktree?.id
+        cwd = session?.cwd ?? worktree?.path ?? application.path
         self.parentThreadId = parentThreadId ?? session?.parentThreadId
-        self.title = title ?? session?.title ?? "新会话"
+        let suppliedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        automaticTitle = session == nil && parentThreadId == nil && (suppliedTitle ?? "").isEmpty
+        self.title = suppliedTitle.flatMap { $0.isEmpty ? nil : $0 } ?? session?.title ?? "新会话"
         scope = store.scope
         catalogHint = session
         access = session?.access
@@ -132,10 +142,12 @@ import Combine
         threadId = session.flatMap { UUID(uuidString: $0.id) == nil ? nil : $0.id }
         if archived, let threadId { store.markSessionCacheArchived(agentID: agent.id, threadID: threadId) }
         receipt = store.receipt(for: session, agent: agent)
-        operationId = session?.operationId ?? receipt?.id
+        if let path = receipt?.cwd, session == nil || session?.id.hasPrefix("pending-") == true { cwd = path }
+        operationId = session?.operationId ?? (receipt?.state == "unknown" ? nil : receipt?.id)
         if let receipt, receipt.id == operationId, receipt.state == "pending" {
             uncertain = true; entries.append(receipt.entry); outbox.restore(receipt.id)
         }
+        if let receipt, receipt.state == "unknown" { entries.append(receipt.entry) }
         choice = initialChoice ?? store.choice(agent: agent, thread: threadId, application: application)
         if let operationId {
             for pending in store.pendingQueue(operationId: operationId) where !entries.contains(where: { $0.id == pending.id }) {
@@ -208,7 +220,7 @@ import Combine
                 guard let self, self.networkVisible, self.scope == self.store.scope else { break }
                 let revision = self.presentationRevision
                 let layout = await self.renderer.render(entries: self.entries, followups: self.followups,
-                    artifacts: self.artifacts, projectPath: self.application.path, revision: revision)
+                    artifacts: self.artifacts, projectPath: self.cwd, revision: revision)
                 guard !Task.isCancelled, self.networkVisible, self.scope == self.store.scope else { break }
                 if layout.canReplace(self.presentation, latestRevision: self.presentationRevision) { self.presentation = layout }
                 if revision == self.presentationRevision { break }
@@ -217,7 +229,7 @@ import Combine
         }
     }
 
-    private var composerSessionID: String { threadId ?? operationId.map { "pending-" + $0 } ?? parentThreadId.map { "sidechat:" + $0 } ?? "new:" + title }
+    private var composerSessionID: String { threadId ?? operationId.map { "pending-" + $0 } ?? parentThreadId.map { "sidechat:" + $0 } ?? "new:" + title + ":" + (requestedWorktreeId ?? "main") }
 
     private var composerDraft: WorkshopComposerDraft {
         WorkshopComposerDraft(input: WorkshopDraftInput(text: draft, imageIds: photos.map(\.id)),
@@ -273,6 +285,32 @@ import Combine
     private func observeAccess(_ value: WorkshopThreadAccess?) {
         guard let value, value.checkedAt >= (access?.checkedAt ?? 0) else { return }
         access = value
+        if value.state == "occupied" { takeoverNotice = nil }
+    }
+
+    var canTakeover: Bool {
+        threadId != nil && access?.state == "occupied" && !isArchived && !busy &&
+            store.authenticated && scope == store.scope
+    }
+
+    func previewTakeover() async throws -> WorkshopTakeoverPreview {
+        guard canTakeover, let threadId else { throw HakoError(message: "会话占用状态已变化，请重新检查。") }
+        let result: WorkshopTakeoverPreview = try await store.call(agent, "thread.takeover.preview",
+            ["threadId": threadId, "applicationId": application.id])
+        guard scope == store.scope, self.threadId == result.threadId else { throw CancellationError() }
+        return result
+    }
+
+    func confirmTakeover(_ preview: WorkshopTakeoverPreview) async throws -> WorkshopTakeoverResult {
+        guard canTakeover, let threadId, preview.threadId == threadId else { throw HakoError(message: "会话占用状态已变化，请重新检查。") }
+        busy = true
+        defer { busy = false }
+        let result: WorkshopTakeoverResult = try await store.call(agent, "thread.takeover.confirm",
+            ["threadId": threadId, "applicationId": application.id, "planId": preview.id])
+        guard scope == store.scope, self.threadId == result.threadId else { throw CancellationError() }
+        observeAccess(result.access)
+        if result.released { error = nil; takeoverNotice = result.message; needsHistoryRefresh = true }
+        return result
     }
 
     private func threadAccessAllowsSend() -> Bool {
@@ -313,7 +351,7 @@ import Combine
     }
 
     private func accessRejected(_ failure: WorkshopFailure) {
-        guard ["codex_thread_occupied", "codex_thread_access_unknown"].contains(failure.code) else { return }
+        guard ["codex_thread_occupied", "codex_thread_access_unknown", "worktree_missing", "worktree_busy"].contains(failure.code) else { return }
         access = WorkshopThreadAccess(state: failure.code == "codex_thread_occupied" ? "occupied" : "unknown",
             checkedAt: access?.checkedAt ?? 0)
     }
@@ -346,7 +384,7 @@ import Combine
         (editingMessageID != nil && followups.contains { $0.id == editingMessageID && !$0.imageIds.isEmpty }) }
     var canRetry: Bool {
         guard let receipt, receipt.id == operationId, receipt.state == "pending",
-              outbox.states[receipt.id]?.awaitingRetry == true else { return false }
+              outbox.states[receipt.id]?.manualRetryReason != nil else { return false }
         return threadWritable && !isArchived && !restoringCache && uncertain && !busy && !synchronizing && operation?.active != true
     }
     var generation: WorkshopGenerationSettings { .displayed(history: historyGeneration, operation: operation) }
@@ -401,13 +439,19 @@ import Combine
             operationId.map { store.pendingQueue(operationId: $0).isEmpty } != false
     }
 
+    private func receiveTitle(_ value: String?) {
+        guard let value, !value.isEmpty, value != title else { return }
+        title = value
+        if let threadId { store.renameSession(threadId, agentID: agent.id, title: value) }
+    }
+
     func rename(_ name: String) async throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canConfigure, !busy, !name.isEmpty, name.utf16.count <= 120,
               !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw HakoError(message: "会话名称需为 1–120 个字符。")
         }
-        guard name != title else { return }
+        guard name != title || automaticTitle else { return }
         busy = true
         defer { busy = false }
         if let threadId {
@@ -416,6 +460,7 @@ import Combine
             guard scope == store.scope, reply.threadId == threadId, reply.name == name else { throw CancellationError() }
             store.renameSession(threadId, agentID: agent.id, title: name)
         }
+        automaticTitle = false
         title = name
         persistDraft()
     }
@@ -468,6 +513,45 @@ import Combine
         }
         try store.saveChoice(next, agent: agent, thread: threadId, application: application)
         choice = next
+    }
+
+    func togglePlanMode() {
+        guard canConfigure, !busy, editingMessageID == nil else { return }
+        var next = choice
+        next.collaborationMode = choice.collaborationMode == .plan ? .default : .plan
+        do { try configure(next) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    var planImplementationReplyID: String? {
+        guard parentThreadId == nil, !isArchived, operation?.active != true,
+              operation?.resultUnconfirmed != true else { return nil }
+        return WorkshopPlanImplementation.replyID(mode: choice.collaborationMode, entries: entries,
+            footers: presentation.turnFooters)
+    }
+
+    var canImplementPlan: Bool {
+        planImplementationReplyID != nil && canSendPrompt && !busy && !synchronizing && !uncertain &&
+            !hasMoreEvents && outbox.activeID == nil && approvals.isEmpty && !followups.contains(where: { $0.editable }) &&
+            operationId.map { store.pendingQueue(operationId: $0).isEmpty } != false
+    }
+
+    func implementPlan(replyID: String) async {
+        guard canImplementPlan, planImplementationReplyID == replyID else { return }
+        let original = choice
+        let previous = Set(entries.map(\.id))
+        do { try configure(WorkshopPlanImplementation.executionChoice(original)) }
+        catch { self.error = error.localizedDescription; return }
+        // The normal durable send path stores explicit default mode with its
+        // request ID. A lost reply is recovered through that same request.
+        await sendPrompt(WorkshopPlanImplementation.message)
+        if !entries.contains(where: { $0.role == "user" && !previous.contains($0.id) }),
+           scope == store.scope, choice.collaborationMode == .default {
+            let failure = error
+            do { try configure(original) }
+            catch { self.error = "未发送执行请求，恢复计划模式失败。\(error.localizedDescription)"; return }
+            error = failure
+        }
     }
 
     func attach(_ data: Data) throws {
@@ -532,6 +616,8 @@ import Combine
             var result: WorkshopHistory = try await store.call(agent, "history.read", params)
             guard scope == store.scope, result.threadId == threadId else { return false }
             if !more {
+                cwd = result.cwd
+                receiveTitle(result.title)
                 historyGeneration = result.generation; observeAccess(result.access)
                 contextUsage = .newest(contextUsage, result.contextUsage)
             }
@@ -716,13 +802,36 @@ import Combine
         guard !polling, eventStream == nil else { return }
         polling = true
         defer { polling = false }
-        let result: WorkshopOperationPage = try await store.call(agent, "operation.read", ["operationId": id, "cursor": eventCursor])
-        try await accept(result, id: id)
+        do {
+            let result: WorkshopOperationPage = try await store.call(agent, "operation.read", ["operationId": id, "cursor": eventCursor])
+            try await accept(result, id: id)
+        } catch let failure as WorkshopFailure where WorkshopReadIssue.isMissingOperation(failure) {
+            guard !Task.isCancelled, scope == store.scope, operationId == id else { throw CancellationError() }
+            guard threadId != nil else { throw failure }
+            // The computer can answer but has no durable task for this ID.
+            // Preserve the unresolved input without acknowledging or resending it,
+            // then recover the actual thread from history instead of polling forever.
+            if let receipt, receipt.id == id {
+                let unresolved = receipt.unconfirmed()
+                try store.preserveMissingOperation(unresolved)
+                self.receipt = unresolved
+                if let index = entries.firstIndex(where: { $0.id == id }) { entries[index] = unresolved.entry }
+                else { entries.append(unresolved.entry) }
+                outbox.restore(id)
+            }
+            operationId = nil; operation = nil; approvals = []; followups = []
+            observedTerminal = nil; eventCursor = 0; streamText = [:]; hasMoreEvents = false
+            uncertain = false; needsHistoryRefresh = true
+            clearConnectionIssue()
+            error = "电脑端找不到这条任务记录，发送结果尚未确认。请核对会话历史；原消息已保留，不会自动重发。"
+            saveTranscript()
+        }
     }
 
     private func accept(_ result: WorkshopOperationPage, id: String) async throws {
         guard scope == store.scope, operationId == id, result.operation.id == id, result.cursor >= eventCursor else { throw CancellationError() }
         if operation != result.operation { operation = result.operation }
+        if let path = result.operation.cwd { cwd = path }
         contextUsage = .newest(contextUsage, result.operation.contextUsage)
         if result.operation.active, error != nil { error = nil }
         if connectionIssue != nil || syncFailureStarted != nil { clearConnectionIssue() }
@@ -757,6 +866,7 @@ import Combine
             if threadId == nil { try store.saveChoice(choice, agent: agent, thread: resolved, application: application, background: true, resolvingNew: parentThreadId == nil) }
             threadId = resolved
         }
+        receiveTitle(result.operation.title)
         if var receipt, receipt.id == id {
             receipt.threadId = threadId
             receipt.state = result.operation.active ? "pending" : result.operation.state
@@ -869,6 +979,7 @@ import Combine
     }
 
     private func sendInput(prompt: String?) async {
+        takeoverNotice = nil
         let message = (prompt ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = prompt == nil ? photos : []
         guard canSubmitMessage, prompt == nil ? hasDraftInput : !message.isEmpty else { return }
@@ -890,14 +1001,15 @@ import Combine
             !store.pendingQueue(operationId: operationId).isEmpty {
             let resume = operation?.active != true
             let queued = WorkshopQueuedSend(id: UUID().uuidString.lowercased(), operationId: operationId,
-                message: message, imageIds: attachments.map(\.id), reasoningEffort: choice.reasoningEffort)
+                message: message, imageIds: attachments.map(\.id), reasoningEffort: choice.reasoningEffort,
+                collaborationMode: choice.collaborationMode ?? .default)
             do { try store.saveQueuedSend(queued) }
             catch { self.error = "无法保存排队消息，请重试。"; return }
-            if parentThreadId == nil { store.recordQueuedActivity(queued, agent: agent, application: application, threadId: threadId, title: title, scope: scope) }
+            if parentThreadId == nil { store.recordQueuedActivity(queued, agent: agent, application: application, threadId: threadId, title: title, scope: scope, cwd: cwd) }
             if prompt == nil { draftSendingID = queued.id }
             entries.append(queued.entry); appendedMessageID = queued.id; error = nil
             outbox.enqueue(queued.id)
-            clearSentDraft(queued.message, imageIds: queued.imageIds, id: queued.id)
+            if prompt == nil { clearSentDraft(queued.message, imageIds: queued.imageIds, id: queued.id) }
             saveTranscript()
             await store.flushComposerDrafts()
             await submitQueued(queued)
@@ -908,18 +1020,20 @@ import Combine
         }
         if threadId == nil, parentThreadId == nil, let issue = store.systemPromptLoadError { error = issue; return }
         let next = WorkshopReceipt(id: UUID().uuidString.lowercased(), agentId: agent.id, applicationId: application.id,
-            originalThreadId: threadId, threadId: threadId, title: title, message: message, createdAt: .now, state: "pending",
+            originalThreadId: threadId, threadId: threadId, title: automaticTitle && threadId == nil ? "" : title, message: message, createdAt: .now, state: "pending",
             model: choice.model, permission: choice.permission.rawValue, imageIds: attachments.isEmpty ? nil : attachments.map(\.id),
             serviceTier: choice.serviceTier ?? "default", systemPrompt: threadId == nil && parentThreadId == nil ? store.systemPrompt : nil,
-            reasoningEffort: choice.reasoningEffort, parentThreadId: parentThreadId)
+            reasoningEffort: choice.reasoningEffort, collaborationMode: choice.collaborationMode ?? .default, parentThreadId: parentThreadId,
+            worktreeId: threadId == nil && parentThreadId == nil ? (receipt?.worktreeId ?? requestedWorktreeId) : nil, cwd: cwd)
         guard next.fitsRequestBudget else { error = "首条消息与系统提示词合计过长，请缩短提示词或消息内容。"; return }
         do { try store.saveReceipt(next) }
         catch { self.error = "无法保存发送记录，请重试。"; return }
+        if automaticTitle && threadId == nil { title = next.displayTitle }
         if prompt == nil { draftSendingID = next.id }
         receipt = next; uncertain = true; operationId = next.id; eventCursor = 0; streamText = [:]; observedTerminal = nil
         operation = nil; approvals = []; error = nil
         entries.append(next.entry); appendedMessageID = next.id; outbox.enqueue(next.id)
-        clearSentDraft(next.message, imageIds: next.imageIds ?? [], id: next.id)
+        if prompt == nil { clearSentDraft(next.message, imageIds: next.imageIds ?? [], id: next.id) }
         saveTranscript()
         await store.flushComposerDrafts()
         await submit(next)
@@ -939,7 +1053,7 @@ import Combine
             do { try store.saveQueuedSend(queued) }
             catch { self.error = "无法保存回答，请重试。"; return }
             entries.append(queued.entry); appendedMessageID = queued.id; outbox.enqueue(queued.id); saveTranscript()
-            if parentThreadId == nil { store.recordQueuedActivity(queued, agent: agent, application: application, threadId: threadId, title: title, scope: scope) }
+            if parentThreadId == nil { store.recordQueuedActivity(queued, agent: agent, application: application, threadId: threadId, title: title, scope: scope, cwd: cwd) }
             await submitQueued(queued)
             if followups.contains(where: { $0.id == queued.id && $0.editable }) {
                 await mutateMessage(queued.id, action: "steer")
@@ -968,7 +1082,7 @@ import Combine
     }
 
     func canRetryDelivery(_ id: String) -> Bool {
-        guard outbox.states[id]?.awaitingRetry == true,
+        guard outbox.states[id]?.manualRetryReason != nil,
               threadWritable, !busy, scope == store.scope, !isArchived else { return false }
         if receipt?.id == id { return canRetry }
         guard !uncertain, let operationId else { return false }
@@ -1040,7 +1154,7 @@ import Combine
                 outbox.failed(receipt.id, message: submitted ? "发送结果待确认，正在核对原消息。" : "上传已取消，文字和图片已保留。", submitted: submitted)
             }
         }
-        catch let failure as WorkshopFailure where ["invalid_params", "codex_application_missing", "codex_workspace_invalid", "codex_busy", "codex_image_missing", "codex_image_invalid", "codex_thread_occupied", "codex_thread_access_unknown"].contains(failure.code) {
+        catch let failure as WorkshopFailure where ["invalid_params", "codex_application_missing", "codex_workspace_invalid", "codex_busy", "codex_image_missing", "codex_image_invalid", "codex_thread_occupied", "codex_thread_access_unknown", "worktree_missing", "worktree_busy"].contains(failure.code) {
             guard scope == store.scope else { return }
             if accepted || outbox.states[receipt.id] == nil { readFailed(failure); return }
             accessRejected(failure)
@@ -1062,6 +1176,7 @@ import Combine
         guard !Task.isCancelled, scope == store.scope, !WorkshopReadIssue.isCancellation(failure) else { return }
         lastVerifiedAt = nil
         hasMoreEvents = false
+        if WorkshopReadIssue.isMissingOperation(failure) { needsHistoryRefresh = true }
         syncFailureStarted = syncFailureStarted ?? .now
         syncFailureCount += 1
         let code = WorkshopSocketDiagnostics.error(failure)
@@ -1072,11 +1187,7 @@ import Combine
             lastSyncFailureLog = .now
             store.recordDiagnostic("sync_failed", detail: "operation=\(operationId ?? "none"); cursor=\(eventCursor); error=\(code); failures=\(syncFailureCount)")
         }
-        if WorkshopReadIssue.suppressesErrorCard(for: failure) {
-            // The uncertain message already owns its check/retry controls.
-            // A missing receipt is not proof that the original send failed.
-            error = nil
-        } else if let message = WorkshopReadIssue.message(for: failure) {
+        if let message = WorkshopReadIssue.message(for: failure) {
             error = nil
             connectionIssue = message
             needsHistoryRefresh = true
@@ -1134,7 +1245,7 @@ import Combine
                 outbox.failed(queued.id, message: submitted ? "排队结果待确认，正在核对原消息。" : "上传已取消，文字和图片已保留。", submitted: submitted)
             }
         }
-        catch let failure as WorkshopFailure where ["invalid_params", "codex_queue_full", "codex_image_missing", "codex_image_invalid", "codex_thread_occupied", "codex_thread_access_unknown"].contains(failure.code) {
+        catch let failure as WorkshopFailure where ["invalid_params", "codex_queue_full", "codex_image_missing", "codex_image_invalid", "codex_thread_occupied", "codex_thread_access_unknown", "worktree_missing", "worktree_busy"].contains(failure.code) {
             guard scope == store.scope else { return }
             if accepted || outbox.states[queued.id] == nil { readFailed(failure); return }
             accessRejected(failure)

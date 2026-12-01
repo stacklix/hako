@@ -23,9 +23,9 @@ internal sealed partial class CodeWorkshop
     private object GroupSummary(WorkshopJob root)
     {
         var current = CurrentJob(root);
-        return new { root.Id, root.ApplicationId, threadId = current.ThreadId ?? root.ThreadId,
+        return new { root.Id, root.ApplicationId, cwd = current.Cwd.Length == 0 ? null : current.Cwd, threadId = current.ThreadId ?? root.ThreadId,
             current.TurnId, state = current.State == "queued" ? "starting" : current.State,
-            current.Message, startedAt = current.State == "queued" ? 0 : current.StartedAt,
+            current.Message, title = current.SessionName, startedAt = current.State == "queued" ? 0 : current.StartedAt,
             finishedAt = ProcessingFinishedAt(current),
             model = current.EffectiveModel, reasoningEffort = current.EffectiveReasoningEffort,
             contextUsage = current.ContextUsage, prediction = current.Prediction, predictionPending = current.PredictionPending };
@@ -40,12 +40,13 @@ internal sealed partial class CodeWorkshop
 
     public Task<object?> QueueAsync(JsonElement parameters, CancellationToken token)
     {
-        CodexJson.Keys(parameters, "operationId", "requestId", "message", "imageIds", "questionId", "reasoningEffort");
+        CodexJson.Keys(parameters, "operationId", "requestId", "message", "imageIds", "questionId", "reasoningEffort", "collaborationMode");
         var operationId = OperationId(parameters);
         var id = OperationId(parameters, "requestId");
         var message = CodexJson.Text(parameters, "message");
         var images = ImageIds(parameters);
         var reasoningEffort = ReasoningEffort(parameters);
+        var collaborationMode = CollaborationMode(parameters);
         var questionId = CodexJson.Text(parameters, "questionId");
         if (questionId.Length > 200) throw CodexJson.Invalid();
         if (message.Length > 4000 || string.IsNullOrWhiteSpace(message) && images.Length == 0) throw CodexJson.Invalid();
@@ -58,6 +59,7 @@ internal sealed partial class CodeWorkshop
                 throw new WorkshopException("codex_sidechat_deleted", "此侧聊已删除，请新建侧聊。");
             var fingerprint = Digest(root.Id + "\n" + message + "\n" + string.Join(",", images) + (questionId.Length > 0 ? "\n" + questionId : ""));
             if (parameters.TryGetProperty("reasoningEffort", out var effortField)) fingerprint = Digest(fingerprint + "\nreasoningEffort:" + effortField.GetRawText());
+            if (parameters.TryGetProperty("collaborationMode", out var modeField)) fingerprint = Digest(fingerprint + "\ncollaborationMode:" + modeField.GetRawText());
             if (jobs.ContainsKey(id) || File.Exists(JobPath(id)))
             {
                 var existing = GetJob(id);
@@ -68,6 +70,7 @@ internal sealed partial class CodeWorkshop
             if (root.ThreadId is not null && changingArchive.Contains(root.ThreadId))
                 throw new WorkshopException("codex_busy", "会话正在归档，请稍后再发送消息。");
             RequireThreadAccess(root.ThreadId);
+            using var workspace = root.Cwd.Length == 0 ? null : AcquireWorkspace(root.Cwd);
             if (Group(root).Count(value => value.RootId is not null) >= 30)
                 throw new WorkshopException("codex_queue_full", "本轮后续消息过多，请等待本轮完成后再发送。");
             if (images.Any(image => !File.Exists(UploadPath(image))))
@@ -82,6 +85,7 @@ internal sealed partial class CodeWorkshop
                 SessionName = current.SessionName,
                 InputMessage = message, ImageIds = images, Model = current.Model, Permission = current.Permission,
                 ServiceTier = current.ServiceTier, ReasoningEffort = reasoningEffort.Length > 0 ? reasoningEffort : current.ReasoningEffort,
+                CollaborationMode = collaborationMode.Length > 0 ? collaborationMode : current.CollaborationMode,
                 State = paused ? "paused" : "queued",
                 QueueOrder = Math.Max(DateTime.UtcNow.Ticks, Group(root).Max(value => value.QueueOrder) + 1) };
             Persist(job); jobs.Add(id, job); AppendFollowup(job);
@@ -168,6 +172,8 @@ internal sealed partial class CodeWorkshop
             }
             if (action == "steer" && (!current.Active || current.State is "starting" or "finishing" || current.StopRequested || current.TurnId is null))
                 throw new WorkshopException("codex_turn_finished", "当前任务已结束或正在收尾，消息仍保留在队列中。");
+            if (action == "steer" && EffectiveCollaborationMode(job) != EffectiveCollaborationMode(current))
+                throw new WorkshopException("codex_mode_conflict", "计划模式与当前任务不同，消息已保留在队列中，不能插入当前任务。请等待执行或停止当前任务后再发送。");
             job.Commands[requestId] = identity; job.Revision++;
             if (action == "update") job.InputMessage = text;
             if (action == "cancel") job.State = "cancelled";

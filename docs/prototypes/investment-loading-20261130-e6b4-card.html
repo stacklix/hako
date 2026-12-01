@@ -1,0 +1,175 @@
+<style>
+#investment-loading-e6b4{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;color:light-dark(#161618,#f4f4f6);--il-accent:light-dark(#6255a5,#b2a4ed);--il-green:light-dark(#268573,#79cdb4);--il-bg:light-dark(#f3f3f7,#141416);--il-card:light-dark(#fff,#242427);--il-text:light-dark(#171719,#f6f6f8);--il-muted:light-dark(#86868e,#a1a1aa);--il-line:light-dark(#e9e9ee,#37373c);--il-bone:light-dark(#eeeef2,#343439);--il-shine:light-dark(#f9f9fc,#414147);max-width:480px;margin:0 auto}
+#investment-loading-e6b4 *{box-sizing:border-box}
+#investment-loading-e6b4 button{font:inherit;cursor:pointer}
+#investment-loading-e6b4 .demo-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;margin:0 0 14px}
+#investment-loading-e6b4 .demo-controls button{font-size:12px;min-height:38px;padding:8px 12px;border:1px solid var(--il-line);border-radius:11px;background:var(--il-card);color:var(--il-muted)}
+#investment-loading-e6b4 .demo-controls button[aria-pressed=true]{color:var(--il-text);border-color:var(--il-accent);background:color-mix(in srgb,var(--il-accent) 12%,var(--il-card))}
+#investment-loading-e6b4 .demo-controls .play{color:var(--il-accent)}
+#investment-loading-e6b4 .phone{width:100%;max-width:404px;height:834px;position:relative;margin:auto;border-radius:34px;background:var(--il-bg);color:var(--il-text);overflow:hidden;box-shadow:0 15px 50px #00000014;border:1px solid var(--il-line);color-scheme:light dark}
+#investment-loading-e6b4 .statusbar{height:44px;padding:15px 25px 0;display:flex;align-items:flex-start;justify-content:space-between;font-size:14px;font-weight:600;letter-spacing:.2px}
+#investment-loading-e6b4 .status-icons{display:flex;align-items:center;gap:5px}
+#investment-loading-e6b4 .status-icons svg{width:15px;height:15px}
+#investment-loading-e6b4 .topnav{height:62px;padding:8px 20px;display:flex;justify-content:space-between;align-items:center}
+#investment-loading-e6b4 .navicon{width:44px;height:44px;border:1px solid var(--il-line);background:color-mix(in srgb,var(--il-card) 68%,var(--il-bg));border-radius:24px;display:grid;place-items:center;color:var(--il-text)}
+#investment-loading-e6b4 .navicon svg{width:23px;height:23px;stroke-width:1.8}
+#investment-loading-e6b4 .navgroup{display:flex;gap:15px;border:1px solid var(--il-line);padding:9px 17px;border-radius:28px;height:44px;align-items:center;background:color-mix(in srgb,var(--il-card) 68%,var(--il-bg))}
+#investment-loading-e6b4 .navgroup button{padding:0;border:0;background:none;color:var(--il-text);display:grid;place-items:center}
+#investment-loading-e6b4 .navgroup svg{width:24px;height:24px}
+#investment-loading-e6b4 .scroll{height:648px;overflow:auto;scrollbar-width:none;padding:14px 20px 40px}
+#investment-loading-e6b4 .scroll::-webkit-scrollbar{display:none}
+#investment-loading-e6b4 h1{font-size:30px;font-weight:700;line-height:1.3;margin:0 0 26px;letter-spacing:-.7px}
+#investment-loading-e6b4 .app-card{border-radius:23px;background:var(--il-card);padding:20px 17px;margin-bottom:15px}
+#investment-loading-e6b4 .summary{height:254px;position:relative;overflow:hidden}
+#investment-loading-e6b4 .eyebrow{font-size:12px;line-height:18px;letter-spacing:.2px;color:var(--il-muted)}
+#investment-loading-e6b4 .summary-head{height:25px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+#investment-loading-e6b4 .loading-state{display:flex;gap:6px;align-items:center;color:var(--il-muted);font-size:11px;line-height:18px;white-space:nowrap;min-height:18px}
+#investment-loading-e6b4 .state-icon{width:11px;height:11px;border:1.5px solid var(--il-line);border-top-color:var(--il-accent);border-right-color:var(--il-accent);border-radius:50%;animation:il-spin 1s linear infinite;flex:none}
+#investment-loading-e6b4 .status-detail{color:var(--il-accent)}
+#investment-loading-e6b4 .amount-slot{height:45px;display:flex;align-items:center;margin-top:1px}
+#investment-loading-e6b4 .amount{font-size:29px;font-weight:600;letter-spacing:-1px;font-variant-numeric:tabular-nums;white-space:nowrap;line-height:42px}
+#investment-loading-e6b4 .secondary-slot{height:26px;display:flex;align-items:center}
+#investment-loading-e6b4 .secondary{font-size:12px;color:var(--il-muted)}
+#investment-loading-e6b4 .metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+#investment-loading-e6b4 .metric-label{font-size:12px;color:var(--il-muted);margin:0 0 3px;line-height:19px}
+#investment-loading-e6b4 .metric-slot{height:29px;display:flex;align-items:center}
+#investment-loading-e6b4 .metric-value{font-size:20px;font-weight:600;letter-spacing:-.45px;color:var(--il-green);white-space:nowrap;font-variant-numeric:tabular-nums}
+#investment-loading-e6b4 .summary-footer{margin-top:15px;padding-top:14px;border-top:1px solid var(--il-line);display:flex;justify-content:space-between;align-items:center;height:34px}
+#investment-loading-e6b4 .summary-footer .footer-label{font-size:14px;font-weight:500}
+#investment-loading-e6b4 .footer-value{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--il-muted)}
+#investment-loading-e6b4 .footer-value svg{width:14px;height:14px}
+#investment-loading-e6b4 .skeleton{display:block;border-radius:6px;background:var(--il-bone);position:relative;overflow:hidden;max-width:100%}
+#investment-loading-e6b4 .skeleton:after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(100deg,transparent 15%,var(--il-shine) 50%,transparent 85%);animation:il-shimmer 2.4s ease-in-out infinite}
+#investment-loading-e6b4 .amount-bone{height:29px;width:238px;border-radius:7px}
+#investment-loading-e6b4 .secondary-bone{height:11px;width:162px}
+#investment-loading-e6b4 .metric-bone{height:19px;width:123px}
+#investment-loading-e6b4 .footer-bone{height:10px;width:49px}
+#investment-loading-e6b4 .loaded-layer{display:none}
+#investment-loading-e6b4 .phone:not([data-view=initial]):not([data-view=slow]):not([data-view=error]) .loading-layer{display:none}
+#investment-loading-e6b4 .phone:not([data-view=initial]):not([data-view=slow]):not([data-view=error]) .loaded-layer{display:block;animation:il-reveal .28s ease-out}
+#investment-loading-e6b4 .phone[data-view=ready] .state-icon{animation:none;border:0;background:var(--il-green);width:5px;height:5px;margin:0 2px}
+#investment-loading-e6b4 .phone[data-view=error] .state-icon{animation:none;border-color:var(--il-muted)}
+#investment-loading-e6b4 .trend{height:368px;padding:20px 17px 16px}
+#investment-loading-e6b4 .section-head{display:flex;align-items:center;justify-content:space-between;height:24px}
+#investment-loading-e6b4 h2{font-size:18px;font-weight:600;line-height:24px;margin:0}
+#investment-loading-e6b4 .period{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--il-accent)}
+#investment-loading-e6b4 .period svg{height:13px;width:13px}
+#investment-loading-e6b4 .chart-tabs{display:flex;justify-content:space-between;gap:4px;margin:17px 0 13px;font-size:12px;color:var(--il-muted);height:30px;align-items:center}
+#investment-loading-e6b4 .chart-tabs span:first-child{background:color-mix(in srgb,var(--il-accent) 13%,transparent);color:var(--il-accent);padding:7px 10px;border-radius:9px}
+#investment-loading-e6b4 .plot{position:relative;height:191px;margin-left:1px;overflow:hidden}
+#investment-loading-e6b4 .gridline{height:1px;background:var(--il-line);position:absolute;left:32px;right:0}
+#investment-loading-e6b4 .gridline:nth-child(1){top:13px}#investment-loading-e6b4 .gridline:nth-child(2){top:67px}#investment-loading-e6b4 .gridline:nth-child(3){top:121px}#investment-loading-e6b4 .gridline:nth-child(4){top:175px}
+#investment-loading-e6b4 .axis-bone{position:absolute;left:0;height:8px;width:21px}
+#investment-loading-e6b4 .plot-placeholder{position:absolute;inset:27px 0 26px 44px;display:flex;align-items:flex-end;gap:7px;opacity:.65}
+#investment-loading-e6b4 .plot-placeholder span{flex:1;border-radius:6px 6px 0 0;min-width:0}
+#investment-loading-e6b4 .chart-loading{position:absolute;inset:0;display:grid;place-items:center;padding-left:30px;color:var(--il-muted);font-size:11px}
+#investment-loading-e6b4 .chart-loading span{background:var(--il-card);padding:7px 12px;border-radius:20px;opacity:.95}
+#investment-loading-e6b4 .real-chart{height:100%;width:100%;color:var(--il-accent);position:relative}
+#investment-loading-e6b4 .real-chart svg{width:100%;height:100%;overflow:visible}
+#investment-loading-e6b4 .real-chart text{font-size:10px;fill:var(--il-muted)}
+#investment-loading-e6b4 .ticks{height:22px;display:flex;justify-content:space-between;padding-left:40px;padding-right:2px;align-items:center;font-size:10px;color:var(--il-muted)}
+#investment-loading-e6b4 .ticks .skeleton{height:8px;width:31px}
+#investment-loading-e6b4 .chart-readout{height:23px;display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:11px;color:var(--il-muted)}
+#investment-loading-e6b4 .chart-readout .skeleton{height:9px;width:92px}
+#investment-loading-e6b4 .chart-readout .readout-amount{color:var(--il-text);font-variant-numeric:tabular-nums}
+#investment-loading-e6b4 .analysis{height:96px}
+#investment-loading-e6b4 .analysis-line{display:flex;justify-content:space-between;margin-top:15px}
+#investment-loading-e6b4 .analysis-line .skeleton{height:12px;width:85px}
+#investment-loading-e6b4 .tabbar{position:absolute;bottom:0;height:80px;width:100%;background:color-mix(in srgb,var(--il-card) 90%,var(--il-bg));border-top:1px solid var(--il-line);display:flex;padding:10px 9px 20px;justify-content:space-around;backdrop-filter:blur(20px)}
+#investment-loading-e6b4 .tabbar button{border:0;background:none;color:var(--il-muted);font-size:10px;display:flex;align-items:center;flex-direction:column;gap:3px;width:70px}
+#investment-loading-e6b4 .tabbar button:first-child{color:var(--il-text)}
+#investment-loading-e6b4 .tabbar svg{height:24px;width:24px;stroke-width:1.65}
+#investment-loading-e6b4 .homebar{position:absolute;bottom:7px;height:4px;width:118px;background:var(--il-text);border-radius:5px;left:50%;transform:translateX(-50%)}
+#investment-loading-e6b4 .slow-note{display:none;position:absolute;bottom:10px;left:17px;right:17px;align-items:center;justify-content:space-between;font-size:11px;color:var(--il-muted);background:var(--il-card);padding-top:6px}
+#investment-loading-e6b4 .slow-note button{border:0;background:none;font-size:11px;color:var(--il-accent);padding:6px 0 6px 8px;min-height:30px}
+#investment-loading-e6b4 .phone[data-view=slow] .slow-note,#investment-loading-e6b4 .phone[data-view=error] .slow-note{display:flex}
+#investment-loading-e6b4 .phone[data-view=slow] .summary-footer,#investment-loading-e6b4 .phone[data-view=error] .summary-footer{visibility:hidden}
+#investment-loading-e6b4 .phone[data-view=error] .skeleton:after{animation:none}
+@keyframes il-spin{to{transform:rotate(360deg)}}
+@keyframes il-shimmer{0%,15%{transform:translateX(-100%)}75%,100%{transform:translateX(100%)}}
+@keyframes il-reveal{from{opacity:.35}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){#investment-loading-e6b4 *,#investment-loading-e6b4 *:after{animation:none!important;transition:none!important}}
+@media(max-width:360px){#investment-loading-e6b4 .phone{border-radius:22px}#investment-loading-e6b4 .scroll{padding-left:14px;padding-right:14px}#investment-loading-e6b4 .app-card{padding-left:14px;padding-right:14px}#investment-loading-e6b4 .amount{font-size:25px}#investment-loading-e6b4 .metric-value{font-size:17px}#investment-loading-e6b4 .eyebrow{font-size:11px}#investment-loading-e6b4 .loading-state{font-size:10px}#investment-loading-e6b4 .chart-tabs{font-size:11px}}
+</style>
+<div id="investment-loading-e6b4">
+  <div class="demo-controls" aria-label="预览加载状态">
+    <button type="button" data-state="initial" aria-pressed="true">首次加载</button>
+    <button type="button" data-state="refresh" aria-pressed="false">有缓存时</button>
+    <button type="button" data-state="ready" aria-pressed="false">更新完成</button>
+    <button type="button" class="play">播放过程</button>
+    <button type="button" class="appearance" aria-label="切换浅色深色"><i data-lucide="sun-moon" aria-hidden="true"></i></button>
+  </div>
+  <section class="phone" data-view="initial" aria-label="投资记账加载交互原型">
+    <div class="statusbar"><span>23:25</span><span class="status-icons"><i data-lucide="signal" aria-hidden="true"></i><i data-lucide="wifi" aria-hidden="true"></i><i data-lucide="battery" aria-hidden="true"></i></span></div>
+    <div class="topnav"><button class="navicon" aria-label="返回"><i data-lucide="chevron-left" aria-hidden="true"></i></button><div class="navgroup"><button aria-label="投资助手"><i data-lucide="message-circle" aria-hidden="true"></i></button><button aria-label="投资记账设置"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button></div></div>
+    <div class="scroll">
+      <h1>投资记账</h1>
+      <section class="app-card summary" aria-label="资产总览">
+        <div class="summary-head"><span class="eyebrow">总资产 · CNY</span><span class="loading-state" role="status" aria-live="polite"><span class="state-icon" aria-hidden="true"></span><span class="state-text">读取账本中..</span></span></div>
+        <div class="amount-slot"><span class="skeleton amount-bone loading-layer" aria-hidden="true"></span><span class="amount loaded-layer">CN¥1,011,260.64</span></div>
+        <div class="secondary-slot"><span class="skeleton secondary-bone loading-layer" aria-hidden="true"></span><span class="secondary loaded-layer">折合美元 · US$150,754.42</span></div>
+        <div class="metrics"><div><div class="metric-label">当日盈亏（暂估）</div><div class="metric-slot"><span class="skeleton metric-bone loading-layer" aria-hidden="true"></span><span class="metric-value loaded-layer daily">+CN¥568.61</span></div></div><div><div class="metric-label">历史总盈亏</div><div class="metric-slot"><span class="skeleton metric-bone loading-layer" aria-hidden="true"></span><span class="metric-value loaded-layer">+CN¥21,641.81</span></div></div></div>
+        <div class="summary-footer"><span class="footer-label">账户当日盈亏</span><span class="footer-value"><span class="skeleton footer-bone loading-layer" aria-hidden="true"></span><span class="loaded-layer">9 个账户</span><i data-lucide="chevron-right" aria-hidden="true"></i></span></div>
+        <div class="slow-note"><span class="slow-text">连接较慢，正在继续读取</span><button type="button" class="retry">重新读取</button></div>
+      </section>
+      <section class="app-card trend" aria-label="投资趋势">
+        <div class="section-head"><h2>投资趋势</h2><span class="period">近一月<i data-lucide="chevron-down" aria-hidden="true"></i></span></div>
+        <div class="chart-tabs"><span>投资总额</span><span>盈亏曲线</span><span>盈亏率曲线</span></div>
+        <div class="plot">
+          <span class="gridline"></span><span class="gridline"></span><span class="gridline"></span><span class="gridline"></span>
+          <div class="loading-layer" aria-label="正在准备历史趋势"><span class="skeleton axis-bone" style="top:10px"></span><span class="skeleton axis-bone" style="top:64px"></span><span class="skeleton axis-bone" style="top:118px"></span><span class="skeleton axis-bone" style="top:172px"></span>
+            <div class="plot-placeholder" aria-hidden="true"><span class="skeleton" style="height:23%"></span><span class="skeleton" style="height:23%"></span><span class="skeleton" style="height:40%"></span><span class="skeleton" style="height:40%"></span><span class="skeleton" style="height:40%"></span><span class="skeleton" style="height:62%"></span><span class="skeleton" style="height:62%"></span><span class="skeleton" style="height:83%"></span></div>
+            <div class="chart-loading"><span>正在准备历史趋势</span></div>
+          </div>
+          <div class="real-chart loaded-layer"><svg viewBox="0 0 312 191" preserveAspectRatio="none" role="img" aria-label="截至11月29日的已确认历史资产趋势，约101万元"><text x="0" y="17">150万</text><text x="0" y="71">100万</text><text x="3" y="125">50万</text><text x="15" y="179">0</text><path d="M34 162L76 162L93 162L102 121L119 114L149 114L170 114L180 105L195 105L207 78L226 78L237 59L260 59L270 55L306 55L306 175L34 175Z" fill="currentColor" opacity=".07"/><path d="M34 162L76 162L93 162L102 121L119 114L149 114L170 114L180 105L195 105L207 78L226 78L237 59L260 59L270 55L306 55" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/><circle cx="306" cy="55" r="3.5" fill="currentColor"/></svg></div>
+        </div>
+        <div class="ticks"><span class="skeleton loading-layer" aria-hidden="true"></span><span class="loaded-layer">11月2日</span><span class="skeleton loading-layer" aria-hidden="true"></span><span class="loaded-layer">11月9日</span><span class="skeleton loading-layer" aria-hidden="true"></span><span class="loaded-layer">11月16日</span><span class="skeleton loading-layer" aria-hidden="true"></span><span class="loaded-layer">11月23日</span></div>
+        <div class="chart-readout"><span class="skeleton loading-layer" aria-hidden="true"></span><span class="loaded-layer">29/11/2026</span><span class="skeleton loading-layer" aria-hidden="true"></span><span class="readout-amount loaded-layer">组合 CN¥1,010,341.65</span></div>
+      </section>
+      <section class="app-card analysis"><div class="section-head"><h2>各账户累计盈亏率</h2></div><div class="analysis-line loading-layer"><span class="skeleton"></span><span class="skeleton"></span></div><div class="analysis-line loaded-layer">银河证券 <span style="float:right;color:var(--il-green)">+3.12%</span></div></section>
+    </div>
+    <nav class="tabbar" aria-label="投资记账导航"><button aria-label="总览"><i data-lucide="chart-no-axes-combined" aria-hidden="true"></i>总览</button><button aria-label="账户"><i data-lucide="wallet" aria-hidden="true"></i>账户</button><button aria-label="关注"><i data-lucide="star" aria-hidden="true"></i>关注</button><button aria-label="资产负债"><i data-lucide="weight" aria-hidden="true"></i>资产负债</button></nav><div class="homebar"></div>
+  </section>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('investment-loading-e6b4');
+  const phone = root.querySelector('.phone');
+  const stateText = root.querySelector('.state-text');
+  const timers = [];
+  let stageIndex = 0;
+  const state = { view: 'initial', dark: matchMedia('(prefers-color-scheme: dark)').matches, shimmer: true };
+  function clearTimers(){ timers.forEach(clearTimeout); timers.length = 0; }
+  function render(){
+    phone.dataset.view = state.view;
+    root.style.colorScheme = state.dark ? 'dark' : 'light';
+    phone.style.colorScheme = state.dark ? 'dark' : 'light';
+    root.querySelectorAll('[data-state]').forEach(b => b.setAttribute('aria-pressed',String(b.dataset.state === state.view)));
+    const labels={initial:'读取账本中..',refresh:'检查历史行情中..',ready:'刚刚更新',slow:'读取账本中..',error:'读取暂未完成'};
+    stateText.textContent = labels[state.view] || labels.initial;
+    root.querySelector('.slow-text').textContent=state.view==='error'?'暂时无法连接，稍后可重试':'连接较慢，正在继续读取';
+    root.querySelector('.retry').textContent=state.view==='error'?'重试':'重新读取';
+    phone.setAttribute('aria-busy',String(state.view!=='ready' && state.view!=='error'));
+  }
+  function select(view){clearTimers();state.view=view;render();}
+  function play(){
+    select('initial');
+    timers.push(setTimeout(()=>{state.view='refresh';render();stateText.textContent='检查历史行情中..';},1500));
+    timers.push(setTimeout(()=>{stateText.textContent='处理定投中..';},2550));
+    timers.push(setTimeout(()=>{stateText.textContent='计算历史快照中..';},3400));
+    timers.push(setTimeout(()=>{stateText.innerHTML='更新报价 <span class="status-detail">QQQM</span>中..';},4300));
+    timers.push(setTimeout(()=>{state.view='ready';render();},5600));
+  }
+  root.querySelectorAll('[data-state]').forEach(b=>b.addEventListener('click',()=>select(b.dataset.state)));
+  root.querySelector('.play').addEventListener('click',play);
+  root.querySelector('.retry').addEventListener('click',play);
+  root.querySelector('.appearance').addEventListener('click',()=>{state.dark=!state.dark;render();});
+  phone.querySelector('.summary').addEventListener('click',e=>{
+    if(e.target.closest('button') || state.view!=='refresh')return;
+    const stages=['检查历史行情中..','补充历史行情 <span class="status-detail">SPYM</span>中..','处理定投中..','计算历史快照中..','更新报价 <span class="status-detail">QQQM</span>中..'];
+    stateText.innerHTML=stages[(++stageIndex)%stages.length];
+  });
+  render();
+  if(globalThis.Tweak){const tweak=new Tweak({container:phone,onChange:render});tweak.addSelect(state,'view',{label:'加载状态',options:[{label:'首次加载',value:'initial'},{label:'保留缓存更新',value:'refresh'},{label:'更新完成',value:'ready'},{label:'连接较慢',value:'slow'},{label:'读取失败',value:'error'}]});}
+})();
+</script>

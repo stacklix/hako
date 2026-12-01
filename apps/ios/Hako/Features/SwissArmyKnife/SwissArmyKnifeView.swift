@@ -78,7 +78,7 @@ private struct SwissArmyKnifeQRScannerView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 12) {
                         Button {
-                            UIPasteboard.general.string = text
+                            HakoClipboard.copy(text, source: "工具箱")
                             copied = true
                         } label: {
                             Label(copied ? "已复制" : "复制文本", systemImage: copied ? "checkmark" : "doc.on.doc")

@@ -1,0 +1,205 @@
+import SwiftUI
+import Combine
+
+@MainActor final class WorkshopWorktrees: ObservableObject {
+    @Published private(set) var values: [WorkshopWorktree] = []
+    @Published private(set) var branches: [String] = []
+    @Published private(set) var busy = false
+    @Published var selectedID: String?
+    @Published var error: String?
+    private(set) var context = ""
+    private var pendingCreate: (id: String, branch: String, base: String)?
+
+    static func key(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) -> String {
+        store.scope + "|" + agent.id + "|" + application.id
+    }
+    func matches(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) -> Bool {
+        context == Self.key(store: store, agent: agent, application: application)
+    }
+    func load(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async {
+        let key = Self.key(store: store, agent: agent, application: application)
+        if context != key {
+            context = key; selectedID = nil; values = application.worktrees ?? []; branches = []
+            error = nil; pendingCreate = nil; busy = false
+        }
+        guard !busy else { return }
+        busy = true
+        defer { if context == key { busy = false } }
+        do {
+            struct Listing: Decodable { let worktrees: [WorkshopWorktree]; let branches: [String] }
+            let reply: Listing = try await store.call(agent, "worktrees.list", ["applicationId": application.id])
+            try Task.checkCancellation()
+            guard context == key else { return }
+            values = reply.worktrees; branches = reply.branches; error = nil
+            if let selectedID, !values.contains(where: { $0.id == selectedID && !$0.missing }) { self.selectedID = nil }
+        } catch is CancellationError { }
+        catch { if context == key { self.error = error.localizedDescription } }
+    }
+    func create(branch: String, base: String, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async -> Bool {
+        guard !busy, matches(store: store, agent: agent, application: application) else { return false }
+        let key = context
+        busy = true; error = nil
+        if pendingCreate?.branch != branch || pendingCreate?.base != base {
+            pendingCreate = (UUID().uuidString.lowercased(), branch, base)
+        }
+        let request = pendingCreate!
+        do {
+            let _: WorkshopWorktree = try await store.call(agent, "worktrees.create", ["applicationId": application.id,
+                "requestId": request.id, "branch": request.branch, "baseBranch": request.base])
+            guard key == context else { return false }
+            pendingCreate = nil; busy = false
+            await load(store: store, agent: agent, application: application)
+            await store.refresh()
+            return true
+        } catch {
+            if key == context { self.error = error.localizedDescription; busy = false }
+            return false
+        }
+    }
+    func delete(_ tree: WorkshopWorktree, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async {
+        guard !busy, matches(store: store, agent: agent, application: application) else { return }
+        let key = context
+        busy = true; error = nil
+        do {
+            struct Deleted: Decodable { let deleted: Bool }
+            let _: Deleted = try await store.call(agent, "worktrees.delete", ["applicationId": application.id, "worktreeId": tree.id])
+            guard key == context else { return }
+            busy = false
+            await load(store: store, agent: agent, application: application)
+            await store.refresh()
+        } catch { if key == context { self.error = error.localizedDescription; busy = false } }
+    }
+}
+
+struct WorkshopWorktreesSheet: View {
+    @ObservedObject var model: WorkshopWorktrees
+    @ObservedObject var store: WorkshopStore
+    let agent: WorkshopAgent
+    let application: WorkshopApplication
+    let open: (WorkshopSession) -> Void
+    let create: (WorkshopWorktree) -> Void
+    @State private var creating = false
+    @State private var pendingDelete: WorkshopWorktree?
+
+    private func sessions(_ tree: WorkshopWorktree) -> [WorkshopSession] {
+        store.sessions.filter { $0.applicationId == application.id && tree.contains($0.cwd) }
+    }
+    var body: some View {
+        SettingsSheet(title: "Worktree 管理", isBusy: model.busy) {
+            Form {
+                Section(application.name) {
+                    ForEach(model.values) { tree in
+                        let linked = sessions(tree)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Label(tree.name, systemImage: "arrow.triangle.branch").lineLimit(2)
+                                Spacer(minLength: 8)
+                                if tree.isMain { Text("主工作区").font(.caption).foregroundStyle(.secondary) }
+                                if tree.locked { Image(systemName: "lock").accessibilityLabel("已锁定") }
+                            }
+                            if tree.missing { Text("工作区不可用").foregroundStyle(.red).font(.caption) }
+                            else {
+                                HStack {
+                                    Text("已加载 \(linked.count) 个会话").foregroundStyle(.secondary)
+                                    Spacer()
+                                    if linked.contains(where: \.inProgress) { Text("执行中").foregroundStyle(.green) }
+                                    else if let changes = tree.changes {
+                                        Text(changes == 0 ? "干净" : "\(changes) 个文件变更")
+                                            .foregroundStyle(changes == 0 ? Color.secondary : Color.orange)
+                                    } else { Text("状态未知").foregroundStyle(.secondary) }
+                                }.font(.caption)
+                            }
+                            Text(tree.path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                            HStack {
+                                if let session = linked.first {
+                                    Button("打开会话") { open(session) }
+                                } else {
+                                    Button("开始会话") { create(tree) }.disabled(tree.missing)
+                                }
+                                Spacer()
+                                if !tree.isMain {
+                                    Button("删除", role: .destructive) { pendingDelete = tree }.disabled(tree.locked || tree.missing)
+                                }
+                            }.font(.subheadline).buttonStyle(.borderless)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                    }
+                }.disabled(model.busy)
+                Section {
+                    Button("创建 Worktree", systemImage: "plus") { creating = true }
+                        .buttonStyle(HakoActionButtonStyle()).disabled(model.busy || model.branches.isEmpty)
+                } footer: {
+                    Text("删除工作目录时保留 Git 分支与会话历史。执行中或有未提交文件时，需先处理后再删除。")
+                }
+                if let error = model.error {
+                    Section {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Button("刷新工作区") { Task { await model.load(store: store, agent: agent, application: application) } }
+                            .disabled(model.busy)
+                    }
+                }
+            }
+            .refreshable { await model.load(store: store, agent: agent, application: application) }
+            .task { await model.load(store: store, agent: agent, application: application) }
+            .sheet(isPresented: $creating) {
+                WorkshopCreateWorktreeSheet(model: model, store: store, agent: agent, application: application)
+            }
+            .alert("删除 Worktree", isPresented: Binding(get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }), presenting: pendingDelete) { tree in
+                Button("取消", role: .cancel) { pendingDelete = nil }
+                Button("删除", role: .destructive) {
+                    pendingDelete = nil
+                    Task { await model.delete(tree, store: store, agent: agent, application: application) }
+                }
+            } message: { tree in
+                Text("删除「\(tree.name)」的工作目录，保留 Git 分支和会话历史。绑定此工作区的会话将无法继续执行。")
+            }
+        }
+    }
+}
+
+private struct WorkshopCreateWorktreeSheet: View {
+    @ObservedObject var model: WorkshopWorktrees
+    let store: WorkshopStore
+    let agent: WorkshopAgent
+    let application: WorkshopApplication
+    @Environment(\.dismiss) private var dismiss
+    @State private var branch = ""
+    @State private var base = ""
+    private var valid: Bool {
+        !branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && branch.utf16.count <= 200 && model.branches.contains(base) && !model.busy
+    }
+    private func save() {
+        Task {
+            if await model.create(branch: branch.trimmingCharacters(in: .whitespacesAndNewlines), base: base,
+                store: store, agent: agent, application: application) { dismiss() }
+        }
+    }
+    var body: some View {
+        SettingsSheet(title: "创建 Worktree", hasChanges: !branch.isEmpty, isBusy: model.busy,
+            saveEnabled: valid, onSave: save, saveInProgress: model.busy, saveAccessibilityLabel: "创建 Worktree") {
+            Form {
+                Section(application.name) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("新分支名称").font(.subheadline).foregroundStyle(.secondary)
+                        TextField("例如 feat/session-search", text: $branch).textInputAutocapitalization(.never)
+                            .autocorrectionDisabled().accessibilityLabel("新分支名称")
+                    }
+                    Picker("起始分支", selection: $base) {
+                        ForEach(model.branches, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Section {
+                    Button("创建 Worktree", action: save).buttonStyle(HakoActionButtonStyle()).disabled(!valid)
+                } footer: { Text("从选定分支创建新分支和独立工作区，之后可为它创建会话。") }
+                if let error = model.error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+            }
+            .onAppear {
+                let main = model.values.first(where: \.isMain)?.branch ?? ""
+                base = model.branches.contains(main) ? main : model.branches.first ?? ""
+            }
+        }
+    }
+}

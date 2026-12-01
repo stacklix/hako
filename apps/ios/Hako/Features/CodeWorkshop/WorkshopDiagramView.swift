@@ -20,7 +20,7 @@ struct WorkshopDiagramView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(showingSource == isSource ? .isSelected : [])
                 }
                 Spacer(minLength: 0)
-                Button { UIPasteboard.general.string = source } label: { Image(systemName: "doc.on.doc").frame(minWidth: 32, minHeight: 44) }
+                Button { HakoClipboard.copy(source, source: "图表源码") } label: { Image(systemName: "doc.on.doc").frame(minWidth: 32, minHeight: 44) }
                     .buttonStyle(.plain).accessibilityLabel("复制 Mermaid 源码")
                 Button { expanded = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").frame(minWidth: 32, minHeight: 44) }
                     .buttonStyle(.plain).accessibilityLabel("放大查看图表")

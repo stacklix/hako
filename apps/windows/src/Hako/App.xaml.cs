@@ -24,6 +24,37 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Length == 3 && e.Args[0] == "--install-session" && e.Args[1] == "--request")
+        {
+            AgentInstallSession? session = null;
+            try
+            {
+                session = AgentInstallClient.Load(Path.GetFullPath(e.Args[2]));
+                if (session.ShowWindow)
+                {
+                    var installation = new InstallationWindow(session);
+                    installation.Closed += (_, _) => {
+                        try { ScheduledAgentProcess.Remove(session.TaskName); } catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+                        Shutdown(AgentGuardianControl.Read<AgentInstallSessionState>(AgentInstallClient.StatePath(session))?.State == "complete" ? 0 : 1);
+                    };
+                    installation.Show();
+                    await installation.RunAsync();
+                }
+                else
+                {
+                    await AgentInstallClient.RunAsync(session, _ => { }, CancellationToken.None);
+                    try { ScheduledAgentProcess.Remove(session.TaskName); } catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
+                    Shutdown(AgentGuardianControl.Read<AgentInstallSessionState>(AgentInstallClient.StatePath(session))?.State == "complete" ? 0 : 1);
+                }
+            }
+            catch (Exception error)
+            {
+                if (session is not null)
+                    AgentGuardianControl.Write(AgentInstallClient.StatePath(session), new AgentInstallSessionState(session.Id, "failed", "升级程序未能启动。", Environment.ProcessId, Error: error.Message));
+                Shutdown(1);
+            }
+            return;
+        }
         if (e.Args.Length == 6 && e.Args[0] == "--notify-agent-update" && e.Args[1] == "--data-dir" && e.Args[3] == "--event" && e.Args[5] == "--json")
         {
             CliConsole.Initialize();
@@ -76,8 +107,10 @@ public partial class App : Application
             try
             {
                 var settings = new AgentSettingsStore(Path.GetFullPath(e.Args[2])).Load();
-                settings.ValidateConnectionSettings();
-                var warning = await ServerCompatibility.CheckAsync(settings.Origin(), CancellationToken.None);
+                settings.ValidateDirectPort();
+                // A first, offline installation has no server contract to check yet.
+                var warning = settings.Url.Length == 0 && settings.Username.Length == 0 ? null
+                    : await CheckConfiguredServerAsync(settings);
                 reply = warning is null ? CommandReply.Success(new { compatible = true }, "服务端版本兼容，可以更新 Agent。")
                     : CommandReply.Failure(3, "server_incompatible", warning + " Agent 未更新，请先更新服务端。");
             }
@@ -131,6 +164,19 @@ public partial class App : Application
             catch (Exception error) { reply = CommandReply.Failure(1, "operation_failed", error.Message); }
             FinishCommand(reply, invocation.Json); return;
         }
+        if (!invocation.Background)
+        {
+            try
+            {
+                if (AgentInstallClient.NeedsInstallation(Environment.ProcessPath!, invocation.Profile.Store.DirectoryPath))
+                {
+                    var session = AgentInstallClient.Begin(Environment.ProcessPath!, invocation.Profile.Store.DirectoryPath, showWindow: true);
+                    var result = await AgentInstallClient.WaitAsync(session, CancellationToken.None);
+                    Shutdown(result.State == "complete" ? 0 : 1); return;
+                }
+            }
+            catch (Exception error) { MessageBox.Show("无法准备 Kage 更新：" + error.Message, "Kage"); Shutdown(1); return; }
+        }
         try
         {
             instance = new Mutex(false, invocation.Profile.MutexName);
@@ -176,6 +222,11 @@ public partial class App : Application
         catch (IOException) { Shutdown(reply.ExitCode == 0 ? 1 : reply.ExitCode); return; }
         Shutdown(reply.ExitCode);
     }
+    private static Task<string?> CheckConfiguredServerAsync(AgentSettings settings)
+    {
+        settings.ValidateConnectionSettings();
+        return ServerCompatibility.CheckAsync(settings.Origin(), CancellationToken.None);
+    }
     private bool TryOwnInstance()
     {
         if (ownsInstance) return true;
@@ -187,6 +238,21 @@ public partial class App : Application
     {
         var request = invocation.Request!;
         if (request.Command == "help") return CliHelp.Reply(request.Options.GetValueOrDefault("topic", ""));
+        if (request.Command == "install")
+        {
+            var session = AgentInstallClient.Begin(Environment.ProcessPath!, invocation.Profile.Store.DirectoryPath,
+                showWindow: !invocation.Json, request.Options.GetValueOrDefault("directory"));
+            var result = await AgentInstallClient.WaitAsync(session, CancellationToken.None);
+            return result.State == "complete" ? CommandReply.Success(result, "安装完成。")
+                : CommandReply.Failure(1, "installation_failed", result.Error ?? result.Message);
+        }
+        if (request.Command == "install-status")
+        {
+            var id = request.Options["id"];
+            var state = AgentGuardianControl.Read<AgentInstallSessionState>(System.IO.Path.Combine(
+                AgentInstallClient.Sessions(invocation.Profile.Store.DirectoryPath), id + ".status.json"));
+            return state is null ? CommandReply.Failure(1, "installation_missing", "升级任务不存在。") : CommandReply.Success(state);
+        }
         // Query results can exceed the control pipe's 64 KiB frame limit. Read directly
         // with this Windows user's protected Agent identity, without replacing live sockets.
         if (request.Command.StartsWith("server ", StringComparison.Ordinal))

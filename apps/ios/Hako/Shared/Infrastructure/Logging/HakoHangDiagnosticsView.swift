@@ -23,7 +23,7 @@ struct HakoHangDiagnosticsView: View {
         List {
             Section {
                 Button {
-                    UIPasteboard.general.setItems([["public.utf8-plain-text": report]], options: [.localOnly: true])
+                    HakoClipboard.copy(report, source: "卡顿诊断", sensitive: false, localOnly: true)
                     copied = true
                 } label: {
                     Label(copied ? "已复制诊断记录" : "复制全部诊断记录", systemImage: copied ? "checkmark" : "doc.on.doc")

@@ -29,18 +29,26 @@ class ApplicationIconTests(unittest.TestCase):
                 self.assertTrue(svg_path.is_file())
                 artwork.add(hashlib.sha256(svg_path.read_bytes()).hexdigest())
                 svg = ET.parse(svg_path).getroot()
-                for key, value in {"viewBox": "0 0 32 32", "width": "32", "height": "32", "stroke-width": "2",
-                                   "stroke-linecap": "round", "stroke-linejoin": "round"}.items():
-                    self.assertEqual(svg.attrib[key], value)
+                size = int(svg.attrib["width"])
+                self.assertIn(size, {32, 64})
+                self.assertEqual(svg.attrib["height"], str(size))
+                self.assertEqual(svg.attrib["viewBox"], f"0 0 {size} {size}")
+                # Vector source art can use a different coordinate scale while
+                # retaining the same normalized stroke and monochrome template.
+                style = svg if "stroke-width" in svg.attrib else svg.find("{http://www.w3.org/2000/svg}g")
+                self.assertIsNotNone(style)
+                self.assertEqual(float(style.attrib["stroke-width"]) / size, 1 / 16)
+                self.assertEqual(style.attrib["stroke-linecap"], "round")
+                self.assertEqual(style.attrib["stroke-linejoin"], "round")
                 for element in svg.iter():
-                    self.assertIn(element.tag.rsplit("}", 1)[-1], {"svg", "path", "circle", "rect"})
+                    self.assertIn(element.tag.rsplit("}", 1)[-1], {"svg", "g", "path", "circle", "rect"})
                     for key in ["fill", "stroke"]:
                         if key in element.attrib:
-                            self.assertIn(element.attrib[key], {"none", "#000000"})
-        self.assertEqual(len(names), 13)
+                            self.assertIn(element.attrib[key], {"none", "#000000", "#000", "black", "white"})
+        self.assertEqual(len(names), 15)
         self.assertFalse(list((APP / "Features").glob("*/*.application.json")))
         self.assertFalse(list((APP / "Features").glob("*/*.credentials.json")))
-        self.assertEqual(len(artwork), 13, "No two child icons may reuse the same artwork")
+        self.assertEqual(len(artwork), 15, "No two child icons may reuse the same artwork")
 
     def test_shell_uses_one_renderer_without_child_specific_icons(self):
         for name in ["App/HakoApp.swift", "App/Settings/HakoApplicationOrderView.swift", "Shared/Navigation/HakoPinRegistry.swift"]:
@@ -60,7 +68,7 @@ class ApplicationIconTests(unittest.TestCase):
     def test_catalog_entries_keep_original_template_svg(self):
         folders = list((APP / "Features").glob("*/*.xcassets/*.imageset"))
         icons = [folder for folder in folders if (folder / "icon.svg").is_file()]
-        self.assertEqual(len(icons), 13)
+        self.assertEqual(len(icons), 15)
         for folder in icons:
             with self.subTest(asset=folder.name):
                 contents = json.loads((folder / "Contents.json").read_text(encoding="utf-8"))

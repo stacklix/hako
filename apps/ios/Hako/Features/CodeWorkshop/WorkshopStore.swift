@@ -81,9 +81,6 @@ import CryptoKit
     var scope: String { authentication.requestContext }
     var authenticated: Bool { !localEndpoints.isEmpty || authentication.authenticated && !authentication.logoutPending }
     var transportLabel: String { localEndpoint.map { "局域网直连 · " + $0.address } ?? "服务器转发" }
-    func commandContext(for agentID: String) -> String {
-        scope + "\n" + (localEndpoint(for: agentID)?.address ?? "server")
-    }
 
     func beginVisit() {
         computerDiscoveryID = UUID()
@@ -580,10 +577,10 @@ import CryptoKit
     }
 
     func recordQueuedActivity(_ queued: WorkshopQueuedSend, agent: WorkshopAgent, application: WorkshopApplication,
-                              threadId: String?, title: String, scope ticket: String) {
+                              threadId: String?, title: String, scope ticket: String, cwd: String? = nil) {
         guard context == ticket, scope == ticket, let threadId else { return }
         let receipt = WorkshopReceipt(id: queued.operationId, agentId: agent.id, applicationId: application.id,
-            originalThreadId: threadId, threadId: threadId, title: title, message: queued.message, createdAt: .now, state: "pending")
+            originalThreadId: threadId, threadId: threadId, title: title, message: queued.message, createdAt: .now, state: "pending", cwd: cwd)
         sessionUpdates.remove(threadId: threadId, agentId: agent.id)
         localSessions.record(receipt, isNew: true, queued: true, queuedMessageId: queued.id)
     }
@@ -733,9 +730,11 @@ import CryptoKit
     }
 
     func selectArchiveMode(_ archived: Bool) async {
-        guard archived != showingArchived, !loading, archivingSessionID == nil,
+        guard archived != showingArchived, !loadingMore, archivingSessionID == nil,
               !archived || selectedAgent?.supportsArchiving == true else { return }
-        catalogRevision = UUID(); refreshing = false
+        // A list read must not lock the filter. Fence its reply and cleanup so
+        // the previous mode cannot replace the new list or clear its loading.
+        catalogRevision = UUID(); refreshing = false; loading = false
         showingArchived = archived
         showCachedCatalog(keepApplications: true)
         await refresh()
@@ -1076,6 +1075,13 @@ import CryptoKit
         if receipt.parentThreadId == nil { localSessions.record(receipt, isNew: isNew) }
     }
 
+    func preserveMissingOperation(_ receipt: WorkshopReceipt) throws {
+        // Retain the unresolved input on disk, but let the actual catalog own
+        // the session's running state instead of restoring the missing task.
+        try saveReceipt(receipt.unconfirmed())
+        localSessions.reject(operationId: receipt.id, agentId: receipt.agentId)
+    }
+
     private var queueFile: URL { cacheFile.deletingPathExtension().appendingPathExtension("queue.json") }
 
     func pendingQueue(operationId: String) -> [WorkshopQueuedSend] {
@@ -1190,7 +1196,7 @@ import CryptoKit
         imageCacheGenerations[directory] = UUID()
     }
 
-    func projectImage(path: String, application: WorkshopApplication, agent: WorkshopAgent, threadId: String?) async throws -> Data {
+    func projectImage(path: String, application: WorkshopApplication, agent: WorkshopAgent, threadId: String?, worktreeId: String? = nil) async throws -> Data {
         let scopeTicket = scope
         let ticket = imageCacheTicket(agentID: agent.id, threadID: threadId)
         let file = ticket.map { sessionImageFile($0, kind: "project", identity: [application.id, application.path, path]) }
@@ -1203,6 +1209,8 @@ import CryptoKit
         let (bytes, revision) = try await WorkshopDownloadTransfer.read(id: path, maximum: WorkshopProjectImage.limit,
             cached: cached) { offset, revision in
             var params: [String: Any] = ["applicationId": application.id, "path": path, "offset": offset]
+            params["threadId"] = threadId
+            if threadId == nil { params["worktreeId"] = worktreeId }
             params["revision"] = revision
             return try await self.call(agent, "files.image.read", params)
         }
@@ -1347,8 +1355,8 @@ import CryptoKit
         guard authenticated else { throw HakoError(message: "请先在 Hako 设置中登录服务器。") }
         let body: [String: Any] = ["method": method, "params": params]
         guard try JSONSerialization.data(withJSONObject: body).count <= 16 * 1024 else { throw HakoError(message: "消息过长，请分段发送。") }
-        // Command and account metadata reads cannot verify the conversation's connection.
-        let tracksConversation = !method.hasPrefix("commands.") && !method.hasPrefix("account.")
+        // Account metadata reads cannot verify the conversation's connection.
+        let tracksConversation = !method.hasPrefix("account.")
         if tracksConversation { setConnection((connections[agent.id] ?? .disconnected).beginningRequest, for: agent.id) }
         do {
             let data = try await requests(for: agent.id).send(method, computerID: agent.id, params: params)
@@ -1363,7 +1371,7 @@ import CryptoKit
             if tracksConversation { uploadDiagnostics(to: agent) }
             return result
         } catch {
-            if ticket == scope, route == transportRevision,
+            if tracksConversation, ticket == scope, route == transportRevision,
                let failure = error as? WorkshopFailure, ["computer_offline", "workshop_disconnected"].contains(failure.code) {
                 cloudSockets[agent.id]?.close()
             }
