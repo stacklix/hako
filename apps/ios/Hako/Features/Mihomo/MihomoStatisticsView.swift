@@ -33,7 +33,7 @@ struct MihomoStatisticsView: View {
             SettingsSheet(title: "统计范围") {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(MihomoTraffic.scope)
-                    Text("设备按来源 IP 聚合，同一设备的多个 IP 会分开统计；接口未提供名称或 MAC 时不作猜测。可为 IP 添加本机备注。")
+                    Text("设备按来源 IP 聚合，同一设备的多个 IP 会分开统计；接口未提供名称时不作猜测。可为 IP 添加本机备注。")
                     Text("今日、近 30 天及已结束连接的历史统计尚未接入，需要常驻服务持续采集。当前页面每 2 秒刷新活跃连接快照。")
                 }.font(.subheadline).padding(24)
             }
@@ -137,8 +137,6 @@ struct MihomoTrafficDetailView: View {
     }
     private var deviceDetails: some View {
         VStack(alignment: .leading, spacing: 14) {
-            let macs = Set(connections.map { $0["metadata"]["sourceMAC"].text }.filter { !$0.isEmpty }).sorted()
-            Text(macs.isEmpty ? "MAC：当前快照未提供" : "MAC：" + macs.joined(separator: "、")).font(.footnote).foregroundStyle(.secondary)
             Text("设备名称：当前接口未提供；备注仅存本机，不作为设备身份。").font(.footnote).foregroundStyle(.secondary)
             Button("编辑本机备注") { aliasEditor = true }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(selection.key.isEmpty)
             Text("当前访问目标").font(.headline)
