@@ -15,7 +15,7 @@ internal static class GuardianRefreshChecks
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stopping = new();
         private readonly Task work;
-        internal string Version = "0.5.0";
+        internal volatile string Version = "0.5.0";
         internal string Url { get; }
         internal VersionServer()
         {
@@ -43,7 +43,13 @@ internal static class GuardianRefreshChecks
         }
     }
     private static async Task WaitFor(Func<bool> predicate, CancellationToken token)
-    { while (!predicate()) await Task.Delay(100, token); }
+    {
+        using var phase = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Cold-starting several standalone images must not consume the later
+        // transition's budget, which includes a real 30-second server poll.
+        phase.CancelAfter(TimeSpan.FromSeconds(60));
+        while (!predicate()) await Task.Delay(100, phase.Token);
+    }
     internal static async Task RunAsync(string executable)
     {
         var root = Path.Combine(Path.GetTempPath(), "hako-guardian-refresh-" + Guid.NewGuid().ToString("N"));
@@ -61,7 +67,7 @@ internal static class GuardianRefreshChecks
         Directory.CreateDirectory(Path.GetDirectoryName(guardian)!); File.Copy(target, guardian);
         using (var oldImage = new FileStream(guardian, FileMode.Append, FileAccess.Write)) oldImage.Write(Guid.NewGuid().ToByteArray());
         var oldHash = AgentGuardian.Hash(guardian); var hash = AgentGuardian.Hash(target);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(85));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         var token = timeout.Token;
         FileStream? updateLock = new(Path.Combine(Path.GetDirectoryName(target)!, "update.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         Process? old = null, helper = null, replacement = null, standby = null;
@@ -86,7 +92,14 @@ internal static class GuardianRefreshChecks
             if (old.HasExited || AgentGuardian.Hash(guardian) != oldHash || File.Exists(AgentGuardianControl.FileFor(profile, "stop")))
                 throw new Exception("Incompatible refresh touched the running guardian");
             server.Version = "0.11.0";
-            await WaitFor(() => AgentGuardianControl.Read<AgentGuardianRefresh.State>(AgentGuardianRefresh.StatePath(profile))?.StateName == "waiting_update", token);
+            var compatibility = await ServerCompatibility.CheckAsync(new Uri(server.Url), token);
+            if (compatibility is not null) throw new Exception("Refresh fixture compatibility: " + compatibility);
+            await WaitFor(() => {
+                var state = AgentGuardianControl.Read<AgentGuardianRefresh.State>(AgentGuardianRefresh.StatePath(profile));
+                if (state?.StateName == "failed" || helper.HasExited)
+                    throw new Exception("Refresh stopped before update lock: " + state);
+                return state?.StateName == "waiting_update";
+            }, token);
             if (old.HasExited || AgentGuardian.Hash(guardian) != oldHash) throw new Exception("Refresh bypassed the main update lock");
             // A bad candidate must fail before the existing owner is asked to stop.
             await File.AppendAllTextAsync(warm, "corrupt candidate", token);
@@ -112,6 +125,12 @@ internal static class GuardianRefreshChecks
             if (!File.Exists(AgentGuardianControl.FileFor(profile, Path.Combine("refresh", hash, "Kage.Guardian.previous.exe"))))
                 throw new Exception("Guardian backup missing");
             Console.WriteLine("PASS: standby warms without taking ownership; refresh checks compatibility and update locks, confirms readiness before retirement, preserves the old image and activates the same warm process");
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("Refresh failure: " + error.Message + "; state=" +
+                AgentGuardianControl.Read<AgentGuardianRefresh.State>(AgentGuardianRefresh.StatePath(profile)));
+            throw;
         }
         finally
         {
