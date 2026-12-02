@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MihomoStatisticsSection: String, CaseIterable, Identifiable {
-    case connections = "活跃连接", devices = "设备", domains = "域名流量"
+    case trends = "实时趋势", connections = "活跃连接", devices = "设备", domains = "域名"
     var id: Self { self }
 }
 
@@ -16,19 +16,33 @@ struct MihomoStatisticsView: View {
     @Binding var section: MihomoStatisticsSection
     @Binding var filter: MihomoConnectionFilter
     let openDetail: (MihomoTrafficKind, String) -> Void
+    var samplingActive = false
     @State private var scope = false
+    @State private var history = MihomoTrendHistory()
+    @State private var paused = false
+    private var sampling: Bool { samplingActive && section == .trends && !paused }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Picker("统计内容", selection: $section) {
                 ForEach(MihomoStatisticsSection.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
             switch section {
+            case .trends: MihomoTrendView(history: history, paused: $paused,
+                unavailable: store.errors["connections"] != nil || store.errors["route"] != nil)
             case .connections: MihomoConnectionsView(store: store, filter: $filter, showScope: { scope = true })
             case .devices: summaries(.devices)
             case .domains: summaries(.domains)
             }
         }
         .onChange(of: section) { _, value in if value != .connections { filter = .init() } }
+        .onChange(of: sampling) { _, _ in history.interrupt() }
+        .onChange(of: store.connection?.id) { _, _ in history = .init(); paused = false }
+        .onChange(of: store.updated["connections"]) { _, time in
+            guard sampling, let time, let snapshot = store.data["connections"] else { return }
+            history.append(snapshot, at: time, uptime: ProcessInfo.processInfo.systemUptime)
+        }
+        .onChange(of: store.errors["connections"]) { _, error in if error != nil { history.interrupt() } }
+        .onChange(of: store.errors["route"]) { _, error in if error != nil { history.interrupt() } }
         .sheet(isPresented: $scope) {
             SettingsSheet(title: "统计范围") {
                 VStack(alignment: .leading, spacing: 18) {

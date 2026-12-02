@@ -182,7 +182,7 @@ import Combine
                     try Task.checkCancellation()
                     guard revision == generation else { return }
                     if key == "profiles", value.array == nil { throw MihomoFailure(message: "配置列表格式错误。") }
-                    if key == "connections", value["connections"].array == nil { throw MihomoFailure(message: "连接列表格式错误。") }
+                    if key == "connections", MihomoTrendHistory.connections(value) == nil { throw MihomoFailure(message: "连接列表格式错误。") }
                     if key == "rules", value["rules"].array == nil { throw MihomoFailure(message: "规则响应格式错误。") }
                     data[key] = value; errors[key] = nil; updated[key] = .now
                 } catch is CancellationError { return }

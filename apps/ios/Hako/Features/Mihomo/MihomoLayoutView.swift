@@ -25,7 +25,7 @@ struct MihomoView: View {
     @StateObject private var store = MihomoStore.shared
     @State private var section = MihomoSection.overview
     @State private var configurationSection = MihomoConfigurationSection.subscriptions
-    @State private var statistic = MihomoStatisticsSection.connections
+    @State private var statistic = MihomoStatisticsSection.trends
     @State private var filter = MihomoConnectionFilter()
     @State private var nodeGroup = ""
     @State private var lineSection = MihomoLineSection.groups
@@ -64,7 +64,7 @@ struct MihomoView: View {
             if value == .lines { nodeGroup = store.fallbackGroup ?? ""; lineSection = .groups }
         }
         .onChange(of: store.connection?.id) { _, _ in
-            nodeGroup = ""; filter = .init(); statistic = .connections; trafficDetail = nil
+            nodeGroup = ""; filter = .init(); statistic = .trends; trafficDetail = nil
         }
         .sheet(isPresented: $settings) { MihomoSettingsView(store: store) }
         .sheet(item: $action) { MihomoActionSheet(store: store, action: $0, tab: scope) }
@@ -100,9 +100,9 @@ struct MihomoView: View {
                     switch value {
                     case .overview: overview
                     case .statistics:
-                        MihomoStatisticsView(store: store, section: $statistic, filter: $filter) { kind, id in
+                        MihomoStatisticsView(store: store, section: $statistic, filter: $filter, openDetail: { kind, id in
                             trafficDetail = .init(kind: kind, key: id)
-                        }
+                        }, samplingActive: active && section == .statistics)
                     case .lines: MihomoNodesView(store: store, group: $nodeGroup, section: $lineSection)
                     case .configuration:
                         MihomoConfigurationView(store: store, section: $configurationSection,
