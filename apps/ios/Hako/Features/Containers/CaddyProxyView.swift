@@ -7,6 +7,7 @@ struct CaddyProxySection: View {
     let details: ArcaneContainerDetails
     @Binding var selectedSite: String
     @State private var sorting = false
+    @State private var confirmingRecovery = false
     let openRule: (CaddyProxyRuleDraft) -> Void
     let openPreview: () -> Void
     let openMatchTest: (CaddyProxyMatchTestSession) -> Void
@@ -22,6 +23,18 @@ struct CaddyProxySection: View {
         Group {
             if data.loading { Section { ProgressView("正在读取反向代理配置…") } }
             if let error = data.error { Section { Text(error).font(.footnote).foregroundStyle(.orange).arcaneRowSeparators() } }
+            if let error = data.routeStorageError { Section { Text(error).font(.footnote).foregroundStyle(.orange).arcaneRowSeparators() } }
+            if let pending = data.pendingRouteUpdate {
+                Section("路由 Token 更新待完成") {
+                    Text("请核查并恢复同一批候选 Token。更新完成前暂停其他凭据修改。")
+                        .font(.footnote).foregroundStyle(.orange).arcaneRowSeparators()
+                    Text(pending.tokens.keys.sorted().joined(separator: " · ")).font(.caption.monospaced()).arcaneRowSeparators()
+                    if data.canRecoverRouteUpdate {
+                        Button("核查并恢复路由 Token 更新") { confirmingRecovery = true }
+                            .buttonStyle(HakoActionButtonStyle()).arcaneRowSeparators()
+                    } else { Text("请打开执行本次更新的 Caddy 连接与项目。") .font(.footnote).arcaneRowSeparators() }
+                }
+            }
             if data.dirty || data.draftMessage != nil || data.draftError != nil {
                 Section {
                     Label(data.savingDraft ? "正在保存本地草稿…" : "本地草稿 · 未应用", systemImage: "pencil.line")
@@ -61,6 +74,10 @@ struct CaddyProxySection: View {
                     }
                 }
                 Section {
+                    Button {
+                        Task { if await data.rotateRouteTokenDraft() { openPreview() } }
+                    } label: { Label("轮换路由 Token", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+                        .buttonStyle(HakoActionButtonStyle(primary: false)).disabled(!data.editable).arcaneRowSeparators()
                     Button(action: openPrivacy) {
                         HStack { VStack(alignment: .leading, spacing: 4) { Text("访问日志与 Header 保护"); Text("记录 X-App-Id · Token 始终过滤").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
                     }.arcaneRowSeparators()
@@ -79,6 +96,12 @@ struct CaddyProxySection: View {
             Section {
                 Button("重新读取配置", action: openReload).disabled(data.applying || data.loading).arcaneRowSeparators()
             }
+        }
+        .alert("核查并恢复路由 Token 更新？", isPresented: $confirmingRecovery) {
+            Button("核查并恢复") { Task { await data.apply(store: store, agent: agent, details: details, recoverRouteUpdate: true) } }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("将先核对当前文件与已保存的更新记录，再使用同一批候选 Token 完成校验、重载和主应用同步，不会重新生成。其他网关配置不会更新。")
         }
     }
 
@@ -233,6 +256,7 @@ struct CaddyProxyRuleSheet: View {
     @State private var error: String?
     @State private var deleting = false
     @State private var saving = false
+    @State private var applications: [HakoRouteApplication] = []
     init(initial: CaddyProxyRule, existing: [CaddyProxyRule], save: @escaping (CaddyProxyRule) async throws -> Void, remove: @escaping () async throws -> Void) {
         var editable = initial
         // Path rules express a catch-all as the root directory prefix. App-ID
@@ -253,6 +277,9 @@ struct CaddyProxyRuleSheet: View {
                 }
                 var proposed = rule
                 proposed.upstream.port = number
+                if proposed.kind == .service {
+                    guard applications.contains(where: { $0.id == proposed.service }) else { throw HakoRouteTokenError.unknown }
+                }
                 _ = try CaddyProxyConfiguration(sites: [.init(name: "规则校验", listen: ":6000", rules: existing.filter { $0.id != proposed.id } + [proposed])]).validated()
                 try await save(proposed)
             } catch { self.error = error.localizedDescription }
@@ -265,7 +292,12 @@ struct CaddyProxyRuleSheet: View {
                 }
                 Section {
                     if rule.kind == .service {
-                        HakoFormTextInput(title: "App ID", placeholder: "例如 qinglong", text: $rule.service)
+                        Picker("App ID", selection: Binding(get: { rule.service }, set: selectApplication)) {
+                            if !applications.contains(where: { $0.id == rule.service }) {
+                                Text(rule.service.isEmpty ? "请选择应用" : "未注册 · " + rule.service).tag(rule.service)
+                            }
+                            ForEach(applications) { application in Text(application.title + " · " + application.id).tag(application.id) }
+                        }.arcaneRowSeparators()
                     } else {
                         Picker("路径匹配方式", selection: $rule.match.pathMode) { ForEach([CaddyProxyMatch.PathMode.prefix, .exact], id: \.self) { Text($0.title).tag($0) } }.arcaneRowSeparators()
                         if rule.match.pathMode != .any {
@@ -278,18 +310,30 @@ struct CaddyProxyRuleSheet: View {
                 Section {
                     Toggle("需要 Token 认证", isOn: $rule.requiresToken).arcaneRowSeparators()
                     if rule.requiresToken {
-                        HakoConnectionSecretInput(text: $rule.token, label: "Token 值", wholeRowFocus: true,
-                                                  copySource: tokenCopySource)
-                            .listRowInsets(EdgeInsets()).arcaneRowSeparators()
-                        Button {
-                            rule.token = CaddyProxyToken.generate()
-                        } label: {
-                            Label(rule.token.isEmpty ? "生成随机 Token" : "重新生成 Token", systemImage: "shuffle")
-                                .frame(maxWidth: .infinity)
-                        }.buttonStyle(HakoActionButtonStyle(primary: false)).arcaneRowSeparators()
+                        if rule.kind == .service {
+                            HakoConnectionSecretInput(text: Binding(get: { rule.token }, set: {
+                                rule.token = $0; rule.routeTokenConfirmed = true
+                            }), label: "App Token", wholeRowFocus: true, copySource: tokenCopySource)
+                                .listRowInsets(EdgeInsets()).arcaneRowSeparators()
+                            Button("使用主应用 Token") { selectApplication(rule.service) }
+                                .buttonStyle(HakoActionButtonStyle(primary: false)).arcaneRowSeparators()
+                            if (try? HakoRouteTokens.shared.read(rule.service)) == nil {
+                                Button("生成候选 Token") { rule.token = CaddyProxyToken.generate(); rule.routeTokenConfirmed = true }
+                                    .buttonStyle(HakoActionButtonStyle(primary: false)).arcaneRowSeparators()
+                            }
+                        } else {
+                            HakoConnectionSecretInput(text: $rule.token, label: "Token 值", wholeRowFocus: true,
+                                                      copySource: tokenCopySource)
+                                .listRowInsets(EdgeInsets()).arcaneRowSeparators()
+                            Button {
+                                rule.token = CaddyProxyToken.generate()
+                            } label: {
+                                Label(rule.token.isEmpty ? "生成随机 Token" : "重新生成 Token", systemImage: "shuffle").frame(maxWidth: .infinity)
+                            }.buttonStyle(HakoActionButtonStyle(primary: false)).arcaneRowSeparators()
+                        }
                     }
                 } header: { Text("认证") } footer: {
-                    Text(rule.requiresToken ? "应用时将 Token 写入 Caddyfile，不使用环境变量。请求需携带 X-App-Token，Token 为空时不能保存。随机生成 32 字节、64 位小写十六进制 Token，仅替换当前草稿。保存后保留在本机，下次进入可恢复，预览并应用后生效。" : "此规则公开访问，无需 Token。")
+                    Text(rule.requiresToken ? (rule.kind == .service ? "可手填、使用主应用 Token 或生成候选 Token。同一 App ID 的认证规则会统一更新；仅保存草稿不会同步，配置应用并重载成功后才更新主应用。批量轮换请使用反向代理页的轮换按钮。" : "路径规则独立保存 Token。生成和保存只更新本地草稿，预览并应用后生效。") : "此规则公开访问，无需 Token。")
                 }
                 Section("上游") {
                     Picker("协议", selection: $rule.upstream.scheme) { Text("HTTP").tag("http"); Text("HTTPS").tag("https") }.arcaneRowSeparators()
@@ -308,6 +352,11 @@ struct CaddyProxyRuleSheet: View {
             }
             .onChange(of: rule.match.pathMode) { _, mode in if mode == .any { rule.stripPrefix = false } }
             .onChange(of: rule.match.path) { _, path in if path == "/" { rule.stripPrefix = false } }
+            .onChange(of: rule.requiresToken) { _, required in if required && rule.kind == .service { selectApplication(rule.service) } }
+            .onAppear {
+                do { applications = try HakoRouteTokens.shared.definitions() }
+                catch { self.error = error.localizedDescription }
+            }
             .disabled(saving)
             .alert("删除这条规则？", isPresented: $deleting) { Button("删除", role: .destructive) {
                 Task {
@@ -316,6 +365,12 @@ struct CaddyProxyRuleSheet: View {
                 }
             }; Button("取消", role: .cancel) { } } message: { Text("仅修改草稿，应用后生效。") }
         }
+    }
+    private func selectApplication(_ appID: String) {
+        rule.service = appID
+        guard rule.requiresToken else { return }
+        do { rule.token = try HakoRouteTokens.shared.read(appID)?.token ?? ""; rule.routeTokenConfirmed = true; error = nil }
+        catch { rule.token = ""; self.error = error.localizedDescription }
     }
     private var pathExample: String {
         let path = rule.match.pathMode == .exact ? rule.match.path : rule.match.path + "/a"
@@ -365,6 +420,10 @@ struct CaddyProxyPreview: View {
                 }.pickerStyle(.segmented)
                 Text("预览显示 Token 明文；访问日志仍会过滤 Token，允许记录 X-App-Id。")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                if !data.routeUpdateApplications.isEmpty {
+                    Text("将同步主应用：" + data.routeUpdateApplications.joined(separator: "、") + "。同一 App ID 在其他网关中的 Token 也会受影响；本次仅写入当前 Caddyfile。")
+                        .font(.footnote).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         VStack(spacing: 0) {

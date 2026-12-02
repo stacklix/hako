@@ -30,6 +30,8 @@ enum HakoApplications {
         return modules
     }()
 
+    static var routeApplications: [HakoRouteApplication] { modules.flatMap(\.routeApplications) }
+
     static var credentialDeclarations: [HakoCredentialDeclaration] {
         modules.compactMap { module in
             guard !module.credentials.isEmpty else { return nil }

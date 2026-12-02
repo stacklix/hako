@@ -48,6 +48,12 @@ struct WorkshopTranscript: Codable, Equatable, Sendable {
 enum WorkshopWatchStep: Equatable {
     case synchronize, poll(String), idle
 
+    static func continueStreaming(needsHistoryRefresh: Bool, operationFinished: Bool, waitingForPrediction: Bool) -> Bool {
+        // The stream can stay open for the entire turn. Yield at a committed
+        // page boundary so the outer watch loop can actually reconcile history.
+        !needsHistoryRefresh && (!operationFinished || waitingForPrediction)
+    }
+
     static func delayMilliseconds(hasMoreEvents: Bool, failures: Int) -> Int {
         // Buffered event pages must never bypass backoff after a read failure.
         if failures > 0 { return min(15, 1 + failures * 2) * 1000 }

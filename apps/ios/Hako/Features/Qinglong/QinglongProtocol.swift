@@ -28,6 +28,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var localHeaders: [QinglongHeader]?
     var localUsesProxy: Bool?
     var publicEnabled: Bool?
+    var routeAuthenticationEnabled: Bool?
     var usesPublicConnection: Bool { publicEnabled ?? !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// Restrict a settings test to its tab; never select the other address.
     func forConnectionTest(local: Bool) throws -> Self {
@@ -122,7 +123,8 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         var request = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        for header in value.headers { request.setValue(header.value, forHTTPHeaderField: header.name) }
+        for header in value.headers where !HakoRouteTokens.isRoutingHeader(header.name) { request.setValue(header.value, forHTTPHeaderField: header.name) }
+        try HakoRouteTokens.apply(to: &request, appID: "qinglong", enabled: value.routeAuthenticationEnabled == true)
         return request
     }
 }

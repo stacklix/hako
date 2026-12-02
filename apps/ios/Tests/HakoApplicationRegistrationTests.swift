@@ -15,6 +15,8 @@ import CryptoKit
             }
         }
         let visible = HakoApplications.modules.compactMap(\.application)
+        let routes = try HakoRouteTokenVault.validate(HakoApplications.routeApplications)
+        precondition(routes.map(\.id) == ["mihomo-control", "mihomo-core", "qinglong", "router", "victoria-logs"])
         precondition(visible.count == 16 && Set(visible).count == 16)
         precondition(HakoApplications.Application.qinglong.icon == .asset("QinglongIcon"))
         let shortcuts = HakoShortcutRegistry()

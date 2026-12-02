@@ -12,8 +12,8 @@ final class BuildPushSubscription: ObservableObject {
     private let defaults = UserDefaults.standard
     private let idKey = "hako.buildPush.id"
     private var busy = false
-    private var hakoToken: Data?
-    private let hakoRegistration = HakoPushDeviceRegistration(defaults: .standard)
+    private var deviceToken: Data?
+    private let registration = HakoPushDeviceRegistration(defaults: .standard)
 
     @Published var settingsRequested = false
     @Published private(set) var settingsRequestID = 0
@@ -67,11 +67,11 @@ final class BuildPushSubscription: ObservableObject {
         }
         UIApplication.shared.registerForRemoteNotifications()
         let deadline = Date().addingTimeInterval(10)
-        while hakoToken == nil && Date() < deadline {
+        while deviceToken == nil && Date() < deadline {
             try await Task.sleep(nanoseconds: 100_000_000)
             guard ConsoleClient.shared.requestContext == context else { throw CancellationError() }
         }
-        guard let token = hakoToken, ConsoleClient.shared.requestContext == context else { throw URLError(.timedOut) }
+        guard let token = deviceToken, ConsoleClient.shared.requestContext == context else { throw URLError(.timedOut) }
         try await registerHakoDevice(token, force: true)
     }
 
@@ -105,13 +105,13 @@ final class BuildPushSubscription: ObservableObject {
     }
 
     func registerWithHako(_ token: Data) async {
-        hakoToken = token
+        deviceToken = token
         await syncHako()
     }
 
     func syncHako() async {
         let console = ConsoleClient.shared
-        guard console.authenticated, !console.logoutPending, let token = hakoToken else { return }
+        guard console.authenticated, !console.logoutPending, let token = deviceToken else { return }
         do {
             try await registerHakoDevice(token)
         } catch let error as ServerHTTPError where error.status == 404 {
@@ -127,8 +127,8 @@ final class BuildPushSubscription: ObservableObject {
         let context = console.requestContext
         let hex = token.map { String(format: "%02x", $0) }.joined()
         let key = (context + "\nproduction\n" + hex).consoleDigest
-        try await hakoRegistration.register(key: key, force: force, isCurrent: {
-            console.authenticated && !console.logoutPending && console.requestContext == context && self.hakoToken == token
+        try await registration.register(destination: .hako, key: key, force: force, isCurrent: {
+            console.authenticated && !console.logoutPending && console.requestContext == context && self.deviceToken == token
         }) {
             // Hako's signed App uses the production APS environment.
             _ = try await console.send("/api/v1/notifications/device", method: "PUT",
@@ -137,22 +137,26 @@ final class BuildPushSubscription: ObservableObject {
     }
 
     func register(_ token: Data) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
+        deviceToken = token
         let hexToken = token.map { String(format: "%02x", $0) }.joined()
         let id = defaults.string(forKey: idKey)
             ?? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         defaults.set(id, forKey: idKey)
-        var request = URLRequest(url: Self.subscriptionURL, timeoutInterval: 15)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let key = (Self.subscriptionURL.absoluteString + "\n" + id + "\n" + hexToken).consoleDigest
         do {
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "token": hexToken])
-            let (_, response) = try await HTTPTransport.data(for: request, using: URLSession.shared, secrets: [hexToken])
-            guard (response as? HTTPURLResponse)?.statusCode == 204 else {
-                throw URLError(.badServerResponse)
+            try await registration.register(destination: .chore, key: key, isCurrent: {
+                self.deviceToken == token && self.defaults.string(forKey: self.idKey) == id
+            }) {
+                var request = URLRequest(url: Self.subscriptionURL, timeoutInterval: 15)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "token": hexToken])
+                let (_, response) = try await HTTPTransport.data(for: request, using: URLSession.shared, secrets: [hexToken])
+                guard (response as? HTTPURLResponse)?.statusCode == 204 else {
+                    throw URLError(.badServerResponse)
+                }
             }
+        } catch is CancellationError {
         } catch {
             HakoLog.record(.hako, .error, "构建通知订阅暂未同步，下次打开 Hako 时会重试")
         }

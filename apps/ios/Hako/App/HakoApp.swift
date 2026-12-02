@@ -8,6 +8,7 @@ import SwiftUI
     init() {
         HakoHangDiagnostics.shared.start()
         HakoTokens.configure(declarations: HakoApplications.credentialDeclarations)
+        HakoRouteTokens.configure(HakoApplications.routeApplications)
         LocalNetworkService.shared = AppNetworkService.shared
         RemoteNotificationRegistration.prepare = { try await BuildPushSubscription.shared.prepareHakoRegistration() }
     }

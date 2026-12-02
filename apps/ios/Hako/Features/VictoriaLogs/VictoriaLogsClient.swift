@@ -18,7 +18,7 @@ struct VLogsClient: Sendable {
     func operation() async throws -> VLogsOperation {
         let trusted = try await isLocal(); try Task.checkCancellation()
         if trusted && connection.local.configured { return selected(connection.local, route: nil, title: "可信内网直连", directLAN: true) }
-        if connection.publicEnabled { return selected(connection.internet, route: nil, title: "公网直连") }
+        if connection.publicEnabled { return selected(connection.internet, route: nil, title: "公网直连", publicAuthentication: true) }
         if connection.localUsesProxy && connection.local.configured {
             guard let frp else { throw VLogsFailure(message: "内网代理不可用，请检查主应用 FRP 设置。") }
             let id = try await frp.prepareConnection(); try Task.checkCancellation()
@@ -26,9 +26,10 @@ struct VLogsClient: Sendable {
         }
         throw VLogsFailure(message: "请连接可信 Wi-Fi，或启用公网连接 / 内网代理。失败不会自动更换地址。")
     }
-    private func selected(_ endpoint: VLogsEndpoint, route: FRPHTTPRoute?, title: String, directLAN: Bool = false) -> VLogsOperation {
+    private func selected(_ endpoint: VLogsEndpoint, route: FRPHTTPRoute?, title: String, directLAN: Bool = false, publicAuthentication: Bool = false) -> VLogsOperation {
         VLogsOperation(endpoint: endpoint, authentication: connection.authentication, username: connection.username,
-                       password: connection.password, token: connection.token, session: directLAN ? localSession : session, route: route, routeTitle: title)
+                       password: connection.password, token: connection.token, session: directLAN ? localSession : session, route: route, routeTitle: title,
+                       publicAuthentication: publicAuthentication)
     }
 }
 
@@ -41,6 +42,7 @@ struct VLogsOperation: Sendable {
     let session: URLSession
     let route: FRPHTTPRoute?
     let routeTitle: String
+    var publicAuthentication = false
     var secrets: [String] { [username, password, token] + endpoint.headers.map(\.value) }
     private func diagnosticContext(_ request: URLRequest) -> String {
         HTTPLogRedactor(request: request, secrets: secrets).text("访问链路：\(routeTitle)\n方法：\(request.httpMethod ?? "POST")\nURL：" + HakoLog.safeURL(request.url?.absoluteString ?? ""))
@@ -50,7 +52,8 @@ struct VLogsOperation: Sendable {
         let url = base.appendingPathComponent("select").appendingPathComponent("logsql").appendingPathComponent(path)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.httpMethod = "POST"
-        if endpoint.headersEnabled { for header in endpoint.headers { request.setValue(header.value, forHTTPHeaderField: header.name) } }
+        if endpoint.headersEnabled { for header in endpoint.headers where !HakoRouteTokens.isRoutingHeader(header.name) { request.setValue(header.value, forHTTPHeaderField: header.name) } }
+        try HakoRouteTokens.apply(to: &request, appID: "victoria-logs", enabled: publicAuthentication && endpoint.routeAuthenticationEnabled == true)
         if authentication == "bearer" { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if authentication == "basic" { request.setValue("Basic " + Data((username + ":" + password).utf8).base64EncodedString(), forHTTPHeaderField: "Authorization") }
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")

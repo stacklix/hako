@@ -47,7 +47,7 @@ extension RouterTests {
                             let route = await client.currentRoute(); precondition(route == expected)
                             for request in directRequests + proxied {
                                 precondition(request.url?.host == (expected == .internet ? "router.example.com" : "192.168.0.1"))
-                                precondition(request.value(forHTTPHeaderField: "X-App-Id") == (expected == .internet ? "public-only" : nil))
+                                precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil)
                                 precondition(request.value(forHTTPHeaderField: "X-Service") == (expected == .internet ? nil : "local-only"))
                             }
                             // Disabling is persistent and does not remove any public credentials.
@@ -114,7 +114,7 @@ extension RouterTests {
                         precondition(proxied.count == (local && !trusted && !publicEnabled && useProxy ? 2 : 0))
                         for request in direct + proxied {
                             precondition(request.url?.host == (local ? "192.168.0.1" : "router.example.com"))
-                            precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? nil : "public-only"))
+                            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
                             precondition(request.value(forHTTPHeaderField: "X-Service") == (local ? "local-only" : nil))
                         }
                         precondition(connection == before, "Tests must not mutate saved configuration")

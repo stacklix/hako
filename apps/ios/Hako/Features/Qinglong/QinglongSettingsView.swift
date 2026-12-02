@@ -88,7 +88,8 @@ struct QinglongConnectionEditor: View {
                         Toggle("使用公网连接", isOn: Binding(get: { draft.usesPublicConnection }, set: { draft.publicEnabled = $0 }))
                         if draft.usesPublicConnection {
                             QinglongTextField("访问地址", text: $draft.address, keyboard: .URL)
-                            HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网", showsAuthentication: true) {
+                            HakoRouteAuthenticationFields(enabled: $draft.routeAuthenticationEnabled, appID: "qinglong")
+                            HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网") {
                                 editingHeader = HakoConnectionHeaderSelection(header: $0, local: false)
                             }
                         } else {
@@ -139,8 +140,7 @@ struct QinglongConnectionEditor: View {
             .sheet(item: $editingHeader) { selection in
                 HakoConnectionHeaderEditor(initial: selection.header, scope: selection.local ? "内网" : "公网",
                     headers: headerBinding(local: selection.local),
-                    reservedNames: QinglongConnection.reservedHeaderNames.union(
-                        selection.local ? [] : HakoConnectionHeader.authenticationNames))
+                    reservedNames: QinglongConnection.reservedHeaderNames.union(HakoConnectionHeader.authenticationNames))
             }
         }
         .onChange(of: draft) { _, _ in testResults = [:]; testErrors = [:]; testFeedback = [:]; error = nil }

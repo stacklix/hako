@@ -21,6 +21,7 @@ struct MihomoHeader: Codable, Equatable, Identifiable, Sendable {
 struct MihomoAPIHeaders: Codable, Equatable, Sendable {
     var values: [MihomoHeader] = []
     var enabled = true
+    var routeAuthenticationEnabled: Bool?
 
     func normalized() throws -> Self {
         var result = self

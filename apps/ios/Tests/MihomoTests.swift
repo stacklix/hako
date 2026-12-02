@@ -272,8 +272,8 @@ private final class MihomoTestStorage: SecretStorage {
                 let request = try operation.request(api, api == .core ? ["version"] : ["profiles"])
                 let enabled = api == .core ? coreEnabled : controlEnabled
                 let prefix = (local ? "local-" : "public-") + api.rawValue
-                precondition(request.value(forHTTPHeaderField: "X-App-Id") == (enabled && !local ? prefix + "-app" : nil))
-                precondition(request.value(forHTTPHeaderField: "X-App-Token") == (enabled && !local ? prefix + "-token" : nil))
+                precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil)
+                precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
                 precondition(request.value(forHTTPHeaderField: api == .core ? "X-Core-Only" : "X-Control-Only") == (enabled ? prefix + "-custom" : nil))
                 precondition(request.value(forHTTPHeaderField: api == .core ? "X-Control-Only" : "X-Core-Only") == nil)
                 precondition(request.value(forHTTPHeaderField: "Authorization") == (api == .core ? "Bearer core-credential" : "Bearer control-credential"))
@@ -348,9 +348,8 @@ private final class MihomoTestStorage: SecretStorage {
                 precondition(request.value(forHTTPHeaderField: "X-Public") == (isLAN ? nil : "public-only"))
                 precondition(request.value(forHTTPHeaderField: "X-Local") == (isLAN ? "local-only" : nil))
                 let api = request.url!.path == "/version" ? "core" : "control"
-                let prefix = (isLAN ? "local-" : "public-") + api
-                precondition(request.value(forHTTPHeaderField: "X-App-Id") == (isLAN ? nil : prefix + "-app"))
-                precondition(request.value(forHTTPHeaderField: "X-App-Token") == (isLAN ? nil : prefix + "-token"))
+                precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil)
+                precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
                 precondition(request.value(forHTTPHeaderField: api == "core" ? "X-Control-Only" : "X-Core-Only") == nil)
             }
             let count = await proxy.requests.count

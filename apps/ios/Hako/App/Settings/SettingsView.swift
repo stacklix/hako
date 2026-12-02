@@ -33,7 +33,7 @@ struct SettingsView: View {
         }
     }
     private enum SheetRoute: String, Identifiable {
-        case server, scanner, applications, github, languageModel, cloud, dataBackup, agents, webhooks, tokens
+        case server, scanner, applications, github, languageModel, cloud, dataBackup, agents, webhooks, tokens, routeTokens
         var id: String { rawValue }
     }
     @Environment(\.openURL) private var openURL
@@ -107,6 +107,11 @@ struct SettingsView: View {
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
             Section("服务配置") {
+                Button { sheet = .routeTokens } label: {
+                    settingsEntry("路由 Token 管理", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 Button { sheet = .tokens } label: {
                     settingsEntry("金融 API Token", systemImage: "key")
                 }
@@ -220,6 +225,7 @@ struct SettingsView: View {
                 case .github: GitHubSettingsSheet()
                 case .languageModel: LanguageModelSettingsSheet()
                 case .tokens: HakoTokensView()
+                case .routeTokens: HakoRouteTokensView()
                 case .cloud: HakoCloudSettingsView()
                 case .dataBackup: HakoDataBackupSettings()
                 case .agents: HakoApplications.agentSettings()

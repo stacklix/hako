@@ -56,6 +56,7 @@ struct InvestmentBalanceView: View {
     @ObservedObject var store: InvestmentStore
     @Binding var hidesAmounts: Bool
     @State private var excludesFixed = false
+    @ScaledMetric(relativeTo: .caption) private var fixedCheckboxSize = 12.0
     @State private var showsCalendar = false
     @State private var showsHistory = false
     @State private var editingBalanceRecord: InvestmentBalanceChange?
@@ -102,6 +103,10 @@ struct InvestmentBalanceView: View {
             Text(InvestmentBalanceStyle.amount(mainAmount, hidden: hidesAmounts))
                 .font(.largeTitle.weight(.semibold)).tracking(-0.8).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.55)
+            if excludesFixed {
+                Text("已排除固定资产 " + InvestmentBalanceStyle.amount(snapshot.manual[.fixed, default: 0], hidden: hidesAmounts) + " 元")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             Group {
                 if let updated = snapshot.updatedAt {
                     Text(InvestmentText.date(updated) + " 更新")
@@ -119,6 +124,10 @@ struct InvestmentBalanceView: View {
                 metric("总负债", snapshot.liabilities)
                 InvestmentMetric(title: "负债率", value: ratio(snapshot.debtRatio), alignment: .trailing)
                     .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            if excludesFixed {
+                Text("仅影响上方资产汇总；净资产、负债率仍按全部资产计算。")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
             if snapshot.investment == nil {
                 Text("缺少已确认的投资日终快照，暂无法汇总全部资产。请在数据检验中查看待补齐项。")
@@ -148,11 +157,32 @@ struct InvestmentBalanceView: View {
     }
 
     private var fixedToggle: some View {
-        Toggle(isOn: $excludesFixed) {
-            Text("排除固定资产").font(.caption).foregroundStyle(.secondary)
+        Button {
+            excludesFixed.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .fill(excludesFixed ? InvestmentBalanceStyle.accent.opacity(0.08) : .clear)
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .strokeBorder(excludesFixed ? InvestmentBalanceStyle.accent : Color.secondary.opacity(0.6), lineWidth: 0.8)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: fixedCheckboxSize * 0.65, weight: .semibold))
+                        .foregroundStyle(InvestmentBalanceStyle.accent)
+                        .opacity(excludesFixed ? 1 : 0)
+                }
+                .frame(width: fixedCheckboxSize, height: fixedCheckboxSize)
+                .accessibilityHidden(true)
+                Text("排除固定资产").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .tint(InvestmentBalanceStyle.accent)
+        .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("排除固定资产")
+        .accessibilityValue(excludesFixed ? "已勾选" : "未勾选")
+        .accessibilityAddTraits(excludesFixed ? .isSelected : [])
     }
 
     private func metric(_ title: String, _ amount: Decimal?) -> some View {

@@ -34,6 +34,25 @@ import Foundation
                 "A reconciled answer must not keep triggering history pagination")
             precondition(WorkshopTranscriptMerge.history(merged, page: page) == merged,
                 "Replaying the canonical page must preserve the corrected order")
+            // Followup summaries can arrive ahead of their paged queue receipt.
+            let beforeReceipt = WorkshopTranscriptMerge.unresolvedSteers(in: [question, reply, tool], followups: [accepted])
+            precondition(!unresolved.subtracting(beforeReceipt).isEmpty,
+                "A late receipt must request reconciliation even when its accepted state was already known")
+            precondition(!WorkshopWatchStep.continueStreaming(needsHistoryRefresh: true,
+                operationFinished: false, waitingForPrediction: false),
+                "An active stream must yield for accepted-answer history, without waiting for the turn to finish")
+            precondition(WorkshopWatchStep.next(operationId: "live", observedTerminal: nil,
+                needsRecovery: true, busy: false) == .synchronize)
+            precondition(WorkshopWatchStep.continueStreaming(needsHistoryRefresh: false,
+                operationFinished: false, waitingForPrediction: false),
+                "After reconciliation the same live operation must resume streaming")
+            precondition(!WorkshopWatchStep.continueStreaming(needsHistoryRefresh: true,
+                operationFinished: true, waitingForPrediction: true),
+                "Prediction waiting must not starve a pending history refresh")
+            precondition(!WorkshopWatchStep.continueStreaming(needsHistoryRefresh: false,
+                operationFinished: true, waitingForPrediction: false))
+            precondition(WorkshopWatchStep.continueStreaming(needsHistoryRefresh: false,
+                operationFinished: true, waitingForPrediction: true))
         }
         do {
             let id = UUID().uuidString

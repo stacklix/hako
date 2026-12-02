@@ -171,6 +171,7 @@ struct InvestmentBalanceTrend: View {
     let today: Date
     let hidesAmounts: Bool
     @State private var range = Range.all
+    @State private var showsRanges = false
     @State private var mode = Mode.balance
     @State private var selectedDate: Date?
     @State private var loaded: LoadedHistory?
@@ -218,17 +219,9 @@ struct InvestmentBalanceTrend: View {
             HStack {
                 Text("资产趋势").font(.headline)
                 Spacer()
-                Menu {
-                    Picker("趋势范围", selection: $range) {
-                        ForEach(Range.allCases) { item in Text(item.rawValue).tag(item) }
-                    }
-                } label: {
-                    Label(range.rawValue, systemImage: "chevron.down").labelStyle(.titleAndIcon)
-                        .font(.caption.weight(.medium)).frame(minHeight: 38)
-                }
-                .tint(InvestmentBalanceStyle.accent)
-                .accessibilityLabel("趋势范围，" + range.rawValue)
-            }
+                InvestmentTrendMenu(title: "选择时间范围", options: Range.allCases,
+                                    selection: $range, isExpanded: $showsRanges) { $0.rawValue }
+            }.zIndex(40)
             tabs
             if let selected, !valid.isEmpty {
                 chart(valid, selected: selected, from: points.first?.id ?? selected.id)
@@ -258,8 +251,11 @@ struct InvestmentBalanceTrend: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onChange(of: range) { selectedDate = nil }
-        .onChange(of: mode) { selectedDate = nil }
+        .zIndex(showsRanges ? 30 : 0)
+        .onChange(of: range) { selectedDate = nil; showsRanges = false }
+        .onChange(of: mode) { selectedDate = nil; showsRanges = false }
+        .onChange(of: selectedDate) { showsRanges = false }
+        .onDisappear { showsRanges = false }
         .task(id: request) { await load(request) }
     }
 

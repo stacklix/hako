@@ -1,5 +1,25 @@
 import Foundation
 
+// The core answers system DNS inside the tunnel, then restores the domain name
+// in SOCKS5 CONNECT. Neither lookup nor TCP forwarding needs a UDP association.
+enum ProxyDNSConfiguration {
+    static let address = "198.18.0.2"
+    static let mappedNetwork = "198.19.0.0"
+    static let mappedNetmask = "255.255.0.0"
+    static let cacheSize = 4096
+
+    static var tunnelConfiguration: String {
+        """
+        mapdns:
+          address: \(address)
+          port: 53
+          network: \(mappedNetwork)
+          netmask: \(mappedNetmask)
+          cache-size: \(cacheSize)
+        """
+    }
+}
+
 enum ProxyScope: String, Codable, CaseIterable, Identifiable {
     case local, publicServer
     var id: Self { self }
@@ -52,6 +72,7 @@ struct ProxyEndpoint: Codable, Equatable {
           port: \(value.port)
           udp: 'udp'
         \(value.authentication ? "  username: " + quoted(value.username) + "\n  password: " + quoted(value.password) : "")
+        \(ProxyDNSConfiguration.tunnelConfiguration)
         misc:
           task-stack-size: 24576
           tcp-buffer-size: 4096

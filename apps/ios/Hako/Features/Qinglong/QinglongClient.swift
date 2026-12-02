@@ -36,6 +36,7 @@ actor QinglongClient {
         if trusted, let localAddress = connection.localAddress {
             value.address = localAddress
             value.headers = connection.localHeaders ?? []
+            value.routeAuthenticationEnabled = false
             value.publicEnabled = true
             return Selection(connection: value, local: true)
         }
@@ -45,6 +46,7 @@ actor QinglongClient {
             let id = try await frp.prepareConnection()
             try Task.checkCancellation()
             value.address = address; value.headers = connection.localHeaders ?? []
+            value.routeAuthenticationEnabled = false
             value.publicEnabled = true
             return Selection(connection: value, proxy: FRPHTTPRoute(access: frp, id: id), local: true)
         }
@@ -84,6 +86,7 @@ actor QinglongClient {
         catch let failure as FRPHTTPUnavailable { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
+        catch let failure as HakoRouteTokenError { throw QinglongFailure(message: failure.localizedDescription) }
         catch { throw QinglongFailure(message: "无法连接青龙，请检查地址、网络与应用凭据。") }
     }
 
@@ -98,6 +101,7 @@ actor QinglongClient {
         catch let failure as FRPHTTPUnavailable { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }
+        catch let failure as HakoRouteTokenError { throw QinglongFailure(message: failure.localizedDescription) }
         catch { throw QinglongFailure(message: "无法获取青龙访问令牌，请检查地址、网络和应用凭据。") }
         try Task.checkCancellation()
         var request = try connection.request(path, query: query, method: method)

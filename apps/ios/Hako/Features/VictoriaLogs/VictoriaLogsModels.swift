@@ -15,6 +15,7 @@ struct VLogsEndpoint: Codable, Equatable, Sendable {
     var address = ""
     var headers: [VLogsHeader] = []
     var headersEnabled = true
+    var routeAuthenticationEnabled: Bool?
     var configured: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     static let reservedHeaders: Set<String> = ["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"]
     func normalized(allowHTTP: Bool) throws -> Self {

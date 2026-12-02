@@ -1,0 +1,77 @@
+<style>
+#balance-scope-f67b2c .bs-stage{min-height:740px;padding:18px 0 24px}
+#balance-scope-f67b2c .bs-app{--bs-bg:light-dark(#f5f5f9,#141416);--bs-panel:light-dark(#fff,#242426);--bs-summary:light-dark(#efedf8,#2c2939);--bs-text:light-dark(#19191b,#f5f5f7);--bs-muted:light-dark(#85838d,#a5a1ae);--bs-accent:light-dark(#5e4b97,#c1adf4);--bs-selected:light-dark(#fff,#4b405f);--bs-track:light-dark(#e2ddec,#211e2a);--bs-line:light-dark(#dedbe5,#413b4b);--bs-up:light-dark(#237a65,#7fd3bc);--bs-red:light-dark(#ad3e53,#f599aa);max-width:430px;margin:auto;padding:22px 18px 26px;background:var(--bs-bg);color:var(--bs-text);border-radius:26px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.45;color-scheme:light dark}
+#balance-scope-f67b2c *{box-sizing:border-box}
+#balance-scope-f67b2c button{font:inherit;color:inherit;border:0;background:none;touch-action:manipulation}
+#balance-scope-f67b2c button:focus-visible{outline:2px solid var(--bs-accent);outline-offset:3px}
+#balance-scope-f67b2c [hidden]{display:none!important}
+#balance-scope-f67b2c .bs-kicker{color:var(--bs-muted);font-size:12px}
+#balance-scope-f67b2c .bs-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 20px}
+#balance-scope-f67b2c h1{font-size:29px;font-weight:700;letter-spacing:-.6px;margin:0}
+#balance-scope-f67b2c .bs-action{color:var(--bs-accent);font-size:14px;font-weight:600}
+#balance-scope-f67b2c .bs-summary{background:var(--bs-summary);border-radius:18px;padding:18px;position:relative;margin-bottom:16px}
+#balance-scope-f67b2c .bs-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#balance-scope-f67b2c .bs-heading{display:flex;gap:7px;align-items:center;font-size:17px;font-weight:600}
+#balance-scope-f67b2c .bs-unit{font-size:12px;color:var(--bs-muted);font-weight:400}
+#balance-scope-f67b2c .bs-eye{width:38px;min-height:44px;display:grid;place-items:center;color:var(--bs-accent);padding:0}
+#balance-scope-f67b2c .bs-eye svg{width:22px;height:22px}
+#balance-scope-f67b2c .bs-segment{display:flex;padding:4px;gap:4px;background:var(--bs-track);border-radius:var(--bs-radius,11px);margin-top:8px}
+#balance-scope-f67b2c .bs-choice{flex:1;min-height:40px;padding:7px 5px;border-radius:calc(var(--bs-radius,11px) - 3px);font-size:13px;color:var(--bs-muted);white-space:nowrap;transition:background .18s,color .18s}
+#balance-scope-f67b2c .bs-choice[aria-pressed=true]{background:var(--bs-selected);color:var(--bs-accent);font-weight:600}
+#balance-scope-f67b2c .bs-number{font-size:35px;font-weight:650;letter-spacing:-.8px;line-height:1.3;margin:20px 0 3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#balance-scope-f67b2c .bs-caption{font-size:12px;color:var(--bs-muted);line-height:1.6}
+#balance-scope-f67b2c .bs-date{font-size:12px;color:var(--bs-muted);margin-top:12px}
+#balance-scope-f67b2c .bs-investment{font-size:11px;color:var(--bs-muted);margin-top:5px}
+#balance-scope-f67b2c .bs-stats{display:grid;grid-template-columns:1.15fr 1.15fr .7fr;gap:12px;margin-top:17px}
+#balance-scope-f67b2c .bs-statlabel{font-size:12px;color:var(--bs-muted)}
+#balance-scope-f67b2c .bs-statvalue{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px;white-space:nowrap}
+#balance-scope-f67b2c .bs-scope-note{border-top:1px solid var(--bs-line);margin-top:16px;padding-top:11px;font-size:11px;color:var(--bs-muted)}
+#balance-scope-f67b2c .bs-context{padding:18px;background:var(--bs-panel);border-radius:18px}
+#balance-scope-f67b2c .bs-contexthead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+#balance-scope-f67b2c h2{font-size:16px;font-weight:600;margin:0}
+#balance-scope-f67b2c .bs-month{color:var(--bs-muted);font-size:12px;margin-left:7px}
+#balance-scope-f67b2c .bs-contextgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#balance-scope-f67b2c .bs-change{font-size:24px;color:var(--bs-up);font-weight:600;margin-top:5px;font-variant-numeric:tabular-nums}
+#balance-scope-f67b2c .bs-foot{margin-top:20px;font-size:11px;text-align:center;color:var(--bs-muted)}
+#balance-scope-f67b2c .bs-menuanchor{position:relative;margin-left:auto}
+#balance-scope-f67b2c .bs-trigger{display:flex;gap:7px;align-items:center;min-height:44px;padding:5px 8px;color:var(--bs-accent);font-size:12px;background:var(--bs-track);border-radius:var(--bs-radius,11px)}
+#balance-scope-f67b2c .bs-trigger svg{width:13px;height:13px}
+#balance-scope-f67b2c .bs-menu{position:absolute;right:0;top:50px;min-width:188px;padding:5px;background:var(--bs-panel);border-radius:13px;box-shadow:0 8px 25px #0003;z-index:10}
+#balance-scope-f67b2c .bs-option{min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;padding:10px;border-radius:8px;font-size:13px;text-align:left}
+#balance-scope-f67b2c .bs-option[aria-checked=true]{background:var(--bs-summary);color:var(--bs-accent)}
+#balance-scope-f67b2c .bs-check{font-size:14px}
+@media(max-width:360px){#balance-scope-f67b2c .bs-app{padding:18px 13px}#balance-scope-f67b2c .bs-summary,#balance-scope-f67b2c .bs-context{padding:15px}#balance-scope-f67b2c .bs-number{font-size:30px}#balance-scope-f67b2c .bs-statvalue{font-size:13px}#balance-scope-f67b2c .bs-stats{gap:8px}#balance-scope-f67b2c .bs-heading{font-size:15px}#balance-scope-f67b2c .bs-heading .bs-eye{width:30px}#balance-scope-f67b2c .bs-trigger{font-size:11px;padding:5px}#balance-scope-f67b2c .bs-top{gap:7px}}
+@media(prefers-reduced-motion:reduce){#balance-scope-f67b2c .bs-choice{transition:none}}
+</style>
+<div id="balance-scope-f67b2c" class="viz-carousel viz-dotted-background" aria-label="资产汇总口径交互方案" data-previous-label="上一方案" data-next-label="下一方案">
+  <section data-variant="分段选择" aria-label="分段选择方案"><div class="bs-stage"><div class="bs-app" data-design="segment" aria-label="资产负债分段选择"></div></div></section>
+  <section data-variant="轻量菜单" aria-label="轻量菜单方案" hidden><div class="bs-stage"><div class="bs-app" data-design="menu" aria-label="资产负债轻量菜单"></div></div></section>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('balance-scope-f67b2c');
+const saved=window.openai?.widgetState?.modelContent;
+const states={segment:{exclude:saved?.segment??true,hidden:false,menu:false,radius:11},menu:{exclude:saved?.menu??true,hidden:false,menu:false,radius:11}};
+const number=(n,hidden)=>hidden?'••••••':n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+function remember(){window.openai?.setWidgetState?.({modelContent:{segment:states.segment.exclude,menu:states.menu.exclude},privateContent:null})?.catch(()=>{});}
+function render(app){
+ const mode=app.dataset.design,s=states[mode];app.style.setProperty('--bs-radius',s.radius+'px');
+ const choices=`<button class="bs-choice cursor-interaction" data-choice="all" aria-pressed="${!s.exclude}">全部资产</button><button class="bs-choice cursor-interaction" data-choice="exclude" aria-pressed="${s.exclude}">不含固定资产</button>`;
+ const menu=`<div class="bs-menuanchor"><button class="bs-trigger cursor-interaction" data-menu aria-haspopup="menu" aria-expanded="${s.menu}" aria-label="选择资产统计口径">${s.exclude?'不含固定资产':'全部资产'}<i data-lucide="chevron-down" aria-hidden="true"></i></button><div class="bs-menu" role="menu" aria-label="资产统计口径" ${s.menu?'':'hidden'}><button class="bs-option cursor-interaction" role="menuitemradio" aria-checked="${!s.exclude}" data-choice="all">全部资产<span class="bs-check" aria-hidden="true">${!s.exclude?'✓':''}</span></button><button class="bs-option cursor-interaction" role="menuitemradio" aria-checked="${s.exclude}" data-choice="exclude">不含固定资产<span class="bs-check" aria-hidden="true">${s.exclude?'✓':''}</span></button></div></div>`;
+ app.innerHTML=`<div class="bs-kicker">投资记账</div><div class="bs-title"><h1>资产负债</h1><span class="bs-action">更新余额</span></div><div class="bs-summary"><div class="bs-top"><div class="bs-heading">资产汇总<span class="bs-unit">元</span><button class="bs-eye cursor-interaction" data-eye aria-label="${s.hidden?'显示':'隐藏'}金额"><i data-lucide="${s.hidden?'eye-off':'eye'}" aria-hidden="true"></i></button></div>${mode==='menu'?menu:''}</div>${mode==='segment'?'<div class="bs-segment" role="group" aria-label="资产统计口径">'+choices+'</div>':''}<div class="bs-number" aria-live="polite">${number(s.exclude?1068008.12:5498008.12,s.hidden)}</div><div class="bs-caption">${s.exclude?'已排除固定资产 '+(s.hidden?'••••••':'4,430,000.00')+' 元':'包含固定资产、投资理财及其他资产'}</div><div class="bs-date">2/12/2026 更新</div><div class="bs-investment">投资估值截至 1/12/2026 · 已确认日终快照</div><div class="bs-stats"><div><div class="bs-statlabel">净资产</div><div class="bs-statvalue">${number(3067491.91,s.hidden)}</div></div><div><div class="bs-statlabel">总负债</div><div class="bs-statvalue">${number(2430516.21,s.hidden)}</div></div><div><div class="bs-statlabel">负债率</div><div class="bs-statvalue">${s.hidden?'••••':'44.21%'}</div></div></div><div class="bs-scope-note">仅切换上方资产汇总；净资产、负债率仍按全部资产计算。</div></div><div class="bs-context"><div class="bs-contexthead"><h2>较上月底<span class="bs-month">11月30日</span></h2><span class="bs-action">资产月历 ›</span></div><div class="bs-contextgrid"><div><div class="bs-statlabel">总资产</div><div class="bs-change">${s.hidden?'••••••':'+15,645.52'}</div></div><div><div class="bs-statlabel">总负债</div><div class="bs-change" style="color:var(--bs-muted)">${s.hidden?'••••':'0.00'}</div></div></div></div><div class="bs-foot">交互原型 · 示例数据</div>`;
+ globalThis.lucide?.createIcons({attrs:{width:18,height:18}});
+}
+const apps=[...root.querySelectorAll('[data-design]')];apps.forEach(render);
+root.addEventListener('click',e=>{
+ const app=e.target.closest('[data-design]');if(!app)return;
+ const s=states[app.dataset.design],choice=e.target.closest('[data-choice]');
+ if(choice){s.exclude=choice.dataset.choice==='exclude';s.menu=false;render(app);remember();}
+ else if(e.target.closest('[data-menu]')){s.menu=!s.menu;render(app);if(s.menu)app.querySelector('[role="menuitemradio"]').focus();}
+ else if(e.target.closest('[data-eye]')){s.hidden=!s.hidden;render(app);}
+});
+document.addEventListener('click',e=>{apps.forEach(app=>{const s=states[app.dataset.design];if(s.menu&&!app.querySelector('.bs-menuanchor')?.contains(e.target)){s.menu=false;render(app);}})},true);
+root.addEventListener('keydown',e=>{const app=e.target.closest('[data-design]');if(!app)return;const s=states[app.dataset.design];if(e.key==='Escape'&&s.menu){s.menu=false;render(app);app.querySelector('[data-menu]').focus();}else if(['ArrowUp','ArrowDown'].includes(e.key)&&s.menu){e.preventDefault();const buttons=[...app.querySelectorAll('[role="menuitemradio"]')],i=buttons.indexOf(document.activeElement);buttons[(i+1)%buttons.length].focus();}});
+window.addEventListener('openai:set_globals',e=>{const saved=e.detail?.globals?.widgetState?.modelContent;if(!saved)return;for(const mode of ['segment','menu'])if(typeof saved[mode]==='boolean')states[mode].exclude=saved[mode];apps.forEach(render);});
+if(globalThis.Tweak)apps.forEach(app=>{const t=new Tweak({container:app,onChange:()=>render(app)});t.addSlider(states[app.dataset.design],'radius',{label:'选择控件圆角',min:5,max:18,step:1,unit:'px'});});
+})();
+</script>

@@ -1,0 +1,92 @@
+<div id="balance-checkbox-28d6ac" class="viz-dotted-background">
+<style>
+#balance-checkbox-28d6ac{padding:18px 0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light dark}
+#balance-checkbox-28d6ac *{box-sizing:border-box}
+#balance-checkbox-28d6ac .bc-app{--bc-bg:light-dark(#f5f5f9,#141416);--bc-panel:light-dark(#fff,#242426);--bc-summary:light-dark(#efedf8,#2c2939);--bc-text:light-dark(#19191b,#f5f5f7);--bc-muted:light-dark(#85838d,#a5a1ae);--bc-accent:light-dark(#5e4b97,#c1adf4);--bc-soft:light-dark(#e3dcf1,#3b334d);--bc-line:light-dark(#d6d0e2,#575060);--bc-up:light-dark(#237a65,#7fd3bc);max-width:430px;margin:auto;padding:22px 18px 26px;background:var(--bc-bg);color:var(--bc-text);border-radius:26px;font-size:15px;line-height:1.45}
+#balance-checkbox-28d6ac button{font:inherit;color:inherit;border:0;background:none;touch-action:manipulation}
+#balance-checkbox-28d6ac button:focus-visible,#balance-checkbox-28d6ac input:focus-visible{outline:2px solid var(--bc-accent);outline-offset:4px}
+#balance-checkbox-28d6ac .bc-kicker{color:var(--bc-muted);font-size:12px}
+#balance-checkbox-28d6ac .bc-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 20px}
+#balance-checkbox-28d6ac h1{font-size:29px;font-weight:700;letter-spacing:-.6px;margin:0}
+#balance-checkbox-28d6ac .bc-action{color:var(--bc-accent);font-size:14px;font-weight:600}
+#balance-checkbox-28d6ac .bc-summary{background:var(--bc-summary);border-radius:18px;padding:18px;margin-bottom:16px}
+#balance-checkbox-28d6ac .bc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#balance-checkbox-28d6ac .bc-heading{display:flex;gap:7px;align-items:center;font-size:17px;font-weight:600}
+#balance-checkbox-28d6ac .bc-unit{font-size:12px;color:var(--bc-muted);font-weight:400}
+#balance-checkbox-28d6ac .bc-eye{width:36px;min-height:44px;display:grid;place-items:center;color:var(--bc-accent);padding:0}
+#balance-checkbox-28d6ac .bc-eye svg{width:22px;height:22px}
+#balance-checkbox-28d6ac .bc-checkbox{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--bc-muted);font-size:12px;white-space:nowrap;user-select:none;touch-action:manipulation}
+#balance-checkbox-28d6ac .bc-box{display:inline-flex;position:relative;width:var(--bc-check-size,16px);height:var(--bc-check-size,16px);flex-shrink:0}
+#balance-checkbox-28d6ac input{appearance:none;-webkit-appearance:none;margin:0;width:100%;height:100%;border:1px solid var(--bc-muted);border-radius:4px;background:transparent;display:block}
+#balance-checkbox-28d6ac input:checked{border-color:var(--bc-accent);background:var(--bc-soft)}
+#balance-checkbox-28d6ac .bc-mark{position:absolute;inset:2px;display:grid;place-items:center;opacity:0;pointer-events:none;color:var(--bc-accent)}
+#balance-checkbox-28d6ac .bc-mark svg{width:100%;height:100%;stroke-width:2.4}
+#balance-checkbox-28d6ac input:checked+.bc-mark{opacity:1}
+#balance-checkbox-28d6ac .bc-number{font-size:35px;font-weight:650;letter-spacing:-.8px;line-height:1.3;margin:17px 0 3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#balance-checkbox-28d6ac .bc-caption{font-size:12px;color:var(--bc-muted);line-height:1.6}
+#balance-checkbox-28d6ac .bc-date{font-size:12px;color:var(--bc-muted);margin-top:12px}
+#balance-checkbox-28d6ac .bc-investment{font-size:11px;color:var(--bc-muted);margin-top:5px}
+#balance-checkbox-28d6ac .bc-stats{display:grid;grid-template-columns:1.15fr 1.15fr .7fr;gap:12px;margin-top:17px}
+#balance-checkbox-28d6ac .bc-statlabel{font-size:12px;color:var(--bc-muted)}
+#balance-checkbox-28d6ac .bc-statvalue{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px;white-space:nowrap}
+#balance-checkbox-28d6ac .bc-note{border-top:1px solid var(--bc-line);margin-top:16px;padding-top:11px;font-size:11px;color:var(--bc-muted)}
+#balance-checkbox-28d6ac .bc-context{padding:18px;background:var(--bc-panel);border-radius:18px}
+#balance-checkbox-28d6ac .bc-contexthead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+#balance-checkbox-28d6ac h2{font-size:16px;font-weight:600;margin:0}
+#balance-checkbox-28d6ac .bc-month{color:var(--bc-muted);font-size:12px;margin-left:7px}
+#balance-checkbox-28d6ac .bc-contextgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#balance-checkbox-28d6ac .bc-change{font-size:24px;color:var(--bc-up);font-weight:600;margin-top:5px;font-variant-numeric:tabular-nums}
+#balance-checkbox-28d6ac .bc-foot{margin-top:20px;font-size:11px;text-align:center;color:var(--bc-muted)}
+@media(max-width:360px){#balance-checkbox-28d6ac .bc-app{padding:18px 13px}#balance-checkbox-28d6ac .bc-summary,#balance-checkbox-28d6ac .bc-context{padding:15px}#balance-checkbox-28d6ac .bc-number{font-size:30px}#balance-checkbox-28d6ac .bc-statvalue{font-size:13px}#balance-checkbox-28d6ac .bc-stats{gap:8px}#balance-checkbox-28d6ac .bc-heading{font-size:15px}#balance-checkbox-28d6ac .bc-eye{width:30px}}
+</style>
+<div class="bc-app" aria-label="资产负债轻量复选框原型">
+  <div class="bc-kicker">投资记账</div>
+  <div class="bc-title"><h1>资产负债</h1><span class="bc-action">更新余额</span></div>
+  <div class="bc-summary">
+    <div class="bc-top">
+      <div class="bc-heading">资产汇总<span class="bc-unit">元</span><button class="bc-eye cursor-interaction" id="bc-eye" aria-label="隐藏金额"><i data-lucide="eye" aria-hidden="true"></i></button></div>
+      <label class="bc-checkbox cursor-interaction"><span class="bc-box"><input type="checkbox" id="bc-exclude" checked><span class="bc-mark"><i data-lucide="check" aria-hidden="true"></i></span></span><span>排除固定资产</span></label>
+    </div>
+    <div class="bc-number" id="bc-total" aria-live="polite">1,068,008.12</div>
+    <div class="bc-caption" id="bc-caption">已排除固定资产 4,430,000.00 元</div>
+    <div class="bc-date">2/12/2026 更新</div>
+    <div class="bc-investment">投资估值截至 1/12/2026 · 已确认日终快照</div>
+    <div class="bc-stats">
+      <div><div class="bc-statlabel">净资产</div><div class="bc-statvalue" data-value="3,067,491.91">3,067,491.91</div></div>
+      <div><div class="bc-statlabel">总负债</div><div class="bc-statvalue" data-value="2,430,516.21">2,430,516.21</div></div>
+      <div><div class="bc-statlabel">负债率</div><div class="bc-statvalue" data-value="44.21%">44.21%</div></div>
+    </div>
+    <div class="bc-note">仅切换上方资产汇总；净资产、负债率仍按全部资产计算。</div>
+  </div>
+  <div class="bc-context">
+    <div class="bc-contexthead"><h2>较上月底<span class="bc-month">11月30日</span></h2><span class="bc-action">资产月历 ›</span></div>
+    <div class="bc-contextgrid">
+      <div><div class="bc-statlabel">总资产</div><div class="bc-change" data-value="+15,645.52">+15,645.52</div></div>
+      <div><div class="bc-statlabel">总负债</div><div class="bc-change" style="color:var(--bc-muted)" data-value="0.00">0.00</div></div>
+    </div>
+  </div>
+  <div class="bc-foot">交互原型 · 示例数据</div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('balance-checkbox-28d6ac'),input=root.querySelector('#bc-exclude'),eye=root.querySelector('#bc-eye');
+const saved=window.openai?.widgetState?.modelContent;
+const state={exclude:typeof saved?.excludeFixed==='boolean'?saved.excludeFixed:true,hidden:false,size:16};
+function render(){
+ input.checked=state.exclude;
+ root.querySelector('.bc-app').style.setProperty('--bc-check-size',state.size+'px');
+ root.querySelector('#bc-total').textContent=state.hidden?'••••••':state.exclude?'1,068,008.12':'5,498,008.12';
+ root.querySelector('#bc-caption').textContent=state.exclude?'已排除固定资产 '+(state.hidden?'••••••':'4,430,000.00')+' 元':'包含固定资产、投资理财及其他资产';
+ root.querySelectorAll('[data-value]').forEach(e=>e.textContent=state.hidden?'••••••':e.dataset.value);
+ eye.setAttribute('aria-label',state.hidden?'显示金额':'隐藏金额');
+ eye.innerHTML='<i data-lucide="'+(state.hidden?'eye-off':'eye')+'" aria-hidden="true"></i>';
+ globalThis.lucide?.createIcons({attrs:{width:18,height:18}});
+}
+input.addEventListener('change',()=>{state.exclude=input.checked;render();window.openai?.setWidgetState?.({modelContent:{excludeFixed:state.exclude},privateContent:null})?.catch(()=>{});});
+eye.addEventListener('click',()=>{state.hidden=!state.hidden;render();});
+window.addEventListener('openai:set_globals',event=>{const value=event.detail?.globals?.widgetState?.modelContent?.excludeFixed;if(typeof value==='boolean'){state.exclude=value;render();}});
+render();
+if(globalThis.Tweak){const t=new Tweak({container:root.querySelector('.bc-app'),onChange:render});t.addSlider(state,'size',{label:'复选框尺寸',min:14,max:20,step:1,unit:'px'});}
+})();
+</script>
+</div>

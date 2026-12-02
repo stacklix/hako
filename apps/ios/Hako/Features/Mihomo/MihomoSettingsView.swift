@@ -113,7 +113,7 @@ struct MihomoConnectionEditor: View {
             .sheet(item: $header) { value in
                 HakoConnectionHeaderEditor(initial: value.header, scope: scope(local: value.local, api: value.api),
                     headers: headers(local: value.local, api: value.api),
-                    reservedNames: value.local ? MihomoEndpoint.reservedHeaders.union(MihomoHeader.appAuthenticationNames) : MihomoEndpoint.reservedHeaders)
+                    reservedNames: MihomoEndpoint.reservedHeaders.union(MihomoHeader.appAuthenticationNames))
             }
         }
         .onChange(of: draft) { _, _ in results = [:]; failures = [:]; feedback = [:]; error = nil }
@@ -121,12 +121,16 @@ struct MihomoConnectionEditor: View {
     private func endpointFields(local: Bool, api: MihomoOperation.API) -> some View {
         Section {
             MihomoField(title: api.title + " 根地址", text: address(local: local, api: api))
+            if !local {
+                HakoRouteAuthenticationFields(enabled: http(local: false, api: api).routeAuthenticationEnabled,
+                                             appID: api == .core ? "mihomo-core" : "mihomo-control")
+            }
             Toggle("启用此 API 的 Header", isOn: http(local: local, api: api).enabled).mihomoSeparator()
-            HakoConnectionHTTPFields(headers: headers(local: local, api: api), scope: scope(local: local, api: api), showsAuthentication: !local) {
+            HakoConnectionHTTPFields(headers: headers(local: local, api: api), scope: scope(local: local, api: api)) {
                 header = MihomoHeaderSelection(header: $0, local: local, api: api)
             }
         } header: { Text(scope(local: local, api: api)) } footer: {
-            Text(local ? "内网不使用 App ID / Token，自定义 Header 仅发送到这一 API 地址。" : "X-App-Id、X-App-Token 和自定义 Header 仅发送到这一 API 地址，停用时保留填写内容。")
+            Text(local ? "内网不使用 App ID / Token，自定义 Header 仅发送到这一 API 地址。" : "路由认证从主应用读取，独立于自定义 Header 开关，仅发送到这一 API 地址。")
         }
     }
     private func scope(local: Bool, api: MihomoOperation.API) -> String {

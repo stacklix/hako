@@ -27,7 +27,11 @@ GitHub Actions 的仓库 Secrets 需要同步配置：
 
 两份 profile 使用同一套签名证书，已有 `IOS_CERTIFICATE_P12_BASE64` 和 `IOS_CERTIFICATE_PASSWORD` 可继续使用。归档与 IPA 导出均分别匹配两个 Bundle ID；只新增扩展 Secret、未更新主应用 profile 时，App Group 预检会失败。
 
-转发采用 HevSocks5Tunnel，由本地 Swift 包 `Packages/HakoProxyCore` 以固定 URL 和 SHA-256 引入静态 XCFramework。包装层仅暴露启动和停止 C 接口。扩展通过公开 `NEPacketTunnelFlow` 与有界 datagram socket pair 桥接，不扫描系统文件描述符、不读取私有 `socket.fileDescriptor`。DNS 使用隧道内的标准 UDP 请求，UDP 使用 SOCKS5 协商的中继，不覆盖中继地址。
+转发采用 HevSocks5Tunnel，由本地 Swift 包 `Packages/HakoProxyCore` 以固定 URL 和 SHA-256 引入静态 XCFramework。包装层仅暴露启动和停止 C 接口。扩展通过公开 `NEPacketTunnelFlow` 与有界 datagram socket pair 桥接，不扫描系统文件描述符、不读取私有 `socket.fileDescriptor`。
+
+系统 DNS 指向隧道内的 `198.18.0.2:53`，由内核的 mapped DNS 直接应答，将域名映射到 `198.19.0.0/16`，最多缓存 4096 个域名。连接映射地址时，内核还原原始域名，通过 SOCKS5 CONNECT 交给代理服务器解析并连接；DNS 查询不会发往公网 DNS 或 SOCKS5 UDP 中继。AAAA 查询返回空答案，域名通过映射 IPv4 地址进入 SOCKS5 后仍可由代理端选择 IPv4 或 IPv6 目标。直接访问真实 IPv4 / IPv6 地址继续按原方式转发。
+
+因此，支持 TCP 的 SOCKS5 入口即可处理系统域名解析和 TCP 网站访问。普通 UDP（含 QUIC、游戏等）仍使用 SOCKS5 协商的中继，不覆盖中继地址，需要服务器开放可达的 UDP 中继。应用自行指定外部 DNS 或加密 DNS 的行为不属于系统 DNS 映射。
 
 现有 xkode 0.9.6 工程预检不支持 App Extension target 依赖、Embed App Extensions 构建阶段及 C / 二进制 SwiftPM 包。完整打包需要支持这些特性的工具链；未解决该限制前不能将主应用单独构建或未签名扩展视作交付成功。
 

@@ -19,6 +19,10 @@ import Foundation
         precondition(config.scope(ssid: "e\u{301}", wifi: true) == .publicServer)
         let yaml = try endpoint.tunnelConfiguration(resolvedHost: "203.0.113.2")
         precondition(yaml.contains("udp: 'udp'") && !yaml.contains("udp-address"))
+        precondition(yaml.contains(ProxyDNSConfiguration.tunnelConfiguration))
+        precondition(ProxyDNSConfiguration.address == "198.18.0.2")
+        precondition(ProxyDNSConfiguration.mappedNetwork == "198.19.0.0")
+        precondition(!yaml.contains("1.1.1.1") && !yaml.contains("8.8.8.8"))
         precondition(yaml.contains("u\\nname") && yaml.contains("pass\\nword"))
         precondition(yaml.components(separatedBy: "\n").filter { $0.contains("password:") }.count == 1)
         for bad in ["", "0", "65536", "-1", "7.5", "http"] {

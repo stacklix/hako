@@ -691,6 +691,9 @@ import Combine
         defer { accessWatch.cancel(); catalogRefresh?.cancel(); catalogRefresh = nil }
         await restoreTranscript()
         guard !Task.isCancelled, scope == store.scope else { return }
+        if !WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups).isEmpty {
+            historyRefresh.request()
+        }
         let entryStep = WorkshopWatchStep.onEntry(lastVerifiedAt: lastVerifiedAt,
             operationId: operationId, observedTerminal: operation?.waitingForPrediction == true ? nil : observedTerminal,
             needsRecovery: needsHistoryRefresh || connectionIssue != nil || uncertain, busy: busy || synchronizing || outbox.holdsOperation(operationId))
@@ -715,7 +718,9 @@ import Combine
                             try Task.checkCancellation()
                             guard self.operationId == operationId else { throw CancellationError() }
                             try await self.accept(page, id: operationId)
-                            return self.observedTerminal != operationId || page.operation.waitingForPrediction
+                            return WorkshopWatchStep.continueStreaming(needsHistoryRefresh: self.needsHistoryRefresh,
+                                operationFinished: self.observedTerminal == operationId,
+                                waitingForPrediction: page.operation.waitingForPrediction)
                         }
                     }
                     eventStream = stream
@@ -841,10 +846,8 @@ import Combine
         if connectionIssue != nil || syncFailureStarted != nil { clearConnectionIssue() }
         if uncertain { uncertain = false }
         if cachedAt != nil { cachedAt = nil }
+        let previouslyUnresolved = WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups)
         let nextFollowups = WorkshopFollowupState.merging(result.followups, into: followups)
-        let newlyAcceptedSteers = Set(nextFollowups.filter { next in
-            next.state == "steered" && !followups.contains { $0.id == next.id && $0.state == "steered" }
-        }.map(\.id))
         if followups != nextFollowups { followups = nextFollowups }
         if let receipt, receipt.id == id {
             outbox.acknowledge(id)
@@ -865,8 +868,8 @@ import Combine
             }
         }
         if entries != nextEntries { entries = nextEntries }
-        if !needsHistoryRefresh, !newlyAcceptedSteers.isDisjoint(with:
-            WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups)) {
+        if !needsHistoryRefresh, !WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups)
+            .subtracting(previouslyUnresolved).isEmpty {
             historyRefresh.request()
         }
         hasMoreEvents = result.hasMore && result.cursor > eventCursor

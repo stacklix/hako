@@ -9,6 +9,7 @@ struct HakoApplicationModule {
     var icon: HakoApplicationIconSource? = nil
     var applicationID: String? = nil
     var credentials: [HakoCredentialDefinition] = []
+    var routeApplications: [HakoRouteApplication] = []
     var destination: (@MainActor () -> AnyView)? = nil
     var register: @MainActor (HakoApplicationRegistration) -> Void = { _ in }
 }

@@ -89,15 +89,16 @@ private struct VLogsConnectionEditor: View {
                 if let error { Section { Text(error).font(.footnote).foregroundStyle(.orange) } }
             }.disabled(testing).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .sheet(item: $header) { value in
-                    HakoConnectionHeaderEditor(initial: value.header, scope: value.local ? "内网" : "公网", headers: headers(local: value.local), reservedNames: VLogsEndpoint.reservedHeaders)
+                    HakoConnectionHeaderEditor(initial: value.header, scope: value.local ? "内网" : "公网", headers: headers(local: value.local), reservedNames: VLogsEndpoint.reservedHeaders.union(HakoConnectionHeader.authenticationNames))
                 }
         }.onChange(of: draft) { _, _ in results = [:]; feedback = [:]; error = nil }
     }
     private func endpoint(local: Bool) -> some View {
         Group {
             VLogsField(title: "VictoriaLogs 根地址", text: Binding(get: { local ? draft.local.address : draft.internet.address }, set: { if local { draft.local.address = $0 } else { draft.internet.address = $0 } }))
+            if !local { HakoRouteAuthenticationFields(enabled: $draft.internet.routeAuthenticationEnabled, appID: "victoria-logs") }
             Toggle("启用此地址的 Header", isOn: Binding(get: { local ? draft.local.headersEnabled : draft.internet.headersEnabled }, set: { if local { draft.local.headersEnabled = $0 } else { draft.internet.headersEnabled = $0 } })).vlogsSeparator()
-            HakoConnectionHTTPFields(headers: headers(local: local), scope: local ? "内网" : "公网", showsAuthentication: !local) { header = .init(header: $0, local: local) }
+            HakoConnectionHTTPFields(headers: headers(local: local), scope: local ? "内网" : "公网") { header = .init(header: $0, local: local) }
         }
     }
     private func headers(local: Bool) -> Binding<[HakoConnectionHeader]> {

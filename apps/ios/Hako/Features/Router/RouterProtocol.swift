@@ -53,6 +53,7 @@ struct RouterConnection: Codable, Equatable, Sendable {
     var localHeaders: [RouterHeader]?
     var localUsesProxy: Bool?
     var publicEnabled: Bool?
+    var routeAuthenticationEnabled: Bool?
     var usesPublicConnection: Bool { publicEnabled ?? !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var hasEnabledEndpoint: Bool { usesPublicConnection || !(localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// Restrict a settings test to its tab; never select the other address.

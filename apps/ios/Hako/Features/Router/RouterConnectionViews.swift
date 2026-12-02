@@ -45,7 +45,8 @@ struct RouterSettingsView: View {
                                 TextField("https://router.example.com", text: $draft.address).keyboardType(.URL)
                                     .accessibilityLabel("路由器公网访问地址")
                             }
-                            HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网", showsAuthentication: true) {
+                            HakoRouteAuthenticationFields(enabled: $draft.routeAuthenticationEnabled, appID: "router")
+                            HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网") {
                                 editingHeader = HakoConnectionHeaderSelection(header: $0, local: false)
                             }
                         } else {
@@ -99,8 +100,7 @@ struct RouterSettingsView: View {
                 .sheet(item: $editingHeader) { selection in
                     HakoConnectionHeaderEditor(initial: selection.header, scope: selection.local ? "内网" : "公网",
                         headers: headerBinding(local: selection.local),
-                        reservedNames: RouterConnection.reservedHeaderNames.union(
-                            selection.local ? [] : HakoConnectionHeader.authenticationNames))
+                        reservedNames: RouterConnection.reservedHeaderNames.union(HakoConnectionHeader.authenticationNames))
                 }
         }
         .onAppear {

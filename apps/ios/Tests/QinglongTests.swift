@@ -79,10 +79,10 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
             let host = request.url!.host!, local = host == "192.168.0.2"
             calls.append(host)
             precondition(request.value(forHTTPHeaderField: "X-Proxy") == nil)
-            precondition(request.value(forHTTPHeaderField: "X-App-Id") == (local ? nil : "public-app"),
-                         "Public app authentication must never be sent to the local address")
-            precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? "local-header-secret" : "public-header-secret"),
-                         "Authentication and API calls must use headers for the selected address")
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil,
+                         "Child-owned routing headers must never be sent; routing is disabled")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil,
+                         "Child-owned routing tokens are not a credential source")
             precondition(request.value(forHTTPHeaderField: local ? "X-Public-Only" : "X-Local-Only") == nil,
                          "Headers must never cross between public and local addresses")
             let prefix = local ? "/local/open/" : "/public/open/"
@@ -114,7 +114,7 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         let single = try QinglongClient(connection: publicOnly, session: session, isLocal: { true })
         QinglongMockProtocol.respond { request in
             precondition(request.url!.host == "panel.example.com")
-            precondition(request.value(forHTTPHeaderField: "X-App-Token") == "public-header-secret")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
             precondition(request.value(forHTTPHeaderField: "X-Local-Only") == nil,
                          "Trusted Wi-Fi without a local address must still use public headers")
             return (200, "{\"code\":200,\"data\":{\"token\":\"public-only\",\"expiration\":9999999999}}")

@@ -3,22 +3,6 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The Linux suite exercises panel operations and file persistence, never Keychain.
-#if os(Linux)
-enum SecretAccessibility { case whenUnlocked, afterFirstUnlock }
-protocol SecretStorage {
-    func read(account: String) throws -> Data?
-    func save(_ data: Data, account: String, accessibility: SecretAccessibility) throws
-}
-enum SecureStorage {
-    static func namespace(_ name: String) -> any SecretStorage { UnavailableStorage() }
-    private struct UnavailableStorage: SecretStorage {
-        func read(account: String) throws -> Data? { throw CocoaError(.featureUnsupported) }
-        func save(_ data: Data, account: String, accessibility: SecretAccessibility) throws { throw CocoaError(.featureUnsupported) }
-    }
-}
-#endif
-
 private final class AgentPanelProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     static var handler: ((URLRequest) throws -> (Int, String))?

@@ -214,7 +214,8 @@ private actor RouterEndpointClient {
         request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("\(connection.address)/", forHTTPHeaderField: "Referer")
-        for header in connection.headers ?? [] { request.setValue(header.value, forHTTPHeaderField: header.name) }
+        for header in connection.headers ?? [] where !HakoRouteTokens.isRoutingHeader(header.name) { request.setValue(header.value, forHTTPHeaderField: header.name) }
+        try HakoRouteTokens.apply(to: &request, appID: "router", enabled: route == .internet && connection.routeAuthenticationEnabled == true)
         request.httpBody = try JSONSerialization.data(withJSONObject: Self.encodeStrings(body))
         let started = ContinuousClock.now
         let requestID = UUID().uuidString

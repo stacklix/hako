@@ -74,10 +74,12 @@ struct MihomoOperation: Sendable {
         request.httpMethod = method
         let http = api == .core ? endpoint.coreHTTP : endpoint.controlHTTP
         if http.enabled {
-            for header in http.values where publicAuthentication || !header.isAppAuthentication {
+            for header in http.values where !header.isAppAuthentication {
                 request.setValue(header.value, forHTTPHeaderField: header.name)
             }
         }
+        try HakoRouteTokens.apply(to: &request, appID: api == .core ? "mihomo-core" : "mihomo-control",
+                                  enabled: publicAuthentication && http.routeAuthenticationEnabled == true)
         let credential = api == .core ? secret : controlToken
         if !credential.isEmpty { request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")

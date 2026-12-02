@@ -134,7 +134,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         ipv6.includedRoutes = [.default()]
         if resolved.contains(":") { ipv6.excludedRoutes = [NEIPv6Route(destinationAddress: resolved, networkPrefixLength: 128)] }
         settings.ipv6Settings = ipv6
-        let dns = NEDNSSettings(servers: ["1.1.1.1", "8.8.8.8"])
+        let dns = NEDNSSettings(servers: [ProxyDNSConfiguration.address])
         dns.matchDomains = [""]; settings.dnsSettings = dns
         setTunnelNetworkSettings(settings) { [weak self] error in
             guard let self else { return }

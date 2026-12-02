@@ -54,24 +54,14 @@ struct HakoConnectionTestLabel: View {
 struct HakoConnectionHTTPFields: View {
     @Binding var headers: [HakoConnectionHeader]
     let scope: String
-    var showsAuthentication = false
     let edit: (HakoConnectionHeader) -> Void
 
     private var customHeaders: [HakoConnectionHeader] {
-        headers.filter { !showsAuthentication || !HakoConnectionHeader.authenticationNames.contains($0.normalizedName) }
+        headers.filter { !HakoConnectionHeader.authenticationNames.contains($0.normalizedName) }
     }
 
     var body: some View {
         Group {
-            if showsAuthentication {
-                field("X-App-Id") {
-                    TextField("输入应用 ID（可选）", text: authentication("X-App-Id"))
-                        .textContentType(nil).accessibilityLabel(scope + " X-App-Id")
-                }
-                field("X-App-Token") {
-                    HakoConnectionSecretInput(text: authentication("X-App-Token"), label: scope + " X-App-Token")
-                }
-            }
             HStack {
                 Text("自定义请求头")
                 Spacer()
@@ -104,19 +94,6 @@ struct HakoConnectionHTTPFields: View {
         .textInputAutocapitalization(.never).autocorrectionDisabled()
     }
 
-    private func authentication(_ name: String) -> Binding<String> {
-        Binding(get: { HakoConnectionHeader.authenticationValue(name, in: headers) },
-                set: { headers = HakoConnectionHeader.settingAuthentication(name, value: $0, in: headers) })
-    }
-    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-    }
 }
 
 struct HakoConnectionSecretInput: View {

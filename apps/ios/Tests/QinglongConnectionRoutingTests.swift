@@ -41,7 +41,7 @@ extension QinglongTests {
                             precondition(direct.count == (expected == "local" || expected == "public" ? 2 : 0))
                             for request in direct + proxied {
                                 precondition(request.url?.host == (expected == "public" ? "panel.example.com" : "192.168.0.2"))
-                                precondition(request.value(forHTTPHeaderField: "X-App-Id") == (expected == "public" ? "public-only" : nil))
+                                precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil)
                                 precondition(request.value(forHTTPHeaderField: "X-Service") == (expected == "public" ? nil : "local-only"))
                             }
                             connection.publicEnabled = false
@@ -98,7 +98,7 @@ extension QinglongTests {
                         precondition(proxied.count == (local && !trusted && !publicEnabled && useProxy ? 1 : 0))
                         for request in direct + proxied {
                             precondition(request.url?.host == (local ? "192.168.0.2" : "panel.example.com"))
-                            precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? nil : "public-only"))
+                            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
                             precondition(request.value(forHTTPHeaderField: "X-Service") == (local ? "local-only" : nil))
                         }
                         precondition(connection == before)

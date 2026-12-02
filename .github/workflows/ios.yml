@@ -68,6 +68,10 @@ jobs:
         run: bash scripts/test-swift.sh execution-diagnostics
       - name: Test financial token persistence and JSON declarations
         run: bash scripts/test-swift.sh tokens
+      - name: Test route token batches, Caddy rotation and client request authentication
+        run: bash scripts/test-swift.sh route-tokens
+      - name: Typecheck route credential settings and Caddy UI for iOS
+        run: bash scripts/test-swift.sh route-token-ui
       - name: Test child registration and credential validation
         run: bash scripts/test-swift.sh registration
       - name: Test shortcut history retries

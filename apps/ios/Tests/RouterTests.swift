@@ -271,9 +271,9 @@ final class RouterMockProtocol: URLProtocol {
         var logins: [String: Int] = [:], calls: [String] = []
         RouterMockProtocol.handle = { request in
             let host = request.url!.host!, local = host == "192.168.0.1"
-            precondition(request.value(forHTTPHeaderField: "X-App-Id") == (local ? nil : "public-app"),
-                         "Public app authentication must never be sent to the local address")
-            precondition(request.value(forHTTPHeaderField: "X-App-Token") == (local ? "local-header-secret" : "public-header-secret"))
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == nil,
+                         "Child-owned routing headers must never be sent; routing is disabled")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
             precondition(request.value(forHTTPHeaderField: local ? "X-Public-Only" : "X-Local-Only") == nil)
             precondition(request.value(forHTTPHeaderField: local ? "X-Local-Only" : "X-Public-Only") == (local ? "local-only-secret" : "public-only-secret"))
             calls.append(host)
@@ -306,7 +306,7 @@ final class RouterMockProtocol: URLProtocol {
             headers: [.init(name: "X-App-Token", value: "public-header-secret")]), session: session, isLocal: { true })
         RouterMockProtocol.handle = { request in
             precondition(request.url!.host == "router.example.com")
-            precondition(request.value(forHTTPHeaderField: "X-App-Token") == "public-header-secret")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil)
             var response = fixture(); response["stok"] = "single"
             return (200, try JSONSerialization.data(withJSONObject: response))
         }

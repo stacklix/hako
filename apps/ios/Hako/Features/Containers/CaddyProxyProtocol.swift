@@ -107,6 +107,8 @@ struct CaddyProxyRule: Codable, Equatable, Identifiable {
     var upstream = CaddyProxyUpstream()
     var stripPrefix = false
     var removeMatchHeaders = true
+    // Local draft acknowledgement only; Caddyfile remains the runtime source.
+    var routeTokenConfirmed: Bool?
 
     func authorizes(headers: [String: String]) -> Bool {
         !requiresToken || (!token.isEmpty && headers.contains { $0.key.caseInsensitiveCompare("X-App-Token") == .orderedSame && $0.value == token })

@@ -13,7 +13,7 @@ struct GlobalProxyView: View {
             VStack(alignment: .leading, spacing: 22) {
                 hero.zIndex(2)
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack { Text("当前连接"); Spacer(); Text("SOCKS5") }.font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    HStack { Text(store.connected ? "当前连接" : "连接入口"); Spacer(); Text("SOCKS5") }.font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
                     VStack(spacing: 0) {
                         Button { settings = true } label: {
                             HStack(spacing: 14) {
