@@ -1,8 +1,8 @@
 import Foundation
 import Combine
 
-@MainActor final class DeviceMonitorClient: ObservableObject {
-    static let shared = DeviceMonitorClient()
+@MainActor final class DeviceManagementClient: ObservableObject {
+    static let shared = DeviceManagementClient()
     private let authentication: any AuthenticatedServerAccess
     private let socket: AgentRequestSocket
     private let usesHostCatalog: Bool
@@ -11,7 +11,7 @@ import Combine
     private var subscription: AnyCancellable?
     private struct State {
         var context = ""
-        var inventory = DeviceMonitorInventory()
+        var inventory = DeviceManagementInventory()
         var deviceData: [String: ConsoleDeviceData] = [:]
         var message: String?
         var routes: [String: String] = [:]
@@ -41,7 +41,7 @@ import Combine
     var logoutPending: Bool { authentication.logoutPending }
     var busy: Bool { working || authentication.busy }
     var requestContext: String { authentication.requestContext }
-    private var inventoryStorage: DeviceMonitorInventory.Storage {
+    private var inventoryStorage: DeviceManagementInventory.Storage {
         .init(server: serverURL, account: username, defaults: defaults)
     }
     private var current: State {
@@ -53,7 +53,7 @@ import Combine
         set { prepareContext(); state.inventory.agents = newValue; inventoryStorage.save(state.inventory) }
     }
     var hasFetchedAgents: Bool { current.inventory.hasFetched }
-    func connectionState(for id: String) -> DeviceMonitorInventory.ConnectionState {
+    func connectionState(for id: String) -> DeviceManagementInventory.ConnectionState {
         current.inventory.connectionState(for: id)
     }
     func transportLabel(_ agent: ConsoleAgent) -> String {
@@ -123,7 +123,7 @@ import Combine
         catch {
             guard context == requestContext else { return }
             markUnknown()
-            message = DeviceMonitorFailure.message(for: error)
+            message = DeviceManagementFailure.message(for: error)
         }
     }
     @discardableResult func fetchAgents() async -> Bool {
@@ -224,7 +224,12 @@ import Combine
         struct List: Decodable { let agents: [ConsoleAgent] }
         let agents: [ConsoleAgent]
         if usesHostCatalog { agents = try await HakoAgents.list(refresh: true) }
-        else { agents = try JSONDecoder().decode(List.self, from: await authorized("list")).agents }
+        else {
+            let context = requestContext
+            let data = try await authentication.send("/api/v1/agents", method: "GET", body: nil, logSource: .devices)
+            guard context == requestContext else { throw CancellationError() }
+            agents = try JSONDecoder().decode(List.self, from: data).agents
+        }
         prepareContext()
         state.inventory.receive(agents)
         inventoryStorage.save(state.inventory)
@@ -273,7 +278,7 @@ import Combine
         } catch is CancellationError { return }
         catch {
             item = ConsoleCapabilityData(version: capability.version,
-                error: ConsoleAgentError(code: "query_failed", message: DeviceMonitorFailure.message(for: error)))
+                error: ConsoleAgentError(code: "query_failed", message: DeviceManagementFailure.message(for: error)))
         }
         guard context == requestContext, !Task.isCancelled else { return }
         var value = deviceData[agent.id] ?? ConsoleDeviceData()
@@ -304,7 +309,7 @@ import Combine
             }
             deviceData[agent.id]?.loaded = true
         } catch is CancellationError { }
-        catch { if context == requestContext { deviceData[agent.id]?.error = DeviceMonitorFailure.message(for: error) } }
+        catch { if context == requestContext { deviceData[agent.id]?.error = DeviceManagementFailure.message(for: error) } }
     }
 
     func watchLive(_ agent: ConsoleAgent, onSubscribed: @MainActor () -> Void) async throws {

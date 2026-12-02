@@ -5,7 +5,7 @@ import CryptoKit
 @MainActor final class KageAndroidStore: ObservableObject {
     private static var sessions: [String: KageAndroidStore] = [:]
     static func session(_ agent: ConsoleAgent) -> KageAndroidStore {
-        let client = DeviceMonitorClient.shared
+        let client = DeviceManagementClient.shared
         let key = client.requestContext + "\n" + agent.id
         if let value = sessions[key] { return value }
         let value = KageAndroidStore(agent: agent)
@@ -13,7 +13,7 @@ import CryptoKit
         return value
     }
     let agent: ConsoleAgent
-    private let client = DeviceMonitorClient.shared
+    private let client = DeviceManagementClient.shared
     private let context: String
     private let pendingKey: String
     @Published var inventory: KageAndroidInventory?
@@ -33,7 +33,7 @@ import CryptoKit
     private var screenshotOrder: [String] = []
     private var watching: [String: Task<Void, Never>] = [:]
     init(agent: ConsoleAgent) {
-        let client = DeviceMonitorClient.shared
+        let client = DeviceManagementClient.shared
         self.agent = agent; context = client.requestContext
         pendingKey = DeviceCardOrder.storageKey(server: client.serverURL, account: client.username, agent: agent.id, group: "android-pending")
         pending = (try? JSONDecoder().decode([String: String].self, from: UserDefaults.standard.data(forKey: pendingKey) ?? Data())) ?? [:]

@@ -49,6 +49,7 @@ struct InvestmentBookTests {
         try transfersMoveCashAsOneOperation()
         try depositsUseRecordedBalancesAndCashMovements()
         try balanceSheetKeepsDatedBalancesAndUsesInvestmentValuation()
+        try balanceSummaryUsesLatestConfirmedInvestment()
         try balanceHistoryFiltersAndReplaysEditedRecords()
         try investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth()
         try balanceTrendUsesEveryDailySnapshotBeforeFirstMonthClose()
@@ -912,6 +913,7 @@ struct InvestmentBookTests {
         precondition(before.assets == 300 && before.liabilities == 500 && before.net == -200)
         let missing = book.balanceSnapshot(on: second, today: second)
         precondition(missing.assets == nil && missing.liabilities == 450 && missing.net == nil)
+        book.dailySnapshots = book.makeDailySnapshots(through: third, rebuild: true)
         let after = book.balanceSnapshot(on: third, today: third)
         precondition(after.investment == book.portfolio(on: third)?.value && after.assets == 1000)
         precondition(after.liabilities == 0 && after.net == 1000)
@@ -968,6 +970,41 @@ struct InvestmentBookTests {
         precondition(remaining.map(\.after) == [150, 100])
         for change in remaining { try ledger.deleteRecord(change.manualRecord!.record, accountID: accountID) }
         precondition(ledger.accounts[0].id == accountID && ledger.accounts[0].records.isEmpty)
+    }
+
+    static func balanceSummaryUsesLatestConfirmedInvestment() throws {
+        let formatter = InvestmentBook.snapshotDateFormatter()
+        let close = formatter.date(from: "2026-11-30")!, yesterday = formatter.date(from: "2026-12-01")!
+        let today = formatter.date(from: "2026-12-02")!
+        let account = InvestmentAccount(name: "确认估值", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        try book.post(.init(day: close, kind: .deposit, amount: 100), accountID: account.id)
+        book.usesServerSnapshots = true
+        book.dailySnapshots = .init(through: yesterday, values: [
+            close: .init(value: 1000, gain: 0, valueUSD: 200),
+            yesterday: .init(value: 1200, gain: 200, valueUSD: 240)
+        ])
+        var sheet = InvestmentBalanceLedger()
+        try sheet.add("现金", category: .cash, amount: 300, at: close)
+        try sheet.add("负债", category: .liabilities, amount: 500, at: close)
+        try sheet.update(sheet.accounts[1].id, amount: 450, at: today)
+        book.balanceSheet = sheet
+        let summary = book.balanceSnapshot(on: today, today: today)
+        precondition(summary.investment == 1200 && summary.investmentDay == yesterday)
+        precondition(summary.assets == 1500 && summary.liabilities == 450 && summary.net == 1050)
+        precondition(summary.updatedAt == today && book.balanceUpdateDates(through: today, today: today)[.investments] == yesterday)
+        precondition(book.balanceSnapshot(on: close, today: today).investment == 1000)
+        let trend = book.balanceTrend(from: yesterday, through: today)
+        precondition(trend.first?.snapshot.investment == 1200 && trend.last?.snapshot.investment == nil,
+                     "The current summary may name its confirmed date; the historical trend must not invent today's point")
+        book.dailySnapshots?.values.removeValue(forKey: close)
+        precondition(book.balanceSnapshot(on: close, today: today).investment == nil, "Missing historical month-end cannot carry from another date")
+        book.dailySnapshots?.values[yesterday]?.valueUSD = nil
+        let missing = book.balanceSnapshot(on: today, today: today)
+        precondition(missing.investment == nil && missing.assets == nil && missing.liabilities == 450)
+        var manualOnly = InvestmentClosingPriceFixtures.book()
+        manualOnly.balanceSheet = sheet
+        precondition(manualOnly.balanceSnapshot(on: today, today: today).assets == 300)
     }
 
     static func investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth() throws {

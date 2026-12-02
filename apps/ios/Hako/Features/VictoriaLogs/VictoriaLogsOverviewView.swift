@@ -1,26 +1,18 @@
 import SwiftUI
-import Charts
 
 struct VLogsOverviewView: View {
     @ObservedObject var store: VLogsStore
     let active: Bool
     let showSearch: () -> Void
-    @State private var step = 0
-    @State private var grouping = VLogsTimelineGrouping.none
     @State private var inventory = VLogsOverviewInventory.groups
-    @State private var selectedTime: Date?
     @State private var expanded = false
     @State private var field: VLogsFacet?
     @State private var streamInfo = false
-    private var effectiveStep: Int { store.query.range.timelineSteps.contains(step) ? step : store.query.range.timelineDefaultStep }
-    private struct ChartWork: Hashable { let revision: UUID; let sources: [String]?; let range: VLogsRange; let window: VLogsWindow?; let step: Int; let active: Bool }
     private struct InventoryWork: Hashable { let revision: UUID; let sources: [String]?; let range: VLogsRange; let window: VLogsWindow?; let active: Bool; let inventory: VLogsOverviewInventory }
-    private var chartWork: ChartWork { .init(revision: store.revision, sources: store.query.sources, range: store.query.range, window: store.overviewMetrics?.window, step: effectiveStep, active: active) }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let metrics = store.overviewMetrics, let summary = store.summary, store.summaryIsCurrent {
                 metricsPanel(metrics)
-                timelinePanel(metrics)
                 HStack(spacing: 12) {
                     errorButton("服务端错误", count: summary.errors, status: "5xx")
                     errorButton("未授权请求", count: summary.unauthorized, status: "401")
@@ -30,11 +22,6 @@ struct VLogsOverviewView: View {
                 Text(metrics.window.title + "\n变化率对比前一个等长时段。来源与时间范围联动全部指标。")
                     .font(.caption2).foregroundStyle(.secondary)
             } else if !store.loading && store.error == nil { Text("正在准备日志统计…").foregroundStyle(.secondary) }
-        }
-        .task(id: chartWork) {
-            guard active, let window = store.overviewMetrics?.window else { return }
-            selectedTime = nil
-            await store.loadTimeline(step: effectiveStep, window: window)
         }
         .task(id: InventoryWork(revision: store.revision, sources: store.query.sources, range: store.query.range, window: store.overviewMetrics?.window, active: active, inventory: inventory)) {
             guard active, let window = store.overviewMetrics?.window else { return }
@@ -99,94 +86,6 @@ struct VLogsOverviewView: View {
                 if !compact { Text("较前一时段").foregroundStyle(.secondary) }
             }.font(.caption2).accessibilityLabel("较前一个等长时段\(change >= 0 ? "增加" : "减少")\(abs(change).formatted(.percent))")
         } else { Text("前一时段无日志").font(.caption2).foregroundStyle(.secondary) }
-    }
-    private func timelinePanel(_ metrics: VLogsOverviewMetrics) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack { Text("日志分布").font(.system(size: 15, weight: .semibold)); Spacer(); if store.timelineLoading { ProgressView().controlSize(.small) } }
-            HStack {
-                HStack(spacing: 5) {
-                    Text("粒度").foregroundStyle(.secondary)
-                    VLogsDropdown(title: "分布粒度", valueText: VLogsRange.stepTitle(effectiveStep), options: store.query.range.timelineSteps.map { .init(value: $0, title: VLogsRange.stepTitle($0)) }, selection: Binding(get: { effectiveStep }, set: { step = $0 }))
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 5) {
-                    Text("分组").foregroundStyle(.secondary)
-                    VLogsDropdown(title: "分布分组", valueText: grouping.rawValue, options: VLogsTimelineGrouping.allCases.map { .init(value: $0, title: $0.rawValue) }, selection: $grouping)
-                }
-            }.font(.system(size: 11))
-            if let error = store.timelineError {
-                Text(error).font(.footnote).foregroundStyle(.orange)
-                Button("重新读取分布") { step = effectiveStep; Task { await store.loadTimeline(step: effectiveStep, window: metrics.window) } }.font(.caption)
-            } else if let timeline = store.timeline, let points = try? timeline.points(grouping: grouping), let bars = try? VLogsTimeline.bars(points) {
-                distribution(points, bars: bars, window: timeline.window)
-            } else { ProgressView("正在读取时间分布…").font(.caption).frame(maxWidth: .infinity, minHeight: 180) }
-        }.vlogsPanel()
-    }
-    private func distribution(_ points: [VLogsTimeline.Point], bars: [VLogsTimeline.Bar], window: VLogsWindow) -> some View {
-        let series = Array(Set(points.filter { $0.count > 0 }.map(\.series))).sorted()
-        let selected = selectedTime.flatMap { time in points.first { $0.start <= time && time < $0.end } }
-        let selectedCount = points.filter { $0.bucket == selected?.bucket }.reduce(Int64(0)) { $0 + $1.count }
-        return VStack(alignment: .leading, spacing: 8) {
-            Chart(bars) { bar in
-                let point = bar.point
-                RectangleMark(xStart: .value("起点", bar.start), xEnd: .value("终点", bar.end),
-                              yStart: .value("基线", bar.lower), yEnd: .value("日志条数", bar.upper))
-                    .foregroundStyle(by: .value("分组", point.series))
-                    .opacity(selected == nil || selected?.bucket == point.bucket ? 1 : 0.55)
-                    .accessibilityLabel(point.start.formatted(date: .omitted, time: .standard) + " " + point.series)
-                    .accessibilityValue("\(point.count) 条")
-            }
-            .chartXScale(domain: window.start...window.end)
-            .chartYScale(domain: .automatic(includesZero: true))
-            .chartForegroundStyleScale(domain: series.isEmpty ? ["全部日志"] : series, range: (series.isEmpty ? ["全部日志"] : series).map(color))
-            .chartLegend(.hidden)
-            .chartXAxis {
-                AxisMarks(values: [window.start, window.start.addingTimeInterval(window.end.timeIntervalSince(window.start) / 2), window.end]) { _ in
-                    if window.end.timeIntervalSince(window.start) > 86400 { AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits)).font(.system(size: 11)) }
-                    else { AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)).font(.system(size: 11)) }
-                }
-            }
-            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { _ in AxisGridLine().foregroundStyle(.secondary.opacity(0.15)); AxisValueLabel().font(.caption2) } }
-            .chartYAxisLabel("条")
-            .chartXSelection(value: $selectedTime)
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    Color.clear.contentShape(Rectangle()).onTapGesture { location in
-                        guard let anchor = proxy.plotFrame else { return }
-                        let frame = geometry[anchor]
-                        guard frame.contains(location) else { return }
-                        selectedTime = proxy.value(atX: location.x - frame.minX, as: Date.self)
-                    }
-                }
-            }
-            .frame(height: 180)
-            if grouping != .none {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), alignment: .leading)], alignment: .leading, spacing: 6) {
-                    ForEach(series, id: \.self) { name in HStack(spacing: 4) { Circle().fill(color(name)).frame(width: 5, height: 5); Text(name).font(.caption2).foregroundStyle(.secondary).lineLimit(2) } }
-                }
-            }
-            if let selected {
-                ViewThatFits(in: .horizontal) {
-                    HStack { selectionLabel(selected, count: selectedCount); Spacer(minLength: 4); drillButton(selected) }
-                    VStack(alignment: .leading, spacing: 4) { selectionLabel(selected, count: selectedCount); drillButton(selected) }
-                }
-            } else { Text("点选柱子查看时段").font(.caption2).foregroundStyle(.secondary) }
-        }
-    }
-    private func selectionLabel(_ point: VLogsTimeline.Point, count: Int64) -> some View {
-        Text(point.start.formatted(date: .omitted, time: .standard) + "–" + point.end.formatted(date: .omitted, time: .standard) + " · \(count) 条").font(.caption2).monospacedDigit().foregroundStyle(.secondary)
-    }
-    private func drillButton(_ point: VLogsTimeline.Point) -> some View {
-        Button("查看日志 →") { store.overviewDrill(window: .init(start: point.start, end: point.end)); showSearch() }.font(.caption2)
-    }
-    private func color(_ series: String) -> Color {
-        if grouping == .none { return .blue }
-        if grouping == .status {
-            switch series { case "2xx": return .blue; case "101 升级": return .teal; case "4xx": return .orange; case "5xx": return .red; default: return .secondary }
-        }
-        let colors: [Color] = [.blue, .teal, .purple, .orange, .green, .indigo, .pink]
-        let hash = series.utf8.reduce(0) { ($0 * 31 + Int($1)) % 1009 }
-        return colors[hash % colors.count]
     }
     private func errorButton(_ title: String, count: Int64, status: String) -> some View {
         Button { store.overviewDrill(status: status); showSearch() } label: {

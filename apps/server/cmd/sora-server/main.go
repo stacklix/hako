@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"hako/server/internal/accesslog"
 	"hako/server/internal/server"
 )
 
@@ -46,11 +45,10 @@ func main() {
 }
 
 type fileConfig struct {
-	Username   string                 `json:"username"`
-	MasterKey  string                 `json:"masterKey"`
-	Agents     []server.AgentConfig   `json:"agents"`
-	Consoles   []server.ConsoleConfig `json:"consoles"`
-	AccessLogs accesslog.Config       `json:"accessLogs"`
+	Username  string                 `json:"username"`
+	MasterKey string                 `json:"masterKey"`
+	Agents    []server.AgentConfig   `json:"agents"`
+	Consoles  []server.ConsoleConfig `json:"consoles"`
 }
 
 func createConfig(path string) error {
@@ -118,7 +116,7 @@ func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "revoke-consoles" {
 		return server.RevokeConsoles(database, key)
 	}
-	app, err := server.New(server.Config{Database: database, MasterKey: key, Username: configuration.Username, Consoles: configuration.Consoles, PublicURL: env("HAKO_PUBLIC_URL", "http://localhost:8080"), TrustedProxies: os.Getenv("HAKO_TRUSTED_PROXIES"), Agents: configuration.Agents, AccessLogs: configuration.AccessLogs, NotificationWebDir: notificationWebDir(), NotificationDataDir: env("HAKO_NOTIFICATION_DATA_DIR", filepath.Join(dataDir, "notification-gateway"))})
+	app, err := server.New(server.Config{Database: database, MasterKey: key, Username: configuration.Username, Consoles: configuration.Consoles, PublicURL: env("HAKO_PUBLIC_URL", "http://localhost:8080"), TrustedProxies: os.Getenv("HAKO_TRUSTED_PROXIES"), Agents: configuration.Agents, NotificationWebDir: notificationWebDir(), NotificationDataDir: env("HAKO_NOTIFICATION_DATA_DIR", filepath.Join(dataDir, "notification-gateway"))})
 	if err != nil {
 		return err
 	}

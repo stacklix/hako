@@ -2,13 +2,8 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"net/http"
-	"net/url"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"hako/server/internal/dbschema"
@@ -43,55 +38,13 @@ func (s *Server) adminDatabaseSchemas(w http.ResponseWriter, r *http.Request) {
 		notifications = describe(notifications.Name, notifications.File, schema, err)
 	}
 
-	accessFile := s.config.Database + ".access.db"
-	access := databaseInfo{Name: "访问日志", File: filepath.Base(accessFile), Status: "not_created", ExpectedVersion: dbschema.CurrentVersion}
-	if s.accessLogs != nil {
-		schema, err := s.accessLogs.DatabaseSchema(ctx)
-		access = describe(access.Name, accessFile, schema, err)
-	} else if s.config.Database != ":memory:" {
-		// A disabled scanner can still have a database from an earlier deployment.
-		schema, err := inspectInactiveDatabase(r, accessFile)
-		if !errors.Is(err, os.ErrNotExist) {
-			access = describe(access.Name, accessFile, schema, err)
-		}
-	}
-
 	investmentSchema, err := dbschema.Inspect(ctx, s.investment)
 	investment := describe("投资记账", "investment.sqlite", investmentSchema, err)
 	investment.ExpectedVersion = investmentSchemaVersion
-	main.ID, notifications.ID, access.ID, investment.ID = "main", "notifications", "access", "investment"
+	main.ID, notifications.ID, investment.ID = "main", "notifications", "investment"
 	respond(w, http.StatusOK, map[string]any{
-		"databases": []databaseInfo{main, notifications, access, investment},
+		"databases": []databaseInfo{main, notifications, investment},
 	})
-}
-
-func inspectInactiveDatabase(r *http.Request, path string) (dbschema.Schema, error) {
-	db, err := openInactiveDatabase(path)
-	if err != nil {
-		return dbschema.Schema{}, err
-	}
-	defer db.Close()
-	return dbschema.Inspect(r.Context(), db)
-}
-
-func openInactiveDatabase(path string) (*sql.DB, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(absolute); err != nil {
-		return nil, err
-	}
-	uriPath := filepath.ToSlash(absolute)
-	if !strings.HasPrefix(uriPath, "/") {
-		uriPath = "/" + uriPath
-	}
-	dsn := url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", dsn.String())
-	if err != nil {
-		return nil, err
-	}
-	return db, nil
 }
 
 func (s *Server) adminDatabaseQuery(w http.ResponseWriter, r *http.Request) {
@@ -121,22 +74,6 @@ func (s *Server) adminDatabaseQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result, err = s.notifications.DatabaseQuery(ctx, input.SQL, input.Limit, input.Offset)
-	case "access":
-		if s.accessLogs != nil {
-			result, err = s.accessLogs.DatabaseQuery(ctx, input.SQL, input.Limit, input.Offset)
-		} else {
-			if s.config.Database == ":memory:" {
-				reject(w, 409, "database_unavailable")
-				return
-			}
-			db, openErr := openInactiveDatabase(s.config.Database + ".access.db")
-			if openErr != nil {
-				reject(w, 409, "database_unavailable")
-				return
-			}
-			defer db.Close()
-			result, err = dbschema.Query(ctx, db, input.SQL, input.Limit, input.Offset)
-		}
 	default:
 		reject(w, 404, "database_not_found")
 		return

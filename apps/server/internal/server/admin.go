@@ -28,7 +28,7 @@ type adminSession struct {
 
 func (s *Server) adminRoutes() {
 	s.mux.HandleFunc("GET /consilium", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/consilium/", http.StatusSeeOther) })
-	pages := map[string]string{"/consilium/": "index.html", "/consilium/agents": "index.html", "/consilium/access-logs": "index.html", "/consilium/applications": "index.html", "/consilium/system": "index.html", "/consilium/notifications": "index.html", "/consilium/notifications/overview": "index.html", "/consilium/notifications/channels": "index.html", "/consilium/notifications/bots": "index.html", "/consilium/notifications/messages": "index.html", "/consilium/notifications/webhooks": "index.html", "/consilium/notifications/settings": "index.html", "/consilium/app.js": "app.js", "/consilium/access-logs.js": "access-logs.js", "/consilium/applications.js": "applications.js", "/consilium/style.css": "style.css", "/consilium/sora-logo.svg": "sora-logo.svg",
+	pages := map[string]string{"/consilium/": "index.html", "/consilium/agents": "index.html", "/consilium/applications": "index.html", "/consilium/system": "index.html", "/consilium/notifications": "index.html", "/consilium/notifications/overview": "index.html", "/consilium/notifications/channels": "index.html", "/consilium/notifications/bots": "index.html", "/consilium/notifications/messages": "index.html", "/consilium/notifications/webhooks": "index.html", "/consilium/notifications/settings": "index.html", "/consilium/app.js": "app.js", "/consilium/applications.js": "applications.js", "/consilium/style.css": "style.css", "/consilium/sora-logo.svg": "sora-logo.svg",
 		"/consilium/investment": "index.html", "/consilium/investment.js": "investment.js",
 		"/consilium/workshop": "index.html", "/consilium/workshop.js": "workshop.js", "/consilium/workshop.css": "workshop.css", "/consilium/workshop-commands.js": "workshop-commands.js"}
 	for view := range investmentAdminTables {
@@ -64,10 +64,6 @@ func (s *Server) adminRoutes() {
 	s.mux.HandleFunc("GET /consilium/api/session", s.admin(s.adminCurrent))
 	s.mux.HandleFunc("POST /consilium/api/logout", s.admin(s.adminLogout))
 	s.mux.HandleFunc("GET /consilium/api/agents", s.admin(s.adminAgents))
-	s.mux.HandleFunc("GET /consilium/api/access-logs", s.admin(s.adminAccessLogs))
-	s.mux.HandleFunc("GET /consilium/api/access-logs/hour", s.admin(s.adminAccessLogHour))
-	s.mux.HandleFunc("GET /consilium/api/access-logs/rankings", s.admin(s.adminAccessLogRankings))
-	s.mux.HandleFunc("GET /consilium/api/access-logs/records", s.admin(s.adminAccessLogRecords))
 	s.mux.HandleFunc("POST /consilium/api/agents", s.admin(s.registerAgent))
 	s.mux.HandleFunc("PATCH /consilium/api/agents/{id}/data-query", s.admin(s.adminAgentDataPermission))
 	s.mux.HandleFunc("DELETE /consilium/api/agents/{id}", s.admin(s.adminDeleteAgent))
@@ -168,7 +164,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		// Passive polling does not extend an idle administrator's session.
 		passiveWorkshop := r.URL.Path == "/consilium/api/workshop/calls" && r.Header.Get("X-Hako-Passive") == "1"
-		if !passiveWorkshop && (r.Method != http.MethodGet || (r.URL.Path != "/consilium/api/agents" && !strings.HasPrefix(r.URL.Path, "/consilium/api/access-logs") && !strings.HasPrefix(r.URL.Path, "/consilium/api/notifications/") && !strings.HasPrefix(r.URL.Path, "/consilium/api/workshop/"))) {
+		if !passiveWorkshop && (r.Method != http.MethodGet || (r.URL.Path != "/consilium/api/agents" && !strings.HasPrefix(r.URL.Path, "/consilium/api/notifications/") && !strings.HasPrefix(r.URL.Path, "/consilium/api/workshop/"))) {
 			ss.LastUsed = time.Now()
 			s.adminSessions[id] = ss
 		}

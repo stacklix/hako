@@ -1,4 +1,4 @@
-# 设备监控协议 v4
+# 设备管理协议 v4
 
 单用户、多设备。Agent 是跨平台的设备代理角色，Windows 实现名为 Kage，Android 实现名为 Doppel；iOS 为 Console，服务端为 Hako 统一后端，设备管理是其中的业务模块。各端独立实现协议，不共享代码包。
 
@@ -32,7 +32,7 @@ iOS 使用 `wss://<服务器>/ws/console/agents`，升级请求使用主应用�
 | `POST /api/v1/agents` | 登记 Agent，正文 `name,publicKeyPem`，ID 自动生成；需 Console DPoP 会话认证，成功返回 201 和 `id,keyId` |
 | `POST /api/v1/agents/{id}/requests` | 转发通用动作请求，默认最多等待 10 秒 |
 
-iOS「设备监控 → 添加 Agent」和网页登记入口只填写名称及公钥，支持粘贴或导入 Agent 导出的 RSA 公钥；添加成功立即生效并刷新设备列表，无需重启服务端。两者共用校验、持久化及并发锁。未提供或提供空 `id` 时，服务端使用密码学随机数生成 5 位唯一 ID，只含大写字母和数字，以字母开头（如 `A7K2Q`），发生重号时重新生成，并与公钥一同持久化，重启后保留；客户端使用响应中的 `id` 定位设备。接口仍接受可选的显式 `id`，格式为 `[A-Z][A-Z0-9]{0,4}`，即 1–5 位大写字母或数字且以字母开头。登记和去重在同一把锁内完成，避免并发重号。名称非空且最多 100 个 UTF-8 字节，接受单个 SPKI 或 PKCS#1 PEM RSA 2048–8192 位公钥，不接受私钥或文件路径。请求上限 16 KiB。重复公钥或显式 ID 返回 409 `duplicate_agent`，非法设备或公钥返回 400 `invalid_public_key_or_device`，存储失败返回 503 `storage_unavailable`，无法分配 ID 时返回 503 `device_id_unavailable`。iOS 在发送前拒绝私钥并校验输入；登记成功但列表刷新失败时使用响应 ID 保留新增设备并提示刷新，不再次提交。请求超时或断网时结果可能未确认，应先刷新列表。需同步更新服务端和 iOS。
+iOS「设备管理 → 添加 Agent」和网页登记入口只填写名称及公钥，支持粘贴或导入 Agent 导出的 RSA 公钥；添加成功立即生效并刷新设备列表，无需重启服务端。两者共用校验、持久化及并发锁。未提供或提供空 `id` 时，服务端使用密码学随机数生成 5 位唯一 ID，只含大写字母和数字，以字母开头（如 `A7K2Q`），发生重号时重新生成，并与公钥一同持久化，重启后保留；客户端使用响应中的 `id` 定位设备。接口仍接受可选的显式 `id`，格式为 `[A-Z][A-Z0-9]{0,4}`，即 1–5 位大写字母或数字且以字母开头。登记和去重在同一把锁内完成，避免并发重号。名称非空且最多 100 个 UTF-8 字节，接受单个 SPKI 或 PKCS#1 PEM RSA 2048–8192 位公钥，不接受私钥或文件路径。请求上限 16 KiB。重复公钥或显式 ID 返回 409 `duplicate_agent`，非法设备或公钥返回 400 `invalid_public_key_or_device`，存储失败返回 503 `storage_unavailable`，无法分配 ID 时返回 503 `device_id_unavailable`。iOS 在发送前拒绝私钥并校验输入；登记成功但列表刷新失败时使用响应 ID 保留新增设备并提示刷新，不再次提交。请求超时或断网时结果可能未确认，应先刷新列表。需同步更新服务端和 iOS。
 
 ## 命令与能力
 
@@ -64,7 +64,7 @@ iOS 在设备详情新增「进程」页，顶部显示系统 CPU、内存使用
 
 ## Windows SSH 终端
 
-iOS 在「设备监控 → 设备详情 → 终端」中配置 Windows OpenSSH 账号和密码。首次连接自动读取主机密钥 SHA256 指纹并展示确认界面；可在 Windows 上运行 `ssh-keygen -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"` 核对默认 Ed25519 主机密钥指纹。点击「信任并连接」后，先将指纹保存到 iPhone 的设备专属钥匙串，再重新建立连接，严格校验指纹后进行 SSH 密码认证。取消确认不保存指纹、不登录 Windows；钥匙串保存失败也不会继续登录。后续连接自动校验，指纹变化时中止，不自动覆盖已信任指纹。重装系统或重建主机密钥后，可在 SSH 设置中明确清除已信任指纹，保存后重新核对。
+iOS 在「设备管理 → 设备详情 → 终端」中配置 Windows OpenSSH 账号和密码。首次连接自动读取主机密钥 SHA256 指纹并展示确认界面；可在 Windows 上运行 `ssh-keygen -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"` 核对默认 Ed25519 主机密钥指纹。点击「信任并连接」后，先将指纹保存到 iPhone 的设备专属钥匙串，再重新建立连接，严格校验指纹后进行 SSH 密码认证。取消确认不保存指纹、不登录 Windows；钥匙串保存失败也不会继续登录。后续连接自动校验，指纹变化时中止，不自动覆盖已信任指纹。重装系统或重建主机密钥后，可在 SSH 设置中明确清除已信任指纹，保存后重新核对。
 
 Console 通过 DPoP 认证访问 `GET /ws/console/agents/terminal/{id}`。服务端经已认证的 Windows Agent 连接目标设备的 `127.0.0.1:22`，申请交互式 PTY 并执行固定命令 `powershell.exe -NoLogo`。SSH 登录信息仅用于本次连接，服务端不持久化登录信息或终端内容。每台设备同时只支持一个终端；详情内切换标签保留会话，离开设备详情、App 进入后台、客户端断线或 Agent 下线时关闭会话。
 
@@ -100,7 +100,7 @@ iOS 发送 WebSocket `request` 消息，原有 Console HTTP 接口 `POST /api/v1
 
 ## 实时刷新
 
-iOS 在设备详情勾选「实时刷新」后连接 `/ws/console/agents/live/{id}`，同样使用 DPoP 会话认证。服务端发送 `ready` 后，成功订阅返回 `{"type":"subscribed"}`，失败返回 `type: "error"`、`status` 和 `body`。勾选默认关闭。取消勾选、离开详情或进入后台会关闭订阅，回到前台时恢复仍勾选的订阅。设备列表定时更新、详情的进入和下拉刷新仍可发起普通 WebSocket 查询。
+iOS 在设备详情勾选「实时刷新」后连接 `/ws/console/agents/live/{id}`，同样使用 DPoP 会话认证。服务端发送 `ready` 后，成功订阅返回 `{"type":"subscribed"}`，失败返回 `type: "error"`、`status` 和 `body`。勾选默认关闭。取消勾选、离开详情或进入后台会关闭订阅，回到前台时恢复仍勾选的订阅。设备列表在进入页面或手动刷新时使用 `GET /api/v1/agents` HTTP 查询，不进行定时轮询；详情的进入和下拉刷新仍通过共享 WebSocket 发送设备查询命令。
 
 首个订阅触发 `{"type":"telemetry_start","id":"…"}`，末个订阅结束时发送 `telemetry_stop`，使用同一个 `id`。Agent 在此期间发送 `telemetry_update`，包含订阅 `id`、设备选择推送的 `method`、`version`，以及二选一的 `result` 或 `error`。服务器按设备转发给订阅方，将 `type` 改为 `update` 并省略内部订阅 ID。并发订阅共用 Agent 的采集任务，较慢的连接按能力接收最新数据。
 
@@ -120,13 +120,13 @@ Windows Agent 在约 1 秒采样窗口前后读取 `GetIfTable2` 的 64 位收�
 
 ### Agent 版本信息
 
-设备监控配置页按所选设备调用 `admin.agent.versions` v1，参数为 `{}`。守护进程返回 `currentVersion`、`currentBuild`、`minimumServerVersion`、`latestVersion`、`latestBuildId`、`latestCheckedAt` 和 `latestCheckState`，无需主进程运行。`minimumServerVersion` 的前两段指定兼容版本线，补丁版本为下限。
+设备管理配置页按所选设备调用 `admin.agent.versions` v1，参数为 `{}`。守护进程返回 `currentVersion`、`currentBuild`、`minimumServerVersion`、`latestVersion`、`latestBuildId`、`latestCheckedAt` 和 `latestCheckState`，无需主进程运行。`minimumServerVersion` 的前两段指定兼容版本线，补丁版本为下限。
 
-最新版本来自守护进程配置的发布源，只查询发布元数据，不下载或安装产物。`latestCheckState` 为 `available`、`no_release` 或 `unavailable`；后两种情况下最新版本和构建号为空，不使用当前版本代替。成功检查缓存 5 分钟，查询失败缓存 30 秒。此信息属于设备监控，不加入主应用设置或服务端业务协议。
+最新版本来自守护进程配置的发布源，只查询发布元数据，不下载或安装产物。`latestCheckState` 为 `available`、`no_release` 或 `unavailable`；后两种情况下最新版本和构建号为空，不使用当前版本代替。成功检查缓存 5 分钟，查询失败缓存 30 秒。此信息属于设备管理，不加入主应用设置或服务端业务协议。
 
 ### 服务监控与手工启动
 
-设备详情的「服务」页签（标题「服务监控」）通过 `admin.services.status` v1 由守护进程读取用户目录的 `.codex/server.json`。参数为 `{}`，独立于 `query.all`；开启实时刷新后约每 10 秒更新。每次查询重新读取文件，登记增删即时生效。Windows 本机设备监控的「服务监控」页签也通过守护进程调用这两项管理能力。
+设备详情的「服务」页签（标题「服务监控」）通过 `admin.services.status` v1 由守护进程读取用户目录的 `.codex/server.json`。参数为 `{}`，独立于 `query.all`；开启实时刷新后约每 10 秒更新。每次查询重新读取文件，登记增删即时生效。Windows 本机设备管理的「服务监控」页签也通过守护进程调用这两项管理能力。
 
 登记格式为 `{"version":1,"services":[{"name":"example","port":8000,"description":"示例服务","workingDirectory":"C:\\apps\\example","startCommand":"python server.py --port 8000"}]}`。每个服务必须登记唯一名称、端口和可重复使用的 PowerShell 启动命令 `startCommand`，需要相对路径时登记绝对 `workingDirectory`。启动命令应固定绑定已登记端口，不存密码、Token 等秘密。没有启动命令的条目仍可监控，不能通过页面启动。Agent 不根据脚本名猜测启动命令，也不在页面接收任意命令或可执行路径。
 

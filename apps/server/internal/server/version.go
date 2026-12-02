@@ -3,7 +3,7 @@ package server
 import "net/http"
 
 const (
-	releaseVersion      = "0.11.0"
+	releaseVersion      = "0.11.1"
 	minimumIOSVersion   = "0.11.0"
 	minimumAgentVersion = "1.6.10"
 )

@@ -6,7 +6,7 @@ import SwiftUI
         var id: String { switch self { case .add: "add"; case .edit(let agent): agent.id } }
     }
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @State private var editor: Editor?
     @State private var scope = ""
     @State private var error: String?

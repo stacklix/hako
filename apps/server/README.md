@@ -24,7 +24,6 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 
 ## 功能概览
 
-服务端还支持定时扫描 Caddy 访问日志，在管理页查看每域名每小时访问量、来源 IP 及其 UA/URL 排行，以及正常响应／异常响应URL 与来源排行，统计独立持久化。
 
 管理控制台的「代码工坊」（`/consilium/workshop`）通过已连接电脑上的 Codex 管理编程会话。页面提供独立的项目／会话菜单，支持电脑切换、搜索、会话历史分页、新建、归档与恢复、文字和图片输入、实时回复、排队消息的编辑／取消／立即追加、任务停止、审批与问题回答，以及模型、推理强度、速度和权限选择。项目内的「快捷命令」使用独立命令执行器，支持执行、超时、后台子进程选项、历史日志与停止。HTML 原型采用隔离的静态预览。任务和执行历史保存在电脑，网页关闭不停止任务；浏览器中的未发送草稿、附件、会话设置和命令编辑内容仅在当前页面内保留，刷新或退出登录后清除。
 
@@ -34,9 +33,9 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 
 ### 数据管理
 
-后台「系统管理 → 数据管理」（`/consilium/system/data`）采用三栏布局：主菜单、数据库及表、数据工作区。工作区可在「数据」和「表结构」之间切换，结构包括字段类型、NULL 约束、默认值、主键、生成列及建表和索引 SQL。支持服务端主库、通知网关、访问日志与投资记账库；未启用或尚未创建的库会显示对应状态。主库中加密保存的内容仍以 BLOB 展示，不在页面解密。
+后台「系统管理 → 数据管理」（`/consilium/system/data`）采用三栏布局：主菜单、数据库及表、数据工作区。工作区可在「数据」和「表结构」之间切换，结构包括字段类型、NULL 约束、默认值、主键、生成列及建表和索引 SQL。支持服务端主库、通知网关与投资记账库；未启用或尚未创建的库会显示对应状态。主库中加密保存的内容仍以 BLOB 展示，不在页面解密。
 
-`GET /consilium/api/system/databases` 返回带稳定 ID 的数据库清单、表及字段结构；`POST /consilium/api/system/databases/{database}/query` 接受 `sql`、`limit` 和 `offset`，其中数据库 ID 为 `main`、`notifications`、`access` 或 `investment`。查询仅支持单条只读 SELECT / WITH，不执行写入、DDL、PRAGMA、ATTACH 或多语句。沿用后台 Cookie、同源与 CSRF 校验；查询执行计入用户操作。服务端版本为 `0.6.2`，两端最低版本不变。
+`GET /consilium/api/system/databases` 返回带稳定 ID 的数据库清单、表及字段结构；`POST /consilium/api/system/databases/{database}/query` 接受 `sql`、`limit` 和 `offset`，其中数据库 ID 为 `main`、`notifications` 或 `investment`。查询仅支持单条只读 SELECT / WITH，不执行写入、DDL、PRAGMA、ATTACH 或多语句。沿用后台 Cookie、同源与 CSRF 校验；查询执行计入用户操作。服务端版本为 `0.6.2`，两端最低版本不变。
 
 默认每页 100 行，可选 50 / 100 / 200 行；接口范围为 1–200 行、offset 为 0–1,000,000，执行时间最多 5 秒。结果返回列名、行数据及 `hasMore`，64 位整数以字符串返回以保留精度，BLOB 显示字节数，超长文本截断到约 8 KiB 并标记，单页内容最多 2 MiB。翻页沿用上次执行的 SQL；编辑后需重新执行。跨页期间数据可能变化，需要固定顺序时在 SQL 中指定 ORDER BY。
 
@@ -45,7 +44,6 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 - `cmd/sora-server/` 读取运行配置并启动 HTTP 服务。
 - `internal/server/` 注册路由并处理认证、OIDC、管理 API 和设备信任。随 Go 二进制嵌入的管理页资源位于 `internal/server/web/`。
 - `internal/agent/` 管理已认证的 Agent 连接、请求、遥测订阅和 SSH 通道。
-- `internal/accesslog/` 负责访问日志采集、SQLite 存储和查询。
 - `internal/notify/` 负责通知网关。单独构建的通知前端位于 `web/notifications/`。
 
 ## Docker 部署
@@ -169,7 +167,7 @@ Webhook 使用 `POST /webhook/notifications/{token}`。每次请求都必须通�
 
 ## Web 管理页
 
-左侧菜单分别打开独立页面：「设备代理」位于 `/consilium/agents`，「访问日志」位于 `/consilium/access-logs`；`/consilium/` 默认显示设备代理。页面支持直接访问、刷新和浏览器前进/后退，共用管理登录状态，且只加载和定时刷新当前页面的数据。
+左侧菜单分别打开独立页面：「设备代理」位于 `/consilium/agents`，「应用管理」位于 `/consilium/applications`；`/consilium/` 默认显示设备代理。页面支持直接访问、刷新和浏览器前进/后退，共用管理登录状态，且只加载和定时刷新当前页面的数据。
 
 1. 在 Hako iOS「设置 → 服务器与登录」使用本机密钥登录 Console。
 2. 浏览器打开 `https://你的服务地址/consilium/`，显示二维码和六位确认码。
@@ -192,55 +190,6 @@ Webhook 使用 `POST /webhook/notifications/{token}`。每次请求都必须通�
 管理页使用 HttpOnly、SameSite=Strict 的独立会话 Cookie，HTTPS 下启用 Secure 和 `__Host-`；修改请求还校验 origin 和 CSRF。网页会话闲置 30 分钟、登录 12 小时、主动退出或服务重启后失效，状态轮询不续期。网页还绑定批准它的 Console 会话：Console 退出、被撤销或重新主动登录替换旧会话后，关联网页会话失效。Console 长期凭据不会传给网页。
 
 iOS「设置 → 服务器与登录 → 已登录设备」统一显示 Console 和有效的网页管理端登录，网页项显示浏览器、登录时间及最近活动时间，可下拉刷新。点击「移除网页登录」可单独撤销所选浏览器会话，该浏览器下次请求即需要重新扫码；其他网页和手机的登录不受影响。此功能需要同步更新服务端和 iOS。网页不提供登录会话列表，手机及网页登录会话统一在 iOS 中管理。
-
-## Caddy 访问日志统计
-
-管理页的「访问日志」提供最近 1 小时、3 小时、6 小时、12 小时、1 天、3 天、7 天七档滚动时间区间，默认最近 1 天。通过域名下拉框选择域名，查看该域名在整个所选区间内的访问量、正常响应和异常响应次数与排行。各项排行均为请求数 Top 10，同次数按值排序：
-
-- 来源客户端 IP；展开每个 IP 查看该 IP 的正常响应 URL Top 10、异常响应 URL Top 10 和 User Agent 排行。两类 URL 各自独立排序并截取前十；正常响应为 101、200–299、304，其余有效状态码均为异常响应。同一 URL 可分别出现在两类中，各自只计对应状态的请求。
-- 当前域名、小时的访问 URL 排行。
-- 正常响应 URL：按域名统计 101、200–299、304 请求，独立取 Top 10，沿用所选时间范围或小时筛选。
-- 异常响应 URL；展开每个页面查看该页面的来源 IP 和 User Agent 排行。
-- 当前域名、小时全部异常响应请求的 IP、User Agent 排行。
-
-在 `config/server.json` 增加配置，重启服务生效：
-
-```json
-"accessLogs": {
-  "directory": "/app/caddy-logs",
-  "scanIntervalSeconds": 60,
-  "timezone": "Asia/Shanghai"
-}
-```
-
-`directory` 留空或省略则关闭统计；扫描间隔和时区省略时默认为 60 秒、UTC。扫描间隔允许 1–86400 秒，时区使用 IANA 名称。统计固定只保留最近 7×24 小时，不再提供保留天数配置，旧配置中的 `retentionDays` 字段会被忽略。原生部署填写本机目录；相对目录基于服务启动工作目录。Docker 部署在 Compose 的 `volumes` 中取消日志挂载示例的注释，或增加实际目录：
-
-```yaml
-- /var/log/caddy:/app/caddy-logs:ro
-```
-
-容器 UID 10001 需要对日志目录具有遍历权限、对文件具有读取权限；Caddy 的文件权限及轮转后权限也应保持可读。目录不存在或文件不可读时，服务继续运行，管理页显示扫描错误，之后定时重试。扫描器不修改 Caddy 日志。Caddy 需启用逐行 JSON 访问日志，示例见 [deploy/Caddyfile.example](deploy/Caddyfile.example)，日志结构及轮转配置参见 [Caddy 日志文档](https://caddyserver.com/docs/logging)和 [log 指令](https://caddyserver.com/docs/caddyfile/directives/log)。每个要统计的站点均需启用访问日志。
-
-扫描递归读取 `.log`、`.json`、`.jsonl` 及其轮转文件（如 `.log.1`、`access-时间.log.gz`），支持 gzip，忽略符号链接和其他扩展名。首次启动导入保留期内已有日志，之后增量读取；每 1000 行将计数和读取位置在同一事务中提交，重启后续读。用首个完整日志行的 SHA-256 识别文件，因此相同日志的重命名、gzip 压缩及副本共享读取进度。应使用 Caddy 默认的重命名轮转方式；保留首行但改写、截短后续内容的文件会报错并停止读取该文件，以避免重复计数。日志须保持原有逐行记录，多个独立文件不应刻意复用相同首行。不支持 zstd 或自定义文本日志格式。
-
-时间依据日志 `ts`，支持 Unix 秒数（含小数）及 RFC3339 字符串，按配置时区的整点归组；夏令时重复小时以 UTC offset 区分。持久化计数保留秒级时间粒度，滚动区间从服务端当前时间向前计算，边界精确到秒，小时行只包含落在该区间内的请求。域名使用 `request.host`，统一小写、忽略端口和末尾的点；客户端 IP 优先使用 Caddy 的 `request.client_ip`，无有效值时使用 `request.remote_ip`，两者无效时标记为 `(unknown)`；不另外解析转发头。Caddy 位于代理之后时，应先在 Caddy 配置可信代理。User Agent 来自 `request.headers.User-Agent`，缺失标记为 `(unknown)`。URL 使用 `request.uri` 的路径，忽略查询参数；访问量包含所有有效 HTTP 状态，正常响应排行仅计算 `status IN (101,304) OR (200 <= status < 300)`，异常响应排行计算其余有效状态码（包括 301、302、307、308、4xx、5xx）。非法记录会跳过并计数，未写完的一行留到下次扫描；超过 1 MiB 的记录跳过，首行超限则该文件报错。七天前及明显未来（超过下一小时）的记录不导入，未来记录在查询时间到达之前不显示。
-
-接口使用 `success`（101、200–299、304）和 `nonSuccess`（其余有效状态码）计数，满足 `visits = success + nonSuccess`；排行字段为 `successURLs`、`nonSuccessPages`、`nonSuccessIPs`、`nonSuccessUserAgents`，IP 内分为 `successURLs` 与 `nonSuccessURLs`。不再返回旧的 4xx 字段；服务端和 iOS 须同步更新。已有统计按状态码保存，可直接按新口径查询，无需重建统计库。
-
-统计和读取进度保存在数据目录的 `hako.db.access.db`（SQLite），与认证数据库分开，避免扫描占用认证写入连接。该统计库保存未加密的域名、IP、UA、URL 路径及聚合计数，不保存原始日志、请求头或查询参数；应与日志一样限制数据目录访问。启用统计的服务启动时，以及每轮扫描结束时，删除早于当前时间七天的统计记录；读取进度保留以防老日志重复导入。清理统计不会删除原始 Caddy 日志。SQLite 可复用清理后的空间，文件不会立即缩小。备份时停止服务并备份整个数据目录；删除统计库会从现存日志重新导入，已删除日志无法恢复。更改统计时区时，需停止服务，删除统计库及其 `-wal`/`-shm` 附属文件后重建，原认证库保持不变。
-
-查询接口均要求现有网页登录 Cookie：`GET /consilium/api/access-logs?rangeHours=24&domain=example.com` 返回扫描状态、起止时间、域名区间合计及小时访问量，`rangeHours` 仅允许 `1,3,6,12,24,72,168`，默认 24，日期参数已移除；`GET /consilium/api/access-logs/rankings?domain=example.com&rangeHours=24` 返回区间排行；`GET /consilium/api/access-logs/hour?domain=example.com&hour=<RFC3339整点>&rangeHours=24` 返回该小时落在区间内的排行。列表返回的 RFC3339 `from,to` 可原样传给排行接口，使列表和详情沿用相同时间边界；服务器始终限制最长七天、过滤过期记录。列表最多返回 2000 个域名/小时组合，超限时提示按域名筛选；区间合计不受该行数上限影响，无记录的小时不生成零值行。页面每分钟及手动刷新时读取统计，不触发额外扫描，也不延长网页登录的闲置有效期。列表和详情各自在同一数据库快照中读取。
-
-经迁移版升级的小时级历史使用小时起点作为记录时间，部分小时边界的统计仍为小时精度。若要从现存日志重新获得精确时间，可停服后只重建统计库；新导入记录均使用秒级时间。
-
-
-### 按条件查询全部访问记录
-
-管理页访问日志的「按 IP / 路径 / 状态码查询全部记录」与 iOS 访问统计中的同名入口支持组合筛选：域名、来源 IP 及 HTTP 状态码为精确匹配，URL 路径忽略末尾斜杠（`/blog`、`/blog/` 等效，但不匹配 `/blog/post`），留空不限；指定起止时间，最多查询最近 7 天已入库的数据。URL 路径不包含查询参数。同一个路径返回的不同状态码分别显示，可用来核对正常响应／异常响应分类。
-
-只读接口为 `GET /consilium/api/access-logs/records`（管理会话）和 `GET /api/v1/access-logs/records`（Console DPoP）。参数为 `domain`、`ip`、`path`、`status`、`from`、`to`、`rangeHours`、`limit`、`offset`；时间使用 RFC3339，自定义最多 7 天窗口传 `rangeHours=168`，状态码为 100–599 整数。默认每页 200 条，`limit` 为 1–500，按时间倒序、其余维度排序翻页，无 Top 10 或总条数截断。
-
-响应含 `rows`、`requests`（匹配请求次数）、`totalRows`（匹配聚合记录数）、`hasMore`、`from`、`to` 和 `timezone`。每行包含 `time`、`domain`、`status`、`ip`、`path`、`userAgent`、`count`。相同秒、域名、状态码、IP、路径及 UA 的请求已合并成计数，历史原始日志全文、查询参数和请求头无法从统计库恢复。分页沿用服务端返回的固定起止时间，持续入库或保留期清理可能改变记录总量，重新查询获取最新结果。未启用采集返回 409，非法条件返回 400。
 
 ## 第三方应用（iLinker）扫码登录
 
@@ -306,12 +255,6 @@ docker compose up -d server
 ```
 
 这不会删除已登记公钥，用户仍可主动用合法设备重新登录。设备遗失时应同时移除对应公钥。
-
-### App 只读访问统计
-
-iOS 云服务器子应用通过 `GET /api/v1/access-logs`、`GET /api/v1/access-logs/rankings`、`GET /api/v1/access-logs/hour` 读取与管理页相同的统计结果及筛选参数。三个入口均要求现有 Console 的 DPoP 访问令牌、设备证明和已登记公钥；不接受管理页 Cookie 代替设备认证，不开放写入或扫描操作，响应禁止缓存。会话撤销、公钥移除、令牌续期规则沿用其他 App API。
-
-App 默认使用已配置并登录的 Hako 服务器，自动展示全部域名的访问统计，无需单独配置或关联域名；详情页的域名筛选只控制查看范围。已登记的 Console 属于可信管理客户端，可查询该服务端的全部访问统计。不要将 Console 公钥分发给仅应访问个别域名的非管理员。
 
 ## 本地开发与验证
 

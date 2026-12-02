@@ -154,16 +154,14 @@ struct InvestmentProfitCalendar: View {
     }
 
     private func days(_ month: InvestmentProfitCalendarData.Month, gains: [Date: Decimal]) -> some View {
-        let offset = (calendar.component(.weekday, from: month.start) + 5) % 7
-        let count = calendar.range(of: .day, in: .month, for: month.start)!.count
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
             ForEach(Array("一二三四五六日"), id: \.self) {
                 Text(String($0)).font(.caption2).foregroundStyle(.secondary)
             }
-            ForEach(0..<offset, id: \.self) { _ in Color.clear.frame(height: 44) }
-            ForEach(0..<count, id: \.self) { index in
-                let day = InvestmentBook.addDays(index, to: month.start)
-                dayTile(day, label: index + 1, gain: gains[day])
+            ForEach(month.cells) { cell in
+                if let day = cell.day {
+                    dayTile(day, label: calendar.component(.day, from: day), gain: gains[day])
+                } else { Color.clear.frame(height: 44) }
             }
         }
     }

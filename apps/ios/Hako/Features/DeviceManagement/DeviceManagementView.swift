@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct DeviceMonitorView: View {
+struct DeviceManagementView: View {
     private enum Selection {
         case automatic, device(String)
     }
@@ -9,15 +9,14 @@ struct DeviceMonitorView: View {
         var id: String { rawValue }
     }
 
-    @ObservedObject private var client = DeviceMonitorClient.shared
-    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var client = DeviceManagementClient.shared
     @AppStorage("hako.deviceMonitor.lastAgents") private var savedLastAgents = Data()
     @State private var selection = Selection.automatic
     @State private var resolvedEntryScope: String?
     @State private var sheet: Sheet?
 
     private var scope: String { client.serverURL + "\n" + client.username }
-    private var monitoringAgents: [ConsoleAgent] { client.agents.filter(\.supportsCommands) }
+    private var managedAgents: [ConsoleAgent] { client.agents.filter(\.supportsCommands) }
     private var lastAgentID: String? { DeviceAgentHistory.agentID(in: savedLastAgents, scope: scope) }
     private var requestedAgentID: String? {
         switch selection {
@@ -67,6 +66,7 @@ struct DeviceMonitorView: View {
             switch sheet {
             case .settings:
                 settings
+                    .task { await refreshDevices() }
             }
         }
         .onChange(of: scope) { _, _ in
@@ -74,20 +74,14 @@ struct DeviceMonitorView: View {
             resolvedEntryScope = nil
             sheet = nil
         }
-        .task(id: "\(scenePhase)-\(scope)") {
-            guard scenePhase == .active, !Task.isCancelled else { return }
+        .task(id: client.requestContext) {
+            guard !Task.isCancelled else { return }
             let entryScope = scope
             await client.restore()
             guard !Task.isCancelled, scope == entryScope else { return }
             if client.authenticated { await refreshDevices() }
-            while !Task.isCancelled, scope == entryScope {
-                if resolvedEntryScope != entryScope, !client.busy {
-                    resolvedEntryScope = entryScope
-                }
-                do { try await Task.sleep(for: .seconds(10)) }
-                catch { return }
-                await refreshDevices()
-            }
+            guard !Task.isCancelled, scope == entryScope else { return }
+            resolvedEntryScope = entryScope
         }
     }
 
@@ -99,7 +93,7 @@ struct DeviceMonitorView: View {
                 }
             } else if (client.authenticated || client.hasSavedSession), !client.logoutPending {
                 Section {
-                    if monitoringAgents.isEmpty {
+                    if managedAgents.isEmpty {
                         if client.hasFetchedAgents {
                             Text("暂无登记的设备，请前往主应用“设置 → Agent 管理”添加。").foregroundStyle(.secondary)
                         } else {
@@ -110,7 +104,7 @@ struct DeviceMonitorView: View {
                                 .disabled(client.busy)
                         }
                     }
-                    ForEach(monitoringAgents) { agent in
+                    ForEach(managedAgents) { agent in
                         Button { openAgent(agent.id) } label: {
                             deviceRow(agent, current: false)
                         }
@@ -133,10 +127,10 @@ struct DeviceMonitorView: View {
         SettingsSheet(title: "设备管理设置") {
             List {
                 Section {
-                    if monitoringAgents.isEmpty {
+                    if managedAgents.isEmpty {
                         Text(client.hasFetchedAgents ? "暂无登记的设备" : "暂时无法获取设备列表").foregroundStyle(.secondary)
                     }
-                    ForEach(monitoringAgents) { agent in
+                    ForEach(managedAgents) { agent in
                         Button { openAgent(agent.id); sheet = nil } label: {
                             deviceRow(agent, current: agent.id == selectedAgent?.id)
                         }
@@ -151,7 +145,7 @@ struct DeviceMonitorView: View {
                 }
                 if let agent = selectedAgent {
                     let order = pageOrderStorage(for: agent)
-                    DevicePageOrderSection(agent: agent, capabilities: agent.monitorPages, order: order)
+                    DevicePageOrderSection(agent: agent, capabilities: agent.managementPages, order: order)
                         .id(order.key)
                         .environment(\.editMode, .constant(.active))
                 }
@@ -225,7 +219,7 @@ struct DeviceMonitorView: View {
 struct DeviceMetricsView: View {
     let agent: ConsoleAgent
     let order: DeviceCardOrder.Storage
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var liveContext: String?
@@ -233,7 +227,7 @@ struct DeviceMetricsView: View {
     @State private var historyRefreshID = UUID()
     @State private var listenerTab: ConsoleListenerGroup = .user
     private var currentAgent: ConsoleAgent { client.agents.first { $0.id == agent.id } ?? agent }
-    private var connectionState: DeviceMonitorInventory.ConnectionState { client.connectionState(for: agent.id) }
+    private var connectionState: DeviceManagementInventory.ConnectionState { client.connectionState(for: agent.id) }
     private var state: ConsoleDeviceData { client.deviceData[agent.id] ?? ConsoleDeviceData() }
     private var liveTaskContext: String? {
         guard scenePhase == .active, client.authenticated, !client.logoutPending,
@@ -245,7 +239,7 @@ struct DeviceMetricsView: View {
                                   group: "ssh")
     }
     var body: some View {
-        DeviceCapabilityPages(capabilities: currentAgent.monitorPages,
+        DeviceCapabilityPages(capabilities: currentAgent.managementPages,
             order: order,
             emptyMessage: currentAgent.capabilities == nil ? "尚未获取设备能力，请刷新数据。" : "此设备暂无可用能力。",
             tabTitle: capabilityTabTitle,
@@ -677,7 +671,7 @@ struct DeviceMetricsView: View {
 
 
 private extension ConsoleAgent {
-    var monitorPages: [ConsoleAgentCapability] {
+    var managementPages: [ConsoleAgentCapability] {
         let supported = Set((capabilities ?? []).filter { $0.version == 1 }.map(\.name))
         let grouped = AndroidDeviceCommand.pageNames(supported)
         return (capabilities ?? []).filter {

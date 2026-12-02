@@ -1,6 +1,27 @@
 import Foundation
 
+struct VLogsSearchResult: Sendable {
+    let snapshot: VLogsSearchSnapshot
+    let rows: [[String: String]]
+    let timeline: VLogsTimeline?
+    let timelineError: String?
+}
+
 extension VLogsOperation {
+    func search(query: VLogsQuery, window: VLogsWindow, limit: Int, step: Int) async throws -> VLogsSearchResult {
+        let expression = try query.validatedExpression()
+        let values = try await rows(query: expression, window: window, limit: limit)
+        let snapshot = VLogsSearchSnapshot(query: query, window: window, rows: values)
+        guard snapshot.supportsTimeline else { return VLogsSearchResult(snapshot: snapshot, rows: values, timeline: nil, timelineError: nil) }
+        do {
+            let distribution = try await timeline(query: expression, window: window, step: step)
+            try Task.checkCancellation()
+            return VLogsSearchResult(snapshot: snapshot, rows: values, timeline: distribution, timelineError: nil)
+        } catch {
+            if HTTPTransport.isTaskCancellation(error) { throw CancellationError() }
+            return VLogsSearchResult(snapshot: snapshot, rows: values, timeline: nil, timelineError: error.localizedDescription)
+        }
+    }
     func overviewMetrics(query: String, window: VLogsWindow) async throws -> VLogsOverviewMetrics {
         async let current = rows(query: query + " | stats count() as total, count_uniq(_stream_id) as streams", window: window, limit: 1)
         async let previous = rows(query: query + " | stats count() as total", window: window.previous, limit: 1)
@@ -8,7 +29,7 @@ extension VLogsOperation {
     }
     func timeline(query: String, window: VLogsWindow, step: Int) async throws -> VLogsTimeline {
         guard step >= 5, window.end.timeIntervalSince(window.start) / Double(step) <= 1000 else { throw VLogsFailure(message: "日志分布粒度无效。") }
-        let rows = try await aggregateRows(query: query + " | stats by (_time:\(step)s, server, status) count() as hits", window: window)
+        let rows = try await aggregateRows(query: query + "\n| stats by (_time:\(step)s, server, status) count() as hits", window: window)
         return try VLogsTimeline(rows: rows, window: window, step: step)
     }
     func overviewFields(query: String, window: VLogsWindow) async throws -> [VLogsFacet] {

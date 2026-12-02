@@ -112,6 +112,7 @@ struct InvestmentBalanceSnapshot {
     let manual: [InvestmentBalanceCategory: Decimal]
     let investment: Decimal?
     let updatedAt: Date?
+    var investmentDay: Date? = nil
 
     func amount(_ category: InvestmentBalanceCategory) -> Decimal? {
         switch category {
@@ -200,7 +201,14 @@ extension InvestmentBook {
     }
 
     func balanceSnapshot(on day: Date, today: Date = Self.day(), updatedAt: Date? = nil) -> InvestmentBalanceSnapshot {
-        let investment = day == today ? dailyPortfolio(on: [day])[day]?.value : historicalInvestment(on: day)
+        if day == today {
+            let confirmed = lastCompleteSnapshotDay(through: day)
+            let first = [earliest, dailySnapshots?.values.keys.min()].compactMap { $0 }.min()
+            let investment = confirmed.flatMap { dailySnapshots?.values[$0]?.value }
+                ?? (first.map { $0 <= day } == true ? nil : 0)
+            return makeBalanceSnapshot(on: day, investment: investment, updatedAt: updatedAt, investmentDay: confirmed)
+        }
+        let investment = historicalInvestment(on: day)
         return makeBalanceSnapshot(on: day, investment: investment, updatedAt: updatedAt)
     }
 
@@ -231,15 +239,18 @@ extension InvestmentBook {
         return points
     }
 
-    private func makeBalanceSnapshot(on day: Date, investment: Decimal?, updatedAt: Date? = nil) -> InvestmentBalanceSnapshot {
+    private func makeBalanceSnapshot(on day: Date, investment: Decimal?, updatedAt: Date? = nil,
+                                     investmentDay: Date? = nil) -> InvestmentBalanceSnapshot {
         var amounts: [InvestmentBalanceCategory: Decimal] = [:]
         var lastUpdate = updatedAt
+        if let date = investmentDay { lastUpdate = max(lastUpdate ?? date, date) }
         for account in balanceSheet?.accounts ?? [] {
             guard let record = account.latest(on: day) else { continue }
             amounts[account.category, default: 0] += record.amount
             lastUpdate = max(lastUpdate ?? record.recordedAt, record.recordedAt)
         }
-        return InvestmentBalanceSnapshot(day: day, manual: amounts, investment: investment, updatedAt: lastUpdate)
+        return InvestmentBalanceSnapshot(day: day, manual: amounts, investment: investment, updatedAt: lastUpdate,
+                                         investmentDay: investmentDay)
     }
 
     private func historicalInvestment(on day: Date) -> Decimal? {
@@ -256,8 +267,8 @@ extension InvestmentBook {
             guard let record = account.latest(on: day) else { continue }
             updates[account.category] = max(updates[account.category] ?? record.recordedAt, record.recordedAt)
         }
-        if day == today, let earliest, earliest <= today, dailySnapshots?.values[today] != nil {
-            updates[.investments] = today
+        if day == today {
+            updates[.investments] = lastCompleteSnapshotDay(through: day)
         } else {
             updates[.investments] = investmentMonthEndValues.keys.filter { $0 <= day }.max()
         }

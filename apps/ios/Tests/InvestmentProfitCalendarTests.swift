@@ -9,12 +9,36 @@ struct InvestmentProfitCalendarTests {
         yearsAndLeapDaysStaySeparate()
         emptyAndFuturePeriodsStayEmpty()
         unfinishedTodayIsNotAHistoricalGap()
+        calendarCellsKeepMonthStartVisible()
         try cashFlowsDoNotBecomeMonthlyProfit()
         print("Profit calendar: daily/monthly/yearly totals, partial periods, missing snapshots, zero gains, leap years, year boundaries and cash-flow exclusion passed")
     }
 
     static func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
         InvestmentBook.calendar.date(from: DateComponents(year: year, month: month, day: day))!
+    }
+
+    static func calendarCellsKeepMonthStartVisible() {
+        let first = day(2026, 11, 30), december = day(2026, 12, 1), today = day(2026, 12, 2)
+        let loss = Decimal(string: "-2621.31")!
+        let book = fixture(from: first, through: december, gains: [december: loss])
+        let data = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        let month = data.months[11]
+        precondition(month.cells.count == 32 && month.cells[0].day == nil && month.cells[1].day == december)
+        precondition(data.dailyGains[december] == loss && month.summary.gain == loss)
+        var offsets = Set<Int>()
+        for year in 2024...2028 {
+            let data = InvestmentProfitCalendarData(book: book, yearContaining: day(year, 1, 1), today: today)
+            for month in data.months {
+                let cells = month.cells
+                let dates = cells.compactMap(\.day)
+                let count = InvestmentBook.calendar.range(of: .day, in: .month, for: month.start)!.count
+                offsets.insert(cells.prefix { $0.day == nil }.count)
+                precondition(Set(cells.map(\.id)).count == cells.count, "Padding and dates must never reuse a lazy-grid identity")
+                precondition(dates.count == count && dates.first == month.start && dates.last == month.end)
+            }
+        }
+        precondition(offsets == Set(0...6), "Cover every month-start weekday and leap February")
     }
 
     static func fixture(from first: Date, through last: Date, gains: [Date: Decimal] = [:]) -> InvestmentBook {

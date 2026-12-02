@@ -70,7 +70,7 @@ flowchart TD
 
 ## 二、Hako 管理网页：手机批准网页登录
 
-适用于 `/consilium/`、设备代理、访问日志及应用管理页面。管理网页本身没有密码入口，也不接收 Console 长期凭据。
+适用于 `/consilium/`、设备代理及应用管理页面。管理网页本身没有密码入口，也不接收 Console 长期凭据。
 
 ```mermaid
 sequenceDiagram

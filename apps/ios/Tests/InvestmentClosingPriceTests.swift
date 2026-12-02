@@ -60,8 +60,31 @@ import Foundation
         try oneMissingMarketPreservesOtherAccounts()
         try missingSnapshotReportsExplainRequiredInputs()
         try inspectionOnlyRequiresCompletedAccountingDays()
+        dirtyFlagsRespectTheSnapshotInspectionWindow()
         fundNAVIsIndependent()
         print("Exact final closes: stocks/ETFs, all three markets, holidays, weekends, US cross-day, manual invalidation and late repair passed")
+    }
+
+    static func dirtyFlagsRespectTheSnapshotInspectionWindow() {
+        let today = day("2026-12-02"), yesterday = day("2026-12-01")
+        let base = InvestmentDataReport(checkedAt: today, firstDay: day("2024-07-12"), lastDay: today,
+            accounts: 9, events: 69, snapshotDays: 873, latestSnapshotDay: yesterday,
+            missingSnapshotDays: 0, issues: [])
+        for dirty in [nil, Optional(today), day("2026-12-03")] {
+            var report = base
+            report.recordSnapshotDirtyFrom(dirty)
+            check(report.snapshotCheckThrough == yesterday && report.historicalSnapshotDirtyFrom == nil,
+                  "Current/future work is outside the inspected final-snapshot window")
+            check(report.errors == 0 && report.notices == 0 && report.issues.isEmpty,
+                  "Today's pending final snapshot is normal, not an inspection warning")
+        }
+        for dirty in [yesterday, day("2026-11-30")] {
+            var report = base
+            report.recordSnapshotDirtyFrom(dirty)
+            check(report.historicalSnapshotDirtyFrom == dirty && report.notices == 1 && report.errors == 0,
+                  "A historical rebuild flag must appear in the notice count and details")
+            check(report.issues.last?.dates == [dirty] && report.issues.last?.title == "历史快照待重算", "Notice must identify the affected date")
+        }
     }
 
     static func manualRebuildRevokesAndRepairsCompleteRows() throws {

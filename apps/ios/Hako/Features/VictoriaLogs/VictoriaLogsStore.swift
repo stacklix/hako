@@ -4,9 +4,12 @@ import Combine
 @MainActor final class VLogsStore: ObservableObject {
     @Published private(set) var configuration = VLogsConfiguration()
     @Published private(set) var revision = UUID()
-    @Published var query = VLogsQuery() { didSet { if query != oldValue { prepareHistorical() } } }
+    @Published private(set) var searchRevision = UUID()
+    @Published private(set) var searchPaused = false
+    @Published var query = VLogsQuery() { didSet { if query != oldValue { requestSearch(); if query.fixedWindow != nil { live = false } } } }
     @Published private(set) var summary: VLogsSummary?
     @Published private(set) var overviewMetrics: VLogsOverviewMetrics?
+    @Published private(set) var searchSnapshot: VLogsSearchSnapshot?
     @Published private(set) var timeline: VLogsTimeline?
     @Published private(set) var timelineLoading = false
     @Published private(set) var timelineError: String?
@@ -27,15 +30,18 @@ import Combine
     @Published private(set) var routeTitle = "尚未连接"
     @Published private(set) var configurationError: String?
     @Published var error: String?
-    @Published var live = false { didSet { if !live { tailID = UUID() } } }
-    @Published private(set) var showingLiveResults = false
-    @Published private(set) var liveDiscarded = 0
+    @Published var live = false {
+        didSet {
+            if oldValue && !live { requestID = UUID(); loading = false; timelineLoading = false; searchPaused = true }
+            else if live { searchPaused = false }
+        }
+    }
+    @Published var timelineSelection = 0
+    var timelineStep: Int { query.range.timelineSteps.contains(timelineSelection) ? timelineSelection : query.range.timelineDefaultStep }
     private var loaded = false
     private var requestID = UUID()
-    private var tailID = UUID()
     private var window: VLogsWindow?
     private var appliedQuery: VLogsQuery?
-    private var liveBytes = 0
     private var summaryScope: VLogsQuery?
     private var timelineID = UUID()
     private var inventoryID = UUID()
@@ -64,10 +70,10 @@ import Combine
         let changed = configuration.connection != next.connection
         try persist(next)
         if changed {
-            revision = UUID(); requestID = UUID(); tailID = UUID(); live = false; showingLiveResults = false
+            revision = UUID(); requestID = UUID(); live = false
             query = VLogsQuery(range: configuration.defaultRange)
             summary = nil; summaryScope = nil; sources = []; levels = []; statuses = []; groups = []; records = []; updated = nil; resultsUpdated = nil
-            overviewMetrics = nil; timeline = nil; overviewFields = nil; overviewStreams = nil
+            overviewMetrics = nil; searchSnapshot = nil; timeline = nil; overviewFields = nil; overviewStreams = nil
             timelineID = UUID(); inventoryID = UUID(); timelineError = nil; inventoryError = nil; timelineLoading = false; inventoryLoading = false
             loading = false; loadingMore = false; hasMore = false; appliedQuery = nil; window = nil; error = nil; routeTitle = "尚未连接"
         }
@@ -88,7 +94,14 @@ import Combine
     func removeFavorite(_ id: String) throws {
         var next = configuration; next.favorites.removeAll { $0.id == id }; try persist(next)
     }
-    func setSources(_ values: [String]?) { live = false; query.logsQL = nil; query.sources = values?.sorted(); query.service = nil; query.domain = nil; query.streamID = nil }
+    func setSources(_ values: [String]?) {
+        var next = query; next.logsQL = nil; next.sources = values?.sorted()
+        var filters = next.editableFilters; filters[.groups] = VLogsFilterValue(); filters[.streams] = VLogsFilterValue()
+        next.applyFilters(filters); query = next
+    }
+    func applyFilters(_ filters: VLogsFilters) { var next = query; next.applyFilters(filters); query = next }
+    func removeFilter(_ key: VLogsFilterKey) { var filters = query.editableFilters; filters[key] = VLogsFilters()[key]; applyFilters(filters) }
+    func setTimelineStep(_ step: Int) { guard query.range.timelineSteps.contains(step) else { return }; timelineSelection = step; requestSearch() }
     func setRange(_ range: VLogsRange) { var next = query; next.range = range; next.fixedWindow = nil; query = next }
     func overviewDrill(window: VLogsWindow? = nil, group: VLogsGroup? = nil, status: String? = nil, stream: VLogsStream? = nil, field: String? = nil, value: String? = nil) {
         var next = VLogsQuery(sources: query.sources, range: query.range)
@@ -98,89 +111,82 @@ import Combine
         if let field, let value { next.logsQL = next.sourceExpression + " " + VLogsQuery.quote(field) + ":=" + VLogsQuery.quote(value) }
         query = next
     }
-    func selectGroup(_ group: VLogsGroup?) {
-        live = false
-        query.logsQL = nil
-        query.service = group?.kind == .service ? group?.value : nil
-        query.domain = group?.kind == .domain ? group?.value : nil
-    }
     func filter(field: String, value: String) {
-        live = false
-        query.logsQL = nil
+        var next = query; next.logsQL = nil
+        if field == "server" { setSources([value]); return }
+        var filters = next.editableFilters
         switch field {
-        case "server": setSources([value])
-        case "service": selectGroup(.init(kind: .service, value: value, count: 0))
-        case "request.host": selectGroup(.init(kind: .domain, value: value, count: 0))
-        case "level": query.level = value
-        case "status": query.status = value
-        default: break
+        case "service": filters[.groups] = VLogsFilterValue(values: ["service:" + value])
+        case "request.host": filters[.groups] = VLogsFilterValue(values: ["domain:" + value])
+        case "level": filters[.levels] = VLogsFilterValue(values: [value])
+        case "status": filters[.statuses] = VLogsFilterValue(values: [value])
+        default: return
+        }
+        next.applyFilters(filters); query = next
+    }
+    func resetFilters() { query = VLogsQuery(sources: query.sources, range: query.range); requestSearch() }
+    private func invalidateTimeline() {
+        timelineID = UUID(); searchSnapshot = nil; timeline = nil; timelineLoading = false; timelineError = nil
+    }
+    func requestSearch() {
+        requestID = UUID(); searchRevision = UUID(); searchPaused = false
+        loading = false; loadingMore = false; hasMore = false; invalidateTimeline()
+    }
+    func narrowSearch(to window: VLogsWindow, snapshot: VLogsSearchSnapshot) {
+        guard searchSnapshot == snapshot, query == snapshot.query, let next = snapshot.narrowing(to: window) else { return }
+        live = false; query = next
+    }
+    func searchLoop() async {
+        while !Task.isCancelled {
+            guard !searchPaused else { return }
+            guard live || searchSnapshot == nil || searchSnapshot?.query != query else { return }
+            await refresh(search: true)
+            guard live, !Task.isCancelled else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
-    func resetFilters() { let sources = query.sources; query = VLogsQuery(sources: sources, range: configuration.defaultRange); live = false }
-    func prepareHistorical() { live = false; showingLiveResults = false }
     func refresh(search: Bool) async {
         guard let connection else { return }
-        let token = UUID(), generation = revision, selected = query
-        requestID = token; loading = true; error = nil; hasMore = false; loadingMore = false
+        let token = UUID(), generation = revision, selected = query, step = timelineStep
+        requestID = token; loading = true; error = nil; loadingMore = false
         let requestedWindow = search ? selected.fixedWindow ?? VLogsWindow(range: selected.range) : VLogsWindow(range: selected.range)
-        if search && appliedQuery != selected { records = []; resultsUpdated = nil }
+        if search && appliedQuery != selected { records = []; resultsUpdated = nil; hasMore = false }
         if !search {
-            summary = nil; updated = nil; overviewMetrics = nil; timeline = nil; overviewFields = nil; overviewStreams = nil
-            timelineID = UUID(); inventoryID = UUID(); timelineError = nil; inventoryError = nil; timelineLoading = false; inventoryLoading = false
+            summary = nil; updated = nil; overviewMetrics = nil; overviewFields = nil; overviewStreams = nil
+            invalidateTimeline(); inventoryID = UUID(); inventoryError = nil; inventoryLoading = false
         }
-        defer { if requestID == token { loading = false } }
+        defer { if requestID == token { loading = false; timelineLoading = false } }
         do {
-            let expression = try (search ? selected.validatedExpression() : selected.sourceExpression)
             let operation = try await Self.client(connection).operation()
-            if search && selected.usesLogsQL {
-                let rows = try await operation.rows(query: expression, window: requestedWindow, limit: configuration.pageSize)
-                try Task.checkCancellation()
-                guard revision == generation, requestID == token, query == selected else { return }
-                records = rows.map(VLogsRecord.init(fields:)); appliedQuery = selected; window = requestedWindow
-                resultsUpdated = .now; liveDiscarded = 0; hasMore = rows.count == configuration.pageSize
-                routeTitle = operation.routeTitle
-                return
-            }
             async let allSources = operation.facets(field: "server", query: "*", window: requestedWindow)
-            async let serviceValues = operation.groups(query: selected.sourceExpression, window: requestedWindow)
             if search {
-                async let logRows = operation.rows(query: expression, window: requestedWindow, limit: configuration.pageSize)
-                async let logLevels = operation.facets(field: "level", query: selected.sourceExpression, window: requestedWindow)
-                async let statusValues = operation.facets(field: "status", query: selected.sourceExpression, window: requestedWindow)
-                let (sourceResult, serviceResult, rows, levelResult, statusResult) = try await (allSources, serviceValues, logRows, logLevels, statusValues)
+                if timeline == nil { timelineLoading = true }
+                async let result = operation.search(query: selected, window: requestedWindow, limit: configuration.pageSize, step: step)
+                let (sourceResult, page) = try await (allSources, result)
                 try Task.checkCancellation()
-                guard revision == generation, requestID == token, query == selected else { return }
-                sources = sourceResult; levels = levelResult; statuses = statusResult
-                groups = serviceResult
-                records = rows.map(VLogsRecord.init(fields:)); appliedQuery = selected; window = requestedWindow
-                resultsUpdated = .now; liveDiscarded = 0; hasMore = rows.count == configuration.pageSize
+                guard revision == generation, requestID == token, query == selected, timelineStep == step else { return }
+                // Publish one successful query/window snapshot for rows, count and chart.
+                sources = sourceResult; records = page.rows.map(VLogsRecord.init(fields:))
+                appliedQuery = selected; window = requestedWindow; searchSnapshot = page.snapshot
+                timeline = page.timeline; timelineError = page.timelineError
+                resultsUpdated = .now; hasMore = page.rows.count == configuration.pageSize
             } else {
+                async let services = operation.groups(query: selected.sourceExpression, window: requestedWindow)
                 async let statuses = operation.facets(field: "status", query: selected.sourceExpression, window: requestedWindow)
                 async let metrics = operation.overviewMetrics(query: selected.sourceExpression, window: requestedWindow)
-                let (sourceResult, services, statusResult, metricResult) = try await (allSources, serviceValues, statuses, metrics)
+                let (sourceResult, groups, statusResult, metricResult) = try await (allSources, services, statuses, metrics)
                 try Task.checkCancellation()
                 guard revision == generation, requestID == token, query == selected else { return }
-                sources = sourceResult; groups = services
-                summary = VLogsSummary(statuses: statusResult, groups: services); summaryScope = selected; updated = .now
-                overviewMetrics = metricResult
+                sources = sourceResult; self.groups = groups
+                summary = VLogsSummary(statuses: statusResult, groups: groups); summaryScope = selected; updated = .now; overviewMetrics = metricResult
             }
             routeTitle = operation.routeTitle
         } catch {
-            if !HTTPTransport.isTaskCancellation(error), revision == generation, requestID == token, query == selected { self.error = error.localizedDescription }
+            if !HTTPTransport.isTaskCancellation(error), revision == generation, requestID == token, query == selected {
+                self.error = error.localizedDescription
+                if search { live = false }
+            }
         }
-    }
-    func loadTimeline(step: Int, window: VLogsWindow) async {
-        guard let connection, summaryIsCurrent, overviewMetrics?.window == window else { return }
-        let token = UUID(), generation = revision, selected = query
-        timelineID = token; timelineLoading = true; timelineError = nil; timeline = nil
-        defer { if timelineID == token { timelineLoading = false } }
-        do {
-            let operation = try await Self.client(connection).operation()
-            let result = try await operation.timeline(query: selected.sourceExpression, window: window, step: step)
-            try Task.checkCancellation()
-            guard token == timelineID, generation == revision, selected.sources == query.sources, selected.range == query.range, overviewMetrics?.window == window else { return }
-            timeline = result
-        } catch { if !HTTPTransport.isTaskCancellation(error), token == timelineID, generation == revision, selected.sources == query.sources, selected.range == query.range, overviewMetrics?.window == window { timelineError = error.localizedDescription } }
     }
     func loadInventory(_ inventory: VLogsOverviewInventory, window: VLogsWindow) async {
         guard inventory != .groups, let connection, summaryIsCurrent, overviewMetrics?.window == window else { return }
@@ -218,31 +224,6 @@ import Combine
             hasMore = rows.count == limit && records.count < 10_000
             if records.count >= 10_000 { error = "已加载 10000 条，请缩小查询范围后继续检索。" }
         } catch { if !HTTPTransport.isTaskCancellation(error), requestID == token, revision == generation { self.error = error.localizedDescription } }
-    }
-    func follow() async {
-        guard let connection else { live = false; return }
-        let token = UUID(), generation = revision, selected = query
-        tailID = token; requestID = UUID(); loading = false; loadingMore = false; hasMore = false; error = nil
-        records = []; liveDiscarded = 0; liveBytes = 0; resultsUpdated = nil; showingLiveResults = true
-        defer { if tailID == token { live = false } }
-        do {
-            let operation = try await Self.client(connection).operation()
-            routeTitle = operation.routeTitle
-            try await operation.tail(query: selected) { [weak self] record in
-                try Task.checkCancellation()
-                await self?.receive(record, token: token, generation: generation, query: selected)
-            }
-        } catch { if !HTTPTransport.isTaskCancellation(error), revision == generation, tailID == token { self.error = error.localizedDescription } }
-    }
-    private func receive(_ record: VLogsRecord, token: UUID, generation: UUID, query selected: VLogsQuery) {
-        guard token == tailID, generation == revision, query == selected, live else { return }
-        let index = records.firstIndex { ($0.time ?? .distantPast) < (record.time ?? .distantPast) } ?? records.endIndex
-        records.insert(record, at: index); liveBytes += record.byteCount
-        // Preserve identical events; UUID identity never collapses repeated log messages.
-        while records.count > 1000 || liveBytes > 4 * 1024 * 1024 {
-            liveBytes -= records.removeLast().byteCount; liveDiscarded += 1
-        }
-        resultsUpdated = .now
     }
     func context(_ record: VLogsRecord) async throws -> [VLogsRecord] {
         guard let connection, let time = record.time, !record["_stream_id"].isEmpty else { throw VLogsFailure(message: "此日志缺少有效时间或日志流 ID，无法读取上下文。") }

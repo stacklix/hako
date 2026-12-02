@@ -3,7 +3,7 @@ import SwiftUI
 struct DeviceGitRepositoriesView: View {
     let agent: ConsoleAgent
     let cacheFile: URL
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @State private var inventory: DeviceGitInventory?
     @State private var loading = false
     @State private var error: String?
@@ -188,7 +188,7 @@ private struct DeviceGitRepositoryView: View {
     let agent: ConsoleAgent
     let repository: DeviceGitRepository
     let updateSummary: (DeviceGitRepository) -> Void
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var snapshot: DeviceGitDetail?
     @State private var action: GitSheetAction?
@@ -382,7 +382,7 @@ private struct DeviceGitOperationSheet: View {
     let agent: ConsoleAgent
     let action: GitSheetAction
     let finished: (Result<String, Error>) -> Void
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
     @State private var selected: Set<Int> = []
@@ -517,7 +517,7 @@ private struct DeviceGitOperationSheet: View {
 }
 
 @MainActor private func awaitGitOperation(_ initial: DeviceGitOperation, agent: ConsoleAgent,
-                                          client: DeviceMonitorClient) async throws -> DeviceGitOperation {
+                                          client: DeviceManagementClient) async throws -> DeviceGitOperation {
     var operation = initial
     let deadline = ContinuousClock.now + .seconds(150)
     let context = client.requestContext

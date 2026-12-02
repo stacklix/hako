@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hako/server/internal/accesslog"
 	"hako/server/internal/agent"
 	"hako/server/internal/notify"
 	"hako/server/internal/workshop"
@@ -44,7 +43,6 @@ type Config struct {
 	TrustedProxies      string
 	Agents              []AgentConfig
 	RequestTimeout      time.Duration
-	AccessLogs          accesslog.Config
 	NotificationWebDir  string
 	NotificationDataDir string
 }
@@ -77,7 +75,6 @@ type Server struct {
 	adminSessions       map[string]adminSession
 	adminLogins         map[string]*adminLoginRequest
 	nativeApps          *nativeApplicationAuth
-	accessLogs          *accesslog.Service
 	notifications       *notify.Service
 	workshopPushMu      sync.Mutex
 	workshopDiagnostics *workshop.DiagnosticJournal
@@ -157,10 +154,6 @@ func New(config Config) (*Server, error) {
 	}
 	s.registry.Store(registry)
 	s.config.Agents, s.config.Consoles = registry.Agents, registry.Consoles
-	if s.accessLogs, err = accesslog.Open(config.Database, config.AccessLogs); err != nil {
-		st.db.Close()
-		return nil, err
-	}
 	s.publicRoutes()
 	s.adminRoutes()
 	if err := s.initOIDC(); err != nil {
@@ -171,7 +164,6 @@ func New(config Config) (*Server, error) {
 	s.nativeAppLoginRoutes()
 	s.systemRoutes()
 	s.consoleRoutes()
-	s.accessLogRoutes()
 	s.agentRoutes()
 	s.workshopRoutes()
 	s.notificationRoutes()
@@ -227,9 +219,6 @@ func (s *Server) Close() error {
 		delete(s.loginPromptStreams, id)
 	}
 	s.adminMu.Unlock()
-	if s.accessLogs != nil {
-		s.accessLogs.Close()
-	}
 	var notificationErr error
 	if s.notifications != nil {
 		notificationErr = s.notifications.Close()

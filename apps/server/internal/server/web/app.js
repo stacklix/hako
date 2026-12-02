@@ -10,7 +10,6 @@ const investmentPage = investmentPath ? investmentPath[1] || 'overview' : null;
 const adminPages = {
   '/consilium/workshop': {id: 'workshop', title: '代码工坊', description: '连接执行电脑，在项目中继续你的编程会话。'},
   '/consilium/agents': {id: 'agents', title: '设备代理', description: '管理设备、查看在线状态与调用设备能力。'},
-  '/consilium/access-logs': {id: 'access-logs', title: '访问日志', description: '查看 Caddy 访问统计、来源与请求排行。'},
   '/consilium/applications': {id: 'applications', title: '应用管理', description: '创建应用、管理 SK 与扫码登录授权。'},
   '/consilium/system': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'},
   '/consilium/system/data': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'}
@@ -35,7 +34,6 @@ function showPage() {
   const agents = currentPage === 'agents';
   $('agents-page').hidden = !agents;
   $('workshop-page').hidden = currentPage !== 'workshop';
-  $('access-logs').hidden = currentPage !== 'access-logs';
   $('applications-page').hidden = currentPage !== 'applications';
   $('system-page').hidden = currentPage !== 'system';
   $('system-subnav').hidden = currentPage !== 'system';
@@ -59,7 +57,6 @@ let qrRequest = null, qrTimer = null, qrCountdown = null, qrGeneration = 0, qrSt
 let requestAgentId = null;
 const messages = {admin_login_required:'管理登录已到期，请重新扫码。',admin_not_configured:'请先在服务器手工配置 Console 公钥，然后重启服务。',login_request_expired:'二维码已过期，请刷新。',login_request_not_found:'登录请求已失效，请刷新二维码。',login_not_approved:'请先在 Console 核对确认码并批准。',approver_revoked:'批准此登录的 Console 会话已撤销，请重新扫码。',invalid_origin:'访问地址与服务器公开地址不一致，请通过配置的 HTTPS 地址访问。',invalid_csrf:'请求校验失败，请刷新页面后重试。',rate_limited:'请求过于频繁，请稍后重试。',duplicate_agent:'设备 ID 或公钥已经登记。',device_id_unavailable:'暂时无法分配设备 ID，请稍后重试。',agent_offline:'设备当前离线。',agent_disconnected:'设备连接已断开。',agent_timeout:'设备响应超时，动作可能仍在执行，请先确认结果。',agent_busy:'设备正在处理其他请求，请稍后重试。',unsupported_method:'设备不支持此能力或版本，请刷新设备状态。',too_many_requests:'并发请求过多，请稍后重试。',storage_unavailable:'保存失败，请检查服务端存储后重试。',too_many_admin_sessions:'管理会话过多，请稍后重试。'};
 function notice(text, success = false) { $('notice').textContent = text; $('notice').className = success ? 'success' : ''; $('notice').hidden = !text; }
-Object.assign(messages, {invalid_log_filter:'请选择有效的时间区间、域名和整点小时。',access_logs_disabled:'访问日志统计尚未启用，请在服务器配置日志目录。'});
 function stopQr() { qrGeneration++; clearTimeout(qrTimer); clearInterval(qrCountdown); qrRequest = null; $('copy-login').disabled = true; }
 function qrOverlay(message, loading = false) {
   $('qr-overlay-message').textContent = message;
@@ -84,7 +81,6 @@ function loggedIn(yes) {
   if (yes) {
     showPage();
     stopQr();
-    refreshAccessLogs();
     refreshApplications();
     refreshDatabaseSchemas();
     if (investmentPage) refreshInvestment();
@@ -92,7 +88,6 @@ function loggedIn(yes) {
   } else {
     document.title = 'Sora · 让设备与应用彼此连接';
     csrf = '';
-    resetAccessLogs();
     resetApplications();
     resetDatabaseManager();
     if (investmentPage) resetInvestment();

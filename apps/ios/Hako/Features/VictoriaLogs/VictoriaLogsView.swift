@@ -19,9 +19,9 @@ struct VictoriaLogsView: View {
     @State private var refreshID = UUID()
     @State private var visible = false
     @State private var moreTask: Task<Void, Never>?
-    private struct Work: Hashable { let revision: UUID; let query: VLogsQuery; let tab: VLogsTab; let active: Bool; let live: Bool; let refresh: UUID }
+    private struct Work: Hashable { let revision: UUID; let query: VLogsQuery; let tab: VLogsTab; let active: Bool; let live: Bool; let refresh: UUID; let searchRevision: UUID; let step: Int }
     private var active: Bool { visible && phase == .active && !settings && detail == nil }
-    private var work: Work { Work(revision: store.revision, query: store.query, tab: tab, active: active, live: store.live, refresh: refreshID) }
+    private var work: Work { Work(revision: store.revision, query: store.query, tab: tab, active: active, live: store.live, refresh: refreshID, searchRevision: store.searchRevision, step: store.timelineStep) }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -38,7 +38,7 @@ struct VictoriaLogsView: View {
                     }
                     if store.loading { ProgressView("正在查询…").font(.footnote).frame(maxWidth: .infinity) }
                     if let date = tab == .overview ? store.updated : store.resultsUpdated {
-                        Text("\(date.formatted(date: .omitted, time: .standard)) 更新 · \(store.routeTitle)")
+                        Text("\(date.formatted(date: .omitted, time: .standard)) 更新 · \(store.routeTitle)" + (tab == .search ? (store.live ? " · 5 秒自动刷新" : store.searchPaused ? " · 已暂停" : "") : ""))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -68,10 +68,10 @@ struct VictoriaLogsView: View {
         .onChange(of: active) { _, value in if !value { store.live = false; moreTask?.cancel() } }
         .task(id: work) {
             guard active, tab != .favorites else { return }
-            if store.live { await store.follow() }
-            else if tab == .overview || !store.showingLiveResults { await store.refresh(search: tab == .search) }
+            if tab == .search { await store.searchLoop() }
+            else { await store.refresh(search: false) }
         }
-        .refreshable { store.prepareHistorical(); refreshID = UUID() }
+        .refreshable { store.requestSearch(); refreshID = UUID() }
     }
     private var header: some View {
         HStack {
@@ -109,79 +109,58 @@ struct VictoriaLogsView: View {
                       selection: Binding(get: { store.query.range }, set: { store.setRange($0) }))
     }
     private var search: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 0) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(store.query.usesLogsQL ? "LogsQL 查询语句" : "搜索内容与路径").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(store.query.usesLogsQL ? "LogsQL 查询语句" : "搜索内容与路径")
+                            .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 6).contentShape(Rectangle()).onTapGesture { inputFocused = true }
+                        Button(store.query.usesLogsQL ? "关键词搜索" : "LogsQL", action: switchInputMode).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField(store.query.usesLogsQL ? "例如 server:=\"ecs\"" : "搜索内容、路径…", text: $input, axis: .vertical)
-                            .font(store.query.usesLogsQL ? .subheadline.monospaced() : .body)
+                            .font(store.query.usesLogsQL ? .subheadline.monospaced() : .subheadline)
                             .lineLimit(1...6).focused($inputFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .submitLabel(.search).onSubmit(submit)
                             .accessibilityLabel(store.query.usesLogsQL ? "LogsQL 查询语句" : "搜索内容或请求路径")
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded { inputFocused = true })
+                    }.padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded { inputFocused = true })
+                }.padding(12)
                 Button("查询", action: submit).font(.caption).padding(12)
             }.background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { HStack(spacing: 12) { rangePicker; liveToggle }; Spacer(minLength: 8); searchActions }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack { rangePicker; liveToggle; Spacer(minLength: 0) }
+                    HStack { Spacer(minLength: 0); searchActions }
+                }
+            }
+            if !store.query.usesLogsQL && !store.query.editableFilters.activeKeys.isEmpty { VLogsFilterChips(store: store) }
             if store.query.usesLogsQL {
                 HStack(alignment: .top) {
                     Text("完整 LogsQL 语句 · 时间范围仍生效").foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Link("语法", destination: URL(string: "https://docs.victoriametrics.com/victorialogs/logsql/")!)
                 }.font(.caption2)
-            } else {
-                HStack {
-                    groupPicker
-                    VLogsDropdown<String?>(title: "状态码", valueText: store.query.status.map { $0 == "5xx" ? "5xx 错误" : $0.isEmpty ? "未知状态" : $0 } ?? "全部状态",
-                                           options: [.init(value: nil, title: "全部状态"), .init(value: "5xx", title: "5xx 错误")] + store.statuses.filter { $0.value != "5xx" }.map { .init(value: $0.value, title: $0.value.isEmpty ? "未知状态" : $0.value) },
-                                           selection: $store.query.status, maxLabelWidth: 72)
-                    facetPicker("级别", values: store.levels, selection: $store.query.level)
-                }.font(.caption)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack { rangePicker; Spacer(minLength: 12); queryActions }
-                VStack(alignment: .leading, spacing: 8) {
-                    rangePicker
-                    HStack { Spacer(minLength: 0); queryActions }
-                }
             }
             if let window = store.query.fixedWindow {
                 HStack(alignment: .top, spacing: 10) {
                     Text(window.title).font(.caption2).monospacedDigit()
                     Spacer(minLength: 0)
-                    Button { store.query.fixedWindow = nil } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("清除固定时间窗口")
+                    Button { store.query.fixedWindow = nil } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("清除固定时间窗口")
                 }.foregroundStyle(.blue).padding(10).background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
             }
-            if let stream = store.query.streamID {
-                HStack { Text("日志流 " + stream).font(.caption2.monospaced()).lineLimit(2); Spacer(minLength: 0); Button { store.query.streamID = nil } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("清除日志流筛选") }
-                    .foregroundStyle(.secondary)
-            }
+            VLogsSearchTimelineView(store: store, active: active)
             HStack {
-                VStack(alignment: .leading, spacing: 4) { Text(store.live ? "实时日志" : "查询结果").font(.headline); Text("\(store.records.count) 条已加载").font(.caption).foregroundStyle(.secondary) }
-                Spacer()
-                Button {
-                    if store.live { store.live = false }
-                    else { applyInput(); store.query.fixedWindow = nil; store.live = true }
-                } label: {
-                    Label("实时", systemImage: store.live ? "checkmark.square.fill" : "square")
-                        .font(.caption)
-                        .foregroundStyle(store.live ? Color.accentColor : Color.secondary)
-                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("查询结果").font(.headline)
+                    Text(resultsCount).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                 }
-                .buttonStyle(.plain).disabled(store.loading)
-                .accessibilityLabel("实时日志")
-                .accessibilityAddTraits(store.live ? .isSelected : [])
-                .accessibilityValue(store.live ? "已勾选" : "未勾选")
+                Spacer(minLength: 4)
+                if store.live { Text("同步更新中").font(.caption2).foregroundStyle(.secondary) }
             }
-            if store.query.usesLogsQL {
-                Text("实时需保留 _time，不支持 stats、sort、limit 等管道；这类语句请点“查询”。")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
-            if store.showingLiveResults { Text("\(store.live ? "跟随新日志" : "实时已暂停") · 仅保留最近 1000 条 / 4 MiB；已移出 \(store.liveDiscarded) 条").font(.caption).foregroundStyle(.secondary) }
             LazyVStack(spacing: 0) {
                 ForEach(store.records) { record in
                     Button { store.live = false; detail = record } label: {
@@ -192,44 +171,54 @@ struct VictoriaLogsView: View {
                 }
             }
             if store.records.isEmpty && !store.loading && store.error == nil {
-                ContentUnavailableView(store.live ? "等待新日志" : "没有查询结果", systemImage: "text.magnifyingglass", description: Text(store.live ? "实时接口会延迟数秒返回新日志。" : store.query.usesLogsQL ? "尝试调整 LogsQL 语句或时间范围。" : "尝试调整来源、时间范围或筛选条件。"))
+                ContentUnavailableView("没有查询结果", systemImage: "text.magnifyingglass", description: Text("尝试调整搜索条件或时间范围。"))
             }
-            if store.hasMore && !store.live { Button { moreTask = Task { await store.more() } } label: { if store.loadingMore { ProgressView() } else { Text("加载更多") } }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(store.loadingMore) }
+            if store.hasMore && !store.live {
+                Button { moreTask = Task { await store.more() } } label: { if store.loadingMore { ProgressView() } else { Text("加载更多") } }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(store.loadingMore)
+            }
         }
     }
-    private func facetPicker(_ title: String, values: [VLogsFacet], selection: Binding<String?>) -> some View {
-        VLogsDropdown<String?>(title: title, valueText: selection.wrappedValue.map { $0.isEmpty ? "未标注" + title : $0 } ?? "全部" + title,
-                               options: [.init(value: nil, title: "全部" + title)] + values.map { .init(value: $0.value, title: $0.label) },
-                               selection: selection, maxLabelWidth: 72)
+    private var resultsCount: String {
+        let loaded = "\(store.records.count) 条已加载"
+        guard store.searchSnapshot?.query == store.query, let total = store.timeline?.total else { return loaded }
+        return loaded + " · 共 " + total.formatted() + " 条"
     }
-    private var groupPicker: some View {
-        VLogsDropdown<String?>(title: store.query.groupTitle + "筛选",
-                               valueText: store.query.domain.map { $0.isEmpty ? "未标注域名" : $0 } ?? store.query.service.map { $0.isEmpty ? "未标注服务" : $0 } ?? "全部" + store.query.groupTitle,
-                               options: [.init(value: nil, title: "全部" + store.query.groupTitle)] + store.groups.map { .init(value: $0.id, title: $0.label + ($0.kind == .domain ? " · 域名" : " · 服务")) },
-                               selection: Binding(get: { store.query.groupSelection }, set: { id in store.selectGroup(store.groups.first { $0.id == id }) }), maxLabelWidth: 96)
-    }
-    private var queryActions: some View {
-        HStack(spacing: 12) {
-            Button(store.query.usesLogsQL ? "关键词搜索" : "LogsQL 查询", action: switchInputMode)
-                .accessibilityLabel(store.query.usesLogsQL ? "切换为关键词搜索" : "切换为 LogsQL 查询")
+    private var searchActions: some View {
+        HStack(spacing: 13) {
+            if !store.query.usesLogsQL { VLogsFilterButton(store: store) }
             Button("重置") {
-                if store.query.usesLogsQL { input = "*"; store.query.logsQL = "*"; store.prepareHistorical() }
+                if store.query.usesLogsQL { input = "*"; store.query.logsQL = "*"; store.requestSearch() }
                 else { input = ""; store.resetFilters() }
-            }
-        }.font(.caption).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                refreshID = UUID()
+            }.font(.system(size: 12)).frame(minHeight: 40)
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+    private var liveToggle: some View {
+        Button {
+            if store.live { store.live = false }
+            else { applyInput(); store.query.fixedWindow = nil; store.live = true }
+        } label: {
+            Label("实时", systemImage: store.live ? "checkmark.square.fill" : "square")
+                .font(.system(size: 12)).foregroundStyle(store.live ? Color.accentColor : Color.secondary)
+                .frame(minWidth: 44, minHeight: 40).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("图表与日志列表实时刷新")
+            .accessibilityAddTraits(store.live ? .isSelected : []).accessibilityValue(store.live ? "已勾选，每 5 秒刷新" : "未勾选")
     }
     private func applyInput() {
         if store.query.usesLogsQL { store.query.logsQL = input }
         else { store.query.keyword = input }
     }
     private func switchInputMode() {
-        store.prepareHistorical()
         var next = store.query
         if next.usesLogsQL { next.logsQL = nil }
-        else { next.keyword = input; next.logsQL = next.expression }
+        else {
+            next.keyword = input
+            do { next.logsQL = try next.validatedExpression() }
+            catch { store.error = error.localizedDescription; return }
+        }
         store.query = next; input = next.input
     }
-    private func submit() { store.prepareHistorical(); applyInput(); refreshID = UUID() }
+    private func submit() { store.requestSearch(); applyInput(); refreshID = UUID() }
     private var favorites: some View {
         VStack(alignment: .leading, spacing: 14) {
             favoritePreset("服务端异常", status: "5xx"); favoritePreset("未授权访问", status: "401")
@@ -250,7 +239,7 @@ struct VictoriaLogsView: View {
         }.buttonStyle(.plain)
     }
     private func notice(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) { Text(message).font(.footnote).foregroundStyle(.orange); Button("重新查询") { store.prepareHistorical(); refreshID = UUID() }.font(.footnote) }
+        VStack(alignment: .leading, spacing: 7) { Text(message).font(.footnote).foregroundStyle(.orange); Button("重新查询") { store.requestSearch(); refreshID = UUID() }.font(.footnote) }
     }
 }
 

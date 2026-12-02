@@ -36,6 +36,21 @@ struct InvestmentDataReport: Sendable {
     var issues: [InvestmentDataIssue]
     var errors: Int { issues.filter { $0.level == .error }.count }
     var notices: Int { issues.filter { $0.level == .notice }.count }
+    var snapshotCheckThrough: Date { InvestmentBook.addDays(-1, to: InvestmentBook.day(lastDay)) }
+    var historicalSnapshotDirtyFrom: Date? {
+        snapshotDirtyFrom.flatMap { $0 <= snapshotCheckThrough ? $0 : nil }
+    }
+
+    mutating func recordSnapshotDirtyFrom(_ date: Date?) {
+        snapshotDirtyFrom = date
+        if let dirty = historicalSnapshotDirtyFrom {
+            let formatter = InvestmentBook.snapshotDateFormatter()
+            issues.append(.init(id: (issues.map(\.id).max() ?? -1) + 1, level: .notice,
+                title: "历史快照待重算", location: "整个账本",
+                detail: "账本或估值已更新，需从 " + formatter.string(from: dirty) + " 起重新计算历史快照。",
+                dates: [dirty]))
+        }
+    }
 }
 
 struct InvestmentDailySnapshots: Codable {

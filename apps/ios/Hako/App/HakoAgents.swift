@@ -1,6 +1,6 @@
 import Foundation
 
-// Host API: children share the Agent registry and the single control socket.
+// Host API: children share the HTTP Agent catalog and the command control socket.
 // Support comes from the signed manifest, never from a module's live socket.
 @MainActor enum HakoAgents {
     static let controlSocket = AgentRequestSocket(authentication: AuthenticatedServerService.shared, logSource: .devices)
@@ -18,7 +18,7 @@ import Foundation
         if catalogContext != context { catalog = nil; catalogContext = context }
         if refresh || catalog == nil {
             struct List: Decodable { let agents: [ConsoleAgent] }
-            let data = try await controlSocket.send("list")
+            let data = try await authentication.send("/api/v1/agents", method: "GET", body: nil, logSource: .devices)
             guard context == authentication.requestContext else { throw CancellationError() }
             catalog = try JSONDecoder().decode(List.self, from: data).agents
         }

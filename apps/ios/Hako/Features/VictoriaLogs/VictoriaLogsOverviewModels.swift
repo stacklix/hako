@@ -5,6 +5,26 @@ enum VLogsOverviewInventory: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+// The histogram and paged rows share one successful query and absolute window.
+// A fresh identity also distinguishes repeated searches in a fixed window.
+struct VLogsSearchSnapshot: Hashable, Sendable {
+    let id = UUID()
+    let query: VLogsQuery
+    let window: VLogsWindow
+    let supportsTimeline: Bool
+    init(query: VLogsQuery, window: VLogsWindow, rows: [[String: String]]) {
+        self.query = query; self.window = window
+        supportsTimeline = !query.usesLogsQL || rows.allSatisfy { VLogsFormat.date($0["_time"] ?? "") != nil }
+    }
+    func narrowing(to selected: VLogsWindow) -> VLogsQuery? {
+        let clipped = VLogsWindow(start: max(window.start, selected.start), end: min(window.end, selected.end))
+        guard clipped.start < clipped.end else { return nil }
+        var next = query
+        next.fixedWindow = clipped
+        return next
+    }
+}
+
 enum VLogsTimelineGrouping: String, CaseIterable, Identifiable, Sendable {
     case none = "不分组", source = "按来源", status = "按状态"
     var id: Self { self }
@@ -112,6 +132,7 @@ struct VLogsTimeline: Equatable, Sendable {
     let window: VLogsWindow
     let step: Int
     let cells: [Cell]
+    var total: Int64 { cells.reduce(0) { $0 + $1.count } }
     init(rows: [[String: String]], window: VLogsWindow, step: Int) throws {
         guard step >= 5, window.end > window.start, window.end.timeIntervalSince(window.start) / Double(step) <= 1000 else { throw VLogsFailure(message: "日志分布粒度无效。") }
         self.window = window; self.step = step

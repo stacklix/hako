@@ -115,10 +115,14 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
     var logsQL: String? = nil
     var fixedWindow: VLogsWindow? = nil
     var streamID: String? = nil
+    var filters: VLogsFilters? = nil
     var usesLogsQL: Bool { logsQL != nil }
     var input: String { logsQL ?? keyword }
     var scopeLabel: String { usesLogsQL ? "LogsQL" : sourceLabel }
-    static func quote(_ text: String) -> String { String(data: try! JSONEncoder().encode(text), encoding: .utf8)! }
+    static func quote(_ text: String) -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.withoutEscapingSlashes]
+        return String(data: try! encoder.encode(text), encoding: .utf8)!
+    }
     static func streamExpression(_ id: String) -> String { "_stream_id:" + quote(id) }
     var sourceLabel: String {
         guard let sources else { return "全部来源" }
@@ -133,6 +137,7 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
     var expression: String {
         if let logsQL { return logsQL.trimmingCharacters(in: .whitespacesAndNewlines) }
         var terms = [sourceExpression]
+        if let filters, !filters.activeKeys.isEmpty { terms.append((try? filters.expression()) ?? "(* AND NOT *)") }
         if let streamID { terms.append(Self.streamExpression(streamID)) }
         if let domain { terms.append("server:=\"ecs\" \"request.host\":=" + Self.quote(domain)) }
         if let service { terms.append("NOT server:=\"ecs\" service:=" + Self.quote(service)) }
@@ -146,6 +151,7 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
         return terms.joined(separator: " ")
     }
     func validatedExpression() throws -> String {
+        if !usesLogsQL { _ = try filters?.expression() }
         let value = expression
         guard !value.isEmpty else { throw VLogsFailure(message: "请输入 LogsQL 查询语句；查询全部日志可输入 *。") }
         return value

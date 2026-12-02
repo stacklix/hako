@@ -55,7 +55,7 @@ private struct AndroidVideoDescriptor: Decodable {
     func connect(agent: ConsoleAgent, device: KageAndroidDevice, serial: String?) {
         guard worker == nil, !stopping else { return }
         let ticket = UUID(); generation = ticket
-        let id = UUID().uuidString.lowercased(), client = DeviceMonitorClient.shared
+        let id = UUID().uuidString.lowercased(), client = DeviceManagementClient.shared
         sessionID = id; self.agent = agent; deviceID = device.id; self.serial = serial
         let context = client.requestContext
         requestContext = context
@@ -193,7 +193,7 @@ private struct AndroidVideoDescriptor: Decodable {
     func disconnect() { end(nil) }
     func navigate(_ navigation: AndroidScreenNavigation) {
         guard connected, !navigationPending, let agent, let id = sessionID else { return }
-        let client = DeviceMonitorClient.shared, context = requestContext, ticket = generation
+        let client = DeviceManagementClient.shared, context = requestContext, ticket = generation
         guard context == client.requestContext, client.authenticated, !client.logoutPending else { return }
         navigationPending = true; navigationMessage = nil
         navigationWorker = Task {
@@ -251,23 +251,23 @@ private struct AndroidVideoDescriptor: Decodable {
             stopping = true
             Task {
                 defer { if generation == closing { stopping = false } }
-                guard DeviceMonitorClient.shared.requestContext == context else { return }
+                guard DeviceManagementClient.shared.requestContext == context else { return }
                 do {
                     let result = try await AndroidVideoShutdown.finish {
                         struct Stopped: Decodable { let stopped: Bool }
-                        let reply = try await DeviceMonitorClient.shared.invokeAgent(agent, method: KageAndroidCommand.stream, version: 1,
+                        let reply = try await DeviceManagementClient.shared.invokeAgent(agent, method: KageAndroidCommand.stream, version: 1,
                             params: ["operation":"stop", "sessionId":id], as: Stopped.self)
                         guard reply.stopped else { throw HakoError(message: "关闭结果未确认。") }
                     } screen: {
-                        guard generation == closing, DeviceMonitorClient.shared.requestContext == context, let deviceID else { throw CancellationError() }
+                        guard generation == closing, DeviceManagementClient.shared.requestContext == context, let deviceID else { throw CancellationError() }
                         var params: [String: Any] = ["deviceId": deviceID]
                         if let serial { params["serial"] = serial }
-                        let detail = try await DeviceMonitorClient.shared.invokeAgent(agent, method: KageAndroidCommand.detail, version: 1,
+                        let detail = try await DeviceManagementClient.shared.invokeAgent(agent, method: KageAndroidCommand.detail, version: 1,
                             params: params, as: KageAndroidDetail.self)
                         guard detail.isValid else { throw URLError(.badServerResponse) }
                         return detail.screen
                     }
-                    if generation == closing, DeviceMonitorClient.shared.requestContext == context {
+                    if generation == closing, DeviceManagementClient.shared.requestContext == context {
                         shutdownMessage = result
                     }
                 } catch { /* Context changes and cancellation do not describe this phone's state. */ }

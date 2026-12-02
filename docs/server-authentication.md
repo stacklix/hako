@@ -2,7 +2,7 @@
 
 使用者入口与各方式流程图见[登录与身份认证总览](login-authentication-overview.md)。
 
-Hako 统一后端为主应用和子应用提供服务。服务器配置、设备身份、Console 登录、登录会话和扫码批准属于主应用；设备监控复用这些能力。iOS 入口为「设置 → 扫码登录」及「设置 → 服务器与登录」，均以 sheet 打开，无需先进入设备监控。服务器配置在点击 sheet 右上角勾号时保存，关闭有修改的配置会提示放弃；扫码 sheet 仅提供关闭按钮，批准仍需核对后明确确认。Console 表示可信管理客户端角色。
+Hako 统一后端为主应用和子应用提供服务。服务器配置、设备身份、Console 登录、登录会话和扫码批准属于主应用；设备管理复用这些能力。iOS 入口为「设置 → 扫码登录」及「设置 → 服务器与登录」，均以 sheet 打开，无需先进入设备管理。服务器配置在点击 sheet 右上角勾号时保存，关闭有修改的配置会提示放弃；扫码 sheet 仅提供关闭按钮，批准仍需核对后明确确认。Console 表示可信管理客户端角色。
 
 ## 版本兼容性
 
@@ -40,7 +40,7 @@ Console 只接受当前 HTTPS 服务器的二维码或手动粘贴的登录请�
 
 网页会话使用独立 Cookie 与 CSRF，HTTPS 启用 Secure 与 `__Host-`；修改请求验证 origin。闲置 30 分钟、登录 12 小时或服务重启后过期，轮询不续期。每次访问还检查批准它的 Console 会话有效，Console 退出或撤销使关联网页会话失效。
 
-`/consilium/api/` 保留 `session`、`logout`、`agents` 资源及通用能力调用；网页展示 Agent、访问日志及第三方应用，不展示管理客户端列表、数量、公钥或 Console 登录会话，`GET /consilium/api/agents` 只返回 `agents,updatedAt`，不返回账号、`consoles` 或手机会话列表，账号由 `/consilium/api/session` 返回；网页不能撤销手机会话，服务端不提供 `DELETE /consilium/api/sessions/{id}` 路由。Console 会话管理仅接受 Console 的 DPoP 认证；Console 公钥只能在服务端配置文件修改。Agent 删除立即断开连接，完成挑战后的设备也会在注册在线前再次检查信任。手工移除 Console 并重启会清理其会话和登录挑战，重新添加不恢复旧会话。部署见 [服务端说明](../apps/server/README.md)。
+`/consilium/api/` 保留 `session`、`logout`、`agents` 资源及通用能力调用；网页展示 Agent 及第三方应用，不展示管理客户端列表、数量、公钥或 Console 登录会话，`GET /consilium/api/agents` 只返回 `agents,updatedAt`，不返回账号、`consoles` 或手机会话列表，账号由 `/consilium/api/session` 返回；网页不能撤销手机会话，服务端不提供 `DELETE /consilium/api/sessions/{id}` 路由。Console 会话管理仅接受 Console 的 DPoP 认证；Console 公钥只能在服务端配置文件修改。Agent 删除立即断开连接，完成挑战后的设备也会在注册在线前再次检查信任。手工移除 Console 并重启会清理其会话和登录挑战，重新添加不恢复旧会话。部署见 [服务端说明](../apps/server/README.md)。
 
 ## 第三方应用扫码登录
 
@@ -124,6 +124,10 @@ iOS 的 `NativeApplicationAuthorization` 注入 `AuthenticatedServerAccess`，�
 
 `POST /api/v1/auth/refresh` 正文为 `sessionId,deviceId,refreshToken,rotationId`，使用设备 DPoP，不带访问令牌。客户端先持久保存随机 `rotationId`，再发请求；响应成功后原子保存新令牌并清除 rotation ID。若响应丢失，使用原刷新凭据、相同 rotation ID 和新的 DPoP 重试。不同 rotation ID 重用旧凭据撤销会话。
 
+iOS 在发送已认证 HTTP 请求前检查 `expiresAt`；访问令牌已过期、距到期不足或等于 30 秒，或期限无法解析时，先等待共享的刷新任务成功，再使用最新令牌发送请求。并发请求复用同一刷新任务，刷新失败时不发送业务请求。服务端仍返回 401 时保留一次刷新后重试；刷新期间切换账号、服务器或登录会话时，取消原上下文请求。
+
+iOS 通过 `PUT /api/v1/notifications/device` 登记 APNs 设备 token。同一登录上下文、推送环境和 token 成功登记后，24 小时内跳过重复同步；本地仅保存这组信息的摘要及成功时间，跨 App 重启复用。token、服务器、账号或会话变化时重新登记；失败或过期上下文的响应不记成功，并发的相同登记共用一次请求。主动开启通知时重新确认登记，不受成功缓存限制；24 小时到期后在下次同步时登记，不启动后台定时器。
+
 刷新、重放检测、会话撤销持久化到加密 SQLite 文档。每个资源请求同时检查会话和当前公钥登记；会话从不因本地存在令牌就被视为有效。客户端不自动重新登录来绕过撤销，只能由用户主动登录。
 
 | 接口 | 用途 |
@@ -142,8 +146,8 @@ iOS 的 `NativeApplicationAuthorization` 注入 `AuthenticatedServerAccess`，�
 - Console 扫码接口：`GET /api/v1/auth/web-login/requests/{id}`，`POST /api/v1/auth/web-login/requests/{id}/approve`、`/deny`，归属应用认证。
 - 原 `/api/v1/admin-login/requests/*` 接口已移除，二维码不再接受 `hako://admin-login`。服务端与 iOS 必须同步更新，并刷新网页二维码，不提供旧版兼容。
 - `/api/v1/auth/*`、`/api/v1/sessions`、`/api/v1/web-sessions/{id}` 已是通用认证与会话命名，继续沿用。`Console` 是角色名称，配置字段、设备身份和长期凭据不因功能迁移而重建。
-- Hako Web 管理控制台及其 Cookie/CSRF 接口现位于 `/consilium/`、`/consilium/api/*`；旧 `/admin` 命名空间返回 404，不提供跳转。`/api/v1/agents/*` 和 `/ws/agent` 属于设备业务，详见 [设备监控协议](device-monitoring.md)。
-- 主应用验证与登录只访问认证接口，设备列表仅由设备监控按需加载。
+- Hako Web 管理控制台及其 Cookie/CSRF 接口现位于 `/consilium/`、`/consilium/api/*`；旧 `/admin` 命名空间返回 404，不提供跳转。`/api/v1/agents/*` 和 `/ws/agent` 属于设备业务，详见 [设备管理协议](device-monitoring.md)。
+- 主应用验证与登录只访问认证接口，设备列表仅由设备管理按需加载。
 
 Console 会话仅支持查看与本机退出，不提供远程删除接口；`DELETE /api/v1/sessions/{id}` 已移除。退出或会话失效不会取消公钥信任，持有已登记私钥的设备可以重新登录；要禁用设备，应在配置文件中移除对应 Console 公钥并重启。网页 Agent 列表改为 `GET /consilium/api/agents`，原 `/admin/api/overview` 已移除，不提供兼容路由。
 

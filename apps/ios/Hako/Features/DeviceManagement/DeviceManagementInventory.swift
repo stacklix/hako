@@ -11,7 +11,7 @@ enum DeviceAgentHistory {
     }
 }
 
-struct DeviceMonitorInventory {
+struct DeviceManagementInventory {
     enum ConnectionState: String {
         case unknown, online, offline
         var title: String {
@@ -74,21 +74,21 @@ struct DeviceMonitorInventory {
             key = "hako.deviceMonitor.inventory." + scope.base64EncodedString()
         }
 
-        func load() -> DeviceMonitorInventory {
+        func load() -> DeviceManagementInventory {
             let agents = defaults.data(forKey: key).flatMap {
                 try? JSONDecoder().decode([ConsoleAgent].self, from: $0)
             } ?? []
-            return DeviceMonitorInventory(cachedAgents: agents)
+            return DeviceManagementInventory(cachedAgents: agents)
         }
 
-        func save(_ inventory: DeviceMonitorInventory) {
+        func save(_ inventory: DeviceManagementInventory) {
             guard let data = try? JSONEncoder().encode(inventory.agents) else { return }
             defaults.set(data, forKey: key)
         }
     }
 }
 
-enum DeviceMonitorFailure {
+enum DeviceManagementFailure {
     static func message(for error: Error) -> String {
         guard let error = error as? URLError else { return error.localizedDescription }
         switch error.code {

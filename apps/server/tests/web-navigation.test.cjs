@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const {readFileSync} = require('node:fs');
 const vm = require('node:vm');
 
-async function openPage(pathname, logs = {status: {enabled: false}}, recordPages = [], investmentData) {
+async function openPage(pathname, investmentData) {
   const elements = new Map(), calls = [], timers = [];
   let ready;
   class TestNode {
@@ -29,16 +29,11 @@ async function openPage(pathname, logs = {status: {enabled: false}}, recordPages
     querySelectorAll() { return []; },
     addEventListener(event, callback) { if (event === 'DOMContentLoaded') ready = callback; }
   };
-  document.getElementById('logs-range').value = '24';
   const context = vm.createContext({document, window: {location: {pathname}},
     AbortSignal, URLSearchParams, Node: TestNode, clearTimeout() {}, clearInterval() {},
     setInterval(callback) { timers.push(callback); },
     fetch: async (url, options) => {
       calls.push(url);
-      if (url.startsWith('/consilium/api/access-logs/records?')) {
-        assert.ok(recordPages.length, 'unexpected records request');
-        return {ok: true, json: async () => recordPages.shift()};
-      }
       if (url.startsWith('/consilium/api/investment/') && investmentData) {
         return {ok: true, json: async () => investmentData};
       }
@@ -53,24 +48,20 @@ async function openPage(pathname, logs = {status: {enabled: false}}, recordPages
           {id: 'main', name: '服务端主库', file: 'hako.db', status: 'available', expectedVersion: 2, schema: {
             version: 2, tables: [{name: 'state', sql: 'CREATE TABLE state(id INTEGER PRIMARY KEY)', columns: [{name:'id', type:'INTEGER', notNull:false, default:null, primaryKey:1, hidden:0}]}]
           }},
-          {id:'access', name: '访问日志', file: 'hako.db.access.db', status: 'not_created', expectedVersion: 2},
+          {id:'notifications', name: '通知网关', file: 'notifications.sqlite', status: 'disabled', expectedVersion: 2},
           {id:'investment', name: '投资记账', file: 'investment.db', status: 'available', expectedVersion: 3, schema: {
             version: 3, tables: [{name: 'investment_accounts', sql: 'CREATE TABLE investment_accounts(id TEXT PRIMARY KEY)'}]
           }}
         ]},
         '/consilium/api/session': {csrfToken: 'test', username: 'Admin'},
         '/consilium/api/agents': {agents: [], updatedAt: '2026-10-30T12:00:00Z'},
-        '/consilium/api/applications': {applications: []},
-        '/consilium/api/access-logs?rangeHours=24': logs
+        '/consilium/api/applications': {applications: []}
       };
-      if (url.startsWith('/consilium/api/access-logs/rankings?')) {
-        return {ok: true, json: async () => ({visits: 12, success: 10, nonSuccess: 2, topURLs: [], successURLs: [{value: '/domain-success', count: 10}], topClients: [{value: '192.0.2.1', count: 12, userAgents: [], urls: [{value: '/legacy-combined', count: 12}], successURLs: [{value: '/ok', count: 10}], nonSuccessURLs: [{value: '/missing', count: 2}]}], nonSuccessPages: [], nonSuccessIPs: [], nonSuccessUserAgents: []})};
-      }
       assert.ok(url in responses, `unexpected request: ${url}`);
       return {ok: true, json: async () => responses[url]};
     }
   });
-  for (const file of ['app.js', 'system-data.js', 'access-logs.js', 'applications.js', 'investment.js']) {
+  for (const file of ['app.js', 'system-data.js', 'applications.js', 'investment.js']) {
     vm.runInContext(readFileSync(new URL(`../internal/server/web/${file}`, `file://${__filename}`), 'utf8'), context);
   }
   await ready();
@@ -78,71 +69,9 @@ async function openPage(pathname, logs = {status: {enabled: false}}, recordPages
   return {document, calls, timers, context};
 }
 
-test('access logs show rankings without a duplicate domain table or an hour filter', async () => {
-  const from = '2026-11-01T00:00:00Z', to = '2026-11-02T00:00:00Z';
-  const {document, calls} = await openPage('/consilium/access-logs', {
-    status: {enabled: true, timezone: 'Asia/Shanghai', scanIntervalSeconds: 60, retentionDays: 7},
-    rangeHours: 24, from, to, domains: ['a.test'],
-    totals: [{domain: 'a.test', visits: 12, success: 10, nonSuccess: 2}],
-    hours: [{domain: 'a.test', hour: from, visits: 777, success: 777, nonSuccess: 0}]
-  });
-  assert.equal(calls.length, 3);
-  const request = new URL(calls[2], 'https://hako.test');
-  assert.equal(request.pathname, '/consilium/api/access-logs/rankings');
-  assert.equal(request.searchParams.get('domain'), 'a.test');
-  assert.equal(request.searchParams.get('from'), from);
-  assert.equal(request.searchParams.get('to'), to);
-  assert.equal(request.searchParams.has('hour'), false);
-  function text(node) { return [node.textContent || '', ...node.children.map(text)].join(' '); }
-  assert.equal(document.getElementById('logs-domain-title').textContent, 'a.test');
-  assert.match(document.getElementById('logs-domain-count').textContent, /访问量 12 次 · 正常响应 10 次 · 异常响应 2 次/);
-  const rankings = text(document.getElementById('logs-rankings'));
-  assert.match(rankings, /正常响应 URL · Top 10/);
-  assert.match(rankings, /异常响应 URL · Top 10/);
-  assert.doesNotMatch(rankings, /4xx/);
-  assert.match(rankings, /\/domain-success/);
-  assert.match(rankings, /\/ok/);
-  assert.match(rankings, /\/missing/);
-  assert.doesNotMatch(rankings, /legacy-combined/);
-  assert.equal(text(document.getElementById('logs-empty')).trim(), '');
-  const html = readFileSync(new URL('../internal/server/web/index.html', `file://${__filename}`), 'utf8');
-  assert.doesNotMatch(html, /logs-domains|点击查看排行/);
-  assert.equal(document.getElementById('logs-detail').hidden, false);
-});
-
-test('record queries combine filters and load every page with a fixed window', async () => {
-  const from = '2026-11-02T00:00:00Z', to = '2026-11-02T01:00:00Z';
-  const row = {time: from, domain: 'a.test', ip: '192.0.2.1', path: '/a+b', status: 404, userAgent: 'UA', count: 2};
-  const {document, calls, context} = await openPage('/consilium/access-logs', undefined, [
-    {from, to, timezone: 'UTC', requests: 3, totalRows: 2, rows: [row], hasMore: true},
-    {from, to, timezone: 'UTC', requests: 3, totalRows: 2, rows: [{...row, time: to, count: 1}], hasMore: false}
-  ]);
-  for (const [key, value] of Object.entries({domain: 'a.test', ip: '192.0.2.1', path: '/a+b', status: '404', from: '2026-11-02T08:00:00', to: '2026-11-02T09:00:00'})) {
-    document.getElementById('logs-query-' + key).value = value;
-  }
-  await vm.runInContext('queryLogRecords()', context);
-  assert.equal(document.getElementById('logs-query-more').hidden, false);
-  document.getElementById('logs-query-status').value = '200';
-  await vm.runInContext('queryLogRecords(true)', context);
-  const queries = calls.filter(url => url.includes('/records?')).map(url => new URL(url, 'https://hako.test').searchParams);
-  assert.equal(queries.length, 2);
-  assert.equal(queries[0].get('path'), '/a+b');
-  assert.equal(queries[0].get('ip'), '192.0.2.1');
-  assert.equal(queries[1].get('status'), '404');
-  assert.equal(queries[1].get('offset'), '1');
-  assert.equal(queries[1].get('from'), from);
-  assert.equal(queries[1].get('to'), to);
-  assert.match(document.getElementById('logs-query-summary').textContent, /已显示 2\/2 条记录/);
-  assert.equal(document.getElementById('logs-query-more').hidden, true);
-  vm.runInContext('resetAccessLogs()', context);
-  assert.equal(document.getElementById('logs-query-results').children.length, 0);
-  assert.equal(document.getElementById('logs-query-summary').textContent, '');
-});
-
 for (const [path, page, title] of [
   ['/consilium/', 'agents', '设备代理'],
   ['/consilium/agents', 'agents', '设备代理'],
-  ['/consilium/access-logs', 'access-logs', '访问日志'],
   ['/consilium/applications', 'applications', '应用管理']
 ]) {
   test(`${path} opens only its page and refreshes only its data`, async () => {
@@ -150,12 +79,11 @@ for (const [path, page, title] of [
     const get = id => document.getElementById(id);
     assert.equal(get('dashboard').hidden, false);
     assert.equal(get('agents-page').hidden, page !== 'agents');
-    assert.equal(get('access-logs').hidden, page !== 'access-logs');
     assert.equal(get('applications-page').hidden, page !== 'applications');
     assert.equal(get(`nav-${page}`).attributes['aria-current'], 'page');
     assert.equal(get('page-title').textContent, title);
     assert.equal(document.title, `${title} · Sora 管理控制台`);
-    const endpoint = page === 'agents' ? '/consilium/api/agents' : page === 'applications' ? '/consilium/api/applications' : '/consilium/api/access-logs?rangeHours=24';
+    const endpoint = page === 'agents' ? '/consilium/api/agents' : '/consilium/api/applications';
     assert.deepEqual(calls, ['/consilium/api/session', endpoint]);
     timers.forEach(callback => callback());
     await new Promise(setImmediate);
@@ -218,7 +146,7 @@ for (const [view, title, contents] of [
 ]) {
   test(`investment ${view} displays saved values under its read-only menu`, async () => {
     const path = view === 'overview' ? '/consilium/investment' : '/consilium/investment/' + view;
-    const {document, calls, context} = await openPage(path, undefined, [], investmentData);
+    const {document, calls, context} = await openPage(path, investmentData);
     const get = id => document.getElementById(id);
     const text = node => [node.textContent || '', ...node.children.map(text)].join(' ');
     assert.deepEqual(calls, ['/consilium/api/session', '/consilium/api/investment/' + view]);
@@ -234,7 +162,7 @@ for (const [view, title, contents] of [
 }
 
 test('balance charts align recorded balances to Beijing dates and leave missing valuation days open', async () => {
-  const {context} = await openPage('/consilium/investment/balance-sheet', undefined, [], investmentData);
+  const {context} = await openPage('/consilium/investment/balance-sheet', investmentData);
   const {points, monthEnds} = vm.runInContext(`investmentBalanceHistory(
     [{balance_account_id: 'cash', amount: '50', recorded_at: '2026-10-31T16:15:00Z'}],
     new Map([['cash', {category: 'cash'}]]),
@@ -262,7 +190,7 @@ test('data management shows database tables, queries rows and switches to struct
   const content = text(document.getElementById('system-databases'));
   assert.match(content, /服务端主库.*hako.db · 版本 2.*state/);
   assert.match(content, /投资记账.*investment\.db · 版本 3.*investment_accounts/);
-  assert.match(content, /尚未创建/);
+  assert.match(content, /未启用/);
   assert.match(text(document.getElementById('data-results')), /<script>unsafe<\/script>/);
   document.getElementById('data-tab-schema').events.click();
   assert.equal(document.getElementById('data-schema-panel').hidden, false);

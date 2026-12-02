@@ -13,7 +13,7 @@ final class BuildPushSubscription: ObservableObject {
     private let idKey = "hako.buildPush.id"
     private var busy = false
     private var hakoToken: Data?
-    private var syncingHako = false
+    private let hakoRegistration = HakoPushDeviceRegistration(defaults: .standard)
 
     @Published var settingsRequested = false
     @Published private(set) var settingsRequestID = 0
@@ -72,9 +72,7 @@ final class BuildPushSubscription: ObservableObject {
             guard ConsoleClient.shared.requestContext == context else { throw CancellationError() }
         }
         guard let token = hakoToken, ConsoleClient.shared.requestContext == context else { throw URLError(.timedOut) }
-        let hex = token.map { String(format: "%02x", $0) }.joined()
-        _ = try await ConsoleClient.shared.send("/api/v1/notifications/device", method: "PUT",
-            body: ["token": hex, "environment": "production"], logSource: .hako)
+        try await registerHakoDevice(token, force: true)
     }
 
     func requestSettings() {
@@ -113,19 +111,28 @@ final class BuildPushSubscription: ObservableObject {
 
     func syncHako() async {
         let console = ConsoleClient.shared
-        guard !syncingHako, console.authenticated, !console.logoutPending, let token = hakoToken else { return }
-        syncingHako = true
-        defer { syncingHako = false }
-        let hex = token.map { String(format: "%02x", $0) }.joined()
+        guard console.authenticated, !console.logoutPending, let token = hakoToken else { return }
         do {
-            // Hako's signed App uses the production APS environment.
-            _ = try await console.send("/api/v1/notifications/device", method: "PUT",
-                body: ["token": hex, "environment": "production"], logSource: .hako)
+            try await registerHakoDevice(token)
         } catch let error as ServerHTTPError where error.status == 404 {
             // The configured Hako server is running a release without notification registration.
         } catch is CancellationError {
         } catch {
             HakoLog.record(.hako, .error, "Hako 通知设备登记暂未同步，下次打开 Hako 时会重试")
+        }
+    }
+
+    private func registerHakoDevice(_ token: Data, force: Bool = false) async throws {
+        let console = ConsoleClient.shared
+        let context = console.requestContext
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        let key = (context + "\nproduction\n" + hex).consoleDigest
+        try await hakoRegistration.register(key: key, force: force, isCurrent: {
+            console.authenticated && !console.logoutPending && console.requestContext == context && self.hakoToken == token
+        }) {
+            // Hako's signed App uses the production APS environment.
+            _ = try await console.send("/api/v1/notifications/device", method: "PUT",
+                body: ["token": hex, "environment": "production"], logSource: .hako)
         }
     }
 

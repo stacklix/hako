@@ -201,7 +201,7 @@ func TestAdminLoginRateLimit(t *testing.T) {
 func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 	f := newFixture(t, true)
 	a := loginAdmin(f)
-	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/access-logs", "/consilium/app.js", "/consilium/access-logs.js", "/consilium/style.css", "/consilium/sora-logo.svg"} {
+	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/style.css", "/consilium/sora-logo.svg"} {
 		status, data, res := a.request("GET", path, nil, "", "")
 		if status != 200 || len(data) == 0 || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") || res.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("embedded page or headers missing", path)

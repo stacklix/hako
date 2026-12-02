@@ -44,10 +44,10 @@ func TestAdminDatabaseSchemas(t *testing.T) {
 	if err := json.Unmarshal(body, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Databases) != 4 {
+	if len(result.Databases) != 3 {
 		t.Fatalf("unexpected schema inventory: %s", body)
 	}
-	for i, want := range []string{"state", "notification_deliveries", "access_counts", "investment_daily_snapshots"} {
+	for i, want := range []string{"state", "notification_deliveries", "investment_daily_snapshots"} {
 		db := result.Databases[i]
 		expected := dbschema.CurrentVersion
 		if want == "investment_daily_snapshots" {
@@ -60,9 +60,6 @@ func TestAdminDatabaseSchemas(t *testing.T) {
 		for _, table := range db.Schema.Tables {
 			if table.Name == want {
 				found = strings.Contains(table.SQL, "CREATE TABLE")
-				if want == "access_counts" && len(table.Indexes) != 1 {
-					t.Fatalf("missing access log index: %+v", table)
-				}
 			}
 		}
 		if !found {
@@ -102,7 +99,7 @@ func TestAdminDatabaseQuery(t *testing.T) {
 	admin.call("POST", "system/databases/main/query", map[string]any{"sql": "SELECT 1; DROP TABLE preview"}, 400)
 	admin.call("POST", "system/databases/missing/query", body, 404)
 	admin.call("POST", "system/databases/notifications/query", body, 409)
-	admin.call("POST", "system/databases/access/query", body, 409)
+	admin.call("POST", "system/databases/access/query", body, 404)
 	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM preview"}, 400)
 	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM investment_accounts"}, 200)
 	f.s.config.NotificationDataDir = t.TempDir()
@@ -118,5 +115,5 @@ func TestAdminDatabaseQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs.Close()
-	admin.call("POST", "system/databases/access/query", map[string]any{"sql": "SELECT * FROM test_counts"}, 200)
+	admin.call("POST", "system/databases/access/query", map[string]any{"sql": "SELECT * FROM test_counts"}, 404)
 }

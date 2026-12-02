@@ -17,13 +17,6 @@ func (s *Server) consoleRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/web-sessions/{id}", s.revokeWebSession)
 }
 
-func (s *Server) accessLogRoutes() {
-	s.mux.HandleFunc("GET /api/v1/access-logs", s.consoleAccessLogs(s.adminAccessLogs))
-	s.mux.HandleFunc("GET /api/v1/access-logs/rankings", s.consoleAccessLogs(s.adminAccessLogRankings))
-	s.mux.HandleFunc("GET /api/v1/access-logs/records", s.consoleAccessLogs(s.adminAccessLogRecords))
-	s.mux.HandleFunc("GET /api/v1/access-logs/hour", s.consoleAccessLogs(s.adminAccessLogHour))
-}
-
 func (s *Server) agentRoutes() {
 	s.mux.HandleFunc("GET /ws/streams", s.consumeStream)
 	s.mux.HandleFunc("GET /ws/streams/{id}", s.produceStream)

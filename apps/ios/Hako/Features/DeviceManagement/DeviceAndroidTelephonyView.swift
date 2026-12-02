@@ -3,7 +3,7 @@ import SwiftUI
 struct DeviceAndroidTelephonyView: View {
     let agent: ConsoleAgent
     let sms: Bool
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @AppStorage private var operationData: Data
     @State private var number = ""
     @State private var message = ""
@@ -22,7 +22,7 @@ struct DeviceAndroidTelephonyView: View {
 
     init(agent: ConsoleAgent, sms: Bool) {
         self.agent = agent; self.sms = sms
-        let client = DeviceMonitorClient.shared
+        let client = DeviceManagementClient.shared
         let key = DeviceCardOrder.storageKey(server: client.serverURL, account: client.username,
             agent: agent.id, group: sms ? "android-sms-operation" : "android-call-operation")
         _operationData = AppStorage(wrappedValue: Data(), key)
@@ -245,7 +245,7 @@ struct DeviceAndroidTelephonyView: View {
             }
             nextCursor = page.nextCursor; queried = true
         } catch is CancellationError { }
-        catch { historyError = DeviceMonitorFailure.message(for: error) }
+        catch { historyError = DeviceManagementFailure.message(for: error) }
     }
 
     @MainActor private func execute() async {
@@ -270,7 +270,7 @@ struct DeviceAndroidTelephonyView: View {
             actionError = error.localizedDescription
         }
         catch {
-            actionError = "\(DeviceMonitorFailure.message(for: error))\n操作未能确认，请查询原请求结果，不要重复提交。"
+            actionError = "\(DeviceManagementFailure.message(for: error))\n操作未能确认，请查询原请求结果，不要重复提交。"
         }
     }
     @MainActor private func lookup() async {
@@ -282,7 +282,7 @@ struct DeviceAndroidTelephonyView: View {
                 params: ["requestId": record.requestId], as: AndroidOperation.self)
             try store(result, for: record)
         } catch is CancellationError { }
-        catch { actionError = DeviceMonitorFailure.message(for: error) }
+        catch { actionError = DeviceManagementFailure.message(for: error) }
     }
     private func store(_ result: AndroidOperation, for record: AndroidPendingOperation) throws {
         guard result.isValid, result.requestId == record.requestId, result.kind == record.kind else {
@@ -318,7 +318,7 @@ struct AndroidOperationReceipt: View {
 
 struct DeviceAndroidOperationLookupView: View {
     let agent: ConsoleAgent
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @State private var requestID = ""
     @State private var result: AndroidOperation?
     @State private var error: String?
@@ -344,6 +344,6 @@ struct DeviceAndroidOperationLookupView: View {
             guard value.isValid, value.requestId == id else { throw HakoError(message: "操作结果与请求 ID 不一致。") }
             result = value
         } catch is CancellationError { }
-        catch { self.error = DeviceMonitorFailure.message(for: error) }
+        catch { self.error = DeviceManagementFailure.message(for: error) }
     }
 }

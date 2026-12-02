@@ -8,7 +8,7 @@ extension DeviceFilePath {
 
 @MainActor final class DeviceFilesStore: ObservableObject {
     let agent: ConsoleAgent
-    private let client = DeviceMonitorClient.shared
+    private let client = DeviceManagementClient.shared
     private let context: String
     private let pendingKey: String
     @Published var root = ""

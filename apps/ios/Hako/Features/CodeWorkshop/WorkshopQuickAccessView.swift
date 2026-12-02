@@ -95,7 +95,7 @@ private struct WorkshopQuickSessionView: View {
                             }
                     }
                 }
-                Section {
+                VStack(alignment: .leading, spacing: 12) {
                     if agents.isEmpty {
                         Text("暂无在线且支持代码工坊的电脑，请先连接电脑后重试。")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -115,6 +115,11 @@ private struct WorkshopQuickSessionView: View {
                     Text("默认使用主工作区。会话创建后固定绑定该目录。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         .onAppear {

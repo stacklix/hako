@@ -6,10 +6,10 @@
 
 | 应用 | 目录 | 当前状态 |
 | --- | --- | --- |
-| Hako · iOS | [apps/ios](apps/ios/README.md) | 主应用服务器登录与扫码；使用时间采集与 GitHub 同步；运动记录、趋势图及年度 GitHub 归档；设备监控 Console；Arcane 容器管理；青龙任务、脚本与订阅管理；阿里云 ECS 监控与终端 |
+| Hako · iOS | [apps/ios](apps/ios/README.md) | 主应用服务器登录与扫码；使用时间采集与 GitHub 同步；运动记录、趋势图及年度 GitHub 归档；设备管理 Console；Arcane 容器管理；青龙任务、脚本与订阅管理；阿里云 ECS 监控与终端 |
 | Kage · Windows | [apps/windows](apps/windows/README.md) | Kage 设备代理、WPF 工具箱、系统监控与局域网加密查询 |
 | Nami · Android | [apps/android](apps/android/README.md) | Nami 短信与来电转发、Nami Agent、公钥认证、状态查询与远程短信/拨号 |
-| Sora · 服务端 | [apps/server](apps/server/README.md) | Sora 统一后端、Web 管理控制台、Docker 部署、公钥认证、通用 OIDC、设备请求转发与 Caddy 访问日志统计 |
+| Sora · 服务端 | [apps/server](apps/server/README.md) | Sora 统一后端、Web 管理控制台、Docker 部署、公钥认证、通用 OIDC、设备请求转发 |
 
 ## 仓库结构
 
@@ -27,7 +27,7 @@ hako/
 └─ README.md
 ```
 
-各应用使用不同语言开发，没有共享代码包。各自目录变化触发对应 CI，各类登录、凭据与流程图见[登录与身份认证总览](docs/login-authentication-overview.md)，接口细节见 [Hako 服务器认证协议](docs/server-authentication.md)，设备监控的三端接口见 [设备监控协议](docs/device-monitoring.md)。
+各应用使用不同语言开发，没有共享代码包。各自目录变化触发对应 CI，各类登录、凭据与流程图见[登录与身份认证总览](docs/login-authentication-overview.md)，接口细节见 [Hako 服务器认证协议](docs/server-authentication.md)，设备管理的三端接口见 [设备管理协议](docs/device-monitoring.md)。
 
 ## 构建产物
 

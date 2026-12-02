@@ -404,7 +404,6 @@ struct WorkshopUserMessage: View {
                     .frame(maxWidth: photos.count > 1 ? 140 : entry.role == "assistant" ? .infinity : 220,
                            maxHeight: photos.count > 1 ? 180 : entry.role == "assistant" ? 440 : 180,
                            alignment: .topLeading)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
             }.buttonStyle(.plain)
                 .accessibilityLabel("查看第 \(index + 1) 张图片，共 \(photos.count) 张")
                 .accessibilityHint(photos.count > 1 ? "打开后可左右滑动查看其他图片" : "打开图片预览")
@@ -615,7 +614,6 @@ private struct WorkshopRemoteImage: View {
                 Button { selected = photo } label: {
                     Image(uiImage: image).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 440)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }.buttonStyle(.plain).accessibilityLabel(alt.isEmpty ? "查看图片" : "查看图片：" + alt)
             } else {
                 VStack(spacing: 12) {

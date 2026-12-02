@@ -99,7 +99,7 @@ private struct KageAndroidDeviceSheet: View {
     enum Page: String, CaseIterable { case overview = "概览", casting = "投屏", control = "控制", maintenance = "维护", records = "记录" }
     @ObservedObject var store: KageAndroidStore
     let original: KageAndroidDevice
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var page = Page.overview
     @State private var live = false

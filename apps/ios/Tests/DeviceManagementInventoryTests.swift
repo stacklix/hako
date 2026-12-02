@@ -1,6 +1,6 @@
 import Foundation
 
-@main struct DeviceMonitorInventoryTests {
+@main struct DeviceManagementInventoryTests {
     static func main() throws {
         var history = Data()
         let alice = "https://one.example\nalice", bob = "https://one.example\nbob"
@@ -18,7 +18,7 @@ import Foundation
                                  lastSeen: "2026-11-14T06:00:00Z",
                                  capabilities: [.init(name: "query.system.metrics", version: 1)])
         let second = ConsoleAgent(id: "B5678", name: "备用电脑", online: true, lastSeen: "", capabilities: nil)
-        var inventory = DeviceMonitorInventory()
+        var inventory = DeviceManagementInventory()
         precondition(inventory.selectedAgent(id: nil) == nil)
         let unavailable = inventory.selectedAgent(id: first.id)
         precondition(unavailable?.id == first.id && unavailable?.online == false,
@@ -27,7 +27,7 @@ import Foundation
                      "An unknown list must not be presented as a confirmed empty list")
         precondition(inventory.connectionState(for: first.id) == .unknown,
                      "A remembered device without a response has unknown connectivity, not confirmed offline")
-        let cached = DeviceMonitorInventory(cachedAgents: [first, second])
+        let cached = DeviceManagementInventory(cachedAgents: [first, second])
         precondition(cached.agents.allSatisfy { !$0.online } && cached.connectionState(for: first.id) == .unknown,
                      "Cached devices stay non-actionable while loading without an offline badge")
 
@@ -55,10 +55,10 @@ import Foundation
                      "A server connection failure invalidates online status without asserting device offline or forgetting the list")
         inventory.receive([first, second])
 
-        let suite = "DeviceMonitorInventoryTests." + UUID().uuidString
+        let suite = "DeviceManagementInventoryTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let storage = DeviceMonitorInventory.Storage(server: "https://one.example", account: "alice", defaults: defaults)
+        let storage = DeviceManagementInventory.Storage(server: "https://one.example", account: "alice", defaults: defaults)
         storage.save(inventory)
         let reopened = storage.load()
         precondition(reopened.agents.count == 2 && !reopened.hasFetched)
@@ -73,8 +73,8 @@ import Foundation
         offlineList.receive(cached.agents)
         precondition(offlineList.connectionState(for: first.id) == .offline,
                      "A fetched offline verdict differs from an identical cached boolean")
-        let anotherAccount = DeviceMonitorInventory.Storage(server: "https://one.example", account: "bob", defaults: defaults)
-        let anotherServer = DeviceMonitorInventory.Storage(server: "https://two.example", account: "alice", defaults: defaults)
+        let anotherAccount = DeviceManagementInventory.Storage(server: "https://one.example", account: "bob", defaults: defaults)
+        let anotherServer = DeviceManagementInventory.Storage(server: "https://two.example", account: "alice", defaults: defaults)
         precondition(anotherAccount.load().agents.isEmpty && anotherServer.load().agents.isEmpty,
                      "Cached devices must be isolated by server and account")
 
@@ -90,11 +90,11 @@ import Foundation
         precondition(storage.load().selectedAgent(id: first.id)?.online == false,
                      "An unreadable cache must still preserve the selected device")
 
-        precondition(DeviceMonitorFailure.message(for: URLError(.badURL)).contains("连接地址无效"))
-        precondition(DeviceMonitorFailure.message(for: URLError(.timedOut)).contains("超时"))
+        precondition(DeviceManagementFailure.message(for: URLError(.badURL)).contains("连接地址无效"))
+        precondition(DeviceManagementFailure.message(for: URLError(.timedOut)).contains("超时"))
         for code: URLError.Code in [.notConnectedToInternet, .cannotConnectToHost, .networkConnectionLost] {
-            precondition(DeviceMonitorFailure.message(for: URLError(code)).contains("无法连接服务器"))
+            precondition(DeviceManagementFailure.message(for: URLError(code)).contains("无法连接服务器"))
         }
-        print("Device monitor offline, recovery, removal, cache isolation and error message tests passed")
+        print("Device management offline, recovery, removal, cache isolation and error message tests passed")
     }
 }

@@ -142,13 +142,12 @@ class SubappBoundariesTests(unittest.TestCase):
         for path in (FEATURES / "Usage").glob("*.swift"):
             self.assertIsNone(re.search(r"\b(SportsRecord|SportsState|SportsStore|SportsMerge|SportsView)\b", path.read_text(encoding="utf-8")), path.name)
 
-    def test_shared_auth_transport_has_no_monitoring_or_ecs_business(self):
+    def test_shared_auth_transport_has_no_device_management_or_ecs_business(self):
         source = (APP / "Shared/HakoServer/ConsoleClient.swift").read_text(encoding="utf-8")
         for feature in ("ConsoleAgent", "ConsoleDeviceData", "ConsoleHTTPCheckState", "ECSAccessRange", "ECSAccessQuery", "func fetchAgents", "func addAgent", "func accessLogs", '"/api/v1/agents'):
             self.assertNotIn(feature, source)
         self.assertIn("func authorized(", source)
-        self.assertTrue((APP / "Features/DeviceManagement/DeviceMonitorClient.swift").is_file())
-        self.assertTrue((APP / "Features/CloudServers/ECSAccessClient.swift").is_file())
+        self.assertTrue((APP / "Features/DeviceManagement/DeviceManagementClient.swift").is_file())
 
     def test_ci_compiler_sources_still_exist(self):
         workflow = (REPO / ".github/workflows/ios.yml").read_text(encoding="utf-8")
@@ -163,7 +162,7 @@ class SubappBoundariesTests(unittest.TestCase):
         for folder in ("DeviceManagement", "CloudServers"):
             for path in (FEATURES / folder).glob("*.swift"):
                 self.assertNotIn("ConsoleClient", path.read_text(encoding="utf-8"), path.name)
-        for name in ("Features/DeviceManagement/DeviceMonitorClient.swift", "Features/CloudServers/ECSAccessClient.swift"):
+        for name in ("Features/DeviceManagement/DeviceManagementClient.swift",):
             self.assertIn("any AuthenticatedServerAccess", (APP / name).read_text(encoding="utf-8"))
 
     def test_child_keychains_delegate_to_host_and_keep_schema_validation(self):

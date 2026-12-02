@@ -157,17 +157,20 @@ private struct ArcaneManagementDialog<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                Color.black.opacity(0.35).ignoresSafeArea()
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            // Prefer the content's natural height. Only use a flexible scroll
+            // view when the available height cannot contain the whole dialog.
+            ViewThatFits(in: .vertical) {
+                content.padding(22)
+                    .fixedSize(horizontal: false, vertical: true)
                 ScrollView { content.padding(22) }
                     .scrollBounceBehavior(.basedOnSize)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 350, maxHeight: max(0, geometry.size.height - 48))
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
-                    .padding(.horizontal, 24)
-                    .accessibilityAddTraits(.isModal)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+            }
+            .frame(maxWidth: 350)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+            .padding(24)
+            .accessibilityAddTraits(.isModal)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

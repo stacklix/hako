@@ -2,9 +2,7 @@ import SwiftUI
 
 struct CloudServersView: View {
     @StateObject private var store = ECSStore()
-    @StateObject private var access = ECSAccessStore()
     @StateObject private var terminal = ECSTerminalData()
-    @ObservedObject private var console = ECSAccessAPI.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var page = ECSPage.overview
     @State private var settings = false
@@ -17,7 +15,6 @@ struct CloudServersView: View {
     @State private var selectedConnection: ECSNetworkConnectionSelection?
 
     private var taskKey: String { "\(visible && scenePhase == .active && !settings)|\(store.revision)" }
-    private var accessTaskKey: String { taskKey + "|\(console.requestContext)" }
     private var showingFullScreen: Bool { page == .terminal && store.connection != nil && terminalFullScreen }
     private var processRows: [ECSProcess] {
         (store.processes?.processes ?? []).filter { group == .all || $0.group == group }.sorted {
@@ -68,7 +65,6 @@ struct CloudServersView: View {
                                 let activePage = page
                                 async let instance: Void = store.refresh(activePage)
                                 async let history: Void = store.refreshMonitorHistory(activePage == .network ? monitorRange : .hour)
-                                if activePage == .overview { await access.refresh(client: console) }
                                 _ = await (instance, history)
                             }
                         }
@@ -125,17 +121,6 @@ struct CloudServersView: View {
             terminalPrepared = true
             terminal.connect(connection)
         }
-        .task(id: accessTaskKey) {
-            guard visible, scenePhase == .active, !settings else { return }
-            store.load()
-            guard store.connection != nil else { return }
-            if !console.authenticated, !console.serverURL.isEmpty { await console.restore() }
-            guard !Task.isCancelled else { return }
-            while !Task.isCancelled {
-                await access.refresh(client: console)
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-            }
-        }
     }
 
     @ViewBuilder private var overview: some View {
@@ -150,27 +135,7 @@ struct CloudServersView: View {
                               detail: capacity(used: usage.diskUsed, total: usage.diskTotal))
             }.padding(.vertical, 8)
         }
-        if store.connection != nil {
-            Section("网站访问 · 近 24 小时") {
-                NavigationLink { ECSAccessView() } label: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack { Text("访问统计").font(.headline); Spacer(); Text("查看详情").font(.caption).foregroundStyle(.secondary) }
-                        if console.authenticated, !console.logoutPending, let summary = access.summary {
-                            if summary.status.enabled {
-                                let totals = summary.counts(domains: summary.domains)
-                                ECSAccessMetrics(visits: totals.reduce(0) { $0 + $1.visits }, nonSuccess: totals.reduce(0) { $0 + $1.nonSuccess })
-                                ECSAccessFreshness(status: summary.status)
-                                Text("全部域名 · \(summary.domains.count) 个").font(.caption).foregroundStyle(.secondary)
-                            } else { Text("服务端尚未启用访问日志统计").font(.subheadline).foregroundStyle(.secondary) }
-                        } else if access.busy || console.authenticated {
-                            HStack { LabeledContent("HTTP 请求", value: "—"); LabeledContent("正常响应", value: "—"); LabeledContent("异常响应", value: "—") }
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        } else { Text(access.error ?? "请先登录 Hako 服务器以读取统计").font(.footnote).foregroundStyle(.secondary) }
-                        if let error = access.error { Text(error).font(.caption).foregroundStyle(.orange) }
-                    }.padding(.vertical, 4)
-                }
-            }
-        }
+
         Section("系统信息") {
             LabeledContent("操作系统", value: store.instance?.os ?? "—")
             LabeledContent("内核", value: store.overview?.kernel ?? "—")

@@ -180,7 +180,7 @@ WebSocket 升级为 v3，使用 `capabilities` 替代 `methods`，请求消息�
 4. iOS 以能力构建详情页，接入统一数据查询，再加入 URL 输入与独立检测状态。
 5. 完成跨端验证后同步发布 Windows、服务端和 iOS。
 
-主要修改位置为 Windows 的 `Core/AgentDispatcher.cs`、`Core/Connection/AgentConnection.cs`，服务端的 `internal/server/agents.go` 及能力持久化模型，iOS 的 `ConsoleClient.swift`、`DeviceMonitorView.swift`。HTTP 检测实现放入独立模块，避免与系统指标采样混合。
+主要修改位置为 Windows 的 `Core/AgentDispatcher.cs`、`Core/Connection/AgentConnection.cs`，服务端的 `internal/server/agents.go` 及能力持久化模型，iOS 的 `ConsoleClient.swift`、`DeviceManagementView.swift`。HTTP 检测实现放入独立模块，避免与系统指标采样混合。
 
 ## 验收条件
 
@@ -192,4 +192,4 @@ WebSocket 升级为 v3，使用 `capabilities` 替代 `methods`，请求消息�
 - 查询和操作可以同时进行，错误与加载状态互不覆盖；断线和重连后的能力更新可正确处理。
 - Windows 执行构建、检查程序和真实 Agent 联调；Go 执行测试和 vet；网页执行脚本检查。iOS 由 macOS CI 编译并在 iPhone 验证框架渲染和交互。
 
-现行协议与实现背景见 [设备监控协议](device-monitoring.md)。
+现行协议与实现背景见 [设备管理协议](device-monitoring.md)。

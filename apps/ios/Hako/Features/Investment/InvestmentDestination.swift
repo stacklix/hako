@@ -961,7 +961,7 @@ private struct InvestmentDataInspection: View {
                         .font(.footnote).foregroundStyle(.secondary).investmentListRow()
                     if changedSinceCheck {
                         Text("账本已更新，请重新检验以获取最新结果。").foregroundStyle(.orange).investmentListRow()
-                    } else if report.issues.isEmpty && report.snapshotDirtyFrom == nil {
+                    } else if report.issues.isEmpty && report.historicalSnapshotDirtyFrom == nil {
                         Label("未发现问题", systemImage: "checkmark.circle").foregroundStyle(.green).investmentListRow()
                     }
                 }
@@ -972,9 +972,12 @@ private struct InvestmentDataInspection: View {
                     if report.missingSnapshotDays > 0 {
                         LabeledContent("尚无有效快照", value: "\(report.missingSnapshotDays) 天").investmentListRow()
                     }
-                    if let dirty = report.snapshotDirtyFrom {
+                    if let dirty = report.historicalSnapshotDirtyFrom {
                         Text("账本或估值已更新，需从 " + InvestmentText.date(dirty) + " 起重新计算。现存快照尚未反映全部变化。")
                             .font(.footnote).foregroundStyle(.orange).investmentListRow()
+                    } else if let dirty = report.snapshotDirtyFrom {
+                        Text(InvestmentText.date(dirty) + " 的变更将随对应日终快照更新；本次历史快照检查截至 " + InvestmentText.date(report.snapshotCheckThrough) + "。")
+                            .font(.footnote).foregroundStyle(.secondary).investmentListRow()
                     }
                     if let failure = store.snapshotSaveError {
                         Text("自动计算快照未完成：" + failure)

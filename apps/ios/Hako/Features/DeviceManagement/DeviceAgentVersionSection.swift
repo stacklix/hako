@@ -2,7 +2,7 @@ import SwiftUI
 
 struct DeviceAgentVersionSection: View {
     let agent: ConsoleAgent
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var versions: DeviceAgentVersions?
     @State private var loading = false
@@ -91,7 +91,7 @@ struct DeviceAgentVersionSection: View {
         catch {
             guard !Task.isCancelled, requestedContext == context else { return }
             versions = nil
-            self.error = DeviceMonitorFailure.message(for: error)
+            self.error = DeviceManagementFailure.message(for: error)
         }
     }
     private static func date(_ value: String) -> Date? {

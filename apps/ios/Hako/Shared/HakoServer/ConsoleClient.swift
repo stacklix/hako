@@ -386,7 +386,12 @@ struct ConsoleRemoteSession: Decodable, Identifiable {
         guard !logoutPending || path == "/api/v1/auth/logout" else { throw HakoError(message: "本机已退出，正在等待撤销服务端会话。") }
         guard let session = saved else { throw HakoError(message: "请先登录。") }
         let context = requestContext
-        do { return try await request(path, method: method, body: body, token: session.tokens.accessToken, nonce: nonce, logSource: logSource) }
+        if ConsoleSessionValidation.needsRefresh(expiresAt: session.tokens.expiresAt) {
+            try await refresh()
+        }
+        try Task.checkCancellation()
+        guard context == requestContext, let currentSession = saved else { throw CancellationError() }
+        do { return try await request(path, method: method, body: body, token: currentSession.tokens.accessToken, nonce: nonce, logSource: logSource) }
         catch let error as ServerHTTPError where error.status == 401 {
             guard context == requestContext else { throw CancellationError() }
             try await refresh()

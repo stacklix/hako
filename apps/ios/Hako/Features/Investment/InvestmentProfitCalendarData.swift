@@ -18,6 +18,22 @@ struct InvestmentProfitCalendarData: Sendable {
         let number: Int
         let summary: Summary
         var id: Date { start }
+        var cells: [DayCell] {
+            let calendar = InvestmentBook.calendar
+            let offset = (calendar.component(.weekday, from: start) + 5) % 7
+            let count = calendar.range(of: .day, in: .month, for: start)!.count
+            return (0..<offset).map { DayCell(id: .padding(start, $0), day: nil) } +
+                (0..<count).map { index in
+                    let day = InvestmentBook.addDays(index, to: start)
+                    return DayCell(id: .date(day), day: day)
+                }
+        }
+    }
+
+    struct DayCell: Identifiable, Sendable {
+        enum ID: Hashable, Sendable { case padding(Date, Int), date(Date) }
+        let id: ID
+        let day: Date?
     }
 
     let start: Date

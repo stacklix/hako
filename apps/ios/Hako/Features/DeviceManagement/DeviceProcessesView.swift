@@ -5,7 +5,7 @@ struct DeviceProcessesView: View {
     let entry: ConsoleCapabilityData?
     let metrics: ConsoleMetrics?
     let loaded: Bool
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     private enum Ranking: String, CaseIterable { case cpu = "CPU", memory = "内存" }
     @State private var ranking: Ranking = .cpu
 

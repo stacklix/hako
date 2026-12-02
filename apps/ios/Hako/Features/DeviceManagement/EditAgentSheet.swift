@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct EditAgentSheet: View {
     let agent: ConsoleAgent
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.dismiss) private var dismiss
     @State private var original: ConsoleAgentDetails?
     @State private var name = ""
@@ -138,7 +138,7 @@ struct EditAgentSheet: View {
 }
 
 private struct AgentDataQueryPermissionSection: View {
-    @ObservedObject var client: DeviceMonitorClient
+    @ObservedObject var client: DeviceManagementClient
     let agent: ConsoleAgent
     @State private var saving = false
     @State private var confirmsEnabling = false

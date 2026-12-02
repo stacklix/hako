@@ -10,7 +10,7 @@ struct VictoriaLogsView: View { var body: some View { EmptyView() } }
 struct HakoClipboardHistoryView: View { var body: some View { EmptyView() } }
 struct CloudServersView: View { var body: some View { EmptyView() } }
 struct ContainersView: View { var body: some View { EmptyView() } }
-struct DeviceMonitorView: View { var body: some View { EmptyView() } }
+struct DeviceManagementView: View { var body: some View { EmptyView() } }
 struct CodeWorkshopView: View { var body: some View { EmptyView() } }
 struct SwissArmyKnifeView: View { var body: some View { EmptyView() } }
 struct SportsView: View { var body: some View { EmptyView() } }

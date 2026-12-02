@@ -569,7 +569,7 @@ final class InvestmentStore: ObservableObject {
         var report = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         try Task.checkCancellation()
         guard context == authentication.requestContext else { throw CancellationError() }
-        report.snapshotDirtyFrom = state.dirtyFrom.flatMap(records.day.date(from:))
+        report.recordSnapshotDirtyFrom(state.dirtyFrom.flatMap(records.day.date(from:)))
         return report
     }
 

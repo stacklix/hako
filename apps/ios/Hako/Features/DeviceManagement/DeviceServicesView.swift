@@ -4,7 +4,7 @@ struct DeviceServicesView: View {
     let agent: ConsoleAgent
     let entry: ConsoleCapabilityData?
     let loaded: Bool
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @State private var starting: Set<String> = []
     @State private var requestIDs: [String: String] = [:]
     @State private var messages: [String: String] = [:]

@@ -26,7 +26,7 @@ struct AssistantPhotoThumbnail: View {
             if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFill() }
             else { Image(systemName: "photo") }
         }
-        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 10))
+        .frame(width: size, height: size).clipped()
         .accessibilityLabel("已附加的图片")
     }
 }

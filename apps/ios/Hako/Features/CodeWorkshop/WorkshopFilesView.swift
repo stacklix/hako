@@ -297,7 +297,6 @@ struct WorkshopProjectImageView: View {
                 Button { showingPreview = true } label: {
                     Image(uiImage: image).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 440)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }.buttonStyle(.plain).accessibilityLabel(alt.isEmpty ? "查看图片" : "查看图片：" + alt)
             } else {
                 VStack(spacing: 12) {

@@ -43,7 +43,7 @@ private final class VLogsStorage: SecretStorage {
 
 @main struct VictoriaLogsTests {
     static func main() async throws {
-        try models(); try overviewModels(); try await overviewRequests(); try domainGrouping(); try requestAndResponse(); try await rawQueries(); try await routing(); try await streaming(); try await privacy(); try credentials()
+        try models(); try composedFilters(); try await synchronizedSearchRequests(); try overviewModels(); try searchSnapshots(); try await overviewRequests(); try await searchTimelineRequests(); try domainGrouping(); try requestAndResponse(); try await rawQueries(); try await routing(); try await streaming(); try await privacy(); try credentials()
         print("VictoriaLogs: escaping, dynamic sources, counts, NDJSON, authentication, pagination window, route isolation, pinned streaming, duplicate events and storage failure checks passed")
     }
     static func requireFailure(_ operation: () throws -> Void) { do { try operation(); preconditionFailure("Expected rejection") } catch { } }
@@ -122,6 +122,61 @@ private final class VLogsStorage: SecretStorage {
         VLogsConnection(publicEnabled: true,
             internet: .init(address: "https://logs.example.test/base", headers: [.init(name: "X-Public", value: "public-only")]),
             local: .init(address: "http://192.0.2.2:7200", headers: [.init(name: "X-Local", value: "local-only")]), localUsesProxy: true, allowHTTP: true)
+    }
+    static func searchSnapshots() throws {
+        let window = VLogsWindow(start: Date(timeIntervalSince1970: 2), end: Date(timeIntervalSince1970: 17))
+        let row = ["_time": "1970-01-01T00:00:05Z", "_msg": "request"]
+        let queries = [
+            VLogsQuery(sources: ["ecs", "worker-17"], domain: "api.example.test", level: "error", status: "5xx", keyword: "a+b", streamID: "demo"),
+            VLogsQuery(sources: ["nas"], service: "backup", keyword: "snapshot"),
+            VLogsQuery(logsQL: "server:=\"ecs\"\n| filter status:=\"500\" | fields _time, status"),
+        ]
+        for query in queries {
+            let snapshot = VLogsSearchSnapshot(query: query, window: window, rows: [row])
+            precondition(snapshot.supportsTimeline)
+            let narrowed = snapshot.narrowing(to: .init(start: .init(timeIntervalSince1970: 0), end: .init(timeIntervalSince1970: 10)))!
+            var expected = query; expected.fixedWindow = .init(start: window.start, end: .init(timeIntervalSince1970: 10))
+            precondition(narrowed == expected && narrowed.expression == query.expression)
+            precondition(snapshot.narrowing(to: .init(start: window.end, end: window.end.addingTimeInterval(10))) == nil)
+            precondition(snapshot.narrowing(to: .init(start: window.end, end: window.start)) == nil)
+            precondition(snapshot != VLogsSearchSnapshot(query: query, window: window, rows: [row]))
+        }
+        let raw = VLogsQuery(logsQL: "* | stats count() as total")
+        precondition(!VLogsSearchSnapshot(query: raw, window: window, rows: [["total": "9729"]]).supportsTimeline)
+        precondition(!VLogsSearchSnapshot(query: .init(logsQL: "* | fields _time"), window: window, rows: [["_time": "invalid"]]).supportsTimeline)
+        precondition(VLogsSearchSnapshot(query: .init(), window: window, rows: []).supportsTimeline)
+    }
+    static func searchTimelineRequests() async throws {
+        var c = connection(); c.publicEnabled = false
+        let proxy = ConnectionFRPStub { request in
+            // More matching logs than the loaded page: total must come from this aggregate.
+            let body = "{\"_time\":\"1970-01-01T00:00:00Z\",\"server\":\"ecs\",\"status\":\"500\",\"hits\":\"9729\"}"
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let operation = try await VLogsClient(connection: c, frp: proxy).operation()
+        let window = VLogsWindow(start: .init(timeIntervalSince1970: 2), end: .init(timeIntervalSince1970: 17))
+        let queries = [
+            VLogsQuery(sources: ["ecs"], domain: "api.example.test", level: "error", status: "5xx", keyword: "quoted \" text", fixedWindow: window, streamID: "stream"),
+            VLogsQuery(sources: ["nas"], service: "backup", keyword: "a+b"),
+            VLogsQuery(logsQL: "server:=\"ecs\"\n| filter status:=\"500\" | fields _time, server, status"),
+            VLogsQuery(logsQL: "* | sort by (_time desc) | limit 10"),
+        ]
+        for query in queries {
+            let timeline = try await operation.timeline(query: query.validatedExpression(), window: window, step: 5)
+            precondition(timeline.total == 9729)
+            for grouping in VLogsTimelineGrouping.allCases {
+                let total = try timeline.points(grouping: grouping).reduce(Int64(0)) { $0 + $1.count }
+                precondition(total == timeline.total)
+            }
+        }
+        let requests = await proxy.requests
+        precondition(requests.count == queries.count)
+        for (query, request) in zip(queries, requests) {
+            let form = Dictionary(uniqueKeysWithValues: URLComponents(string: "https://test/?" + String(decoding: request.httpBody!, as: UTF8.self))!.queryItems!.map { ($0.name, $0.value!) })
+            precondition(form["query"] == query.expression + "\n| stats by (_time:5s, server, status) count() as hits")
+            precondition(form["start"] == VLogsFormat.timestamp(window.start) && form["end"] == VLogsFormat.timestamp(window.end))
+            precondition(form["limit"] == "10001" && form["allow_partial_response"] == "0")
+        }
     }
     static func models() throws {
         var q = VLogsQuery(sources: ["worker-17", "x\") | stats count() #"], service: "a\"\n| limit 1", keyword: "a+b.[x]")

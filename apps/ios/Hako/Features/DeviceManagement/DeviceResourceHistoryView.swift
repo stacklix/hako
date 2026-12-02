@@ -6,14 +6,14 @@ struct DeviceResourceHistoryView: View {
     let liveRefresh: Bool
     let refreshID: UUID
     let liveSample: DeviceResourceHistorySample?
-    @ObservedObject private var client = DeviceMonitorClient.shared
+    @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var range: DeviceResourceHistoryRange = .recent
     @State private var showsRanges = false
     @State private var series = DeviceResourceHistoryLiveSeries()
     @State private var readState = DeviceResourceHistoryReadState()
     @State private var selectedDate: Date?
-    private var connectionState: DeviceMonitorInventory.ConnectionState { client.connectionState(for: agent.id) }
+    private var connectionState: DeviceManagementInventory.ConnectionState { client.connectionState(for: agent.id) }
 
     private var taskID: String {
         "\(client.requestContext)-\(client.authenticated)-\(connectionState.rawValue)-\(range.rawValue)-\(scenePhase)-\(refreshID)"
