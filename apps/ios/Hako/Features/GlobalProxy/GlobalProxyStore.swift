@@ -81,7 +81,7 @@ import NetworkExtension
         guard readable else { throw ProxyFailure("请先成功读取代理配置后重试，避免覆盖原配置。") }
         var value = input
         for scope in ProxyScope.allCases where !input[scope].host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            value[scope] = try input[scope].validated()
+            value[scope] = try input.validatedEndpoint(for: scope)
         }
         value.trustedSSIDs = AppNetworkConfigurationStore.load(defaults: .standard).ssids
         try ProxySharedStore.saveConfiguration(value)
@@ -108,7 +108,7 @@ import NetworkExtension
         if active { manager?.connection.stopVPNTunnel(); refresh(); return }
         busy = true; defer { busy = false }
         do {
-            _ = try configuration[selectedScope].validated()
+            _ = try configuration.validatedEndpoint(for: selectedScope)
             try save(configuration)
             let value = manager ?? NETunnelProviderManager()
             let tunnel = NETunnelProviderProtocol()

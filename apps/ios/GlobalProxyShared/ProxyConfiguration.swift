@@ -76,6 +76,25 @@ struct ProxyConfiguration: Codable, Equatable {
     func scope(ssid: String?, wifi: Bool) -> ProxyScope {
         mode.scope(trusted: wifi && ssid.map { value in !value.isEmpty && trustedSSIDs.contains { $0.utf8.elementsEqual(value.utf8) } } == true)
     }
+
+    func validatedEndpoint(for scope: ProxyScope) throws -> ProxyEndpoint {
+        guard !self[scope].host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let selection: String
+            if mode == .automatic {
+                selection = scope == .local
+                    ? "自动模式已识别到可信 Wi-Fi，当前使用内网入口。"
+                    : "自动模式未识别到可信 Wi-Fi，当前使用公网入口。"
+            } else {
+                selection = "当前使用\(scope.title)入口。"
+            }
+            let guidance = mode == .automatic && scope == .publicServer
+                ? "请在代理设置中填写公网地址和端口；若要使用已填写的内网代理，请将连接方式改为「内网」，或在 Hako 设置中将当前 Wi-Fi 加入可信 Wi-Fi。"
+                : "请在代理设置中填写\(scope.title)地址和端口。"
+            throw ProxyFailure(selection + guidance)
+        }
+        do { return try self[scope].validated() }
+        catch { throw ProxyFailure("\(scope.title)代理配置无效：" + error.localizedDescription) }
+    }
 }
 
 struct ProxyFailure: LocalizedError {

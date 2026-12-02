@@ -31,6 +31,37 @@ import Foundation
         do { _ = try endpoint.validated(); preconditionFailure("Accepted oversized SOCKS5 password") } catch { }
         endpoint.password = "p"; precondition(endpoint.address == "[2001:db8::2]:7890")
 
+        // An unconfigured public endpoint must explain the automatic selection,
+        // while trusted Wi-Fi and manual local mode use the saved local endpoint.
+        var localOnly = ProxyConfiguration()
+        localOnly.local = ProxyEndpoint(host: "192.168.0.2", port: "7890")
+        localOnly.trustedSSIDs = ["Home"]
+        func failureMessage(_ configuration: ProxyConfiguration, scope: ProxyScope) -> String {
+            do { _ = try configuration.validatedEndpoint(for: scope); preconditionFailure("Accepted missing or invalid endpoint") }
+            catch { return error.localizedDescription }
+        }
+        for ssid: String? in [nil, "Guest"] {
+            let scope = localOnly.scope(ssid: ssid, wifi: true)
+            precondition(scope == .publicServer)
+            let message = failureMessage(localOnly, scope: scope)
+            precondition(message.contains("未识别到可信 Wi-Fi") && message.contains("填写公网地址和端口"))
+            precondition(message.contains("连接方式改为「内网」"))
+        }
+        let trustedScope = localOnly.scope(ssid: "Home", wifi: true)
+        let trustedEndpoint = try localOnly.validatedEndpoint(for: trustedScope)
+        precondition(trustedEndpoint == localOnly.local)
+        localOnly.mode = .local
+        let manualScope = localOnly.scope(ssid: nil, wifi: false)
+        let manualEndpoint = try localOnly.validatedEndpoint(for: manualScope)
+        precondition(manualEndpoint == localOnly.local)
+        localOnly.local.port = "0"
+        precondition(failureMessage(localOnly, scope: .local).hasPrefix("内网代理配置无效："))
+        localOnly.local.host = "  "
+        precondition(failureMessage(localOnly, scope: .local).contains("填写内网地址和端口"))
+        localOnly.mode = .publicServer
+        let publicMessage = failureMessage(localOnly, scope: .publicServer)
+        precondition(publicMessage.contains("当前使用公网入口") && !publicMessage.contains("自动模式"))
+
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
         func date(_ value: String) -> Date { ISO8601DateFormatter().date(from: value)! }
         var ledger = ProxyTrafficLedger()

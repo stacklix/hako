@@ -3,11 +3,12 @@ import SwiftUI
 struct GlobalProxySettingsView: View {
     @ObservedObject var store: GlobalProxyStore
     @State private var draft: ProxyConfiguration
-    @State private var scope = ProxyScope.local
+    @State private var scope: ProxyScope
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
     init(store: GlobalProxyStore) {
         self.store = store; _draft = State(initialValue: store.configuration)
+        _scope = State(initialValue: store.selectedScope)
     }
     private var endpoint: Binding<ProxyEndpoint> {
         Binding(get: { draft[scope] }, set: { draft[scope] = $0 })
@@ -17,8 +18,10 @@ struct GlobalProxySettingsView: View {
             saveEnabled: draft != store.configuration, onSave: save) {
             Form {
                 Section {
-                    Picker("配置入口", selection: $scope) { ForEach(ProxyScope.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+                    HakoUnderlineTabs(title: "配置入口", options: ProxyScope.allCases, selection: $scope) { $0.title }
                 }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 Section {
                     HakoFormTextInput(title: "代理地址", placeholder: scope == .local ? "192.168.0.2" : "mihomo.example.com", text: endpoint.host, keyboard: .URL)
                     HakoFormTextInput(title: "端口", placeholder: "7890", text: endpoint.port, keyboard: .numberPad)

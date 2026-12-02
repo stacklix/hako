@@ -108,7 +108,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func connect(path: Network.NWPath, ssid: String?, request: UUID) {
         do {
             let scope = configuration.scope(ssid: ssid, wifi: path.usesInterfaceType(.wifi))
-            let endpoint = try configuration[scope].validated()
+            let endpoint = try configuration.validatedEndpoint(for: scope)
             ledger.scope = scope; ledger.address = endpoint.address; ledger.error = nil; persist()
             let probe = ProxySOCKS5Probe(endpoint: endpoint, queue: queue)
             self.probe = probe
