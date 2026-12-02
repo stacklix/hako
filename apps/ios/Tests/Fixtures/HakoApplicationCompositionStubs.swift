@@ -2,6 +2,7 @@
 import SwiftUI
 import Foundation
 
+struct GlobalProxyView: View { var body: some View { EmptyView() } }
 struct HeadplaneView: View { var body: some View { EmptyView() } }
 struct RouterView: View { var body: some View { EmptyView() } }
 struct QinglongView: View { var body: some View { EmptyView() } }

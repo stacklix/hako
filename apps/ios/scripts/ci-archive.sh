@@ -90,6 +90,8 @@ xcodebuild -skipPackagePluginValidation -project Hako.xcodeproj -scheme Hako -co
   HAKO_SIGN_ENTITLEMENTS="$SIGNING_DIR/Hako.entitlements" \
   HAKO_SIGN_PROFILE="$PROFILE_UUID" HAKO_SIGN_FLAGS="--keychain $KEYCHAIN" \
   HAKO_TUNNEL_SIGN_PROFILE="$TUNNEL_PROFILE_UUID" \
+  SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile \
+  DEBUG_INFORMATION_FORMAT= GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
 xcodebuild -exportArchive -archivePath build/ci/Hako.xcarchive \
   -exportPath "$DIST" -exportOptionsPlist "$SIGNING_DIR/ExportOptions.plist"
