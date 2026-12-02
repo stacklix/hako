@@ -25,374 +25,89 @@ jobs:
         working-directory: apps/ios
     steps:
       - uses: actions/checkout@v7
-      - name: Validate packaging scripts
+      - name: Validate packaging scripts and core models
         run: |
           bash -n scripts/ci-archive.sh
+          bash -n scripts/test-swift.sh
           bash scripts/test-frp.sh
           python3 -m unittest discover -s Tests -p 'test_*.py'
-          swiftc Hako/App/Updates/AppUpdateRelease.swift Tests/AppUpdateReleaseTests.swift -o /tmp/hako-app-update-tests
-          /tmp/hako-app-update-tests
-          swiftc Hako/Shared/Navigation/HakoPinnedPage.swift Tests/HakoPinnedPageTests.swift -o /tmp/hako-pin-tests
-          /tmp/hako-pin-tests
-          swiftc Hako/Shared/Navigation/HakoPresentationQueue.swift Tests/HakoPresentationQueueTests.swift -o /tmp/hako-presentation-queue-tests
-          /tmp/hako-presentation-queue-tests
-          swiftc Hako/Shared/Navigation/HakoPinDrag.swift Tests/HakoPinDragTests.swift -o /tmp/hako-pin-drag-tests
-          /tmp/hako-pin-drag-tests
-          swiftc Hako/Shared/Navigation/HakoPinnedPage.swift Hako/Features/Containers/ArcanePinRoute.swift Tests/ArcanePinRouteTests.swift -o /tmp/hako-container-pin-tests
-          /tmp/hako-container-pin-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Tests/HakoServerCompatibilityTests.swift -o /tmp/hako-server-compatibility-tests
-          /tmp/hako-server-compatibility-tests
-          swiftc Hako/Shared/HakoServer/InvestmentDatabaseVersion.swift Tests/InvestmentDatabaseVersionTests.swift -o /tmp/hako-database-version-tests
-          /tmp/hako-database-version-tests
+          bash scripts/test-swift.sh core
       - name: Test global proxy routing and traffic accounting
-        run: |
-          swiftc GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyTraffic.swift Tests/GlobalProxyTests.swift -o /tmp/hako-global-proxy-tests
-          /tmp/hako-global-proxy-tests
+        run: bash scripts/test-swift.sh global-proxy
       - name: Test shared assistant reply formatting
-        run: |
-          swiftc Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Tests/AssistantRenderingTests.swift -o /tmp/hako-assistant-rendering-tests
-          /tmp/hako-assistant-rendering-tests
-          swiftc Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Shared/UI/AssistantReplyChoices.swift Tests/AssistantReplyChoicesTests.swift -o /tmp/hako-assistant-choice-tests
-          /tmp/hako-assistant-choice-tests
+        run: bash scripts/test-swift.sh assistant-format
       - name: Test secure credential masking and editing
-        run: |
-          swiftc Hako/Shared/UI/HakoSecureTextBuffer.swift Tests/HakoSecureTextBufferTests.swift -o /tmp/hako-secure-text-tests
-          /tmp/hako-secure-text-tests
-          swiftc Hako/Shared/Infrastructure/HakoConnectionHeader.swift Tests/HakoConnectionHeaderTests.swift -o /tmp/hako-connection-header-tests
-          /tmp/hako-connection-header-tests
+        run: bash scripts/test-swift.sh credentials
       - name: Test local hang monitoring and independent diagnostic storage
-        run: |
-          swiftc Hako/Shared/Infrastructure/Logging/HakoHangMonitorState.swift Tests/HakoHangMonitorTests.swift -o /tmp/hako-hang-monitor-tests
-          /tmp/hako-hang-monitor-tests
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/Logging/HakoDiagnosticStore.swift Tests/HakoDiagnosticStoreTests.swift -o /tmp/hako-diagnostic-store-tests
-          /tmp/hako-diagnostic-store-tests
+        run: bash scripts/test-swift.sh diagnostics
       - name: Test random string generation
-        run: |
-          swiftc Hako/Features/SwissArmyKnife/RandomStringGenerator.swift Hako/Features/SwissArmyKnife/RandomStringPunctuationLibrary.swift Tests/RandomStringGeneratorTests.swift -o /tmp/hako-random-string-tests
-          /tmp/hako-random-string-tests
+        run: bash scripts/test-swift.sh random-string
       - name: Test notification management models and validation
-        run: |
-          swiftc Hako/Features/NotificationManagement/NotificationModels.swift Tests/NotificationManagementTests.swift -o /tmp/hako-notification-management-tests
-          /tmp/hako-notification-management-tests
+        run: bash scripts/test-swift.sh notifications
       - name: Test persisted market API request usage
-        run: |
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Investment/InvestmentChannelCatalog.swift Tests/MarketAPIUsageTests.swift -o /tmp/hako-market-api-usage-tests
-          /tmp/hako-market-api-usage-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/MarketAPIRequestGateTests.swift -o /tmp/hako-market-api-gate-tests
-          /tmp/hako-market-api-gate-tests
-          swiftc Hako/Features/Investment/InvestmentQuoteBatch.swift Tests/InvestmentQuoteBatchTests.swift -o /tmp/hako-investment-quote-batch-tests
-          /tmp/hako-investment-quote-batch-tests
-          swiftc Hako/Features/Investment/InvestmentRefreshCoordinator.swift Tests/InvestmentRefreshCoordinatorTests.swift -o /tmp/hako-investment-refresh-coordinator-tests
-          /tmp/hako-investment-refresh-coordinator-tests
+        run: bash scripts/test-swift.sh market-usage
       - name: Test investment assistant proposals and model protocols
-        run: |
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Tests/InvestmentBookTests.swift -o /tmp/hako-investment-book-tests
-          /tmp/hako-investment-book-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentWriteValidation.swift Hako/Features/Investment/InvestmentPresentation.swift Hako/Features/Investment/InvestmentPriceHistory.swift Hako/Features/Investment/InvestmentDiskCache.swift Tests/InvestmentPresentationTests.swift -o /tmp/hako-investment-presentation-tests
-          /tmp/hako-investment-presentation-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentWriteValidation.swift Hako/Features/Investment/InvestmentPresentation.swift Tests/InvestmentSnapshotBatchTests.swift -o /tmp/hako-investment-snapshot-batch-tests
-          /tmp/hako-investment-snapshot-batch-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentProfitCalendarData.swift Tests/InvestmentProfitCalendarTests.swift -o /tmp/hako-investment-profit-calendar-tests
-          /tmp/hako-investment-profit-calendar-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentPriceHistory.swift Hako/Features/Investment/InvestmentPerformance.swift Hako/Features/Investment/InvestmentBenchmark.swift Hako/Features/Investment/InvestmentPresentation.swift Hako/Features/Investment/InvestmentWriteValidation.swift Tests/InvestmentPerformanceTests.swift -o /tmp/hako-investment-performance-tests
-          /tmp/hako-investment-performance-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentPresentation.swift Hako/Features/Investment/InvestmentWriteValidation.swift Hako/Features/Investment/InvestmentPriceHistory.swift Hako/Features/Investment/InvestmentPerformance.swift Hako/Features/Investment/InvestmentProfitCalendarData.swift Tests/InvestmentCostAdjustmentTests.swift -o /tmp/hako-investment-cost-adjustment-tests
-          /tmp/hako-investment-cost-adjustment-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentPresentation.swift Hako/Features/Investment/InvestmentWriteValidation.swift Hako/Features/Investment/InvestmentPriceHistory.swift Hako/Features/Investment/InvestmentPerformance.swift Hako/Features/Investment/InvestmentProfitCalendarData.swift Tests/InvestmentClosingPriceTests.swift -o /tmp/hako-investment-closing-price-tests
-          /tmp/hako-investment-closing-price-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentPriceHistory.swift Hako/Features/Investment/InvestmentDiskCache.swift Tests/InvestmentDiskCacheTests.swift -o /tmp/hako-investment-cache-tests
-          /tmp/hako-investment-cache-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentPriceHistory.swift Tests/InvestmentPriceHistoryTests.swift -o /tmp/hako-investment-price-tests
-          /tmp/hako-investment-price-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Tests/InvestmentHoldingDetailTests.swift -o /tmp/hako-investment-holding-detail-tests
-          /tmp/hako-investment-holding-detail-tests
-          swiftc Hako/Shared/Infrastructure/AssistantToolCall.swift Hako/Shared/Infrastructure/AssistantStream.swift Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/LanguageModel.swift Hako/Shared/Infrastructure/LanguageModelStreaming.swift Hako/Shared/Infrastructure/LanguageModelPresets.swift Hako/Shared/Infrastructure/LanguageModelAPIErrors.swift Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentAgentActions.swift Hako/Features/Investment/InvestmentAgentForm.swift Hako/Features/Investment/InvestmentEntryEditing.swift Hako/Features/Investment/InvestmentAgentProposal.swift Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Features/Investment/InvestmentAgentToolCall.swift Hako/Features/Investment/InvestmentAgentConversation.swift Tests/AssistantFileAssertions.swift Tests/InvestmentAgentTests.swift Hako/Shared/UI/AssistantConfirmedPreview.swift Tests/LanguageModelPresetAssertions.swift -o /tmp/hako-investment-agent-tests
-          /tmp/hako-investment-agent-tests
-          swiftc Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Shared/UI/AssistantConfirmedPreview.swift Tests/AssistantConfirmedPreviewTests.swift -o /tmp/hako-confirmed-preview-tests
-          /tmp/hako-confirmed-preview-tests
-          swiftc Tests/InvestmentClosingPriceFixtures.swift Tests/InvestmentClosingPriceStateFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentServerRecords.swift Hako/Features/Investment/InvestmentWriteValidation.swift Tests/InvestmentWriteValidationTests.swift -o /tmp/hako-investment-write-validation-tests
-          /tmp/hako-investment-write-validation-tests
-          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Tests/InvestmentClosingPriceFixtures.swift Hako/Features/Investment/InvestmentBook.swift Hako/Features/Investment/InvestmentBalanceBook.swift Hako/Features/Investment/InvestmentSnapshots.swift Hako/Features/Investment/InvestmentPerformance.swift Hako/Features/Investment/InvestmentBenchmark.swift Hako/Features/Investment/InvestmentBenchmarkCache.swift Hako/Features/Investment/InvestmentMarketData.swift Hako/Features/Investment/InvestmentEastmoneyMarketData.swift Hako/Features/Investment/InvestmentCryptoMarketData.swift Tests/InvestmentEastmoneyTests.swift Tests/InvestmentMarketDataTests.swift -o /tmp/hako-investment-market-tests
-          /tmp/hako-investment-market-tests
+        run: bash scripts/test-swift.sh investment
       - name: Test code workshop request identity and message rendering
-        run: |
-          swiftc Hako/Shared/Network/NetworkSSIDCache.swift Tests/NetworkSSIDCacheTests.swift -o /tmp/hako-network-ssid-cache-tests
-          /tmp/hako-network-ssid-cache-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopFileModels.swift Tests/WorkshopFileTests.swift -o /tmp/hako-workshop-file-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopProjectImageDisk.swift Tests/WorkshopProjectImageDiskTests.swift -o /tmp/hako-workshop-project-image-disk-tests
-          /tmp/hako-workshop-project-image-disk-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopDraft.swift Hako/Features/CodeWorkshop/WorkshopTranscript.swift Hako/Features/CodeWorkshop/WorkshopMessage.swift Hako/Features/CodeWorkshop/WorkshopFileModels.swift Hako/Features/CodeWorkshop/WorkshopProjectImageDisk.swift Hako/Features/CodeWorkshop/WorkshopArchivedImageCleanup.swift Tests/WorkshopArchiveCacheTests.swift -o /tmp/hako-workshop-archive-cache-tests
-          /tmp/hako-workshop-archive-cache-tests
-          /tmp/hako-workshop-file-tests
-          swiftc Hako/Shared/UI/AssistantMarkdown.swift Hako/Features/CodeWorkshop/WorkshopMessage.swift Hako/Features/CodeWorkshop/WorkshopMarkdownPreview.swift Tests/WorkshopMarkdownPreviewTests.swift -o /tmp/hako-workshop-markdown-preview-tests
-          /tmp/hako-workshop-markdown-preview-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopBrowserLink.swift Tests/WorkshopBrowserTests.swift -o /tmp/hako-workshop-browser-tests
-          /tmp/hako-workshop-browser-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopQuickPrompts.swift Tests/WorkshopQuickPromptTests.swift -o /tmp/hako-workshop-prompt-tests
-          /tmp/hako-workshop-prompt-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Tests/WorkshopModelTests.swift -o /tmp/hako-workshop-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopSidechatConclusion.swift Tests/WorkshopSidechatTests.swift -o /tmp/hako-workshop-sidechat-tests
-          /tmp/hako-workshop-sidechat-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopCollaborationModels.swift Hako/Features/CodeWorkshop/WorkshopDiagramDocument.swift Tests/WorkshopCollaborationTests.swift -o /tmp/hako-workshop-collaboration-tests
-          /tmp/hako-workshop-collaboration-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopQuota.swift Tests/WorkshopQuotaTests.swift -o /tmp/hako-workshop-quota-tests
-          /tmp/hako-workshop-quota-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopMessage.swift Tests/WorkshopMessageTests.swift -o /tmp/hako-workshop-message-tests
-          /tmp/hako-workshop-message-tests
-          /tmp/hako-workshop-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopDraft.swift Tests/WorkshopDraftTests.swift -o /tmp/hako-workshop-draft-tests
-          /tmp/hako-workshop-draft-tests
-          swiftc Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/AssistantConversationHistory.swift Tests/AssistantConversationHistoryTests.swift -o /tmp/hako-assistant-history-tests
-          /tmp/hako-assistant-history-tests
-          swiftc Hako/Shared/UI/ConversationScrollFollowing.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopTranscript.swift Tests/WorkshopTranscriptTests.swift -o /tmp/hako-workshop-transcript-tests
-          /tmp/hako-workshop-transcript-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopMessage.swift Hako/Features/CodeWorkshop/WorkshopTranscript.swift Hako/Features/CodeWorkshop/WorkshopTranscriptRenderer.swift Hako/Features/CodeWorkshop/WorkshopPersistence.swift Tests/WorkshopPerformanceTests.swift -o /tmp/hako-workshop-performance-tests
-          /tmp/hako-workshop-performance-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopPersistence.swift Hako/Features/CodeWorkshop/WorkshopRestoration.swift Tests/WorkshopRestorationTests.swift -o /tmp/hako-workshop-restoration-tests
-          /tmp/hako-workshop-restoration-tests
-          swiftc Hako/Shared/Infrastructure/HakoClipboardHistory.swift Tests/HakoClipboardHistoryTests.swift -o /tmp/hako-clipboard-tests
-          /tmp/hako-clipboard-tests
-          swiftc Hako/Features/CodeWorkshop/WorkshopSynchronization.swift Tests/WorkshopSynchronizationTests.swift -o /tmp/hako-workshop-sync-tests
-          /tmp/hako-workshop-sync-tests
-          swiftc Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Shared/Network/AppNetworkConfigurationStore.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Tests/LocalNetworkTests.swift -o /tmp/hako-local-network-tests
-          /tmp/hako-local-network-tests
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/CodeWorkshop/WorkshopRequestSocket.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopEventStream.swift Tests/WorkshopEventStreamTests.swift -o /tmp/hako-workshop-push-tests
-          /tmp/hako-workshop-push-tests
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/CodeWorkshop/WorkshopDiagnosticOutbox.swift Hako/Features/CodeWorkshop/WorkshopRequestSocket.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Tests/WorkshopRequestSocketTests.swift -o /tmp/hako-workshop-socket-tests
-          /tmp/hako-workshop-socket-tests
-          swiftc -D AGENT_SOCKET_TESTS Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/AgentRequestSocket.swift Tests/AgentRequestSocketTests.swift -o /tmp/hako-agent-socket-tests
-          /tmp/hako-agent-socket-tests
+        run: bash scripts/test-swift.sh workshop
       - name: Test native application authorization
-        run: |
-          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/NativeApplicationAuthorization.swift Tests/NativeApplicationAuthorizationTests.swift -o /tmp/hako-native-application-auth-tests
-          /tmp/hako-native-application-auth-tests
+        run: bash scripts/test-swift.sh authorization
       - name: Test StockTrade snapshot contracts and native sessions
-        run: |
-          swiftc Hako/Features/StockTrade/StockTradeModels.swift Tests/StockTradeModelsTests.swift -o /tmp/hako-stocktrade-model-tests
-          /tmp/hako-stocktrade-model-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/StockTrade/StockTradeModels.swift Hako/Features/StockTrade/StockTradeClient.swift Tests/StockTradeRoutingTests.swift -o /tmp/hako-stocktrade-routing-tests
-          /tmp/hako-stocktrade-routing-tests
-          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/NativeApplicationAuthorization.swift Hako/Features/StockTrade/StockTradeModels.swift Hako/Features/StockTrade/StockTradeClient.swift Hako/Features/StockTrade/StockTradeStrategyModels.swift Hako/Features/StockTrade/StockTradeWorkflowModels.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/StockTrade/StockTradeStore.swift Tests/StockTradeSessionTests.swift -o /tmp/hako-stocktrade-session-tests
-          /tmp/hako-stocktrade-session-tests
+        run: bash scripts/test-swift.sh stock-trade
       - name: Test Cerno workflow task contracts
-        run: |
-          swiftc Hako/Features/StockTrade/StockTradeModels.swift Hako/Features/StockTrade/StockTradeStrategyModels.swift Hako/Features/StockTrade/StockTradeWorkflowModels.swift Tests/StockTradeWorkflowTests.swift -o /tmp/hako-cerno-workflow-tests
-          /tmp/hako-cerno-workflow-tests
-          swiftc Hako/Features/StockTrade/StockTradeStrategyModels.swift Tests/StockTradeStrategyTests.swift -o /tmp/hako-cerno-strategy-tests
-          /tmp/hako-cerno-strategy-tests Tests/Fixtures/cerno-strategy.json
+        run: bash scripts/test-swift.sh cerno
       - name: Typecheck Console client without signing
-        run: |
-          swiftc Hako/Features/DeviceManagement/DeviceAndroidProtocol.swift Tests/DeviceAndroidTests.swift -o /tmp/hako-android-device-tests
-          /tmp/hako-android-device-tests
-          swiftc Hako/Features/DeviceManagement/DeviceKageAndroidProtocol.swift Tests/DeviceKageAndroidTests.swift -o /tmp/hako-kage-android-tests
-          swiftc Hako/Features/DeviceManagement/DeviceFilesProtocol.swift Tests/DeviceFilesTests.swift -o /tmp/hako-device-files-tests
-          /tmp/hako-device-files-tests
-          /tmp/hako-kage-android-tests
-          swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift
-          swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Shared/Infrastructure/HakoError.swift Hako/Features/CloudServers/ECSModels.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/DeviceManagement/ConsoleAgentRegistration.swift Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/AgentRequestSocket.swift Hako/Features/CodeWorkshop/WorkshopRequestSocket.swift Hako/Features/DeviceManagement/DeviceManagementInventory.swift Hako/Features/DeviceManagement/AgentLanTransport.swift Hako/Features/DeviceManagement/DeviceProcessProtocol.swift Hako/Features/DeviceManagement/DeviceServiceProtocol.swift Hako/Features/DeviceManagement/DeviceKageAndroidProtocol.swift Hako/App/HakoAgents.swift Hako/Features/DeviceManagement/DeviceManagementClient.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopCollaborationModels.swift Hako/Features/CodeWorkshop/WorkshopTranscript.swift Hako/Features/CodeWorkshop/WorkshopEventStream.swift Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/CodeWorkshop/WorkshopLocalSocket.swift Hako/Features/CodeWorkshop/WorkshopDraft.swift Hako/Features/CodeWorkshop/WorkshopMessage.swift Hako/Features/CodeWorkshop/WorkshopTranscriptRenderer.swift Hako/Features/CodeWorkshop/WorkshopPersistence.swift Hako/Features/CodeWorkshop/WorkshopDiagnosticOutbox.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Hako/Features/CodeWorkshop/WorkshopQuota.swift Hako/Features/CodeWorkshop/WorkshopFileModels.swift Hako/Features/CodeWorkshop/WorkshopProjectImageDisk.swift Hako/Features/CodeWorkshop/WorkshopRestoration.swift Hako/Features/CodeWorkshop/WorkshopArchivedImageCleanup.swift Hako/Features/CodeWorkshop/WorkshopStore.swift Hako/Features/CodeWorkshop/WorkshopTakeoverModels.swift Hako/Features/CodeWorkshop/WorkshopConversation.swift Hako/Features/CodeWorkshop/WorkshopQuickPrompts.swift Hako/Features/CodeWorkshop/WorkshopPromptLibrary.swift
-          swiftc Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Tests/ConsoleSessionRestorationTests.swift -o /tmp/hako-session-restoration-tests
-          /tmp/hako-session-restoration-tests
-          swiftc Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Tests/ConsoleAgentProtocolTests.swift -o /tmp/hako-agent-protocol-tests
-          /tmp/hako-agent-protocol-tests
-          swiftc Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Hako/App/HakoAgents.swift Tests/HakoAgentsTests.swift -o /tmp/hako-agent-catalog-tests
-          /tmp/hako-agent-catalog-tests
-          swiftc Hako/Features/DeviceManagement/DeviceProcessProtocol.swift Tests/DeviceProcessTests.swift -o /tmp/hako-process-tests
-          /tmp/hako-process-tests
-          swiftc Hako/Features/DeviceManagement/DeviceResourceHistory.swift Tests/DeviceResourceHistoryTests.swift -o /tmp/hako-resource-history-tests
-          /tmp/hako-resource-history-tests
-          swiftc Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Hako/Features/DeviceManagement/DeviceServiceProtocol.swift Tests/DeviceServiceTests.swift -o /tmp/hako-service-tests
-          /tmp/hako-service-tests
-          swiftc Hako/Features/DeviceManagement/DeviceAgentVersions.swift Tests/DeviceAgentVersionTests.swift -o /tmp/hako-agent-version-tests
-          /tmp/hako-agent-version-tests
-          swiftc Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Hako/Features/DeviceManagement/DeviceManagementInventory.swift Tests/DeviceManagementInventoryTests.swift -o /tmp/hako-device-management-tests
-          /tmp/hako-device-management-tests
-          swiftc Hako/Features/DeviceManagement/ConsoleAgentRegistration.swift Tests/ConsoleAgentRegistrationTests.swift -o /tmp/hako-agent-registration-tests
-          /tmp/hako-agent-registration-tests
-          swiftc Hako/Features/DeviceManagement/DeviceSSHCredentials.swift Tests/DeviceSSHCredentialsTests.swift -o /tmp/hako-device-ssh-tests
-          /tmp/hako-device-ssh-tests
-          swiftc Hako/Features/DeviceManagement/AndroidH264Stream.swift Tests/AndroidH264StreamTests.swift -o /tmp/hako-video-tests
-          /tmp/hako-video-tests
-            swiftc Hako/Features/DeviceManagement/AndroidVideoShutdown.swift Tests/AndroidVideoShutdownTests.swift -o /tmp/hako-video-shutdown-tests
-            /tmp/hako-video-shutdown-tests
-          swiftc Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Tests/ConsoleWebLoginTests.swift -o /tmp/hako-web-login-tests
-          /tmp/hako-web-login-tests
-          swiftc Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/Notifications/HakoNotification.swift Tests/NotificationTests.swift -o /tmp/hako-notification-tests
-          /tmp/hako-notification-tests
-          swiftc Hako/App/Updates/HakoPushDeviceRegistration.swift Tests/HakoPushDeviceRegistrationTests.swift -o /tmp/hako-push-registration-tests
-          /tmp/hako-push-registration-tests
-          swiftc Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/ServerManagement/ConsoleApplicationProtocol.swift Tests/ConsoleApplicationTests.swift -o /tmp/hako-application-tests
-          /tmp/hako-application-tests
-          swiftc Hako/Shared/Infrastructure/SecureStorage.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Tests/ConsoleIdentityTests.swift -o /tmp/hako-identity-tests
-          /tmp/hako-identity-tests
+        run: bash scripts/test-swift.sh console
       - name: Test application ordering
-        run: |
-          swiftc Hako/App/HakoApplicationOrder.swift Tests/HakoApplicationOrderTests.swift -o /tmp/hako-application-order-tests
-          /tmp/hako-application-order-tests
+        run: bash scripts/test-swift.sh application-order
       - name: Test TP-LINK router protocol and transport
-        run: |
-          swiftc Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift Tests/RouterConnectionRoutingTests.swift Tests/Fixtures/ConnectionFRPStub.swift -o /tmp/hako-router-tests
-          /tmp/hako-router-tests
+        run: bash scripts/test-swift.sh router
       - name: Test iCloud recovery policies
-        run: |
-          swiftc Hako/Shared/Infrastructure/CloudPreferenceState.swift Hako/Shared/Infrastructure/HakoBackupPolicy.swift Hako/Features/CodeWorkshop/WorkshopBackup.swift Hako/Features/Investment/InvestmentBackup.swift Hako/Features/Qinglong/QinglongBackup.swift Tests/CloudRecoveryPolicyTests.swift -o /tmp/hako-cloud-recovery-tests
-          /tmp/hako-cloud-recovery-tests
-          swiftc Hako/Shared/Infrastructure/SecureStorage.swift Tests/CloudKeychainTests.swift -o /tmp/hako-cloud-keychain-tests
-          /tmp/hako-cloud-keychain-tests
-          swiftc Hako/Shared/Infrastructure/HakoBackupPolicy.swift Tests/StartupPerformanceTests.swift -o /tmp/hako-startup-performance-tests
-          /tmp/hako-startup-performance-tests
+        run: bash scripts/test-swift.sh cloud-recovery
       - name: Test execution diagnostics
-        run: |
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Tests/ExecutionDiagnosticsTests.swift -o /tmp/hako-execution-diagnostics-tests
-          /tmp/hako-execution-diagnostics-tests
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Features/Investment/InvestmentDiagnostics.swift Tests/InvestmentDiagnosticsTests.swift -o /tmp/hako-investment-diagnostics-tests
-          /tmp/hako-investment-diagnostics-tests
+        run: bash scripts/test-swift.sh execution-diagnostics
       - name: Test financial token persistence and JSON declarations
-        run: |
-          swiftc Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Tests/HakoTokenVaultTests.swift -o /tmp/hako-token-vault-tests
-          /tmp/hako-token-vault-tests
-          swiftc Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoTokenMetadata.swift Tests/HakoTokenMetadataTests.swift -o /tmp/hako-token-metadata-tests
-          /tmp/hako-token-metadata-tests
+        run: bash scripts/test-swift.sh tokens
       - name: Test child registration and credential validation
-        run: |
-          swiftc -swift-version 5 Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoCredentialValidator.swift Tests/HakoCredentialValidatorTests.swift -o /tmp/hako-credential-validator-tests
-          /tmp/hako-credential-validator-tests
-          swiftc -swift-version 5 -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoTokenMetadata.swift Hako/Shared/Infrastructure/Tokens/HakoCredentialValidator.swift Hako/Shared/Infrastructure/Tokens/HakoCredentialValidationHTTP.swift Hako/Shared/Infrastructure/HakoApplicationIconSource.swift Hako/App/HakoApplicationModule.swift Hako/App/HakoApplications.swift Hako/Features/*/*ApplicationModule.swift Hako/Features/Investment/InvestmentCredentialValidators.swift Hako/Features/Crypto/CryptoCredentialValidators.swift Tests/Fixtures/HakoApplicationCompositionStubs.swift Tests/HakoApplicationRegistrationTests.swift -o /tmp/hako-application-registration-tests
-          /tmp/hako-application-registration-tests Tests/Fixtures/financial-tokens-v1.json
+        run: bash scripts/test-swift.sh registration
       - name: Test shortcut history retries
-        run: |
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/HakoError.swift Hako/App/HakoShortcutHistory.swift Hako/Shared/Infrastructure/HakoShortcutSkip.swift Hako/Shared/Infrastructure/HakoShortcutExecution.swift Hako/App/HakoShortcutRegistry.swift Tests/HakoShortcutRetryTests.swift -o /tmp/hako-shortcut-retry-tests
-          /tmp/hako-shortcut-retry-tests
-          swiftc Hako/Shared/Backup/HakoDataBackup.swift Hako/Shared/GoogleDrive/GoogleDriveModels.swift Hako/Shared/GoogleDrive/GoogleDriveClient.swift Tests/GoogleDriveBackupTests.swift -o /tmp/hako-google-drive-tests
-          /tmp/hako-google-drive-tests
-          swiftc Hako/Shared/Backup/HakoDataBackup.swift Hako/Shared/Backup/HakoBackupTargets.swift Hako/Features/Investment/InvestmentBackupSchedule.swift Tests/DataBackupTests.swift -o /tmp/hako-data-backup-tests
-          /tmp/hako-data-backup-tests
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/HakoShortcutSkip.swift Hako/Shared/Infrastructure/HakoShortcutExecution.swift Hako/Shared/Backup/HakoDataBackup.swift Hako/Features/Investment/InvestmentBackupSchedule.swift Hako/Features/Investment/InvestmentDataBackup.swift Tests/InvestmentDataBackupTests.swift -o /tmp/hako-investment-data-backup-tests
-          /tmp/hako-investment-data-backup-tests
-          swiftc Hako/Shared/Backup/HakoDataBackup.swift Hako/Shared/Backup/HakoBackupTargets.swift Hako/Shared/Backup/WebDAVBackupClient.swift Tests/WebDAVBackupTests.swift -o /tmp/hako-webdav-backup-tests
-          /tmp/hako-webdav-backup-tests
+        run: bash scripts/test-swift.sh shortcuts
       - name: Test host secure storage contract
-        run: |
-          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/SecureStorage.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneKeychain.swift Hako/Features/CloudServers/ECSModels.swift Hako/Features/CloudServers/ECSKeychain.swift Tests/CredentialStorageTests.swift -o /tmp/hako-credential-tests
-          /tmp/hako-credential-tests
+        run: bash scripts/test-swift.sh secure-storage
       - name: Test usage storage and GitHub merge
-        run: |
-          swiftc Hako/Features/Usage/UsagePresentation.swift Tests/UsagePresentationTests.swift -o /tmp/hako-usage-presentation-tests
-          /tmp/hako-usage-presentation-tests
-          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Usage/UsageCSV.swift Tests/CoreTests.swift -o /tmp/hako-core-tests
-          /tmp/hako-core-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/SecureStorage.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Usage/UsageCSV.swift Hako/Shared/GitHub/GitHubSettings.swift Hako/Shared/GitHub/GitHubTokenStore.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Shared/GitHub/GitHubService.swift Hako/Features/Usage/UsageGitHub.swift Hako/Features/Usage/UsageSync.swift Hako/App/Updates/BuildStatus.swift Tests/GitHubTests.swift -o /tmp/hako-github-tests
-          /tmp/hako-github-tests
+        run: bash scripts/test-swift.sh usage
       - name: Reject removed Sora HTTP proxy headers
-        run: |
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/HTTPTransportProxyRemovalTests.swift -o /tmp/hako-proxy-removal-tests
-          /tmp/hako-proxy-removal-tests
+        run: bash scripts/test-swift.sh proxy-removal
       - name: Test sports records, timestamps and annual GitHub synchronization
-        run: |
-          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Sports/SportsModels.swift Tests/SportsTests.swift -o /tmp/hako-sports-tests
-          /tmp/hako-sports-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Sports/SportsModels.swift Hako/Shared/GitHub/GitHubSettings.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Shared/GitHub/GitHubService.swift Hako/Features/Sports/SportsGitHub.swift Tests/SportsGitHubTests.swift -o /tmp/hako-sports-github-tests
-          /tmp/hako-sports-github-tests
-          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Features/Sports/SportsModels.swift Hako/Features/Sports/SportsGitHub.swift Tests/SportsRepositoryTests.swift -o /tmp/hako-sports-repository-tests
-          /tmp/hako-sports-repository-tests
+        run: bash scripts/test-swift.sh sports
       - name: Test device card ordering, layout and scroll restoration
-        run: |
-          swiftc Hako/Features/DeviceManagement/DeviceCardPresentation.swift Tests/DeviceCardPresentationTests.swift -o /tmp/hako-device-card-tests
-          /tmp/hako-device-card-tests
+        run: bash scripts/test-swift.sh device-cards
       - name: Test Arcane client protocols and networking
-        run: |
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneKeychain.swift Hako/Features/Containers/ArcaneComposeProtocol.swift Hako/Features/Containers/ArcaneStore.swift Hako/Features/Containers/ArcaneFilesStore.swift
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Tests/ArcaneTests.swift -o /tmp/hako-arcane-tests
-          /tmp/hako-arcane-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneKeychain.swift Hako/Features/Containers/ArcaneComposeProtocol.swift Hako/Features/Containers/ArcaneStore.swift Hako/Features/Containers/ArcaneFilesStore.swift Tests/ArcaneLoadingTests.swift -o /tmp/hako-arcane-loading-tests
-          /tmp/hako-arcane-loading-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Tests/ArcaneWorkspaceTests.swift -o /tmp/hako-arcane-workspace-tests
-          /tmp/hako-arcane-workspace-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneCommandProtocol.swift Hako/Features/Containers/ArcaneTerminalTransport.swift Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyProxyDocument.swift Hako/Features/Containers/CaddyFileSyntax.swift Hako/Features/Containers/CaddyMapParser.swift Hako/Features/Containers/CaddyProxyApply.swift Tests/CaddyProxyTests.swift -o /tmp/hako-caddy-proxy-tests
-          /tmp/hako-caddy-proxy-tests
-          swiftc Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyProxyDocument.swift Hako/Features/Containers/CaddyFileSyntax.swift Hako/Features/Containers/CaddyMapParser.swift Hako/Features/Containers/CaddyFileImporter.swift Tests/CaddyImportTests.swift -o /tmp/hako-caddy-import-tests
-          /tmp/hako-caddy-import-tests
-          swiftc Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyProxyDocument.swift Hako/Features/Containers/CaddyFileSyntax.swift Hako/Features/Containers/CaddyMapParser.swift Hako/Features/Containers/CaddyFileImporter.swift Hako/Features/Containers/CaddyProxySavedDraft.swift Tests/CaddyProxyDraftTests.swift -o /tmp/hako-caddy-draft-tests
-          /tmp/hako-caddy-draft-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneComposeProtocol.swift Tests/ArcaneComposeTests.swift -o /tmp/hako-compose-tests
-          /tmp/hako-compose-tests
-          swiftc Hako/Shared/UI/HakoCodeSyntax.swift Tests/ArcaneSyntaxTests.swift -o /tmp/hako-arcane-syntax-tests
-          /tmp/hako-arcane-syntax-tests
-          swiftc Hako/Shared/UI/HakoEditorLines.swift Tests/ArcaneEditorLinesTests.swift -o /tmp/hako-arcane-editor-lines-tests
-          /tmp/hako-arcane-editor-lines-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneHostData.swift Tests/ArcaneHostTests.swift -o /tmp/hako-arcane-host-tests
-          /tmp/hako-arcane-host-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneCommandProtocol.swift Hako/Features/Containers/ArcaneTerminalTransport.swift Tests/ArcaneCommandTests.swift -o /tmp/hako-arcane-command-tests
-          /tmp/hako-arcane-command-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneKeychain.swift Hako/Features/Containers/ArcaneComposeProtocol.swift Hako/Features/Containers/ArcaneStore.swift Hako/Features/Containers/ArcaneFilesStore.swift Hako/Features/Containers/ArcaneCommandProtocol.swift Hako/Features/Containers/ArcaneTerminalTransport.swift Hako/Features/Containers/ArcaneCommandsData.swift Tests/ArcaneCommandDataTests.swift -o /tmp/hako-arcane-command-data-tests
-          /tmp/hako-arcane-command-data-tests
+        run: bash scripts/test-swift.sh arcane
       - name: Test Headplane sessions, wire protocol and mutation recovery
-        run: |
-          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Headplane/HeadplaneProtocol.swift Hako/Features/Headplane/HeadplaneStream.swift Hako/Features/Headplane/HeadplaneClient.swift Hako/Features/Headplane/HeadplaneStore.swift Tests/HeadplaneTests.swift -o /tmp/hako-headplane-tests
-          /tmp/hako-headplane-tests
+        run: bash scripts/test-swift.sh headplane
       - name: Test local application logs and credential redaction
-        run: |
-          swiftc Hako/Shared/HakoServer/RemoteNotificationPolicy.swift Hako/Shared/HakoServer/ApplicationNotificationRegistry.swift Tests/ApplicationNotificationRegistryTests.swift -o /tmp/hako-notification-registry-tests
-          /tmp/hako-notification-registry-tests
-          swiftc Hako/Shared/HakoServer/RemoteNotificationPolicy.swift Tests/RemoteNotificationPolicyTests.swift -o /tmp/hako-remote-notification-policy-tests
-          /tmp/hako-remote-notification-policy-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/HakoLogTests.swift -o /tmp/hako-log-tests
-          /tmp/hako-log-tests
+        run: bash scripts/test-swift.sh logs
       - name: Test VictoriaLogs queries and connection policies
-        run: |
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Features/VictoriaLogs/VictoriaLogsModels.swift Hako/Features/VictoriaLogs/VictoriaLogsFilters.swift Hako/Features/VictoriaLogs/VictoriaLogsOverviewModels.swift Hako/Features/VictoriaLogs/VictoriaLogsOverviewClient.swift Hako/Features/VictoriaLogs/VictoriaLogsClient.swift Hako/Features/VictoriaLogs/VictoriaLogsCredentials.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/VictoriaLogsTests.swift Tests/VictoriaLogsFilterTests.swift -o /tmp/hako-victoria-logs-tests
-          /tmp/hako-victoria-logs-tests
+        run: bash scripts/test-swift.sh victoria-logs
       - name: Test Mihomo group editing
-        run: |
-          swiftc Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Tests/MihomoGroupTests.swift -o /tmp/hako-mihomo-group-tests
-          /tmp/hako-mihomo-group-tests
+        run: bash scripts/test-swift.sh mihomo-groups
       - name: Test Mihomo rule editing and verification
-        run: |
-          swiftc Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Tests/MihomoRuleTests.swift -o /tmp/hako-mihomo-rule-tests
-          /tmp/hako-mihomo-rule-tests
+        run: bash scripts/test-swift.sh mihomo-rules
       - name: Test Mihomo rule API verification
-        run: |
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoRuleAPITests.swift -o /tmp/hako-mihomo-rule-api-tests
-          /tmp/hako-mihomo-rule-api-tests
+        run: bash scripts/test-swift.sh mihomo-rule-api
       - name: Test Mihomo group API verification
-        run: |
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoGroupAPITests.swift -o /tmp/hako-mihomo-group-api-tests
-          /tmp/hako-mihomo-group-api-tests
+        run: bash scripts/test-swift.sh mihomo-group-api
       - name: Test Mihomo APIs and pinned connection policies
-        run: |
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoTrafficModel.swift Hako/Features/Mihomo/MihomoNodePresentation.swift Hako/Features/Mihomo/MihomoCredentials.swift Hako/Features/Mihomo/MihomoPrivacy.swift Hako/Features/Mihomo/MihomoReadErrors.swift Hako/Features/Mihomo/MihomoResetSchedule.swift Hako/Features/Mihomo/MihomoSubscriptionUsage.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoTests.swift Tests/MihomoTrafficTests.swift Tests/MihomoNodePresentationTests.swift -o /tmp/hako-mihomo-tests
-          /tmp/hako-mihomo-tests
+        run: bash scripts/test-swift.sh mihomo
       - name: Test Mihomo foreground traffic trends
-        run: |
-          swiftc Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoTrendHistory.swift Tests/MihomoTrendTests.swift -o /tmp/hako-mihomo-trend-tests
-          /tmp/hako-mihomo-trend-tests
+        run: bash scripts/test-swift.sh mihomo-trends
       - name: Test Qinglong OpenAPI and connection policies
-        run: |
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/AssistantToolCall.swift Hako/Shared/Infrastructure/AssistantStream.swift Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/LanguageModel.swift Hako/Shared/Infrastructure/LanguageModelStreaming.swift Hako/Shared/Infrastructure/LanguageModelPresets.swift Hako/Shared/Infrastructure/LanguageModelAPIErrors.swift Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Features/Qinglong/QinglongAgentTools.swift Hako/Features/Qinglong/QinglongAgentProposal.swift Hako/Features/Qinglong/QinglongAgentConversation.swift Hako/Features/Qinglong/QinglongAgentToolCall.swift Tests/AssistantFileAssertions.swift Tests/QinglongAgentTests.swift -o /tmp/hako-qinglong-agent-tests
-          /tmp/hako-qinglong-agent-tests
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Tests/QinglongTests.swift Tests/QinglongConnectionRoutingTests.swift Tests/Fixtures/ConnectionFRPStub.swift -o /tmp/hako-qinglong-tests
-          /tmp/hako-qinglong-tests
-          swiftc Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/AssistantToolCall.swift Hako/Shared/Infrastructure/AssistantStream.swift Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/LanguageModel.swift Hako/Shared/Infrastructure/LanguageModelStreaming.swift Hako/Shared/Infrastructure/LanguageModelPresets.swift Hako/Shared/Infrastructure/LanguageModelAPIErrors.swift Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Shared/UI/AssistantPhotoImporter.swift Hako/Features/Qinglong/QinglongAgentToolCall.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/AssistantConversationHistory.swift Hako/Shared/Infrastructure/AssistantHistoryMessage.swift -typecheck Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/Qinglong/QinglongStore.swift Hako/Features/Qinglong/QinglongAgentTools.swift Hako/Features/Qinglong/QinglongAgentProposal.swift Hako/Features/Qinglong/QinglongAgentConversation.swift Hako/Features/Qinglong/QinglongAgentSession.swift Tests/Fixtures/HakoFRPServiceStub.swift
+        run: bash scripts/test-swift.sh qinglong
       - name: Test ECS API signing, snapshots and terminal protocol
-        run: |
-          swiftc Hako/Features/CloudServers/ECSModels.swift Hako/Features/CloudServers/ECSNetworkModels.swift Tests/ECSNetworkTests.swift -o /tmp/hako-ecs-network-tests
-          /tmp/hako-ecs-network-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Features/CloudServers/ECSModels.swift Hako/Features/CloudServers/ECSRPC.swift Hako/Features/CloudServers/ECSKeychain.swift Hako/Features/CloudServers/ECSStore.swift Hako/Features/CloudServers/ECSTerminalProtocol.swift Hako/Shared/Terminal/HakoTerminalDisplay.swift Hako/Features/CloudServers/ECSTerminalData.swift
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 Hako/Features/CloudServers/ECSModels.swift Hako/Features/CloudServers/ECSRPC.swift Hako/Features/CloudServers/ECSTerminalProtocol.swift Hako/Shared/Terminal/HakoTerminalDisplay.swift Tests/ECSTests.swift -o /tmp/hako-ecs-tests
-          /tmp/hako-ecs-tests
-          swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 Hako/Features/CloudServers/ECSModels.swift Hako/Features/CloudServers/ECSRPC.swift Hako/Features/CloudServers/ECSKeychain.swift Hako/Features/CloudServers/ECSStore.swift Tests/ECSLoadingTests.swift -o /tmp/hako-ecs-loading-tests
-          /tmp/hako-ecs-loading-tests
+        run: bash scripts/test-swift.sh ecs
       - name: Test private asset records and daily sync policy
-        run: |
-          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Crypto/CryptoModels.swift Tests/CryptoModelsTests.swift -o /tmp/hako-crypto-model-tests
-          /tmp/hako-crypto-model-tests
-          swiftc Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Crypto/CryptoModels.swift Hako/Features/Crypto/CryptoChainHoldings.swift Tests/CryptoChainHoldingsTests.swift -o /tmp/hako-crypto-chain-holdings-tests
-          /tmp/hako-crypto-chain-holdings-tests
-          swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Features/Crypto/CryptoModels.swift Hako/Features/Crypto/CryptoCredential.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoTokens.swift Hako/Shared/Infrastructure/Tokens/HakoTokenMetadata.swift Hako/Features/Crypto/CryptoClient.swift Hako/Features/Crypto/CryptoChainClient.swift Tests/CryptoChainTests.swift -o /tmp/hako-crypto-chain-tests
-          /tmp/hako-crypto-chain-tests
-          swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Features/Crypto/CryptoModels.swift Hako/Features/Crypto/CryptoChainHoldings.swift Hako/Features/Crypto/CryptoCredential.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoTokens.swift Hako/Shared/Infrastructure/Tokens/HakoTokenMetadata.swift Hako/Features/Crypto/CryptoClient.swift Hako/Features/Crypto/CryptoChainClient.swift Hako/Features/Crypto/CryptoHistory.swift Hako/Features/Crypto/CryptoFundingRates.swift Hako/Features/Crypto/CryptoStore.swift Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Tests/CryptoStoreTests.swift -o /tmp/hako-crypto-store-tests
-          /tmp/hako-crypto-store-tests
-          swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Features/Crypto/CryptoModels.swift Hako/Features/Crypto/CryptoCredential.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoTokens.swift Hako/Shared/Infrastructure/Tokens/HakoTokenMetadata.swift Hako/Features/Crypto/CryptoClient.swift Hako/Features/Crypto/CryptoFundingRates.swift Hako/Features/Crypto/CryptoHistory.swift Tests/CryptoFundingRatesTests.swift -o /tmp/hako-crypto-funding-tests
-          /tmp/hako-crypto-funding-tests
+        run: bash scripts/test-swift.sh crypto
   build:
     if: github.ref_name == github.event.repository.default_branch
     runs-on: xcode-27

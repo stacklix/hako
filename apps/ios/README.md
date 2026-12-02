@@ -213,16 +213,19 @@ Hako 主应用冷启动及返回前台时自动验证已保存的登录凭据，
 xcodebuild -project Hako.xcodeproj -scheme Hako -sdk iphoneos -configuration Debug -derivedDataPath /tmp/hako-build CODE_SIGNING_ALLOWED=NO build
 ```
 
-在 Apple Silicon Mac 上运行核心和模拟网络测试（无真实 GitHub 写入）：
+在 Apple Silicon Mac 上使用与 CI 相同的入口运行 Swift 回归测试和类型检查（在 `apps/ios` 目录执行）：
 
 ```sh
-swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Usage/UsageCSV.swift Tests/CoreTests.swift -o /tmp/hako-core-tests
-/tmp/hako-core-tests
-swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Shared/GitHub/GitHubSettings.swift Hako/Shared/GitHub/GitHubTokenStore.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Shared/GitHub/GitHubService.swift Hako/Features/Usage/UsageCSV.swift Hako/Features/Usage/UsageGitHub.swift Hako/Features/Usage/UsageSync.swift Hako/App/Updates/BuildStatus.swift Tests/GitHubTests.swift -o /tmp/hako-github-tests
-/tmp/hako-github-tests
-swiftc Hako/Features/DeviceManagement/DeviceCardPresentation.swift Tests/DeviceCardPresentationTests.swift -o /tmp/hako-device-card-tests
-/tmp/hako-device-card-tests
+bash scripts/test-swift.sh --list       # 查看分组
+bash scripts/test-swift.sh global-proxy # 仅运行全局代理测试
+bash scripts/test-swift.sh usage        # 使用记录与模拟 GitHub 测试
+bash scripts/test-swift.sh device-cards # 设备卡片测试
+bash scripts/test-swift.sh              # 全部 Swift 测试及类型检查
+bash scripts/test-frp.sh                # FRP 测试
+python3 -m unittest discover -s Tests -p 'test_*.py'
 ```
+
+工作流保留分组步骤，Swift 编译参数、源文件清单及执行命令集中在 `scripts/test-swift.sh`。脚本可从任意目录调用，遇到失败立即退出，并清理独立临时目录中的测试产物。新增或调整测试遵循 [iOS 协作规范](AGENTS.md#测试脚本与-ci)。
 
 真机验收：核对系统「屏幕使用时间」最近 7 天每天的总量与 Top 5；重跑采集确认数据库/CSV 已有日期不变；核对跨年时生成对应年份文件；点击「合并本地与 GitHub 记录」确认空本地恢复、跨年历史恢复及双方缺失日期互补，同日冲突以 GitHub 为准，重复合并不产生提交；断网运行确认本地留存，恢复网络后重试；通过快捷指令实际触发。设备详情需核对轻点与长按不冲突、拖动至边缘滚动、放下后重进保持顺序、取消拖动恢复原顺序、切换设备后顺序独立，以及滚动后展开 / 收起恢复位置、底部卡片、大字号和减少动态效果。核心、模拟网络及设备卡片顺序 / 布局 / 位置计算测试已接入 GitHub Actions。无签名构建与模拟测试不代表上述真机能力已经验证。
 

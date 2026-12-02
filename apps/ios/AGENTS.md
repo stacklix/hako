@@ -1,4 +1,11 @@
-# iOS 界面规范
+# iOS 协作规范
+
+## 测试脚本与 CI
+
+- Swift 回归测试和类型检查的编译参数、源文件清单及执行命令统一放在 `scripts/test-swift.sh`；`.github/workflows/ios.yml` 按组调用脚本，不重复维护这些命令。FRP 测试继续使用 `scripts/test-frp.sh`，Python 测试使用 `unittest discover`。
+- 新测试优先加入已有业务分组；新增分组时同时更新脚本的 `groups` 清单、执行分支和工作流调用，确保默认 `all` 与 CI 覆盖相同的 Swift 测试分组。用 `bash scripts/test-swift.sh --list` 查看分组，用 `bash scripts/test-swift.sh <分组>` 运行，省略参数运行全部 Swift 分组。
+- 新增、移动或删除源文件时，同步更新受影响测试的显式依赖清单，保留原有编译选项、测试夹具和执行参数；不得通过删减测试或忽略失败来完成迁移。测试产物写入脚本创建的临时目录，退出时清理，不写回源码目录。
+- 修改测试脚本或工作流后运行 `bash -n scripts/test-swift.sh`、受影响分组及 `python3 -m unittest discover -s Tests -p 'test_*.py'`。路径检查须覆盖脚本内的 Swift 源文件，工作流检查须保证分组没有遗漏；本地与 CI 使用同一入口。
 
 ## 重要操作按钮
 

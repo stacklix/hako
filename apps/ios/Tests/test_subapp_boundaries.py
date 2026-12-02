@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import unittest
 
 APP = Path(__file__).resolve().parents[1] / "Hako"
@@ -150,13 +151,27 @@ class SubappBoundariesTests(unittest.TestCase):
         self.assertTrue((APP / "Features/DeviceManagement/DeviceManagementClient.swift").is_file())
 
     def test_ci_compiler_sources_still_exist(self):
-        workflow = (REPO / ".github/workflows/ios.yml").read_text(encoding="utf-8")
-        for line in workflow.splitlines():
+        script = (APP.parent / "scripts/test-swift.sh").read_text(encoding="utf-8")
+        commands = 0
+        for line in script.replace("\\\n", " ").splitlines():
             if line.strip().startswith("swiftc "):
+                commands += 1
                 for token in shlex.split(line.strip()):
                     if token.endswith(".swift"):
                         matches = list(APP.parent.glob(token)) if any(char in token for char in "*?[") else [APP.parent / token]
                         self.assertTrue(matches and all(path.is_file() for path in matches), token)
+        self.assertGreater(commands, 0, "Swift test source checks must inspect compiler commands")
+
+    def test_ci_schedules_every_swift_test_group_once(self):
+        workflow = (REPO / ".github/workflows/ios.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(workflow, r"(?m)^\s*swiftc\s", "Keep Swift compiler commands in the test script")
+        script = APP.parent / "scripts/test-swift.sh"
+        result = subprocess.run(["bash", str(script), "--list"], check=True, capture_output=True, text=True)
+        groups = result.stdout.splitlines()
+        self.assertTrue(groups)
+        self.assertEqual(len(groups), len(set(groups)), "Duplicate Swift test groups")
+        scheduled = re.findall(r"bash scripts/test-swift\.sh ([\w-]+)", workflow)
+        self.assertEqual(scheduled, groups, "CI and the local all command must run the same groups in order")
 
     def test_children_use_server_contract_without_concrete_client_extensions(self):
         for folder in ("DeviceManagement", "CloudServers"):
