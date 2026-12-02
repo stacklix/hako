@@ -4,7 +4,9 @@ import Combine
 @MainActor final class WorkshopWorktrees: ObservableObject {
     @Published private(set) var values: [WorkshopWorktree] = []
     @Published private(set) var branches: [String] = []
-    @Published private(set) var busy = false
+    @Published private(set) var loading = false
+    @Published private(set) var mutating = false
+    var busy: Bool { loading || mutating }
     @Published var selectedID: String?
     @Published var error: String?
     private(set) var context = ""
@@ -20,11 +22,11 @@ import Combine
         let key = Self.key(store: store, agent: agent, application: application)
         if context != key {
             context = key; selectedID = nil; values = application.worktrees ?? []; branches = []
-            error = nil; pendingCreate = nil; busy = false
+            error = nil; pendingCreate = nil; loading = false; mutating = false
         }
         guard !busy else { return }
-        busy = true
-        defer { if context == key { busy = false } }
+        loading = true
+        defer { if context == key { loading = false } }
         do {
             struct Listing: Decodable { let worktrees: [WorkshopWorktree]; let branches: [String] }
             let reply: Listing = try await store.call(agent, "worktrees.list", ["applicationId": application.id])
@@ -38,7 +40,7 @@ import Combine
     func create(branch: String, base: String, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async -> Bool {
         guard !busy, matches(store: store, agent: agent, application: application) else { return false }
         let key = context
-        busy = true; error = nil
+        mutating = true; error = nil
         if pendingCreate?.branch != branch || pendingCreate?.base != base {
             pendingCreate = (UUID().uuidString.lowercased(), branch, base)
         }
@@ -47,27 +49,27 @@ import Combine
             let _: WorkshopWorktree = try await store.call(agent, "worktrees.create", ["applicationId": application.id,
                 "requestId": request.id, "branch": request.branch, "baseBranch": request.base])
             guard key == context else { return false }
-            pendingCreate = nil; busy = false
+            pendingCreate = nil; mutating = false
             await load(store: store, agent: agent, application: application)
             await store.refresh()
             return true
         } catch {
-            if key == context { self.error = error.localizedDescription; busy = false }
+            if key == context { self.error = error.localizedDescription; mutating = false }
             return false
         }
     }
     func delete(_ tree: WorkshopWorktree, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async {
         guard !busy, matches(store: store, agent: agent, application: application) else { return }
         let key = context
-        busy = true; error = nil
+        mutating = true; error = nil
         do {
             struct Deleted: Decodable { let deleted: Bool }
             let _: Deleted = try await store.call(agent, "worktrees.delete", ["applicationId": application.id, "worktreeId": tree.id])
             guard key == context else { return }
-            busy = false
+            mutating = false
             await load(store: store, agent: agent, application: application)
             await store.refresh()
-        } catch { if key == context { self.error = error.localizedDescription; busy = false } }
+        } catch { if key == context { self.error = error.localizedDescription; mutating = false } }
     }
 }
 

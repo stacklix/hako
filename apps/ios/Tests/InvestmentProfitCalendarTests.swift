@@ -10,12 +10,41 @@ struct InvestmentProfitCalendarTests {
         emptyAndFuturePeriodsStayEmpty()
         unfinishedTodayIsNotAHistoricalGap()
         calendarCellsKeepMonthStartVisible()
+        todayEstimateIsDisplayOnly()
         try cashFlowsDoNotBecomeMonthlyProfit()
         print("Profit calendar: daily/monthly/yearly totals, partial periods, missing snapshots, zero gains, leap years, year boundaries and cash-flow exclusion passed")
     }
 
     static func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
         InvestmentBook.calendar.date(from: DateComponents(year: year, month: month, day: day))!
+    }
+
+    static func todayEstimateIsDisplayOnly() {
+        let first = day(2026, 11, 30), yesterday = day(2026, 12, 1), today = day(2026, 12, 2)
+        let loss = Decimal(string: "-2621.31")!
+        var book = fixture(from: first, through: yesterday, gains: [yesterday: loss])
+        let data = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        precondition(data.isProvisional(today) && !data.isProvisional(yesterday))
+        precondition(data.displayedGain(on: today, todayEstimate: 25) == 25)
+        precondition(data.displayedGain(on: today, todayEstimate: -7) == -7)
+        precondition(data.displayedGain(on: today, todayEstimate: 0) == 0)
+        precondition(data.displayedGain(on: today, todayEstimate: nil) == nil)
+        precondition(data.displayedGain(on: yesterday, todayEstimate: 25) == loss)
+        precondition(data.dailyGains[today] == nil && data.months[11].summary.gain == loss)
+        precondition(book.dailySnapshots?.values[today] == nil, "The estimate must never be persisted as a final snapshot")
+
+        let tomorrow = InvestmentBook.addDays(1, to: today)
+        let next = InvestmentProfitCalendarData(book: book, yearContaining: tomorrow, today: tomorrow)
+        precondition(next.displayedGain(on: today, todayEstimate: 25) == nil && !next.isProvisional(today))
+        precondition(next.months[11].summary.missingDates == [today], "Yesterday's estimate must become a gap until confirmed")
+        precondition(next.displayedGain(on: tomorrow, todayEstimate: 3) == 3)
+
+        book = fixture(from: first, through: today, gains: [yesterday: loss, today: 12])
+        let confirmed = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        precondition(!confirmed.isProvisional(today) && confirmed.displayedGain(on: today, todayEstimate: 25) == 12)
+        precondition(confirmed.months[11].summary.gain == loss + 12)
+        let previousYear = InvestmentProfitCalendarData(book: book, yearContaining: day(2025, 1, 1), today: today)
+        precondition(previousYear.displayedGain(on: today, todayEstimate: 25) == nil)
     }
 
     static func calendarCellsKeepMonthStartVisible() {

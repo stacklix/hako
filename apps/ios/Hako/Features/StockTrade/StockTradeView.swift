@@ -23,7 +23,7 @@ struct StockTradeView: View {
                 ContentUnavailableView {
                     Label("连接 Cerno", systemImage: "chart.xyaxis.line")
                 } description: {
-                    Text("填写独立后端的 HTTPS 地址与公开应用 ID，使用当前 Hako 身份登录。")
+                    Text("配置 Cerno 公网与内网地址，授权信息将从后台自动读取。")
                 } actions: {
                     Button("配置连接") { sheet = .settings }.buttonStyle(StockTradeAppearance.action).padding(.horizontal, 32)
                 }

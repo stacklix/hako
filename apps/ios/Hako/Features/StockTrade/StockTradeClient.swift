@@ -9,10 +9,14 @@ protocol StockTradeAccess: Sendable {
 
 final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
     let connection: StockTradeConnection
+    let route: StockTradeRoute
     private let session: URLSession
     private let ownsSession: Bool
-    init(connection: StockTradeConnection, session: URLSession? = nil) throws {
+    init(connection: StockTradeConnection, route: StockTradeRoute? = nil, session: URLSession? = nil) throws {
         self.connection = try connection.normalized()
+        let selected = try route ?? self.connection.route(isLocal: false)
+        guard selected == (try self.connection.route(isLocal: selected.local)) else { throw StockTradeFailure.configuration }
+        self.route = selected
         ownsSession = session == nil
         self.session = session ?? HTTPTransport.makeSession(requestTimeout: 25, resourceTimeout: 60)
     }
@@ -30,7 +34,7 @@ final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
     func request(_ path: [String], query: [URLQueryItem] = [], method: String = "GET", body: Data? = nil,
                  token: String? = nil) throws -> URLRequest {
         guard path.allSatisfy({ !$0.isEmpty && !$0.contains("/") && !$0.contains("\\") && $0 != "." && $0 != ".." }),
-              var parts = URLComponents(string: connection.origin) else { throw StockTradeFailure.configuration }
+              var parts = URLComponents(string: route.address) else { throw StockTradeFailure.configuration }
         // Each segment is separately encoded; callers cannot inject another origin or query.
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         parts.percentEncodedPath += "/api/v1/" + path.map { $0.addingPercentEncoding(withAllowedCharacters: allowed)! }.joined(separator: "/")

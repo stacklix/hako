@@ -53,7 +53,7 @@ struct InvestmentOverview: View {
                                               day: presentation.confirmedDay ?? InvestmentBook.addDays(-1, to: today))
                 }
             }
-            InvestmentProfitCalendar(book: book, bookVersion: bookVersion, initialLoading: isLoading,
+            InvestmentProfitCalendar(book: book, bookVersion: bookVersion, todayEstimate: presentation.dailyGain, initialLoading: isLoading,
                                       skeletonAnimated: loadError == nil, onLoadingChange: { calendarLoading = $0 })
         }
         .task(id: isLoading && loadError == nil) {

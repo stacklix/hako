@@ -14,6 +14,7 @@ struct InvestmentProfitCalendar: View {
 
     let book: InvestmentBook
     let bookVersion: UUID
+    var todayEstimate: Decimal?
     var initialLoading = false
     var skeletonAnimated = true
     var onLoadingChange: (Bool) -> Void = { _ in }
@@ -39,14 +40,14 @@ struct InvestmentProfitCalendar: View {
                 let summary = showsMonths ? data.summary : selected.summary
                 periodSummary(summary)
                 if showsMonths { months(data.months) }
-                else { days(selected, gains: data.dailyGains) }
+                else { days(selected, data: data) }
                 Divider().padding(.top, 5)
                 if showsMonths { monthDetail(selected) }
-                else { dayDetail(data.dailyGains[selectedDay]) }
+                else { dayDetail(data.displayedGain(on: selectedDay, todayEstimate: todayEstimate), provisional: data.isProvisional(selectedDay)) }
             } else {
                 InvestmentCalendarPlaceholder(animated: skeletonAnimated)
             }
-            Text("按人民币汇总每日盈亏，资金进出不计入收益。不含今日盘中暂估；缺少完整估值时显示「—」。")
+            Text("按人民币汇总每日盈亏，资金进出不计入收益。今日显示盘中暂估，月度及年度累计仅含已确认日终盈亏；缺少估值时显示「—」。")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .zIndex(showsViews ? 30 : 0)
@@ -153,20 +154,21 @@ struct InvestmentProfitCalendar: View {
         }
     }
 
-    private func days(_ month: InvestmentProfitCalendarData.Month, gains: [Date: Decimal]) -> some View {
+    private func days(_ month: InvestmentProfitCalendarData.Month, data: InvestmentProfitCalendarData) -> some View {
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
             ForEach(Array("一二三四五六日"), id: \.self) {
                 Text(String($0)).font(.caption2).foregroundStyle(.secondary)
             }
             ForEach(month.cells) { cell in
                 if let day = cell.day {
-                    dayTile(day, label: calendar.component(.day, from: day), gain: gains[day])
+                    dayTile(day, label: calendar.component(.day, from: day),
+                            gain: data.displayedGain(on: day, todayEstimate: todayEstimate), provisional: data.isProvisional(day))
                 } else { Color.clear.frame(height: 44) }
             }
         }
     }
 
-    private func dayTile(_ day: Date, label: Int, gain: Decimal?) -> some View {
+    private func dayTile(_ day: Date, label: Int, gain: Decimal?, provisional: Bool) -> some View {
         let color = InvestmentText.tint(gain)
         let active = day == selectedDay
         return Button { selectedDay = day } label: {
@@ -182,7 +184,7 @@ struct InvestmentProfitCalendar: View {
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(active ? Color.primary : .clear) }
         }
         .buttonStyle(.plain).disabled(day > today)
-        .accessibilityLabel(InvestmentText.date(day) + "，盈亏 " + InvestmentText.money(gain, .cny, signed: true))
+        .accessibilityLabel(InvestmentText.date(day) + (provisional ? "，暂估盈亏 " : "，盈亏 ") + InvestmentText.money(gain, .cny, signed: true))
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -214,15 +216,18 @@ struct InvestmentProfitCalendar: View {
         }
     }
 
-    private func dayDetail(_ gain: Decimal?) -> some View {
+    private func dayDetail(_ gain: Decimal?, provisional: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Text(InvestmentText.date(selectedDay) + " · 当日盈亏")
+                Text(InvestmentText.date(selectedDay) + (provisional ? " · 今日暂估盈亏" : " · 当日盈亏"))
                 Spacer(minLength: 4)
                 Text(amount(gain)).foregroundStyle(InvestmentText.tint(gain)).monospacedDigit()
             }.font(.caption)
             if gain == nil {
-                Text(selectedDay == today ? "今日尚无已确认的日终快照，不含盘中暂估。" : "待补齐正式收盘价、汇率或快照")
+                Text(provisional ? "今日暂估暂不可用，等待最新报价或估值数据。" : "待补齐正式收盘价、汇率或快照")
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else if provisional {
+                Text("与总览今日暂估一致，正式日终快照生成后替换。")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }

@@ -33,6 +33,27 @@ private final class Counter: @unchecked Sendable {
         let turnRenderer = WorkshopTranscriptRenderer()
         let runningTurn = await turnRenderer.render(entries: [progressReply, finalReply], followups: [], artifacts: [], projectPath: "/project", revision: 1)
         precondition(runningTurn.turnFooters.isEmpty)
+        let liveCard = WorkshopArtifact(id: "live-card", name: "demo", path: #"C:\Code\hako\docs\live.html"#, threadId: "thread")
+        let reference = "\u{E200}visualize\u{E202}" + #"{"path":"C:\\Code\\hako\\docs\\live.html"}"# + "\u{E201}"
+        let split = reference.index(reference.startIndex, offsetBy: reference.count / 2)
+        var streamingEntries: [WorkshopEntry] = [], streamingText: [String: String] = [:]
+        let liveRenderer = WorkshopTranscriptRenderer()
+        WorkshopTranscriptMerge.apply([entry("live-reply", String(reference[..<split]), kind: "delta")],
+            entries: &streamingEntries, streamText: &streamingText)
+        let incompleteCard = await liveRenderer.render(entries: streamingEntries, followups: [], artifacts: [],
+            projectPath: #"C:\Code\hako"#, revision: 1)
+        precondition(incompleteCard.artifactsByEntry.isEmpty)
+        WorkshopTranscriptMerge.apply([entry("live-reply", String(reference[split...]), kind: "delta")],
+            entries: &streamingEntries, streamText: &streamingText)
+        let streamingCard = await liveRenderer.render(entries: streamingEntries, followups: [], artifacts: [liveCard],
+            projectPath: #"C:\Code\hako"#, revision: 2)
+        precondition(streamingCard.turnFooters.isEmpty && streamingCard.artifactsByEntry == ["live-reply": [liveCard]],
+            "A fully referenced prototype must render while its reply and turn are still streaming")
+        WorkshopTranscriptMerge.apply([entry("live-reply", reference)], entries: &streamingEntries, streamText: &streamingText)
+        let deliveredCard = await liveRenderer.render(entries: streamingEntries, followups: [], artifacts: [liveCard],
+            projectPath: #"C:\Code\hako"#, revision: 3)
+        precondition(deliveredCard.artifactsByEntry == streamingCard.artifactsByEntry,
+            "Completing the reply must not duplicate or move an already visible card")
         let finishedTurn = await turnRenderer.render(entries: [progressReply, finalReply, turnEvent], followups: [], artifacts: [], projectPath: "/project", revision: 2)
         precondition(finishedTurn.turnFooters == ["final": completedTurn] && finishedTurn.groups.flatMap(\.entries).count == 2,
                      "A turn event reveals exactly one footer without becoming a visible tool record")
@@ -192,6 +213,10 @@ private final class Counter: @unchecked Sendable {
         let local = WorkshopTranscriptLayout.initial(entries: history, followups: [], revision: 2)
         precondition(!local.isEmpty && local.containsMessage("live") && local.messageParts["live"] == [.text("See docs/demo.html")])
         precondition(parses.value == 0, "Cached history must appear before expensive rich-message parsing")
+        let staleProgress = WorkshopTranscriptLayout.initial(entries: [entry("progress-only", "Still testing")], followups: [], revision: 1)
+        precondition(!staleProgress.canReplace(local, latestRevision: 3),
+            "A delayed nonempty render must not replace a newer transcript containing the final reply")
+        precondition(!local.canReplace(local, latestRevision: 3), "An obsolete equal-revision render cannot replay over itself")
         let oldEmpty = WorkshopTranscriptLayout(revision: 1)
         precondition(!oldEmpty.canReplace(local, latestRevision: 2), "An old empty render must not blank restored cache")
         precondition(WorkshopTranscriptLayout(revision: 3).canReplace(local, latestRevision: 3), "A current empty history must still clear removed content")

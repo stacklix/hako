@@ -301,7 +301,7 @@ enum FRPHTTPSession {
         guard port > 0 else { throw FRPFailure("本地 STCP 入口未监听。") }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = []
-        var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!))
+        var proxy = Network.ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!))
         proxy.allowFailover = false
         if !configuration.socksUsername.isEmpty { proxy.applyCredential(username: configuration.socksUsername, password: configuration.socksPassword) }
         config.proxyConfigurations = [proxy]

@@ -45,10 +45,10 @@ class ApplicationIconTests(unittest.TestCase):
                     for key in ["fill", "stroke"]:
                         if key in element.attrib:
                             self.assertIn(element.attrib[key], {"none", "#000000", "#000", "black", "white"})
-        self.assertEqual(len(names), 15)
+        self.assertEqual(len(names), 16)
         self.assertFalse(list((APP / "Features").glob("*/*.application.json")))
         self.assertFalse(list((APP / "Features").glob("*/*.credentials.json")))
-        self.assertEqual(len(artwork), 15, "No two child icons may reuse the same artwork")
+        self.assertEqual(len(artwork), 16, "No two child icons may reuse the same artwork")
 
     def test_shell_uses_one_renderer_without_child_specific_icons(self):
         for name in ["App/HakoApp.swift", "App/Settings/HakoApplicationOrderView.swift", "Shared/Navigation/HakoPinRegistry.swift"]:
@@ -68,7 +68,7 @@ class ApplicationIconTests(unittest.TestCase):
     def test_catalog_entries_keep_original_template_svg(self):
         folders = list((APP / "Features").glob("*/*.xcassets/*.imageset"))
         icons = [folder for folder in folders if (folder / "icon.svg").is_file()]
-        self.assertEqual(len(icons), 15)
+        self.assertEqual(len(icons), 16)
         for folder in icons:
             with self.subTest(asset=folder.name):
                 contents = json.loads((folder / "Contents.json").read_text(encoding="utf-8"))

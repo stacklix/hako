@@ -70,6 +70,7 @@ internal sealed class WorkshopJob
     [JsonIgnore] public bool OwnsThreadWriter { get; set; }
     [JsonIgnore] public bool AcquiringThreadWriter { get; set; }
     [JsonIgnore] public List<JsonElement> PendingEvents { get; } = new();
+    [JsonIgnore] public WorkshopArtifactStream ArtifactStream { get; } = new();
     [JsonIgnore] public string Outcome { get; set; } = "completed";
     [JsonIgnore] public bool Active => State is "starting" or "running" or "waiting" or "stopping" or "finishing";
 }
@@ -108,6 +109,7 @@ internal sealed partial class CodeWorkshop
 
     private void Persist(WorkshopJob job)
     {
+        if (TerminalState(job.State)) job.ArtifactStream.Clear();
         if (TerminalState(job.State) && job.FinishedAt == 0)
             job.FinishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Directory.CreateDirectory(storage);
@@ -119,9 +121,27 @@ internal sealed partial class CodeWorkshop
 
     private void Append(WorkshopJob job, WorkshopEvent entry)
     {
+        if (job.ThreadId is not null)
+        {
+            if (entry.Kind == "delta" && entry.Role == "assistant")
+            {
+                var text = job.ArtifactStream.Append(entry.Id, entry.Text);
+                if (WorkshopArtifactStream.NeedsDiscovery(text, entry.Text))
+                {
+                    var files = DiscoverArtifacts(job.ThreadId, job.Cwd, [entry with { Text = text }], streaming: true);
+                    var paths = job.ArtifactStream.NewPaths(entry.Id, files);
+                    if (paths.Length > 0) entry = entry with { ArtifactPaths = paths };
+                }
+            }
+            else
+            {
+                job.ArtifactStream.Complete(entry.Id);
+                if (entry.Kind == "turn") job.ArtifactStream.Clear();
+                DiscoverArtifacts(job.ThreadId, job.Cwd, [entry]);
+            }
+        }
         Directory.CreateDirectory(storage);
         File.AppendAllText(EventPath(job.RootId ?? job.Id), JsonSerializer.Serialize(entry, WorkshopProtocol.Json) + "\n", new UTF8Encoding(false));
-        if (job.ThreadId is not null) DiscoverArtifacts(job.ThreadId, job.Cwd, [entry]);
         SignalChange();
     }
 

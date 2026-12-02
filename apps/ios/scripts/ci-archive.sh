@@ -3,6 +3,7 @@ set -euo pipefail
 # Signing material lives only in a temporary directory and is never uploaded.
 : "${IOS_CERTIFICATE_P12_BASE64:?Set IOS_CERTIFICATE_P12_BASE64}"
 : "${IOS_PROFILE_BASE64:?Set IOS_PROFILE_BASE64}"
+: "${IOS_PACKET_TUNNEL_PROFILE_BASE64:?Set IOS_PACKET_TUNNEL_PROFILE_BASE64}"
 : "${IOS_CERTIFICATE_PASSWORD?Set IOS_CERTIFICATE_PASSWORD (may be empty)}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
@@ -11,9 +12,11 @@ cd "$ROOT"
 SIGNING_DIR="$(mktemp -d)"
 KEYCHAIN="$SIGNING_DIR/signing.keychain-db"
 PROFILE_PATH=""
+TUNNEL_PROFILE_PATH=""
 cleanup() {
   security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
   if [[ -n "$PROFILE_PATH" ]]; then rm -f "$PROFILE_PATH"; fi
+  if [[ -n "$TUNNEL_PROFILE_PATH" ]]; then rm -f "$TUNNEL_PROFILE_PATH"; fi
   rm -rf "$SIGNING_DIR"
 }
 trap cleanup EXIT
@@ -22,15 +25,20 @@ python3 - <<'PY'
 import base64, os
 from pathlib import Path
 p=Path(os.environ['SIGNING_DIR'])
-for env, name in [('IOS_CERTIFICATE_P12_BASE64','certificate.p12'),('IOS_PROFILE_BASE64','profile.mobileprovision')]:
+for env, name in [('IOS_CERTIFICATE_P12_BASE64','certificate.p12'),('IOS_PROFILE_BASE64','profile.mobileprovision'),('IOS_PACKET_TUNNEL_PROFILE_BASE64','tunnel.mobileprovision')]:
     p.joinpath(name).write_bytes(base64.b64decode(''.join(os.environ[env].split()),validate=True))
 PY
 security cms -D -i "$SIGNING_DIR/profile.mobileprovision" > "$SIGNING_DIR/profile.plist"
+security cms -D -i "$SIGNING_DIR/tunnel.mobileprovision" > "$SIGNING_DIR/tunnel.plist"
 python3 - <<'PY'
-import datetime, os, plistlib
+import datetime, os, plistlib, sys
 from pathlib import Path
+sys.path.insert(0, 'scripts')
+from proxy_profiles import validate_proxy_profiles
 p=Path(os.environ['SIGNING_DIR'])
 v=plistlib.loads(p.joinpath('profile.plist').read_bytes()); e=v['Entitlements']
+tunnel=plistlib.loads(p.joinpath('tunnel.plist').read_bytes())
+validate_proxy_profiles(v, tunnel)
 assert v['ExpirationDate'] > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'Provisioning profile expired'
 assert v.get('ProvisionedDevices'), 'Use a Development or Ad Hoc profile containing your iPhone'
 team=v['TeamIdentifier'][0]
@@ -42,18 +50,18 @@ for key in (
 ):
     assert e.get(key) is True, 'Update IOS_PROFILE_BASE64: provisioning profile is missing '+key
 entitlements = plistlib.loads(Path('Hako/Hako.entitlements').read_bytes())
-if 'aps-environment' in e:
-    entitlements['aps-environment'] = e['aps-environment']
-else:
-    entitlements.pop('aps-environment', None)
+assert e.get('aps-environment') in ('development', 'production'), 'Profile must retain Push Notifications capability'
+entitlements['aps-environment'] = e['aps-environment']
 p.joinpath('Hako.entitlements').write_bytes(plistlib.dumps(entitlements))
 method='debugging' if e.get('get-task-allow') else 'release-testing'
 for name,value in [('team',team),('uuid',v['UUID'])]: p.joinpath(name).write_text(value)
-options={'method':method,'teamID':team,'signingStyle':'manual','provisioningProfiles':{'me.stackli.hako':v['UUID']},'manageAppVersionAndBuildNumber':False}
+p.joinpath('tunnel-uuid').write_text(tunnel['UUID'])
+options={'method':method,'teamID':team,'signingStyle':'manual','provisioningProfiles':{'me.stackli.hako':v['UUID'],'me.stackli.hako.PacketTunnel':tunnel['UUID']},'manageAppVersionAndBuildNumber':False}
 p.joinpath('ExportOptions.plist').write_bytes(plistlib.dumps(options))
 PY
 TEAM="$(cat "$SIGNING_DIR/team")"
 PROFILE_UUID="$(cat "$SIGNING_DIR/uuid")"
+TUNNEL_PROFILE_UUID="$(cat "$SIGNING_DIR/tunnel-uuid")"
 KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
 security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
 security set-keychain-settings -lut 21600 "$KEYCHAIN"
@@ -67,18 +75,21 @@ PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 mkdir -p "$PROFILE_DIR"
 PROFILE_PATH="$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
 cp "$SIGNING_DIR/profile.mobileprovision" "$PROFILE_PATH"
+TUNNEL_PROFILE_PATH="$PROFILE_DIR/$TUNNEL_PROFILE_UUID.mobileprovision"
+cp "$SIGNING_DIR/tunnel.mobileprovision" "$TUNNEL_PROFILE_PATH"
 xcodebuild -version
 mkdir -p build/ci "$DIST"
 BUILD_NUMBER="$(python3 scripts/build-number.py)"
 # SwiftTerm's build-tool plugin generates its version information. The package
 # is pinned to an exact version in the project; CI has no interactive trust UI.
-# HAKO_SIGN_* is consumed only by the app target. Global signing overrides
-# would also apply the iOS provisioning profile to SwiftPM's macOS build tools.
+# Target settings select separate App and PacketTunnel profiles. Avoid global
+# CODE_SIGN_* overrides, which would also affect SwiftPM's macOS build tools.
 xcodebuild -skipPackagePluginValidation -project Hako.xcodeproj -scheme Hako -configuration Release -destination 'generic/platform=iOS' \
   -archivePath build/ci/Hako.xcarchive -derivedDataPath build/ci/DerivedData \
   HAKO_SIGN_STYLE=Manual HAKO_SIGN_TEAM="$TEAM" HAKO_SIGN_IDENTITY="$IDENTITY" \
   HAKO_SIGN_ENTITLEMENTS="$SIGNING_DIR/Hako.entitlements" \
   HAKO_SIGN_PROFILE="$PROFILE_UUID" HAKO_SIGN_FLAGS="--keychain $KEYCHAIN" \
+  HAKO_TUNNEL_SIGN_PROFILE="$TUNNEL_PROFILE_UUID" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
 xcodebuild -exportArchive -archivePath build/ci/Hako.xcarchive \
   -exportPath "$DIST" -exportOptionsPlist "$SIGNING_DIR/ExportOptions.plist"

@@ -165,10 +165,9 @@ struct CodeWorkshopView: View {
                                             }.font(.subheadline)
                                         }
                                             .fixedSize(horizontal: true, vertical: false)
-                                            .frame(minHeight: 44).disabled(store.selectedApplication == nil || !agent.online || worktreeValues.isEmpty || worktrees.busy)
+                                            .frame(minHeight: 44).disabled(store.selectedApplication == nil || !agent.online)
                                     }
                                 }
-                                if let error = worktrees.error { Text(error).font(.caption2).foregroundStyle(.red) }
                             }
                         }
                     } else {
@@ -180,6 +179,20 @@ struct CodeWorkshopView: View {
                 .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+            }
+            if store.authenticated, let agent = store.selectedAgent, agent.supported,
+               let application = store.selectedApplication,
+               worktrees.matches(store: store, agent: agent, application: application), let error = worktrees.error {
+                Section {
+                    Text(error)
+                        .font(.footnote).foregroundStyle(.red)
+                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
             }
             if store.authenticated, let agent = store.selectedAgent, agent.supported {
                 sessionList(agent, items: items)
@@ -202,7 +215,10 @@ struct CodeWorkshopView: View {
                         if !agent.online { Text("电脑当前离线，联网后下拉刷新。已发送的任务由电脑端继续执行。")
                             .font(.footnote).foregroundStyle(HakoStyle.muted) }
                     }
-                    if let error = store.error { Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled) }
+                    if let error = store.error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
                     if let cachedAt = store.cachedAt {
                         HStack(spacing: 4) {
                             Text(store.loading ? "显示缓存，正在刷新 ·" : "显示上次内容 ·")
@@ -257,7 +273,7 @@ struct CodeWorkshopView: View {
         }
         .sheet(isPresented: $creating) {
             if let application = store.selectedApplication, let agent = store.selectedAgent {
-                WorkshopNewSessionView(application: application, worktrees: worktreeValues, selectedID: newWorktreeID) { name, tree in
+                WorkshopNewSessionView(store: store, agent: agent, application: application, model: worktrees, selectedID: newWorktreeID) { name, tree in
                     creating = false
                     var current = application; current.worktrees = worktreeValues
                     conversation = WorkshopRuntime.shared.create(agent: agent, application: current, title: name, worktree: tree)
@@ -595,18 +611,24 @@ private struct WorkshopSettingsView: View {
 }
 
 private struct WorkshopNewSessionView: View {
+    @ObservedObject var store: WorkshopStore
+    let agent: WorkshopAgent
     let application: WorkshopApplication
-    let worktrees: [WorkshopWorktree]
+    @ObservedObject var model: WorkshopWorktrees
+    let selectedID: String?
     let create: (String, WorkshopWorktree) -> Void
     @State private var name = ""
-    @State private var worktreeID: String
-    init(application: WorkshopApplication, worktrees: [WorkshopWorktree], selectedID: String?, create: @escaping (String, WorkshopWorktree) -> Void) {
-        self.application = application; self.worktrees = worktrees; self.create = create
-        _worktreeID = State(initialValue: WorkshopWorktree.defaultWorkspace(selectedID: selectedID, in: worktrees)?.id ?? "")
+    @State private var worktreeID = ""
+    @FocusState private var nameFocused: Bool
+    private var worktrees: [WorkshopWorktree] {
+        model.matches(store: store, agent: agent, application: application) ? model.values : []
     }
     private var tree: WorkshopWorktree? { worktrees.first { $0.id == worktreeID && !$0.missing } }
-    private var valid: Bool { tree != nil }
-    private func save() { if let tree { create(name.trimmingCharacters(in: .whitespacesAndNewlines), tree) } }
+    private var valid: Bool {
+        tree != nil && !model.mutating && store.selectedApplicationID == application.id &&
+            store.selectedAgent?.id == agent.id && store.selectedAgent?.online == true
+    }
+    private func save() { if valid, let tree { create(name.trimmingCharacters(in: .whitespacesAndNewlines), tree) } }
     var body: some View {
         SettingsSheet(title: "新建会话", hasChanges: !name.isEmpty, saveEnabled: valid,
             onSave: save, saveAccessibilityLabel: "开始会话") {
@@ -618,23 +640,38 @@ private struct WorkshopNewSessionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("会话名称").font(.subheadline).foregroundStyle(.secondary)
                         TextField("选填，根据对话内容自动命名", text: $name).accessibilityLabel("会话名称，选填")
+                            .focused($nameFocused)
                             .onChange(of: name) { _, value in
                                 var shortened = String(value.prefix(120))
                                 while shortened.utf16.count > 120 { shortened.removeLast() }
                                 if shortened != value { name = shortened }
                             }
                     }
-                    Picker("工作区", selection: $worktreeID) {
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { nameFocused = true })
+                    Picker("工作区", selection: Binding(get: { tree?.id ?? "" }, set: { worktreeID = $0 })) {
+                        if tree == nil { Text("请选择工作区").tag("") }
                         ForEach(worktrees.filter { !$0.missing }) { tree in
                             Text(tree.name + (tree.isMain ? " · 主工作区" : "")).tag(tree.id)
                         }
                     }
+                    .disabled(model.mutating || worktrees.isEmpty)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("工作目录").font(.subheadline).foregroundStyle(.secondary)
                         Text(tree?.path ?? "未选择工作区").font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
                 VStack(alignment: .leading, spacing: 12) {
+                    if model.busy {
+                        ProgressView(model.loading ? "正在刷新工作区…" : "正在更新工作区…")
+                    } else if let error = model.error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Button("重新读取工作区") { Task { await model.load(store: store, agent: agent, application: application) } }
+                    } else if worktrees.allSatisfy(\.missing) {
+                        Text("此项目没有可用的工作区。").font(.footnote).foregroundStyle(.secondary)
+                        Button("刷新工作区") { Task { await model.load(store: store, agent: agent, application: application) } }
+                    }
                     Button("创建会话", action: save)
                         .buttonStyle(HakoActionButtonStyle())
                         .disabled(!valid)
@@ -646,6 +683,11 @@ private struct WorkshopNewSessionView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+            }
+            .onChange(of: worktrees, initial: true) { _, values in
+                if worktreeID.isEmpty {
+                    worktreeID = WorkshopWorktree.defaultWorkspace(selectedID: selectedID, in: values)?.id ?? ""
+                }
             }
         }
     }

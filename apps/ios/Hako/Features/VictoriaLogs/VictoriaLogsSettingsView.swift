@@ -20,13 +20,17 @@ struct VLogsSettingsView: View {
                     }
                 }
                 Section("查询偏好") {
-                    Picker("默认时间范围", selection: $range) { ForEach(VLogsRange.allCases) { Text($0.title).tag($0) } }.vlogsSeparator()
-                    Picker("每次加载", selection: $pageSize) { ForEach([100, 200, 500], id: \.self) { Text("\($0) 条").tag($0) } }.vlogsSeparator()
+                    VLogsDropdown(title: "默认时间范围", valueText: range.title,
+                                   options: VLogsRange.allCases.map { .init(value: $0, title: $0.title) },
+                                   selection: $range, showsTitle: true).vlogsSeparator()
+                    VLogsDropdown(title: "每次加载", valueText: "\(pageSize) 条",
+                                   options: [100, 200, 500].map { .init(value: $0, title: "\($0) 条") },
+                                   selection: $pageSize, showsTitle: true).vlogsSeparator()
                 }
                 Section("数据访问") {
                     LabeledContent("访问模式", value: "只读查询").vlogsSeparator()
                     Text("来源从平台 server 字段动态读取。全部来源会包含后续新接入的来源；缺少标签的日志仍可查看。")
-                    Text("历史分页固定时间窗口。实时日志仅保留最近 1000 条或 4 MiB，不在设备上缓存日志正文。")
+                    Text("历史分页固定时间窗口。实时模式每轮查询完成后等待 5 秒，同步刷新日志列表与分布图，不在设备上缓存日志正文。")
                 }.font(.footnote).foregroundStyle(.secondary)
                 if let error = error ?? store.configurationError { Section { Text(error).foregroundStyle(.orange); Button("重新读取配置") { store.load() } } }
             }
@@ -52,7 +56,9 @@ private struct VLogsConnectionEditor: View {
             Form {
                 Section { VLogsField(title: "连接名称", text: $draft.name) }
                 Section("认证") {
-                    Picker("认证方式", selection: $draft.authentication) { Text("无认证").tag("none"); Text("Basic Auth").tag("basic"); Text("Bearer Token").tag("bearer") }.vlogsSeparator()
+                    VLogsDropdown(title: "认证方式", valueText: draft.authentication == "basic" ? "Basic Auth" : draft.authentication == "bearer" ? "Bearer Token" : "无认证",
+                                   options: [.init(value: "none", title: "无认证"), .init(value: "basic", title: "Basic Auth"), .init(value: "bearer", title: "Bearer Token")],
+                                   selection: $draft.authentication, showsTitle: true).vlogsSeparator()
                     if draft.authentication == "basic" {
                         VLogsField(title: "用户名", text: $draft.username)
                         VLogsField(title: "密码", text: $draft.password, secret: true)

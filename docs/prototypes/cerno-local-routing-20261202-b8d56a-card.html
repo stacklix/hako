@@ -1,0 +1,205 @@
+<div id="cerno-local-routing-b8d56a" class="viz-dotted-background">
+<style>
+#cerno-local-routing-b8d56a{color-scheme:light dark;--c-page:light-dark(#f4f4f7,#151517);--c-card:light-dark(#ffffff,#242426);--c-text:light-dark(#171719,#f4f4f6);--c-muted:light-dark(#77777f,#a7a7af);--c-line:light-dark(#dedee4,#3e3e43);--c-toggle:light-dark(#dddde2,#45454b);--c-error:light-dark(#b52a35,#ff8c94);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--c-text);padding:14px 0}
+#cerno-local-routing-b8d56a *{box-sizing:border-box}
+#cerno-local-routing-b8d56a [hidden]{display:none!important}
+#cerno-local-routing-b8d56a button,#cerno-local-routing-b8d56a input{font:inherit;color:inherit}
+#cerno-local-routing-b8d56a button{cursor:var(--cursor-interactive,pointer)}
+#cerno-local-routing-b8d56a .phone{width:100%;max-width:420px;margin:auto;background:var(--c-page);border-radius:24px;padding:0 18px 22px;min-height:790px}
+#cerno-local-routing-b8d56a .preview-network{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:420px;margin:0 auto 14px;padding:0 6px;color:var(--c-muted);font-size:13px}
+#cerno-local-routing-b8d56a .preview-network select{font:inherit;min-height:40px;min-width:0;max-width:230px;border:1px solid var(--c-line);border-radius:8px;padding:5px 8px;background:var(--c-card);color:var(--c-text)}
+#cerno-local-routing-b8d56a .active-route{padding:0 4px 14px;overflow-wrap:anywhere}
+#cerno-local-routing-b8d56a .active-route .caption{margin-bottom:4px}
+#cerno-local-routing-b8d56a .route-address{font-size:14px}
+#cerno-local-routing-b8d56a .toolbar{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:12px;height:90px}
+#cerno-local-routing-b8d56a h1{font-size:19px;font-weight:600;text-align:center;margin:0}
+#cerno-local-routing-b8d56a .circle{width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--c-line);border-radius:50%;background:transparent;padding:0}
+#cerno-local-routing-b8d56a .back-glyph{font-size:35px;line-height:1;transform:translateY(-2px)}
+#cerno-local-routing-b8d56a .check-glyph{font-size:25px;line-height:1}
+#cerno-local-routing-b8d56a .tabs{display:flex;border-bottom:1px solid var(--c-line);margin:2px 0 22px}
+#cerno-local-routing-b8d56a .tabs button{flex:1;min-height:49px;background:transparent;border:0;position:relative;color:var(--c-muted);font-weight:500}
+#cerno-local-routing-b8d56a .tabs button[aria-selected=true]{color:var(--c-text)}
+#cerno-local-routing-b8d56a .tabs button[aria-selected=true]:after{content:"";position:absolute;width:36px;height:2px;border-radius:2px;background:var(--c-text);bottom:-1px;left:calc(50% - 18px)}
+#cerno-local-routing-b8d56a .group{background:var(--c-card);border-radius:14px;padding:0 16px;overflow:hidden}
+#cerno-local-routing-b8d56a .field{display:block;padding:13px 0 14px;border-bottom:1px solid var(--c-line);min-height:83px;cursor:text}
+#cerno-local-routing-b8d56a .field:last-child{border-bottom:0}
+#cerno-local-routing-b8d56a .caption{display:block;color:var(--c-muted);font-size:13px;margin-bottom:6px}
+#cerno-local-routing-b8d56a input[type=text],#cerno-local-routing-b8d56a input[type=url]{width:100%;min-width:0;padding:2px 0;border:0;background:transparent;font-size:16px;outline-offset:4px;border-radius:0}
+#cerno-local-routing-b8d56a input::placeholder{color:var(--c-muted);opacity:.65}
+#cerno-local-routing-b8d56a .switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:57px;border-bottom:1px solid var(--c-line)}
+#cerno-local-routing-b8d56a .switch-row:last-child{border-bottom:0}
+#cerno-local-routing-b8d56a input[type=checkbox]{appearance:none;flex-shrink:0;width:44px;height:27px;background:var(--c-toggle);padding:3px;border-radius:18px;margin:0;cursor:var(--cursor-interactive,pointer)}
+#cerno-local-routing-b8d56a input[type=checkbox]:after{content:"";display:block;width:21px;height:21px;border-radius:50%;background:light-dark(#fff,#f5f5f5);transition:transform .15s}
+#cerno-local-routing-b8d56a input[type=checkbox]:checked{background:light-dark(#303035,#777781)}
+#cerno-local-routing-b8d56a input[type=checkbox]:checked:after{transform:translateX(17px)}
+#cerno-local-routing-b8d56a .foot{font-size:12px;line-height:1.65;color:var(--c-muted);margin:9px 4px 0;overflow-wrap:anywhere}
+#cerno-local-routing-b8d56a .paused{padding:15px 0;color:var(--c-muted);font-size:14px}
+#cerno-local-routing-b8d56a .test{width:100%;min-height:44px;margin-top:18px;border:1px solid var(--c-line);border-radius:10px;background:transparent;font-size:14px;font-weight:500}
+#cerno-local-routing-b8d56a .test:disabled{opacity:.45;cursor:default}
+#cerno-local-routing-b8d56a .section-title{margin:24px 4px 9px;font-size:13px;font-weight:400;color:var(--c-muted)}
+#cerno-local-routing-b8d56a .readonly{padding:13px 0 15px;font-size:14px;overflow-wrap:anywhere}
+#cerno-local-routing-b8d56a .result{font-size:12px;color:var(--c-muted);margin:9px 4px 0;overflow-wrap:anywhere}
+#cerno-local-routing-b8d56a .error{font-size:13px;color:var(--c-error);margin:12px 4px 0}
+#cerno-local-routing-b8d56a .saved{margin:14px 4px 0;font-size:13px;text-align:center;color:var(--c-muted)}
+#cerno-local-routing-b8d56a .home-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:16px 0;min-height:60px;border:0;background:transparent;text-align:left}
+#cerno-local-routing-b8d56a .home-row small{color:var(--c-muted);font-size:12px}
+#cerno-local-routing-b8d56a .dialog{border:1px solid var(--c-line);border-radius:14px;background:var(--c-card);color:var(--c-text);padding:20px;max-width:min(350px,calc(100% - 36px))}
+#cerno-local-routing-b8d56a .dialog::backdrop{background:#0006}
+#cerno-local-routing-b8d56a .dialog p{margin:0 0 16px}
+#cerno-local-routing-b8d56a .dialog-actions{display:flex;gap:12px}
+#cerno-local-routing-b8d56a .dialog-actions button{flex:1;min-height:44px;border:1px solid var(--c-line);border-radius:10px;background:var(--c-page)}
+#cerno-local-routing-b8d56a .dialog-actions button:last-child{background:var(--c-text);color:var(--c-card)}
+@media(max-width:380px){#cerno-local-routing-b8d56a .phone{padding-inline:14px;border-radius:18px}#cerno-local-routing-b8d56a .group{padding-inline:14px}#cerno-local-routing-b8d56a .switch-row{font-size:14px}}
+@media(prefers-reduced-motion:reduce){#cerno-local-routing-b8d56a input[type=checkbox]:after{transition:none}}
+</style>
+<label class="preview-network" for="cc-network"><span>预览网络</span><select id="cc-network"><option value="local" selected>可信内网</option><option value="local-failed">可信内网 · 连接失败</option><option value="public">公网</option></select></label>
+<main class="phone" aria-label="Cerno 连接设置原型">
+  <div id="cc-editor">
+    <header class="toolbar">
+      <button class="circle" id="cc-back" aria-label="返回 Cerno 设置"><span class="back-glyph" aria-hidden="true">‹</span></button>
+      <h1>连接设置</h1>
+      <button class="circle" id="cc-save" aria-label="保存连接设置"><span class="check-glyph" aria-hidden="true">✓</span></button>
+    </header>
+    <div class="active-route" aria-live="polite"><span class="caption" id="cc-route-title">当前访问 · 内网直连</span><div class="route-address" id="cc-route-address">http://192.168.0.10:8004/cerno/</div><p class="foot" id="cc-route-detail">登录、续期和选股请求均通过内网访问。</p></div>
+    <div class="tabs" role="tablist" aria-label="网络地址配置">
+      <button id="cc-public-tab" type="button" role="tab" aria-selected="false" aria-controls="cc-public">公网</button>
+      <button id="cc-local-tab" type="button" role="tab" aria-selected="true" aria-controls="cc-local">内网</button>
+    </div>
+    <section id="cc-public" role="tabpanel" aria-labelledby="cc-public-tab" hidden>
+      <div class="group">
+        <label class="switch-row" for="cc-public-enabled"><span>使用公网连接</span><input type="checkbox" id="cc-public-enabled" checked></label>
+        <label class="field" for="cc-public-url" id="cc-public-field"><span class="caption">后端基础地址（HTTPS）</span><input type="url" id="cc-public-url" value="https://nux.luckyqiao.com/cerno/" placeholder="https://example.com/cerno/" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <div class="paused" id="cc-public-paused" hidden>已停用，公网地址仍保留。</div>
+      </div>
+      <p class="foot">仅在不属于可信内网时使用公网连接。此处切换标签只编辑配置，不改变当前访问线路。</p>
+      <button class="test" id="cc-public-test" type="button">测试公网连接</button>
+      <p class="result" id="cc-public-result" aria-live="polite" hidden></p>
+    </section>
+    <section id="cc-local" role="tabpanel" aria-labelledby="cc-local-tab">
+      <div class="group">
+        <label class="field" for="cc-local-url"><span class="caption">后端基础地址（可选）</span><input type="url" id="cc-local-url" value="http://192.168.0.10:8004/cerno/" placeholder="http://192.168.0.10:8004/cerno/" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label class="switch-row" id="cc-http-row" for="cc-allow-http"><span>允许不加密的 HTTP 连接</span><input type="checkbox" id="cc-allow-http" checked></label>
+      </div>
+      <p class="foot">识别为可信内网后，只通过此地址访问。地址未配置或连接失败时提示错误，不回退公网。基础地址无需追加 api/v1。</p>
+      <button class="test" id="cc-local-test" type="button">测试内网连接</button>
+      <p class="result" id="cc-local-result" aria-live="polite" hidden></p>
+    </section>
+    <section aria-labelledby="cc-auth-heading">
+      <h2 class="section-title" id="cc-auth-heading">Hako 授权 · 公网与内网共用</h2>
+      <div class="group">
+        <label class="field" for="cc-client"><span class="caption">Hako Client ID（公开）</span><input type="text" id="cc-client" value="app_cZPL7Xd5H70i4MlNQ5cz" placeholder="后台登记的 clientId" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label class="field" for="cc-origin"><span class="caption">Hako 登记来源（HTTPS）</span><input type="url" id="cc-origin" value="https://nux.luckyqiao.com" placeholder="https://example.com" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      </div>
+      <p class="foot">登记来源仅用于核对授权身份，不是网络访问地址。内网连接时，Cerno 登录、续期和选股请求均发送到内网后端。</p>
+    </section>
+    <p class="error" id="cc-error" role="alert" hidden></p>
+    <p class="saved" id="cc-status" role="status" hidden></p>
+  </div>
+  <div id="cc-home" hidden>
+    <header class="toolbar"><button class="circle" id="cc-close" aria-label="关闭设置"><span class="check-glyph" aria-hidden="true">×</span></button><h1>Cerno 设置</h1><span></span></header>
+    <h2 class="section-title">连接与通知</h2>
+    <div class="group"><button class="home-row" id="cc-open"><span>连接设置</span><small>公网与内网　›</small></button></div>
+    <h2 class="section-title">账号与授权</h2>
+    <div class="group"><div class="readonly"><span class="caption">登录授权</span>Hako 原生授权 · PKCE</div></div>
+  </div>
+  <dialog class="dialog" id="cc-discard"><p>有尚未保存的修改</p><div class="dialog-actions"><button id="cc-continue">继续编辑</button><button id="cc-confirm-discard">放弃并返回</button></div></dialog>
+</main>
+<script>
+(()=>{
+  const root=document.getElementById('cerno-local-routing-b8d56a');
+  const get=name=>root.querySelector('#cc-'+name);
+  const controls=['public-url','local-url','client','origin','public-enabled','allow-http'];
+  let tab='local',testing=false;
+  const read=()=>Object.fromEntries(controls.map(name=>[name,get(name).type==='checkbox'?get(name).checked:get(name).value]));
+  const write=value=>controls.forEach(name=>{if(value[name]!==undefined){if(get(name).type==='checkbox')get(name).checked=!!value[name];else get(name).value=String(value[name]);}});
+  let saved=read();
+  const changed=()=>JSON.stringify(read())!==JSON.stringify(saved);
+  function remember(){
+    if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{screen:'Cerno 连接设置',networkTab:tab,previewNetwork:get('network').value,localRouting:'内网只走内网，失败不回退公网',clientIDLocation:'连接设置中的共用授权区域'},privateContent:{cernoConnectionPreview:read(),tab,network:get('network').value}}).catch(()=>{});
+  }
+  function baseAddress(value,httpsOnly){
+    if(!value.trim()||/\s|\\/.test(value.trim()))return false;
+    try{
+      const url=new URL(value.trim());
+      if(!(httpsOnly?url.protocol==='https:':['https:','http:'].includes(url.protocol))||!url.hostname||url.username||url.password||url.search||url.hash)return false;
+      const rawPath=value.trim().replace(/^[a-z]+:\/\/[^/]+/i,'');
+      if(rawPath.includes('//'))return false;
+      return rawPath.split('/').every(part=>{try{const decoded=decodeURIComponent(part);return decoded!=='.'&&decoded!=='..'&&!/[\\/%?#\s\u0000-\u001f\u007f]/.test(decoded);}catch{return false;}});
+    }catch{return false;}
+  }
+  function routeError(route){
+    if(route==='public'){
+      if(!get('public-enabled').checked)return '请先开启公网连接。';
+      if(!baseAddress(get('public-url').value,true))return '请填写有效的 HTTPS 公网基础地址。';
+    }else{
+      if(!baseAddress(get('local-url').value,false))return '请填写有效的 HTTP 或 HTTPS 内网基础地址。';
+      if(get('local-url').value.trim().toLowerCase().startsWith('http:')&&!get('allow-http').checked)return '使用 HTTP 内网地址时，请开启不加密连接。';
+    }
+    return '';
+  }
+  function validation(){
+    if(!get('public-enabled').checked&&!get('local-url').value.trim())return '请至少启用公网连接或填写内网地址。';
+    if(get('public-enabled').checked&&routeError('public'))return routeError('public');
+    if(get('local-url').value.trim()&&routeError('local'))return routeError('local');
+    if(!get('client').value.trim())return '请填写 Hako Client ID。';
+    const value=get('origin').value.trim();
+    if(!baseAddress(value,true))return '请填写有效的 Hako HTTPS 登记来源。';
+    try{if(!['','/'].includes(new URL(value).pathname))return 'Hako 登记来源只填写域名根地址，不包含 cerno 路径。';}catch{return 'Hako 登记来源无效。';}
+    return '';
+  }
+  function render(){
+    ['public','local'].forEach(route=>{get(route).hidden=tab!==route;get(route+'-tab').setAttribute('aria-selected',String(tab===route));});
+    get('public-field').hidden=!get('public-enabled').checked;
+    get('public-url').disabled=!get('public-enabled').checked;
+    get('public-paused').hidden=get('public-enabled').checked;
+    get('http-row').hidden=!get('local-url').value.trim().toLowerCase().startsWith('http:');
+    get('public-test').disabled=testing||!get('public-enabled').checked;
+    get('local-test').disabled=testing||!get('local-url').value.trim();
+    get('save').disabled=testing;
+    const local=get('network').value!=='public';
+    const route=local?'local':'public';
+    const address=get(route+'-url').value.trim();
+    const error=routeError(route);
+    const failed=local&&get('network').value==='local-failed';
+    get('route-title').textContent='当前访问 · '+(local?'内网直连':'公网连接')+(error||failed?' · 不可用':'');
+    get('route-address').textContent=address||(local?'尚未填写内网地址':'尚未填写公网地址');
+    get('route-detail').textContent=error?(error+(local?' 不会改用公网。':'')):failed?'内网连接失败，提示错误；保持内网线路，不回退公网。':local?'登录、续期和选股请求均通过内网访问。':'离开可信内网后，登录、续期和选股请求通过公网访问。';
+    get('route-detail').style.color=error||failed?'var(--c-error)':'';
+  }
+  get('network').addEventListener('change',()=>{render();remember();});
+  function select(route){tab=route;render();remember();}
+  ['public','local'].forEach(route=>{
+    get(route+'-tab').addEventListener('click',()=>select(route));
+    get(route+'-tab').addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'public':event.key==='End'?'local':tab==='public'?'local':'public';select(next);get(next+'-tab').focus();}});
+    get(route+'-test').addEventListener('click',()=>{
+      const message=routeError(route),result=get(route+'-result');
+      result.hidden=false;
+      if(message){result.textContent=message;return;}
+      testing=true;render();get(route+'-test').textContent='正在测试…';
+      setTimeout(()=>{testing=false;get(route+'-test').textContent=route==='public'?'测试公网连接':'测试内网连接';result.textContent='原型演示：地址格式有效，未发送实际连接请求。';render();},400);
+    });
+  });
+  controls.forEach(name=>get(name).addEventListener('input',()=>{
+    get('error').hidden=true;get('status').hidden=true;
+    ['public','local'].forEach(route=>get(route+'-result').hidden=true);
+    render();remember();
+  }));
+  root.querySelectorAll('label.field').forEach(row=>row.addEventListener('click',event=>{const input=row.querySelector('input');if(input&&!input.disabled&&event.target!==input)input.focus();}));
+  function home(){get('editor').hidden=true;get('home').hidden=false;}
+  get('save').addEventListener('click',()=>{
+    const error=validation();get('error').textContent=error;get('error').hidden=!error;
+    if(error)return;
+    saved=read();get('status').textContent='原型设置已保存';get('status').hidden=false;remember();
+  });
+  get('back').addEventListener('click',()=>{if(changed())get('discard').showModal();else home();});
+  get('continue').addEventListener('click',()=>get('discard').close());
+  get('confirm-discard').addEventListener('click',()=>{write(saved);render();get('discard').close();get('error').hidden=true;get('status').hidden=true;home();remember();});
+  get('open').addEventListener('click',()=>{get('home').hidden=true;get('editor').hidden=false;});
+  get('close').addEventListener('click',()=>{get('home').hidden=true;get('editor').hidden=false;});
+  function restore(state){const value=state?.privateContent;if(value?.cernoConnectionPreview){write(value.cernoConnectionPreview);tab=value.tab==='public'?'public':'local';if(['local','local-failed','public'].includes(value.network))get('network').value=value.network;saved=read();render();}}
+  restore(window.openai?.widgetState);
+  window.addEventListener('openai:set_globals',event=>{if(event.detail?.globals?.widgetState)restore(event.detail.globals.widgetState);});
+  render();
+})();
+</script>
+</div>

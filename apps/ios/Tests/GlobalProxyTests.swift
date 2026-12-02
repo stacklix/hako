@@ -1,0 +1,65 @@
+import Foundation
+
+@main struct GlobalProxyTests {
+    static func main() throws {
+        var config = ProxyConfiguration()
+        config.trustedSSIDs = ["Home", "é"]
+        precondition(config.scope(ssid: "Home", wifi: true) == .local)
+        precondition(config.scope(ssid: "Home", wifi: false) == .publicServer)
+        precondition(config.scope(ssid: nil, wifi: true) == .publicServer)
+        precondition(config.scope(ssid: "Guest", wifi: true) == .publicServer)
+        config.mode = .local
+        precondition(config.scope(ssid: nil, wifi: false) == .local)
+        config.mode = .publicServer
+        precondition(config.scope(ssid: "Home", wifi: true) == .publicServer)
+        var endpoint = ProxyEndpoint(host: "  mihomo.example.com ", port: "7890", authentication: true, username: "u\nname", password: "pass\nword: 'value'")
+        let validated = try endpoint.validated()
+        precondition(validated.host == "mihomo.example.com")
+        config.mode = .automatic
+        precondition(config.scope(ssid: "e\u{301}", wifi: true) == .publicServer)
+        let yaml = try endpoint.tunnelConfiguration(resolvedHost: "203.0.113.2")
+        precondition(yaml.contains("udp: 'udp'") && !yaml.contains("udp-address"))
+        precondition(yaml.contains("u\\nname") && yaml.contains("pass\\nword"))
+        precondition(yaml.components(separatedBy: "\n").filter { $0.contains("password:") }.count == 1)
+        for bad in ["", "0", "65536", "-1", "7.5", "http"] {
+            endpoint.port = bad
+            do { _ = try endpoint.validated(); preconditionFailure("Accepted invalid port") } catch { }
+        }
+        endpoint.port = "7890"; endpoint.host = "https://example.com"
+        do { _ = try endpoint.validated(); preconditionFailure("Accepted URL as host") } catch { }
+        endpoint.host = "2001:db8::2"; endpoint.password = String(repeating: "密", count: 86)
+        do { _ = try endpoint.validated(); preconditionFailure("Accepted oversized SOCKS5 password") } catch { }
+        endpoint.password = "p"; precondition(endpoint.address == "[2001:db8::2]:7890")
+
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        func date(_ value: String) -> Date { ISO8601DateFormatter().date(from: value)! }
+        var ledger = ProxyTrafficLedger()
+        let boundary = date("2026-12-01T00:00:00+08:00")
+        ledger.beginSession(at: boundary.addingTimeInterval(-1))
+        ledger.record(ProxyByteCount(upload: 101, download: 1001), from: boundary.addingTimeInterval(-1), to: boundary.addingTimeInterval(1), scope: .local, calendar: calendar)
+        precondition(ledger.session.bytes == ProxyByteCount(upload: 101, download: 1001))
+        precondition(ledger.session.seconds == 2)
+        precondition(ledger.total(.today, at: boundary, calendar: calendar).bytes == ProxyByteCount(upload: 51, download: 501))
+        precondition(ledger.total(.month, at: boundary, calendar: calendar).bytes.upload == 51)
+        let november = ledger.total(.month, at: boundary.addingTimeInterval(-1), calendar: calendar)
+        precondition(november.bytes.upload == 50 && november.seconds == 1)
+        let sessionID = ledger.sessionID
+        ledger.record(ProxyByteCount(upload: 200, download: 300), from: boundary.addingTimeInterval(1), to: boundary.addingTimeInterval(3), scope: .publicServer, calendar: calendar)
+        precondition(ledger.sessionID == sessionID && ledger.session.local.upload == 101 && ledger.session.publicServer.upload == 200)
+        precondition(ledger.session.seconds == 4)
+        let saved = ledger.total(.today, at: boundary, calendar: calendar)
+        ledger.beginSession(at: boundary.addingTimeInterval(4))
+        precondition(ledger.sessionID != sessionID && ledger.session.bytes.total == 0)
+        precondition(ledger.total(.today, at: boundary, calendar: calendar) == saved)
+        for index in 0..<80 {
+            let start = boundary.addingTimeInterval(Double(index + 10))
+            ledger.record(ProxyByteCount(upload: 1, download: 2), from: start, to: start.addingTimeInterval(1), scope: .local, calendar: calendar)
+        }
+        precondition(ledger.samples.count == 60 && ledger.session.bytes.upload == 80)
+        precondition(ProxyTrafficLedger.duration(754) == "12:34")
+        precondition(ProxyTrafficLedger.duration(3601) == "01:00:01")
+        let roundTrip = try JSONDecoder().decode(ProxyTrafficLedger.self, from: JSONEncoder().encode(ledger))
+        precondition(roundTrip.session == ledger.session && roundTrip.buckets.count == ledger.buckets.count)
+        print("Global proxy routing, validation, YAML escaping, hourly/monthly accounting, reconnect continuity and persistence checks passed")
+    }
+}

@@ -26,23 +26,26 @@ struct VLogsFilterButton: View {
                 .font(.system(size: 12)).lineLimit(1).fixedSize().frame(minHeight: 40)
                 .foregroundStyle(store.query.editableFilters.activeKeys.isEmpty ? Color.primary : Color.accentColor)
         }.buttonStyle(.plain).accessibilityLabel("筛选日志，已选 \(store.query.editableFilters.activeKeys.count) 项")
-        .popover(isPresented: $open, arrowEdge: .top) {
-            content.padding(12).frame(width: min(340, UIScreen.main.bounds.width - 40))
-                .background(Color(.secondarySystemGroupedBackground))
-                .presentationCompactAdaptation(.popover)
+        .sheet(isPresented: $open) {
+            SettingsSheet(title: field?.title ?? (more ? "更多条件" : "筛选条件"),
+                          hasChanges: draft != store.query.editableFilters,
+                          onSave: commit, saveAccessibilityLabel: field == nil ? "应用筛选" : "完成当前条件") {
+                content
+            }
         }
     }
     private var content: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if field != nil || more {
-                    Button { if field != nil { field = nil } else { more = false }; error = nil; focus = nil } label: { Image(systemName: "chevron.left").font(.caption) }.accessibilityLabel("返回筛选条件")
+        VStack(alignment: .leading, spacing: 0) {
+            if field != nil || more {
+                HStack {
+                    Button { if field != nil { field = nil } else { more = false }; error = nil; focus = nil } label: {
+                        Label(field != nil && more ? "更多条件" : "筛选条件", systemImage: "chevron.left")
+                            .font(.subheadline).frame(minHeight: 44)
+                    }.accessibilityLabel("返回筛选条件")
+                    Spacer()
                 }
-                Text(field?.title ?? (more ? "更多条件" : "筛选条件")).font(.system(size: 13, weight: .semibold))
-                Spacer(minLength: 4)
-                Button { open = false } label: { Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary).frame(minWidth: 32, minHeight: 32) }.accessibilityLabel("关闭筛选条件")
+                .padding(.horizontal, 20)
             }
-            Divider()
             ScrollView {
                 VStack(spacing: 0) {
                     if let field {
@@ -55,21 +58,28 @@ struct VLogsFilterButton: View {
                                     Spacer(minLength: 0)
                                     Text(draft[key].summary(key)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                     Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.secondary)
-                                }.font(.system(size: 12)).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }.font(.subheadline).padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             Divider()
                         }
                         if !more {
                             Button { more = true } label: {
-                                HStack { Text("更多条件"); Spacer(); Text("IP、数据量、应用…").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.system(size: 9)) }.font(.system(size: 12)).padding(.vertical, 12).contentShape(Rectangle())
+                                HStack { Text("更多条件"); Spacer(); Text("IP、数据量、应用…").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.system(size: 9)) }.font(.subheadline).padding(.vertical, 18).contentShape(Rectangle())
                             }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
                         }
                     }
-                }
-            }.frame(maxHeight: field?.multiple == true ? 330 : field == nil ? (more ? 380 : 320) : 330)
-            if let error { Text(error).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            Divider()
-            footer
+                }.padding(20)
+            }.scrollDismissesKeyboard(.interactively)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(.systemGroupedBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Divider()
+                if let error { Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+                footer
+            }.padding(.horizontal, 20).padding(.bottom, 12)
+                .background(Color(.systemGroupedBackground))
         }
         .task(id: Work(key: field, revision: store.revision, retry: retry)) {
             guard let key = field, key.multiple else { return }
@@ -80,14 +90,15 @@ struct VLogsFilterButton: View {
         HStack(spacing: 8) {
             Button(field == nil ? "清空条件" : "不限此项") { if let field { draft[field] = VLogsFilters()[field] } else { draft = VLogsFilters() }; error = nil; focus = nil }.font(.system(size: 12)).foregroundStyle(.secondary).fixedSize()
             Text("已选 \(draft.activeKeys.count) 项").font(.caption2).foregroundStyle(.secondary).fixedSize()
-            Button(field == nil ? "应用筛选" : "完成") {
-                do {
-                    if let key = field { try draft[key].validate(key); field = nil; focus = nil }
-                    else { _ = try draft.expression(); store.applyFilters(draft); open = false }
-                    error = nil
-                } catch { self.error = error.localizedDescription }
-            }.buttonStyle(HakoActionButtonStyle())
+            Button(field == nil ? "应用筛选" : "完成", action: commit).buttonStyle(HakoActionButtonStyle())
         }
+    }
+    private func commit() {
+        do {
+            if let key = field { try draft[key].validate(key); field = nil; focus = nil }
+            else { _ = try draft.expression(); store.applyFilters(draft); open = false }
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
     private func choices(_ key: VLogsFilterKey) -> some View {
         VStack(alignment: .leading, spacing: 0) {

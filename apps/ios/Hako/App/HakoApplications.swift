@@ -6,6 +6,7 @@ enum HakoApplications {
         let modules: [HakoApplicationModule] = [
             CodeWorkshopApplicationModule.module,
             SwissArmyKnifeApplicationModule.module,
+            GlobalProxyApplicationModule.module,
             HeadplaneApplicationModule.module,
             RouterApplicationModule.module,
             QinglongApplicationModule.module,
@@ -65,6 +66,7 @@ enum HakoApplications {
         case containers = "容器管理", devices = "设备管理", sports = "运动记录", usage = "使用时间"
         case investment = "投资记账", crypto = "加密资产", stockTrade = "A 股选股"
         case codeWorkshop = "代码工坊"
+        case globalProxy = "全局代理"
         case router = "路由器"
         case swissArmyKnife = "瑞士军刀"
         case mihomo = "Mihomo 管理"

@@ -49,6 +49,7 @@ private final class StockTradeTestSecrets: SecretStorage {
     var challenge = ""
     var fingerprint = ""
     var expireAccessOnce = false
+    var onStart: (() -> Void)?
     init(_ auth: StockTradeTestAuth) { self.auth = auth }
     private let identity = ["id": "account", "issuer": "https://hako.test", "subject": "subject-one", "username": "owner"]
     private func meta(_ snapshot: String = "snap") -> [String: Any] {
@@ -70,6 +71,7 @@ private final class StockTradeTestSecrets: SecretStorage {
             auth.details = details
             details["requestId"] = details.removeValue(forKey:"id"); details["loginId"] = "login-\(starts)"
             if switchDuringStart { auth.requestContext = "console-two" }
+            onStart?()
             object = details
         } else if endpoint == "auth/native/complete" {
             completes += 1
@@ -120,6 +122,37 @@ private final class StockTradeTestSecrets: SecretStorage {
     }
 }
 
+@MainActor private final class StockTradeTestNetwork: LocalNetworkProviding {
+    let publisher = PassthroughSubject<Void, Never>()
+    var changes: AnyPublisher<Void, Never> { publisher.eraseToAnyPublisher() }
+    var isLocal = true
+    var failLocal = false
+    var mismatchLocal = false
+    var requests: [(address: String, path: String)] = []
+    func refresh() async { }
+}
+
+@MainActor private final class StockTradeTestRouteBackend: StockTradeAccess {
+    let route: StockTradeRoute
+    let backend: StockTradeTestBackend
+    let network: StockTradeTestNetwork
+    init(_ route: StockTradeRoute, _ backend: StockTradeTestBackend, _ network: StockTradeTestNetwork) {
+        self.route = route; self.backend = backend; self.network = network
+    }
+    func data(_ path: [String], query: [URLQueryItem], method: String, body: Data?, token: String?) async throws -> Data {
+        network.requests.append((route.address, path.joined(separator: "/")))
+        if route.local, network.failLocal { throw URLError(.notConnectedToInternet) }
+        let data = try await backend.data(path, query: query, method: method, body: body, token: token)
+        if path == ["meta"], route.local, network.mismatchLocal {
+            var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            var auth = object["auth"] as! [String: Any]
+            auth["clientId"] = "different-application"; object["auth"] = auth
+            return try JSONSerialization.data(withJSONObject: object)
+        }
+        return data
+    }
+}
+
 @main struct StockTradeSessionTests {
     @MainActor static func main() async throws {
         let suite = "stocktrade.tests." + UUID().uuidString
@@ -128,8 +161,8 @@ private final class StockTradeTestSecrets: SecretStorage {
         let auth = StockTradeTestAuth(), vault = StockTradeTestSecrets()
         // Keep every fake independently scoped; no production endpoint, Keychain or secret is used.
         let api = StockTradeTestBackend(auth)
-        let store = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _ in api })
-        try store.configure(.init(origin:"https://trade.test",clientID:"stocktrade"))
+        let store = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
+        try store.configure(.init(origin:"https://trade.test"))
         precondition(store.entryState == .loading, "The view must wait for its initial authorization attempt")
         auth.requireConsent = true
         await store.login()
@@ -164,22 +197,22 @@ private final class StockTradeTestSecrets: SecretStorage {
         vault.values[sessionKey] = try JSONSerialization.data(withJSONObject: expired)
         let approvals = auth.authorizeBodies.count
         auth.authenticated = false
-        let renewed = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _ in api })
+        let renewed = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
         await renewed.activate()
         precondition(renewed.session?.valid == true && api.renewals == 1 && api.starts == 1)
         precondition(auth.authorizeBodies.count == approvals, "Device renewal must not contact Hako, even after Console logout")
         api.expireAccessOnce = true
-        let expiredAccess = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _ in api })
+        let expiredAccess = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
         await expiredAccess.activate()
         precondition(expiredAccess.session?.valid == true && api.renewals == 2 && api.starts == 1, "Server-side access expiry must use device renewal, including restore")
         precondition(auth.authorizeBodies.count == approvals)
         auth.authenticated = true
-        let restored = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _ in api })
+        let restored = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
         precondition(restored.entryState == .loading, "Stored credentials are not yet read on the first view frame")
         await restored.activate()
         precondition(restored.entryState == .content, "Restoration must settle directly on its loaded result")
         precondition(restored.session != nil && restored.favorites.count == 1 && api.starts == 1)
-        let interruptedEntry = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _ in api })
+        let interruptedEntry = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
         let cancelledEntry = Task { @MainActor in
             withUnsafeCurrentTask { $0?.cancel() }
             await interruptedEntry.activate()
@@ -189,7 +222,7 @@ private final class StockTradeTestSecrets: SecretStorage {
         await interruptedEntry.activate()
         precondition(interruptedEntry.resultsState == .loaded, "Re-entering after cancellation must retry the normal read")
         api.missingPublishedSnapshot = true
-        let noPublication = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _ in api })
+        let noPublication = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
         await noPublication.activate()
         precondition(noPublication.resultsState == .missing, "Only snapshot_unavailable confirms that first screening is appropriate")
         api.missingPublishedSnapshot = false
@@ -227,7 +260,7 @@ private final class StockTradeTestSecrets: SecretStorage {
         let count = api.completes
         do { try await store.confirmConsent(); preconditionFailure("Consumed context must not replay") } catch { }
         precondition(api.completes == count)
-        let client = try StockTradeClient(connection:.init(origin:"https://trade.test",clientID:"stocktrade"))
+        let client = try StockTradeClient(connection:.init(origin:"https://trade.test"))
         let request = try client.request(["auth","native","complete"],method:"POST",body:Data("{}".utf8),token:"own-token")
         precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer own-token")
         for name in ["Origin","Sec-Fetch-Site","X-Proxy","Cookie"] { precondition(request.value(forHTTPHeaderField:name) == nil) }
@@ -238,23 +271,72 @@ private final class StockTradeTestSecrets: SecretStorage {
         defer { pathDefaults.removePersistentDomain(forName: pathSuite) }
         let pathAuth = StockTradeTestAuth(), pathVault = StockTradeTestSecrets()
         let pathAPI = StockTradeTestBackend(pathAuth)
-        let prefixed = StockTradeStore(defaults: pathDefaults, secrets: pathVault, authentication: pathAuth, clientFactory: { _ in pathAPI })
-        try prefixed.configure(.init(origin: "https://trade.test/cerno/", clientID: "stocktrade"))
+        let prefixed = StockTradeStore(defaults: pathDefaults, secrets: pathVault, authentication: pathAuth, clientFactory: { _, _ in pathAPI })
+        try prefixed.configure(.init(origin: "https://trade.test/cerno/"))
         await prefixed.login()
         precondition(prefixed.session != nil && prefixed.error == nil, "An application base path must still authorize against its root origin")
         prefixed.toggleFavorite(prefixed.rows[0])
         let firstPreference = prefixed.preferenceKey
         let firstKeys = Set(pathVault.values.keys)
         let starts = pathAPI.starts
-        try prefixed.configure(.init(origin: "https://trade.test/other/", clientID: "stocktrade"))
+        try prefixed.configure(.init(origin: "https://trade.test/other/"))
         precondition(prefixed.session == nil && prefixed.favorites.isEmpty)
         await prefixed.login()
         precondition(prefixed.session != nil && pathAPI.starts == starts + 1, "Another path must not restore the first application's token")
         precondition(prefixed.favorites.isEmpty && prefixed.preferenceKey != firstPreference)
         precondition(pathVault.values.count == 3 && firstKeys.isSubset(of: Set(pathVault.values.keys)))
-        try prefixed.configure(.init(origin: "https://trade.test/cerno", clientID: "stocktrade"))
+        try prefixed.configure(.init(origin: "https://trade.test/cerno"))
         await prefixed.login()
         precondition(pathAPI.starts == starts + 1 && prefixed.favorites.count == 1, "Returning to the same normalized path restores only its own account data")
+        try await routingAndAutomaticMetadata()
         print("Cerno local sessions, device renewal, consent, revocation, paging and direct transport tests passed")
+    }
+
+    @MainActor static func routingAndAutomaticMetadata() async throws {
+        let suite = "cerno.routing." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let auth = StockTradeTestAuth(), vault = StockTradeTestSecrets(), network = StockTradeTestNetwork()
+        let api = StockTradeTestBackend(auth)
+        let factory: (StockTradeConnection, StockTradeRoute) throws -> any StockTradeAccess = { _, route in
+            StockTradeTestRouteBackend(route, api, network)
+        }
+        let connection = StockTradeConnection(origin: "https://trade.test/cerno", localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
+        let store = StockTradeStore(defaults: defaults, secrets: vault, authentication: auth, network: network, clientFactory: factory)
+        try store.configure(connection)
+        await store.login()
+        precondition(store.session != nil && store.authorizationMetadata?.auth.clientId == "stocktrade", "Client ID comes from backend metadata")
+        precondition(!network.requests.isEmpty && network.requests.allSatisfy { $0.address == "http://192.168.0.10:8004/cerno" }, "Metadata, login and business requests must all stay on LAN")
+        store.toggleFavorite(store.rows[0]); let preference = store.preferenceKey
+        network.requests = []; network.isLocal = false
+        await store.refresh()
+        precondition(store.session != nil && store.favorites.count == 1 && store.preferenceKey == preference)
+        precondition(network.requests.first?.path == "meta" && network.requests.allSatisfy { $0.address == "https://trade.test/cerno" }, "A new route must verify the backend before sending credentials")
+        network.requests = []; network.isLocal = true; network.failLocal = true
+        await store.refresh()
+        precondition(store.session != nil && store.rows.count == 1 && store.error != nil, "LAN outages retain the session and loaded data")
+        precondition(!network.requests.isEmpty && network.requests.allSatisfy { $0.address.hasPrefix("http://192.168.") }, "LAN failure must not retry through public")
+        network.failLocal = false; network.mismatchLocal = true; network.requests = []
+        await store.login()
+        precondition(store.error == StockTradeFailure.authorizationMismatch.localizedDescription)
+        precondition(network.requests.map(\.path) == ["meta"], "A different backend identity must receive no stored credentials")
+        network.mismatchLocal = false
+        let read = try await store.inspectConnection(connection)
+        precondition(read.0.local && read.1.auth.clientId == "stocktrade", "Settings auto-read also follows the current network")
+
+        let freshAuth = StockTradeTestAuth(), freshAPI = StockTradeTestBackend(freshAuth)
+        let fresh = StockTradeStore(defaults: defaults, secrets: StockTradeTestSecrets(), authentication: freshAuth, network: network,
+            clientFactory: { _, route in StockTradeTestRouteBackend(route, freshAPI, network) })
+        freshAPI.onStart = { network.isLocal = false }
+        await fresh.login()
+        precondition(fresh.session == nil && freshAPI.completes == 0 && freshAuth.authorizeBodies.isEmpty, "A network switch during start must not continue authorization on another route")
+        network.isLocal = true; freshAPI.onStart = nil; freshAuth.requireConsent = true
+        await fresh.login()
+        precondition(fresh.consent != nil)
+        let approvals = freshAuth.authorizeBodies.count
+        network.isLocal = false
+        do { try await fresh.confirmConsent(); preconditionFailure("A pending LAN grant must not be exchanged on public") }
+        catch StockTradeFailure.changedContext { }
+        precondition(freshAuth.authorizeBodies.count == approvals && freshAPI.completes == 0)
     }
 }

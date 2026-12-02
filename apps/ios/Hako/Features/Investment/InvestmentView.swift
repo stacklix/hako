@@ -26,6 +26,7 @@ struct InvestmentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = Tab.overview
     @State private var selectedAccount: UUID?
+    @State private var dailyGainAccount: UUID?
     @State private var showsAgent = false
     @State private var showsSettings = false
     @State private var showsWatchEditor = false
@@ -43,8 +44,7 @@ struct InvestmentView: View {
                                     (store.snapshotWriteRunning ? .init(stage: "计算历史快照") : store.refreshing ? .init(stage: "更新行情") : nil),
                                    isLoading: !store.hasLoaded, loadError: store.loading ? nil : store.loadError,
                                    retry: { Task { await store.refreshIfNeeded() } }) { id in
-                    selectedAccount = id
-                    tab = .accounts
+                    dailyGainAccount = id
                 }
                 .id(store.ledgerRevision)
                 .refreshable { await store.refresh() }
@@ -82,6 +82,9 @@ struct InvestmentView: View {
         }
         .navigationDestination(isPresented: $showsBalanceAccounts) {
             InvestmentBalanceAccountsView(store: store, hidesAmounts: hidesBalances)
+        }
+        .navigationDestination(item: $dailyGainAccount) { id in
+            InvestmentDailyGainView(store: store, initialAccountID: id)
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }

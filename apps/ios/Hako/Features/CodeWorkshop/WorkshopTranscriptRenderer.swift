@@ -43,7 +43,7 @@ struct WorkshopTranscriptLayout: Sendable {
     }
 
     func canReplace(_ current: Self, latestRevision: Int) -> Bool {
-        revision == latestRevision || !isEmpty || current.isEmpty
+        revision == latestRevision || (revision > current.revision && !isEmpty)
     }
 
     func containsMessage(_ id: String) -> Bool {

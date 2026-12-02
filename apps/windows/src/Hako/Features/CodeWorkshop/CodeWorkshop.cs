@@ -18,7 +18,7 @@ internal sealed record WorkshopSession(string Id, string Title, string Applicati
     string Preview, long UpdatedAt, string State, string? OperationId, string? CompletionId = null, long LastSentAt = 0, WorkshopThreadAccess? Access = null, string? ParentThreadId = null);
 internal sealed record WorkshopEvent(string Kind, string Id, string Text, string Role = "", string State = "", bool Truncated = false, string? ReplacesId = null, WorkshopAsyncQuestion[]? Questions = null, string? QuestionId = null,
     string? TurnId = null, long? StartedAtMs = null, long? CompletedAtMs = null, WorkshopTurn? Turn = null, WorkshopPlanStep[]? Plan = null,
-    WorkshopAgentActivity[]? Agents = null);
+    WorkshopAgentActivity[]? Agents = null, string[]? ArtifactPaths = null);
 internal sealed record WorkshopPlanStep(string Step, string Status);
 internal sealed record WorkshopAgentActivity(string AgentId, string Name, string Action, string Task, string State, string Summary,
     WorkshopTurn? Turn = null);
@@ -586,7 +586,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         return entry with { Id = job.Id, ReplacesId = entry.Id == job.Id ? null : entry.Id, QuestionId = job.QuestionId };
     }
 
-    private WorkshopArtifact[] DiscoverArtifacts(string threadId, string cwd, IEnumerable<WorkshopEvent> entries)
+    private WorkshopArtifact[] DiscoverArtifacts(string threadId, string cwd, IEnumerable<WorkshopEvent> entries, bool streaming = false)
     {
         var found = new Dictionary<string, WorkshopArtifact>();
         void Register(string candidate)
@@ -595,6 +595,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         }
         foreach (var entry in entries)
         {
+            foreach (var path in entry.ArtifactPaths ?? []) Register(path);
             // File-change events render each path on the first line of a diff
             // block. Codex may supply project-relative paths here.
             if (entry.Kind == "fileChange")
@@ -609,7 +610,10 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
                 }
                 catch (JsonException) { }
             }
-            foreach (Match match in Regex.Matches(entry.Text, @"(?:[A-Za-z]:[/\\]|/)[^\r\n<>""|]*?\.html?\b"))
+            // A streaming suffix may still become a longer filename. Wait for
+            // a delimiter rather than matching a temporarily complete extension.
+            var ending = streaming ? @"(?=[\s<>""|'`\)\]\}])" : @"\b";
+            foreach (Match match in Regex.Matches(entry.Text, @"(?:[A-Za-z]:[/\\]|/)[^\r\n<>""|]*?\.html?" + ending))
                 Register(match.Value);
         }
         return found.Values.ToArray();

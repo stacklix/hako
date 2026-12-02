@@ -76,6 +76,7 @@ internal static class Program
         try
         {
             if (args.Length == 1 && args[0] == "workshop-artifacts") { await CodeWorkshopChecks.RunArtifactPagingAsync(); return 0; }
+            if (args.Length == 1 && args[0] == "workshop-artifact-stream") { await CodeWorkshopChecks.RunArtifactPagingAsync(streaming: true); return 0; }
             if (args.Length == 4 && args[0] == "workshop-artifact-live") { await WorkshopArtifactPagingChecks.ReadLiveAsync(args[1], args[2], args[3]); return 0; }
             if (args.Length == 1 && args[0] == "--workshop-stdio-fixture") { WorkshopStdioChecks.Fixture(); return 0; }
             if (args.Length == 1 && args[0] == "--workshop-stdio-bounded") { await WorkshopStdioChecks.RunBoundedAsync(); return 0; }

@@ -44,6 +44,10 @@ jobs:
           /tmp/hako-server-compatibility-tests
           swiftc Hako/Shared/HakoServer/InvestmentDatabaseVersion.swift Tests/InvestmentDatabaseVersionTests.swift -o /tmp/hako-database-version-tests
           /tmp/hako-database-version-tests
+      - name: Test global proxy routing and traffic accounting
+        run: |
+          swiftc GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyTraffic.swift Tests/GlobalProxyTests.swift -o /tmp/hako-global-proxy-tests
+          /tmp/hako-global-proxy-tests
       - name: Test shared assistant reply formatting
         run: |
           swiftc Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Tests/AssistantRenderingTests.swift -o /tmp/hako-assistant-rendering-tests
@@ -168,7 +172,7 @@ jobs:
           /tmp/hako-stocktrade-model-tests
           swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/StockTrade/StockTradeModels.swift Hako/Features/StockTrade/StockTradeClient.swift Tests/StockTradeRoutingTests.swift -o /tmp/hako-stocktrade-routing-tests
           /tmp/hako-stocktrade-routing-tests
-          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/NativeApplicationAuthorization.swift Hako/Features/StockTrade/StockTradeModels.swift Hako/Features/StockTrade/StockTradeClient.swift Hako/Features/StockTrade/StockTradeStrategyModels.swift Hako/Features/StockTrade/StockTradeWorkflowModels.swift Hako/Features/StockTrade/StockTradeStore.swift Tests/StockTradeSessionTests.swift -o /tmp/hako-stocktrade-session-tests
+          swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/NativeApplicationAuthorization.swift Hako/Features/StockTrade/StockTradeModels.swift Hako/Features/StockTrade/StockTradeClient.swift Hako/Features/StockTrade/StockTradeStrategyModels.swift Hako/Features/StockTrade/StockTradeWorkflowModels.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/StockTrade/StockTradeStore.swift Tests/StockTradeSessionTests.swift -o /tmp/hako-stocktrade-session-tests
           /tmp/hako-stocktrade-session-tests
       - name: Test Cerno workflow task contracts
         run: |
@@ -405,6 +409,7 @@ jobs:
           IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_PACKET_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_PACKET_TUNNEL_PROFILE_BASE64 }}
         run: bash scripts/ci-archive.sh
       - name: Create installation page
         env:

@@ -18,7 +18,7 @@ struct StockTradeSettingsView: View {
                             hasChanges: loaded && draft != original,
                             save: save, discard: { draft = original; message = nil })
                     } label: {
-                        StockTradeEntryRow(title: "连接设置", subtitle: store.configured ? "后端地址与应用 ID" : "尚未配置")
+                        StockTradeEntryRow(title: "连接设置", subtitle: store.configured ? "公网与内网" : "尚未配置")
                     }.buttonStyle(.plain).accessibilityIdentifier("cerno.settings.connection")
                     Button { showingNotifications = true }
                     label: { StockTradeEntryRow(title: "通知配置", subtitle: "邮件与手机提醒", separator: false) }
@@ -59,7 +59,7 @@ struct StockTradeSettingsView: View {
         .sheet(isPresented: $showingNotifications) { StockTradeNotificationSettings(store: store) }
     }
     private func save() -> Bool {
-        do { try store.configure(draft); original = store.connection; message = nil; return true }
+        do { try store.configure(draft); draft = store.connection; original = draft; message = nil; return true }
         catch { message = error.localizedDescription; return false }
     }
 }

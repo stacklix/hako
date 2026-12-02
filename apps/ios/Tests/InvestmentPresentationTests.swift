@@ -16,6 +16,8 @@ private final class ReadCounter: @unchecked Sendable {
         try insuranceGainBasisOnlyChangesOverviewGain()
         try allocationUsesCurrentValues()
         try dailyAccountGainRanking()
+        try dailyAssetGainBreakdown()
+        try dailyAssetGainCurrencies()
         try accountAnalysisUsesCurrentValuations()
         try accountTransactionsIncludeAllHistory()
         let today = InvestmentBook.day()
@@ -159,6 +161,97 @@ private final class ReadCounter: @unchecked Sendable {
             .transactions.flatMap(\.records).contains(where: { $0.id == bonus.id }) == false)
     }
 
+    static func dailyAssetGainBreakdown() throws {
+        let today = InvestmentBook.day(), yesterday = InvestmentBook.addDays(-1, to: today)
+        let owner = InvestmentAccount(name: "当日明细", currency: .cny, type: .securities)
+        let other = InvestmentAccount(name: "同标的不同账户", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner, other])
+        func asset(_ code: String) throws -> UUID {
+            try book.register(.init(name: code, code: code, market: "XSHG", kind: .stock, currency: .cny))
+        }
+        let sold = try asset("600001"), held = try asset("600002"), bought = try asset("600003")
+        let old = try asset("600004"), missing = try asset("600005")
+        try book.post(.init(day: yesterday, kind: .deposit, amount: 1000), accountID: owner.id)
+        for (id, quantity, price) in [(sold, Decimal(10), Decimal(10)), (held, 5, 20), (old, 1, 10)] {
+            try book.post(.init(day: yesterday, kind: .opening, assetID: id, quantity: quantity, price: price), accountID: owner.id)
+        }
+        try book.post(.init(day: yesterday, kind: .sell, assetID: old, quantity: 1, price: 10), accountID: owner.id)
+        try book.post(.init(day: yesterday, kind: .opening, assetID: held, quantity: 2, price: 20), accountID: other.id)
+        try book.post(.init(day: today, kind: .deposit, amount: 100), accountID: owner.id)
+        try book.post(.init(day: today, kind: .withdrawal, amount: -50), accountID: owner.id)
+        try book.post(.init(day: today, kind: .sell, assetID: sold, quantity: 10, price: 15, fee: 2), accountID: owner.id)
+        try book.post(.init(day: today, kind: .dividend, assetID: sold, amount: 3), accountID: owner.id)
+        try book.post(.init(day: today, kind: .costAdjustment, assetID: held, price: 18), accountID: owner.id)
+        try book.post(.init(day: today, kind: .dividend, assetID: held, amount: 2), accountID: owner.id)
+        try book.post(.init(day: today, kind: .buy, assetID: bought, quantity: 2, price: 5, fee: 1), accountID: owner.id)
+        try book.post(.init(day: today, kind: .adjustment, amount: 4), accountID: owner.id)
+        book.addQuotes([.init(day: yesterday, price: 12, isDailyClose: true)], assetID: sold)
+        book.addQuotes([.init(day: yesterday, price: 20, isDailyClose: true), .init(day: today, price: 22, isDailyClose: false)], assetID: held)
+        book.addQuotes([.init(day: today, price: 6, isDailyClose: false)], assetID: bought)
+        book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true)]
+        let before = try InvestmentServerRecords().encode(book, revision: 1)
+        let prepared = InvestmentPresentation(book: book, day: today)
+        let row = prepared.dailyAccountGains.first { $0.id == owner.id }!
+        precondition(row.assets.map(\.id) == [sold, held, bought], "Sort per-asset gains and exclude previously closed positions")
+        precondition(row.assets.map(\.gain) == [31, 22, 1], "Include sale fees, dividends, cost corrections and today's purchases")
+        precondition(row.assets[0].rate == Decimal(31) / 120, "Fully closed assets retain yesterday's exposure for the return rate")
+        precondition(row.assets[2].rate == Decimal(1) / 11, "A new buy uses its cash investment including fees")
+        precondition(row.cashGain == 4 && row.gain == 58)
+        precondition(row.assets.compactMap(\.gain).reduce(0, +) + row.cashGain! == row.gain)
+        let otherRow = prepared.dailyAccountGains.first { $0.id == other.id }!
+        precondition(otherRow.assets.count == 1 && otherRow.assets[0].gain == 4, "Keep the same instrument's account positions separate")
+        precondition(prepared.accounts[owner.id]?.dailyGain == nil, "The new estimates must not change confirmed account valuations")
+        let after = try InvestmentServerRecords().encode(book, revision: 1)
+        precondition(after == before)
+
+        try book.post(.init(day: yesterday, kind: .opening, assetID: missing, quantity: 1, price: 10), accountID: owner.id)
+        book.addQuotes([.init(day: today, price: 11, isDailyClose: false)], assetID: missing)
+        let partial = InvestmentPresentation(book: book, day: today).dailyAccountGains.first { $0.id == owner.id }!
+        precondition(partial.gain == nil && partial.assets.first { $0.id == missing }?.gain == nil)
+        precondition(partial.assets.first { $0.id == held }?.gain == 22 && partial.assets.first { $0.id == sold }?.gain == 31,
+                     "A missing baseline leaves a gap without hiding other known gains")
+
+        book.addQuotes([.init(day: yesterday, price: 10, isDailyClose: true)], assetID: missing)
+        let repaired = InvestmentPresentation(book: book, day: today).dailyAccountGains.first { $0.id == owner.id }!
+        precondition(repaired.gain == 59 && repaired.assets.first { $0.id == missing }?.gain == 1)
+        let tomorrow = InvestmentBook.addDays(1, to: today)
+        book.addQuotes([.init(day: today, price: 22, isDailyClose: true)], assetID: held)
+        book.addQuotes([.init(day: today, price: 6, isDailyClose: true)], assetID: bought)
+        book.addQuotes([.init(day: today, price: 11, isDailyClose: true)], assetID: missing)
+        let next = InvestmentPresentation(book: book, day: tomorrow).dailyAccountGains.first { $0.id == owner.id }!
+        precondition(!next.assets.contains { $0.id == sold } && next.assets.allSatisfy { $0.gain == 0 },
+                     "Closed assets disappear the next day and yesterday's gains must not repeat")
+    }
+
+    static func dailyAssetGainCurrencies() throws {
+        let today = InvestmentBook.day(), yesterday = InvestmentBook.addDays(-1, to: today)
+        let earlier = InvestmentBook.addDays(-4, to: today)
+        let usd = InvestmentAccount(name: "美股", currency: .usd, type: .securities)
+        let cny = InvestmentAccount(name: "港股通", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [usd, cny])
+        for (symbol, kind, price) in [("QQQM", InvestmentKind.etf, Decimal(110)), ("AAPL", .stock, 90)] {
+            let id = try book.register(.init(name: symbol, code: symbol, market: "XNAS", kind: kind, currency: .usd))
+            try book.post(.init(day: earlier, kind: .opening, assetID: id, quantity: 1, price: 100), accountID: usd.id)
+            let session = book.requiredClosingSession(for: book.asset(id)!, on: yesterday)!
+            book.addQuotes([.init(day: session, price: 100, isDailyClose: true),
+                            .init(day: today, price: price, isDailyClose: false)], assetID: id)
+        }
+        let hk = try book.register(.init(name: "港股", code: "00700.HK", market: InvestmentAsset.stockConnectMarket, kind: .stock, currency: .hkd))
+        try book.post(.init(day: earlier, kind: .opening, assetID: hk, quantity: 10, price: 100, settledAmount: 1000), accountID: cny.id)
+        book.addQuotes([.init(day: yesterday, price: 100, isDailyClose: true),
+                        .init(day: today, price: 110, isDailyClose: false)], assetID: hk)
+        book.fx[.usd] = [.init(day: earlier, price: 7, isDailyClose: true)]
+        book.fx[.hkd] = [.init(day: earlier, price: 1, isDailyClose: true), .init(day: today, price: Decimal(string: "0.9")!, isDailyClose: false)]
+        let view = InvestmentPresentation(book: book, day: today)
+        let us = view.dailyAccountGains.first { $0.id == usd.id }!
+        precondition(us.currency == .usd && us.gain == 0 && us.assets.map(\.gain) == [10, -10],
+                     "US stock and ETF gains must use the market's required baseline session and retain USD")
+        let connect = view.dailyAccountGains.first { $0.id == cny.id }!
+        precondition(connect.currency == .cny && connect.gain == -10 && connect.assets.first?.gain == -10,
+                     "Stock Connect per-asset estimates must settle in CNY including HKD conversion")
+        precondition(connect.assets.first?.kindLabel.contains("港股通") == true)
+    }
+
     static func dailyAccountGainRanking() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
@@ -189,6 +282,10 @@ private final class ReadCounter: @unchecked Sendable {
         book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true)]
         let prepared = InvestmentPresentation(book: book, day: today)
         let rows = prepared.dailyAccountGains
+        for row in rows where !row.assets.isEmpty {
+            precondition(row.assets.count == 1 && row.assets[0].gain == row.gain,
+                         "Single-asset funds, crypto and insurance must agree with their native account gains")
+        }
         precondition(rows.map(\.id) == [foreign, local, tie, empty.id, loss, missing, missingFX],
                      "Rank converted signed gains, keep ties and unavailable values in account order")
         let localRow = rows.first { $0.id == local }!

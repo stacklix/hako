@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Log filters use a compact custom list so the system picker does not impose
-/// its own text size, double chevrons or wrapping on the selected value.
+/// The same compact menu presentation used by the asset overview.
 struct VLogsDropdown<Value: Hashable>: View {
     struct Option: Identifiable {
         let value: Value
@@ -13,51 +12,30 @@ struct VLogsDropdown<Value: Hashable>: View {
     let options: [Option]
     @Binding var selection: Value
     var maxLabelWidth: CGFloat? = nil
-    @State private var open = false
-    @Environment(\.isEnabled) private var enabled
+    var showsTitle = false
 
     var body: some View {
-        Button { open.toggle() } label: {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options) { option in Text(option.title).tag(option.value) }
+            }
+        } label: {
             HStack(spacing: 5) {
-                Text(valueText).lineLimit(1).truncationMode(.middle).frame(maxWidth: maxLabelWidth)
+                if showsTitle { Text(title); Spacer(minLength: 12) }
+                Text(valueText).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: maxLabelWidth)
+                    .foregroundStyle(showsTitle ? .secondary : .primary)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
-            .font(.system(size: 12)).foregroundStyle(.primary)
-            .fixedSize(horizontal: maxLabelWidth == nil, vertical: false)
-            .frame(minHeight: 36).contentShape(Rectangle())
+            .font(showsTitle ? .subheadline : .system(size: 12))
+            .fixedSize(horizontal: !showsTitle && maxLabelWidth == nil, vertical: false)
+            .frame(maxWidth: showsTitle ? .infinity : nil, minHeight: 36)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title).accessibilityValue(valueText).accessibilityHint("展开选项列表")
-        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 5)
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(options) { option in
-                            Button {
-                                selection = option.value
-                                open = false
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Text(option.title).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 0)
-                                    if option.value == selection { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.blue) }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                                .padding(.horizontal, 10).contentShape(Rectangle())
-                                .background(option.value == selection ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(option.value == selection ? .isSelected : [])
-                        }
-                    }
-                }.frame(height: min(CGFloat(options.count) * 42, 294))
-            }
-            .padding(8).frame(width: 224)
-            .presentationCompactAdaptation(.popover)
-            .presentationBackground(Color(.secondarySystemGroupedBackground))
-        }
-        .onDisappear { open = false }
-        .onChange(of: enabled) { _, value in if !value { open = false } }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .tint(.primary)
+        .accessibilityLabel(title).accessibilityValue(valueText)
+        .accessibilityHint("展开选项列表")
     }
 }

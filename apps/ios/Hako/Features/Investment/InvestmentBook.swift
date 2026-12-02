@@ -1716,7 +1716,8 @@ struct InvestmentBook: Codable {
         return gains
     }
 
-    /// Live estimates are consumed exclusively by the overview's first card.
+    /// Live estimates serve today's overview, calendar cell and daily breakdown;
+    /// they never replace confirmed historical valuations or saved snapshots.
     func provisionalDailyGain(on day: Date = Self.day()) -> Decimal? {
         guard let earliest, day >= earliest, let current = portfolio(on: day) else { return nil }
         let previous = Self.addDays(-1, to: day)

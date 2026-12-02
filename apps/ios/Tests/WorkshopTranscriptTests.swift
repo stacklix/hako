@@ -7,6 +7,35 @@ import Foundation
 
     static func main() async throws {
         do {
+            let question = entry("question", "请选择 App Group")
+            var queued = entry("answer-request", "group.me.stackli.hako 可以吗", kind: "followup", role: "user", state: "queued")
+            queued.questionId = question.id
+            let reply = entry("reply", "可以，推荐使用这个 App Group")
+            let tool = entry("tool", "修改配置", kind: "fileChange", role: "")
+            let accepted = WorkshopFollowupState(id: queued.id, state: "steered", revision: 1, imageIds: [])
+            let cached = [question, reply, tool, queued]
+            let unresolved = WorkshopTranscriptMerge.unresolvedSteers(in: cached, followups: [accepted])
+            precondition(unresolved == [queued.id])
+            precondition(WorkshopTranscriptMerge.missingCanonicalUsers(unresolved, in: [reply, tool]),
+                "Overlapping a cached tool cannot stop paging before the accepted answer's canonical item")
+            precondition(WorkshopTranscriptMerge.unresolvedSteers(in: cached, followups: []).isEmpty,
+                "An actually queued answer must not force history reads or be treated as consumed")
+            let canonical = WorkshopEntry(kind: "item", id: queued.id, text: queued.text, role: "user", state: "", truncated: false,
+                questionId: queued.questionId, turnId: "active-turn")
+            let page = [canonical, reply, tool]
+            precondition(!WorkshopTranscriptMerge.missingCanonicalUsers(unresolved, in: page))
+            let merged = WorkshopTranscriptMerge.history(cached, page: page)
+            precondition(merged.map(\.id) == [question.id, canonical.id, reply.id, tool.id],
+                "The consumed question answer must precede its response and subsequent tools")
+            let layout = WorkshopTranscriptPresentation(entries: merged, followups: [accepted])
+            precondition(layout.queued.isEmpty && layout.history[1].questionId == question.id,
+                "Canonical reconciliation must remove the stale Queued row without losing the question link")
+            precondition(WorkshopTranscriptMerge.unresolvedSteers(in: merged, followups: [accepted]).isEmpty,
+                "A reconciled answer must not keep triggering history pagination")
+            precondition(WorkshopTranscriptMerge.history(merged, page: page) == merged,
+                "Replaying the canonical page must preserve the corrected order")
+        }
+        do {
             let id = UUID().uuidString
             let parent = UUID().uuidString
             func session(_ state: String, id: String = id, parent: String? = parent) -> WorkshopSession {
@@ -403,6 +432,70 @@ import Foundation
         let noMatch = WorkshopArtifactPlacement.group([prototype], entries: [entry("wrong", "other/docs/demo.html docs/demo.html.backup")], projectPath: #"C:\Code\hako"#)
         precondition(noMatch.isEmpty, "A path fragment must not attach an unrelated prototype")
 
+        do {
+            var refresh = WorkshopHistoryRefresh()
+            refresh.request()
+            let inFlight = refresh.revision
+            refresh.request() // The task finishes while the head read is running.
+            refresh.complete(inFlight)
+            precondition(refresh.pending, "A pre-completion history read must not clear the final refresh")
+            refresh.complete(refresh.revision)
+            precondition(!refresh.pending, "One post-completion head read satisfies the refresh")
+            let loaded = refresh.revision
+            refresh.request() // Completion is observed after the first read finishes.
+            refresh.complete(loaded)
+            precondition(refresh.pending, "The other completion/read ordering must also retain the refresh")
+        }
+        do {
+            let progress = entry("progress", "Tests running")
+            let tool = entry("late-command", "Check results", kind: "commandExecution", role: "")
+            let final = entry("final", "Submitted and pushed")
+            let next = entry("next-user", "Check CI", role: "user")
+            let restored = WorkshopTranscriptMerge.history([progress, final, next], page: [progress, tool])
+            precondition(restored.map(\.id) == [progress.id, tool.id, final.id, next.id],
+                "A late history-page suffix belongs before the already-visible final reply and next request")
+            let completed = WorkshopTranscriptMerge.history([progress, next], page: [progress, tool, final])
+            precondition(completed.map(\.id) == [progress.id, tool.id, final.id, next.id],
+                "Recovering the final reply must not append it after a later user message")
+            precondition(WorkshopTranscriptMerge.history(completed, page: [progress, tool, final]) == completed,
+                "Repeating final-history synchronization must neither duplicate nor move records")
+            let previous = entry("previous-turn", "Earlier request", role: "user")
+            precondition(WorkshopTranscriptMerge.history(completed, page: [previous], older: true).map(\.id)
+                == [previous.id] + completed.map(\.id), "An older disjoint page must prepend, not follow the latest reply")
+            // Exhaust all partial histories/page windows for a small transcript.
+            let ordered = (0..<7).map { entry("ordered-\($0)", "Record \($0)") }
+            for mask in 1..<(1 << ordered.count) {
+                let cached = ordered.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)
+                for start in ordered.indices {
+                    for end in start..<ordered.count {
+                        let page = Array(ordered[start...end])
+                        guard page.contains(where: { row in cached.contains { $0.id == row.id } }) else { continue }
+                        let ids = Set((cached + page).map(\.id))
+                        let expected = ordered.filter { ids.contains($0.id) }
+                        precondition(WorkshopTranscriptMerge.history(cached, page: page) == expected,
+                            "Every overlapping page must preserve canonical order across cached gaps")
+                    }
+                }
+            }
+        }
+        do {
+            var progress = entry("first-progress", "Working")
+            progress.turnId = "first"
+            var boundary = entry("turn-first", "", kind: "turn", role: "")
+            boundary.turnId = "first"
+            var next = entry("second-user", "Next request", role: "user")
+            next.turnId = "second"
+            var command = entry("late-old-command", "Command output", kind: "commandExecution", role: "")
+            command.turnId = "first"
+            var rows = [progress, boundary, next], fragments: [String: String] = [:]
+            WorkshopTranscriptMerge.apply(command, entries: &rows, streamText: &fragments)
+            precondition(rows.map(\.id) == [progress.id, command.id, boundary.id, next.id],
+                "An older turn's late tool event must stay before its boundary and the newer turn")
+            let completedCommand = WorkshopEntry(kind: command.kind, id: command.id, text: command.text, role: command.role,
+                state: "completed", truncated: false, turnId: command.turnId)
+            WorkshopTranscriptMerge.apply(completedCommand, entries: &rows, streamText: &fragments)
+            precondition(rows.count == 4 && rows[1].state == "completed", "Tool updates replace the row in place")
+        }
         let original = [entry("a", "Old"), entry("b", "Partial"), entry("c", "Recent")]
         var canonical = entry("request", "Same", role: "user")
         canonical.replacesId = "codex-item"

@@ -1,0 +1,321 @@
+<div id="hako-proxy-71b9d6" class="viz-dotted-background">
+<style>
+#hako-proxy-71b9d6{color-scheme:light dark;--gp-bg:light-dark(#f5f5f7,#151517);--gp-card:light-dark(#fff,#242427);--gp-text:light-dark(#202124,#f2f2f4);--gp-muted:light-dark(#76777d,#aaaab0);--gp-line:light-dark(#e9e9ee,#38383c);--gp-link:light-dark(#0964c8,#79b2ff);--gp-fill:light-dark(#e7e7ec,#35353b);--gp-good:light-dark(#26764e,#82caa0);--gp-bad:light-dark(#b52d3b,#ff9da8);--gp-bad-bg:light-dark(#ffedf0,#331d22);--gp-overlay:light-dark(#20212444,#0008);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--gp-text);padding:12px 0 18px}
+#hako-proxy-71b9d6 *{box-sizing:border-box}
+#hako-proxy-71b9d6 [hidden]{display:none!important}
+#hako-proxy-71b9d6 button,#hako-proxy-71b9d6 input,#hako-proxy-71b9d6 select{font:inherit;color:inherit}
+#hako-proxy-71b9d6 button{cursor:var(--cursor-interactive,pointer);-webkit-tap-highlight-color:transparent}
+#hako-proxy-71b9d6 button:disabled{opacity:.35;cursor:default}
+#hako-proxy-71b9d6 button:focus-visible,#hako-proxy-71b9d6 select:focus-visible,#hako-proxy-71b9d6 input:focus-visible{outline:2px solid var(--gp-link);outline-offset:3px}
+#hako-proxy-71b9d6 .preview-label{max-width:420px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 7px;font-size:12px;color:var(--gp-muted)}
+#hako-proxy-71b9d6 .preview-label strong{font-weight:500;color:var(--gp-text)}
+#hako-proxy-71b9d6 .phone{max-width:420px;width:100%;margin:auto;position:relative;isolation:isolate;background:var(--gp-bg);border:1px solid var(--gp-line);border-radius:28px;overflow:hidden;min-height:788px}
+#hako-proxy-71b9d6 .statusbar{display:flex;justify-content:space-between;align-items:center;height:46px;padding:0 25px;font-size:13px;font-weight:600;letter-spacing:.2px}
+#hako-proxy-71b9d6 .status-right{display:flex;align-items:center;gap:8px;font-size:11px}
+#hako-proxy-71b9d6 .battery{display:inline-block;width:22px;height:11px;border:1px solid var(--gp-muted);border-radius:3px;padding:2px;position:relative}
+#hako-proxy-71b9d6 .battery:before{content:"";display:block;background:var(--gp-text);height:100%;width:80%;border-radius:1px}
+#hako-proxy-71b9d6 .battery:after{content:"";position:absolute;right:-3px;top:3px;height:4px;width:2px;background:var(--gp-muted);border-radius:1px}
+#hako-proxy-71b9d6 .vpn-tag{font-size:9px;border:1px solid currentColor;border-radius:3px;padding:0 3px;line-height:13px}
+#hako-proxy-71b9d6 .navbar{height:58px;display:grid;grid-template-columns:52px 1fr 52px;align-items:center;padding:0 9px;gap:8px}
+#hako-proxy-71b9d6 .navbar h1,#hako-proxy-71b9d6 .navbar h2{font-size:17px;font-weight:600;text-align:center;margin:0}
+#hako-proxy-71b9d6 .icon-button{border:0;background:transparent;min-height:44px;min-width:44px;padding:0;display:grid;place-items:center;border-radius:12px}
+#hako-proxy-71b9d6 .back{font-size:34px;line-height:1;transform:translateY(-2px)}
+#hako-proxy-71b9d6 .sliders{width:22px;height:20px;display:flex;flex-direction:column;justify-content:space-around}
+#hako-proxy-71b9d6 .sliders b{height:1.5px;background:currentColor;display:block;position:relative;border-radius:2px}
+#hako-proxy-71b9d6 .sliders b:after{content:"";position:absolute;top:-2.5px;left:5px;width:5px;height:6px;border-radius:2px;background:var(--gp-bg);border:1.5px solid currentColor}
+#hako-proxy-71b9d6 .sliders b:nth-child(2):after{left:13px}
+#hako-proxy-71b9d6 .content{padding:10px 20px 28px}
+#hako-proxy-71b9d6 .section-label{margin:23px 4px 8px;color:var(--gp-muted);font-size:13px;font-weight:400}
+#hako-proxy-71b9d6 .group{background:var(--gp-card);border-radius:13px;padding:0 16px}
+#hako-proxy-71b9d6 .hero{padding:25px 20px 19px;background:var(--gp-card);border-radius:15px}
+#hako-proxy-71b9d6 .status-heading{display:flex;align-items:center;gap:9px;font-size:25px;font-weight:600;letter-spacing:-.7px}
+#hako-proxy-71b9d6 .status-dot{width:9px;height:9px;border-radius:50%;background:var(--gp-muted);flex-shrink:0}
+#hako-proxy-71b9d6 .hero[data-state=connected] .status-dot{background:var(--gp-good)}
+#hako-proxy-71b9d6 .hero[data-state=error] .status-dot{background:var(--gp-bad)}
+#hako-proxy-71b9d6 .hero[data-state=connecting] .status-dot{width:13px;height:13px;border:2px solid var(--gp-line);border-top-color:var(--gp-text);background:transparent;animation:gp-spin 1s linear infinite}
+#hako-proxy-71b9d6 .status-subtitle{font-size:13px;line-height:1.65;color:var(--gp-muted);margin:9px 0 21px;min-height:43px}
+#hako-proxy-71b9d6 .primary{width:100%;min-height:44px;border:0;border-radius:10px;padding:11px 15px;background:var(--gp-text);color:var(--gp-card);font-size:15px;font-weight:500}
+#hako-proxy-71b9d6 .primary:active{opacity:.65}
+#hako-proxy-71b9d6 .primary.secondary{background:var(--gp-fill);color:var(--gp-text)}
+#hako-proxy-71b9d6 .plain-row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:52px;padding:13px 0;border-bottom:1px solid var(--gp-line);font-size:14px}
+#hako-proxy-71b9d6 .plain-row:last-child{border-bottom:0}
+#hako-proxy-71b9d6 .row-value{color:var(--gp-muted);text-align:right;overflow-wrap:anywhere;max-width:68%}
+#hako-proxy-71b9d6 .server-button{width:100%;background:transparent;border:0;display:flex;align-items:center;gap:13px;text-align:left;padding:18px 0;min-height:81px}
+#hako-proxy-71b9d6 .server-mark{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;border-radius:11px;background:var(--gp-fill);font-size:23px;font-weight:500;line-height:1}
+#hako-proxy-71b9d6 .server-copy{min-width:0;flex:1}
+#hako-proxy-71b9d6 .server-copy strong{font-size:15px;font-weight:500;display:block}
+#hako-proxy-71b9d6 .server-copy small{display:block;font-size:12px;color:var(--gp-muted);margin-top:4px;overflow-wrap:anywhere}
+#hako-proxy-71b9d6 .chevron{color:var(--gp-muted);font-size:23px;font-weight:400}
+#hako-proxy-71b9d6 .footnote{font-size:12px;line-height:1.7;color:var(--gp-muted);margin:9px 4px 0}
+#hako-proxy-71b9d6 .hero .footnote{margin:12px 0 0;text-align:center;font-variant-numeric:tabular-nums}
+#hako-proxy-71b9d6 .error-message{font-size:13px;line-height:1.6;color:var(--gp-bad);padding:13px 14px;border-radius:11px;background:var(--gp-bad-bg);margin:12px 0 0}
+#hako-proxy-71b9d6 .empty-inset{height:17px}
+#hako-proxy-71b9d6 .home-indicator{height:5px;width:115px;background:var(--gp-text);opacity:.8;border-radius:8px;margin:20px auto 10px}
+#hako-proxy-71b9d6 .home-header{display:flex;align-items:center;justify-content:space-between;margin:7px 2px 25px}
+#hako-proxy-71b9d6 .home-header h1{font-size:31px;font-weight:600;letter-spacing:-1px;margin:0}
+#hako-proxy-71b9d6 .home-header span{font-size:12px;color:var(--gp-muted)}
+#hako-proxy-71b9d6 .tool-button{display:flex;width:100%;min-height:84px;align-items:center;gap:14px;background:transparent;border:0;border-bottom:1px solid var(--gp-line);padding:16px 0;text-align:left}
+#hako-proxy-71b9d6 .tool-button:last-child{border-bottom:0}
+#hako-proxy-71b9d6 .tool-label{flex:1}
+#hako-proxy-71b9d6 .tool-label strong{display:block;font-size:15px;font-weight:500}
+#hako-proxy-71b9d6 .tool-label small{display:block;font-size:12px;color:var(--gp-muted);margin-top:4px}
+#hako-proxy-71b9d6 .tool-mark{font-size:21px;width:34px;text-align:center;flex-shrink:0}
+#hako-proxy-71b9d6 .sheet-top{height:16px;display:grid;place-items:center}
+#hako-proxy-71b9d6 .sheet-top:before{content:"";width:33px;height:4px;border-radius:4px;background:var(--gp-muted);opacity:.4}
+#hako-proxy-71b9d6 .sheet-header{background:var(--gp-bg);border-top-left-radius:22px;border-top-right-radius:22px}
+#hako-proxy-71b9d6 .sheet-context{height:13px;margin:0 12px;background:var(--gp-fill);border-radius:15px 15px 0 0}
+#hako-proxy-71b9d6 .sheet-body{padding-top:0}
+#hako-proxy-71b9d6 .sheet-body .section-label:first-child{margin-top:12px}
+#hako-proxy-71b9d6 .field{display:block;padding:12px 0 13px;min-height:79px;border-bottom:1px solid var(--gp-line);cursor:text}
+#hako-proxy-71b9d6 .field:last-child{border-bottom:0}
+#hako-proxy-71b9d6 .field-name{display:block;color:var(--gp-muted);font-size:13px;margin:0 0 5px}
+#hako-proxy-71b9d6 .field input{width:100%;min-width:0;border:0;border-radius:0;background:transparent;padding:2px 0;font-size:16px;line-height:1.5;text-overflow:ellipsis}
+#hako-proxy-71b9d6 input::placeholder{color:var(--gp-muted);opacity:.65}
+#hako-proxy-71b9d6 .field input:disabled{opacity:.45}
+#hako-proxy-71b9d6 .password-line{display:flex;align-items:center;gap:7px}
+#hako-proxy-71b9d6 .password-line input{flex:1}
+#hako-proxy-71b9d6 .password-line button{flex-shrink:0;min-width:44px;min-height:38px;background:transparent;border:0;color:var(--gp-muted);font-size:12px;padding:0 3px}
+#hako-proxy-71b9d6 .toggle-row{display:flex;align-items:center;justify-content:space-between;gap:15px;min-height:55px;padding:11px 0;font-size:14px;cursor:var(--cursor-interactive,pointer)}
+#hako-proxy-71b9d6 .toggle-row input{appearance:none;width:45px;height:27px;flex-shrink:0;border-radius:18px;background:var(--gp-fill);margin:0;position:relative;cursor:inherit}
+#hako-proxy-71b9d6 .toggle-row input:after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;background:light-dark(#fff,#f2f2f4);border-radius:50%;box-shadow:0 1px 2px #0002;transition:transform .15s}
+#hako-proxy-71b9d6 .toggle-row input:checked{background:light-dark(#303035,#73737c)}
+#hako-proxy-71b9d6 .toggle-row input:checked:after{transform:translateX(18px)}
+#hako-proxy-71b9d6 .auth-fields{border-top:1px solid var(--gp-line)}
+#hako-proxy-71b9d6 .validation{color:var(--gp-bad);font-size:12px;margin:7px 4px 0}
+#hako-proxy-71b9d6 .checkmark{font-size:23px;font-weight:400}
+#hako-proxy-71b9d6 .closemark{font-size:21px;font-weight:400}
+#hako-proxy-71b9d6 .modal-layer{position:absolute;inset:0;z-index:10;background:var(--gp-overlay);display:flex;align-items:center;justify-content:center;padding:22px}
+#hako-proxy-71b9d6 .alert-box{background:var(--gp-card);border-radius:16px;width:100%;max-width:300px;text-align:center;box-shadow:0 12px 40px #0002;overflow:hidden}
+#hako-proxy-71b9d6 .alert-content{padding:23px 20px 21px}
+#hako-proxy-71b9d6 .alert-content h3{font-size:17px;line-height:1.5;font-weight:600;margin:0 0 9px}
+#hako-proxy-71b9d6 .alert-content p{font-size:13px;line-height:1.7;margin:0;color:var(--gp-muted)}
+#hako-proxy-71b9d6 .alert-actions{display:flex;border-top:1px solid var(--gp-line)}
+#hako-proxy-71b9d6 .alert-actions button{min-height:48px;background:transparent;border:0;flex:1;font-size:15px;color:var(--gp-link)}
+#hako-proxy-71b9d6 .alert-actions button+button{border-left:1px solid var(--gp-line);font-weight:500}
+#hako-proxy-71b9d6 .alert-actions button.danger{color:var(--gp-bad)}
+#hako-proxy-71b9d6 .toast{position:absolute;z-index:4;top:99px;left:25px;right:25px;background:var(--gp-text);color:var(--gp-card);border-radius:10px;padding:10px 15px;font-size:13px;text-align:center;box-shadow:0 4px 15px #0001}
+#hako-proxy-71b9d6 .demo-options{max-width:420px;margin:13px auto 0;padding:0 8px;font-size:12px;color:var(--gp-muted)}
+#hako-proxy-71b9d6 .demo-options summary{cursor:var(--cursor-interactive,pointer);padding:4px 0}
+#hako-proxy-71b9d6 .demo-fields{display:flex;flex-wrap:wrap;gap:12px;padding:10px 0}
+#hako-proxy-71b9d6 .demo-fields label{flex:1;min-width:120px;font-size:12px}
+#hako-proxy-71b9d6 .demo-fields select{display:block;width:100%;background:var(--gp-card);border:1px solid var(--gp-line);border-radius:7px;padding:8px;margin-top:5px;font-size:13px}
+#hako-proxy-71b9d6 .inline-note{margin-top:12px;min-height:20px;text-align:center;font-size:12px;color:var(--gp-muted)}
+@keyframes gp-spin{to{transform:rotate(360deg)}}
+@media(max-width:380px){#hako-proxy-71b9d6 .phone{border-radius:20px}#hako-proxy-71b9d6 .content{padding-inline:16px}#hako-proxy-71b9d6 .hero{padding-inline:17px}#hako-proxy-71b9d6 .preview-label{font-size:11px}}
+@media(prefers-reduced-motion:reduce){#hako-proxy-71b9d6 .hero[data-state=connecting] .status-dot{animation:none}#hako-proxy-71b9d6 .toggle-row input:after{transition:none}}
+
+#hako-proxy-71b9d6 .phone{display:flex;flex-direction:column;min-height:790px}
+#hako-proxy-71b9d6 .phone>section{flex:1}
+#hako-proxy-71b9d6 .home-indicator{flex-shrink:0;margin:18px auto 10px}
+#hako-proxy-71b9d6 .network-simulation{max-width:420px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 7px;font-size:12px;color:var(--gp-muted)}
+#hako-proxy-71b9d6 .network-simulation select{max-width:240px;min-width:0;background:var(--gp-card);border:1px solid var(--gp-line);padding:7px 10px;border-radius:8px;font-size:12px;color:var(--gp-text)}
+#hako-proxy-71b9d6 .hero-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#hako-proxy-71b9d6 .mode-wrap{position:relative;flex-shrink:0}
+#hako-proxy-71b9d6 .mode-trigger{display:flex;align-items:center;justify-content:flex-end;gap:5px;min-height:44px;min-width:58px;padding:0 2px 0 7px;background:transparent;border:0;border-radius:7px;color:var(--gp-muted);font-size:13px}
+#hako-proxy-71b9d6 .mode-trigger[aria-expanded=true]{color:var(--gp-text)}
+#hako-proxy-71b9d6 .mode-caret{font-size:15px;line-height:1;transform:translateY(-2px)}
+#hako-proxy-71b9d6 .mode-menu{position:absolute;z-index:6;right:-3px;top:calc(100% + 3px);width:156px;padding:4px 0;background:var(--gp-card);border:1px solid var(--gp-line);border-radius:12px;box-shadow:0 9px 28px #0002;overflow:hidden}
+#hako-proxy-71b9d6 .mode-menu button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;border:0;background:transparent;padding:10px 15px;font-size:14px;text-align:left;font-weight:400}
+#hako-proxy-71b9d6 .mode-menu button+button{border-top:1px solid var(--gp-line)}
+#hako-proxy-71b9d6 .mode-menu button[aria-checked=true]:after{content:"✓";font-size:15px}
+#hako-proxy-71b9d6 .mode-menu button:hover,#hako-proxy-71b9d6 .mode-menu button:focus-visible{background:var(--gp-fill)}
+#hako-proxy-71b9d6 .source-badge{font-size:12px;padding:3px 9px;border-radius:6px;background:var(--gp-fill);font-weight:500}
+#hako-proxy-71b9d6 .section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:23px 4px 8px}
+#hako-proxy-71b9d6 .section-heading h2{font-size:13px;font-weight:400;color:var(--gp-muted);margin:0}
+#hako-proxy-71b9d6 .section-heading small{font-size:11px;color:var(--gp-muted)}
+#hako-proxy-71b9d6 .server-button{padding-block:16px;min-height:76px}
+#hako-proxy-71b9d6 .hero{padding-top:24px}
+#hako-proxy-71b9d6 .status-subtitle{min-height:24px;margin-bottom:20px}
+#hako-proxy-71b9d6 .config-tabs{display:flex;gap:0;margin:0 20px 17px;border-bottom:1px solid var(--gp-line)}
+#hako-proxy-71b9d6 .config-tabs button{flex:1;min-height:48px;background:transparent;border:0;font-size:14px;color:var(--gp-muted);position:relative}
+#hako-proxy-71b9d6 .config-tabs button[aria-selected=true]{color:var(--gp-text);font-weight:500}
+#hako-proxy-71b9d6 .config-tabs button[aria-selected=true]:after{content:"";width:28px;height:2px;background:var(--gp-text);border-radius:2px;position:absolute;bottom:-1px;left:calc(50% - 14px)}
+#hako-proxy-71b9d6 .config-subtitle{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 4px;color:var(--gp-muted);font-size:12px;margin-bottom:13px}
+#hako-proxy-71b9d6 .config-subtitle strong{font-weight:400;color:var(--gp-text)}
+#hako-proxy-71b9d6 .plain-row>*{min-width:0}
+#hako-proxy-71b9d6 .toggle-row>span{flex:1;min-width:0}
+#hako-proxy-71b9d6 .hero[data-state=waiting] .status-dot{background:var(--gp-muted)}
+#hako-proxy-71b9d6 .toast{top:96px}
+#hako-proxy-71b9d6 .sheet-body .section-label:first-child{margin-top:0}
+@media(max-width:380px){#hako-proxy-71b9d6 .network-simulation{font-size:11px}#hako-proxy-71b9d6 .network-simulation select{max-width:215px;font-size:11px}#hako-proxy-71b9d6 .config-tabs{margin-inline:16px}}
+</style>
+<div class="preview-label"><strong>开发工具 / 全局代理</strong><span>交互原型 · 连接为模拟</span></div>
+<label class="network-simulation" for="gp-network"><span>模拟网络</span><select id="gp-network"><option value="trusted">可信 Wi-Fi · Home</option><option value="other">其他 Wi-Fi · Café</option><option value="cellular">蜂窝网络 · 5G</option><option value="unknown">Wi-Fi · 无法读取名称</option><option value="offline">无网络</option></select></label>
+<main class="phone" aria-label="Hako SOCKS5 全局代理原型">
+  <div class="statusbar" aria-hidden="true"><span>9:41</span><div class="status-right"><span id="gp-vpn-tag" class="vpn-tag" hidden>VPN</span><span id="gp-network-glyph">Wi-Fi</span><span class="battery"></span></div></div>
+  <section id="gp-home" aria-label="开发工具" hidden>
+    <div class="content">
+      <div class="home-header"><h1>Hako</h1><span>应用</span></div>
+      <h2 class="section-label">开发工具</h2>
+      <div class="group">
+        <button class="tool-button" id="gp-workshop"><span class="tool-mark" aria-hidden="true">⌘</span><span class="tool-label"><strong>代码工坊</strong><small>项目开发与 AI 协作</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="tool-button" id="gp-knife"><span class="tool-mark" aria-hidden="true">✣</span><span class="tool-label"><strong>随手工具</strong><small>日常开发小工具</small></span><span class="chevron" aria-hidden="true">›</span></button>
+        <button class="tool-button" id="gp-open"><span class="tool-mark" aria-hidden="true">⇄</span><span class="tool-label"><strong>全局代理</strong><small>通过 SOCKS5 代理连接网络</small></span><span class="chevron" aria-hidden="true">›</span></button>
+      </div>
+      <p id="gp-home-note" class="inline-note" aria-live="polite"></p>
+    </div>
+  </section>
+  <section id="gp-main" aria-label="全局代理">
+    <header class="navbar">
+      <button id="gp-back" class="icon-button" aria-label="返回开发工具"><span class="back" aria-hidden="true">‹</span></button>
+      <h1>全局代理</h1>
+      <button id="gp-settings" class="icon-button" aria-label="内网与公网代理设置"><span class="sliders" aria-hidden="true"><b></b><b></b><b></b></span></button>
+    </header>
+    <div class="content">
+      <div class="hero" id="gp-hero" data-state="disconnected">
+        <div class="hero-header">
+          <div class="status-heading" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span id="gp-status">未连接</span></div>
+          <div class="mode-wrap" id="gp-mode-wrap">
+            <button class="mode-trigger" type="button" id="gp-mode-trigger" aria-label="连接方式：自动" aria-haspopup="menu" aria-expanded="false" aria-controls="gp-mode-menu"><span id="gp-mode-label">自动</span><span class="mode-caret" aria-hidden="true">⌄</span></button>
+            <div class="mode-menu" id="gp-mode-menu" role="menu" aria-label="连接方式" hidden>
+              <button type="button" role="menuitemradio" data-mode="auto" aria-checked="true">自动</button>
+              <button type="button" role="menuitemradio" data-mode="local" aria-checked="false">内网</button>
+              <button type="button" role="menuitemradio" data-mode="public" aria-checked="false">公网</button>
+            </div>
+          </div>
+        </div>
+        <p class="status-subtitle" id="gp-subtitle">连接后，通过当前入口转发网络流量。</p>
+        <button class="primary" id="gp-connect">连接代理</button>
+        <p class="footnote" id="gp-duration" hidden>已连接 00:00</p>
+      </div>
+      <div id="gp-error" class="error-message" role="alert" hidden></div>
+      <div class="section-heading"><h2 id="gp-endpoint-heading">连接入口</h2><small>SOCKS5</small></div>
+      <div class="group">
+        <button class="server-button" id="gp-edit-server" aria-label="修改当前入口配置">
+          <span class="server-mark" aria-hidden="true">⇄</span>
+          <span class="server-copy"><strong id="gp-server-type">内网代理</strong><small id="gp-server-address">192.168.0.2:7890</small></span>
+          <span class="source-badge" id="gp-source">内网</span>
+          <span class="chevron" aria-hidden="true">›</span>
+        </button>
+        <div class="plain-row" style="border-top:1px solid var(--gp-line)"><span>网络环境</span><span class="row-value" id="gp-network-value">Home · 可信 Wi-Fi</span></div>
+        <div class="plain-row"><span>身份认证</span><span class="row-value" id="gp-auth-value">未启用</span></div>
+      </div>
+      <p class="footnote" id="gp-selection-note">已按可信 Wi-Fi 自动选择内网入口。</p>
+      <p class="footnote" style="margin-top:23px">网络切换后自动重新连接，锁屏或切换应用后保持连接。<br>首次连接需允许 Hako 添加 VPN 配置。</p>
+    </div>
+  </section>
+  <section id="gp-editor" aria-label="内网与公网代理设置" hidden>
+    <div class="sheet-context" aria-hidden="true"></div>
+    <div class="sheet-header"><div class="sheet-top" aria-hidden="true"></div>
+      <header class="navbar">
+        <button id="gp-close" class="icon-button" aria-label="关闭代理设置"><span class="closemark" aria-hidden="true">×</span></button>
+        <h2>代理设置</h2>
+        <button id="gp-save" class="icon-button" aria-label="保存内网与公网配置" disabled><span class="checkmark" aria-hidden="true">✓</span></button>
+      </header>
+    </div>
+    <div class="config-tabs" role="tablist" aria-label="配置入口">
+      <button id="gp-local-tab" type="button" role="tab" aria-controls="gp-config-panel" aria-selected="true" data-config="local">内网</button>
+      <button id="gp-public-tab" type="button" role="tab" aria-controls="gp-config-panel" aria-selected="false" data-config="public">公网</button>
+    </div>
+    <form id="gp-form" class="content sheet-body" novalidate>
+      <div id="gp-config-panel" role="tabpanel" aria-labelledby="gp-local-tab">
+        <div class="config-subtitle"><strong id="gp-config-caption">内网代理</strong><span>SOCKS5</span></div>
+        <div class="group">
+          <label class="field" for="gp-host"><span class="field-name">服务器地址</span><input id="gp-host" type="text" value="192.168.0.2" placeholder="192.168.0.2" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="gp-field-error"></label>
+          <label class="field" for="gp-port"><span class="field-name">端口</span><input id="gp-port" type="text" value="7890" placeholder="7890" inputmode="numeric" autocomplete="off" aria-describedby="gp-field-error"></label>
+        </div>
+        <p class="footnote">填写代理服务器的域名或 IP，不含协议和端口。</p>
+        <h3 class="section-label">身份认证</h3>
+        <div class="group">
+          <label class="toggle-row" for="gp-auth"><span>使用用户名和密码</span><input type="checkbox" id="gp-auth" role="switch" aria-controls="gp-auth-fields" aria-expanded="false"></label>
+          <div id="gp-auth-fields" class="auth-fields" hidden>
+            <label class="field" for="gp-username"><span class="field-name">用户名</span><input id="gp-username" type="text" placeholder="代理用户名" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label>
+            <div class="field" id="gp-password-row"><label class="field-name" for="gp-password">密码</label><div class="password-line"><input id="gp-password" type="password" placeholder="代理密码" autocomplete="off" disabled><button type="button" id="gp-show-password" aria-label="显示密码" aria-pressed="false" disabled>显示</button></div></div>
+          </div>
+        </div>
+        <p class="footnote">内网与公网认证信息分别保存，仅存储在本机。</p>
+
+      </div>
+      <p id="gp-field-error" class="validation" role="alert" hidden></p>
+      <p id="gp-save-note" class="footnote" style="margin-top:23px">右上角保存内网和公网两套配置。</p>
+    </form>
+  </section>
+  <div class="home-indicator" aria-hidden="true"></div>
+  <div class="toast" id="gp-toast" role="status" hidden></div>
+  <div class="modal-layer" id="gp-modal" hidden>
+    <section class="alert-box" role="dialog" aria-modal="true" aria-labelledby="gp-dialog-title" aria-describedby="gp-dialog-copy">
+      <div class="alert-content"><h3 id="gp-dialog-title"></h3><p id="gp-dialog-copy"></p></div>
+      <div class="alert-actions"><button type="button" id="gp-dialog-cancel"></button><button type="button" id="gp-dialog-confirm"></button></div>
+    </section>
+  </div>
+</main>
+<details class="demo-options" id="gp-demo-options"><summary>预览选项</summary><div class="demo-fields"><label>外观<select id="gp-theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><label>下次连接结果<select id="gp-outcome"><option value="success">连接成功</option><option value="timeout">连接超时</option><option value="auth">认证失败</option></select></label></div></details>
+<script>
+(()=>{
+  const root=document.getElementById('hako-proxy-71b9d6'),$=id=>root.querySelector('#'+id),clone=value=>JSON.parse(JSON.stringify(value));
+  const names={local:'内网',public:'公网'},ui={appearance:'system',outcome:'success',network:'trusted'};
+  const environments={trusted:'Home · 可信 Wi-Fi',other:'Café · 非可信 Wi-Fi',cellular:'蜂窝网络 · 5G',unknown:'Wi-Fi 名称未获取',offline:'无可用网络'};
+  let saved={local:{host:'192.168.0.2',port:'7890',auth:false,username:'',password:''},public:{host:'mihomo.example.com',port:'7890',auth:true,username:'hako',password:'demo-password'}};
+  let draft=clone(saved),mode='auto',editScope='local',page='main',phase='disconnected',approved=false,wantsConnection=false,active=null,connectedAt=0,connectTimer,toastTimer,epoch=0,failure='',reconnecting=false;
+  let touched=new Set(),dialogAction,dialogCancel,dialogOrigin;
+  const messages={timeout:'连接超时，请检查当前入口的地址、端口和网络后重试。',auth:'代理认证失败，请检查当前入口的用户名和密码。'};
+  const currentScope=()=>mode==='auto'?(ui.network==='trusted'?'local':'public'):mode;
+  function address(config){const host=config.host.trim();return (host.includes(':')&&!host.startsWith('[')?'['+host+']':host)+':'+config.port;}
+  function remember(){window.openai?.setWidgetState?.({modelContent:{feature:'全局代理',category:'开发工具',protocol:'SOCKS5',mode},privateContent:{appearance:ui.appearance}})?.catch(()=>{});}
+  function appearance(){root.style.colorScheme=ui.appearance==='system'?'light dark':ui.appearance;$('gp-theme').value=ui.appearance;}
+  function restore(state){const value=state?.privateContent?.appearance;if(['system','light','dark'].includes(value)){ui.appearance=value;appearance();}}
+  restore(window.openai?.widgetState);window.addEventListener('openai:set_globals',event=>restore(event.detail?.globals?.widgetState));
+  function showPage(value){setModeMenu(false);page=value;for(const name of ['home','main','editor'])$('gp-'+name).hidden=name!==value;}
+  function duration(){const s=Math.max(0,Math.floor((Date.now()-connectedAt)/1000));$('gp-duration').textContent='已连接 '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
+  function render(){
+    const scope=phase==='connected'&&active?active.scope:currentScope(),config=phase==='connected'&&active?active.config:saved[scope];
+    $('gp-hero').dataset.state=phase;
+    $('gp-status').textContent={disconnected:'未连接',connecting:reconnecting?'正在重连':'正在连接',connected:'已连接',waiting:'等待网络',error:'连接失败'}[phase];
+    $('gp-subtitle').textContent={disconnected:'连接后，通过当前入口转发网络流量。',connecting:'正在连接'+names[scope]+'代理…',connected:'正在通过'+names[scope]+'代理转发网络流量。',waiting:'网络恢复后，将自动重新连接。',error:'请检查当前入口配置后重试。'}[phase];
+    $('gp-connect').textContent={disconnected:'连接代理',connecting:'取消连接',connected:'断开连接',waiting:'取消连接',error:'重新连接'}[phase];
+    $('gp-connect').classList.toggle('secondary',wantsConnection);$('gp-duration').hidden=phase!=='connected';$('gp-vpn-tag').hidden=phase!=='connected';if(phase==='connected')duration();
+    $('gp-error').hidden=!failure;$('gp-error').textContent=failure;
+    $('gp-endpoint-heading').textContent=phase==='connected'?'当前连接':'连接入口';$('gp-source').textContent=names[scope];$('gp-server-type').textContent=names[scope]+' Mihomo';$('gp-server-address').textContent=address(config);$('gp-auth-value').textContent=config.auth?'已启用':'未启用';
+    $('gp-network-value').textContent=environments[ui.network];$('gp-network-glyph').textContent=ui.network==='cellular'?'5G':ui.network==='offline'?'无网络':'Wi-Fi';
+    root.querySelectorAll('[data-mode]').forEach(button=>button.setAttribute('aria-checked',String(button.dataset.mode===mode)));
+    const modeLabel={auto:'自动',local:'内网',public:'公网'}[mode];$('gp-mode-label').textContent=modeLabel;$('gp-mode-trigger').setAttribute('aria-label','连接方式：'+modeLabel);
+    $('gp-selection-note').textContent=mode==='auto'?(ui.network==='trusted'?'已按 Hako 的可信 Wi-Fi 判断选择内网入口。':ui.network==='unknown'?'无法识别 Wi-Fi，自动选择公网入口。':ui.network==='offline'?'等待网络恢复后重新判断入口。':'当前不在可信 Wi-Fi，自动选择公网入口。'):'已手动选择'+names[mode]+'入口。';
+    $('gp-settings').disabled=phase==='connecting';$('gp-edit-server').disabled=phase==='connecting';
+    if(page==='editor')$('gp-save-note').textContent=wantsConnection?'保存两套配置后，将按当前连接方式重新连接。':'右上角保存内网和公网两套配置。';
+  }
+  function toast(text){clearTimeout(toastTimer);$('gp-toast').textContent=text;$('gp-toast').hidden=false;toastTimer=setTimeout(()=>$('gp-toast').hidden=true,1900);}
+  function openDialog(title,copy,cancel,confirm,action,onCancel,danger=false){dialogOrigin=document.activeElement;dialogAction=action;dialogCancel=onCancel;$('gp-dialog-title').textContent=title;$('gp-dialog-copy').textContent=copy;$('gp-dialog-cancel').textContent=cancel;$('gp-dialog-confirm').textContent=confirm;$('gp-dialog-confirm').classList.toggle('danger',danger);$('gp-modal').hidden=false;for(const name of ['home','main','editor'])$('gp-'+name).inert=true;root.querySelector('.network-simulation').inert=true;$('gp-dialog-cancel').focus();}
+  function closeDialog(confirm){const action=confirm?dialogAction:dialogCancel;$('gp-modal').hidden=true;for(const name of ['home','main','editor'])$('gp-'+name).inert=false;root.querySelector('.network-simulation').inert=false;dialogAction=null;dialogCancel=null;dialogOrigin?.focus();action?.();}
+  $('gp-dialog-cancel').onclick=()=>closeDialog(false);$('gp-dialog-confirm').onclick=()=>closeDialog(true);
+  $('gp-modal').addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeDialog(false);}if(event.key==='Tab'){event.preventDefault();(document.activeElement===$('gp-dialog-cancel')?$('gp-dialog-confirm'):$('gp-dialog-cancel')).focus();}});
+  function begin(retry=false){
+    clearTimeout(connectTimer);const id=++epoch;failure='';active=null;reconnecting=retry;
+    if(ui.network==='offline'){phase='waiting';render();return;}
+    active={scope:currentScope(),config:clone(saved[currentScope()])};phase='connecting';render();
+    const result=ui.outcome;
+    connectTimer=setTimeout(()=>{if(id!==epoch||!wantsConnection)return;if(result==='success'){phase='connected';connectedAt=Date.now();}else{phase='error';failure=names[active.scope]+'代理：'+messages[result];wantsConnection=false;active=null;}render();},1200);
+  }
+  function disconnect(){clearTimeout(connectTimer);++epoch;wantsConnection=false;active=null;phase='disconnected';failure='';render();}
+  function connect(){if(wantsConnection){disconnect();return;}if(!approved)openDialog('“Hako”想添加 VPN 配置','允许后，Hako 可通过你设置的 SOCKS5 代理转发网络流量。','不允许','允许',()=>{approved=true;wantsConnection=true;begin();},()=>{phase='error';failure='未获得 VPN 授权，请重新连接并允许添加 VPN 配置。';render();});else{wantsConnection=true;begin();}}
+  $('gp-connect').onclick=connect;
+  function setModeMenu(open,restoreFocus=false){$('gp-mode-menu').hidden=!open;$('gp-mode-trigger').setAttribute('aria-expanded',String(open));if(open)root.querySelector('[data-mode="'+mode+'"]').focus();else if(restoreFocus)$('gp-mode-trigger').focus();}
+  $('gp-mode-trigger').onclick=()=>setModeMenu($('gp-mode-menu').hidden,true);
+  $('gp-mode-trigger').onkeydown=event=>{if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();setModeMenu(true);}};
+  root.querySelectorAll('[data-mode]').forEach(button=>button.onclick=()=>{setModeMenu(false,true);if(mode===button.dataset.mode)return;mode=button.dataset.mode;remember();if(wantsConnection)begin(true);else{failure='';phase='disconnected';render();}});
+  $('gp-mode-menu').addEventListener('keydown',event=>{const buttons=[...root.querySelectorAll('[data-mode]')],index=buttons.indexOf(document.activeElement);if(event.key==='Escape'){event.preventDefault();setModeMenu(false,true);}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[next].focus();}});
+  document.addEventListener('pointerdown',event=>{if(!$('gp-mode-wrap').contains(event.target))setModeMenu(false);});
+  $('gp-mode-wrap').addEventListener('focusout',event=>{if(!event.relatedTarget||!$('gp-mode-wrap').contains(event.relatedTarget))setModeMenu(false);});
+  $('gp-network').onchange=()=>{const value=$('gp-network').value;if(value===ui.network)return;ui.network=value;if(wantsConnection)begin(true);else{phase='disconnected';failure='';render();}};
+  function configError(config){const host=config.host.trim();if(!host)return '请填写服务器地址。';if(/[\s/@?#]/.test(host)||host.includes('://'))return '服务器地址只填写域名或 IP，不含协议、路径和端口。';if(host.includes(':')&&!/^(?:\[)?[0-9a-f:]+(?:\])?$/i.test(host))return '请将端口填在下方；IPv6 地址可直接填写。';if(!/^\d+$/.test(config.port)||Number(config.port)<1||Number(config.port)>65535)return '端口需为 1–65535 之间的整数。';if(config.auth&&(!config.username||!config.password))return '请填写认证所需的用户名和密码。';return '';}
+  function changed(){return JSON.stringify(draft)!==JSON.stringify(saved);}
+  function validate(){let error='';for(const scope of ['local','public']){const e=configError(draft[scope]);if(e){error=names[scope]+'配置：'+e;break;}}$('gp-save').disabled=!changed()||!!error;$('gp-field-error').textContent=error;$('gp-field-error').hidden=!error||touched.size===0;const own=configError(draft[editScope]);$('gp-host').setAttribute('aria-invalid',String(!!own&&touched.has(editScope+'.host')&&own.includes('地址')));$('gp-port').setAttribute('aria-invalid',String(!!own&&touched.has(editScope+'.port')&&own.includes('端口')));}
+  function editorRender(){const c=draft[editScope];root.querySelectorAll('[data-config]').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.config===editScope)));$('gp-config-panel').setAttribute('aria-labelledby','gp-'+editScope+'-tab');$('gp-config-caption').textContent=names[editScope]+' Mihomo';$('gp-auth').checked=c.auth;$('gp-auth').setAttribute('aria-expanded',String(c.auth));$('gp-auth-fields').hidden=!c.auth;for(const key of ['username','password'])$('gp-'+key).disabled=!c.auth;$('gp-show-password').disabled=!c.auth;$('gp-host').placeholder=editScope==='local'?'192.168.0.2':'mihomo.example.com';$('gp-port').placeholder=editScope==='local'?'7890':'7890';validate();render();}
+  function loadScope(scope){editScope=scope;for(const key of ['host','port','username','password'])$('gp-'+key).value=draft[scope][key];$('gp-password').type='password';$('gp-show-password').textContent='显示';$('gp-show-password').setAttribute('aria-label','显示密码');$('gp-show-password').setAttribute('aria-pressed','false');editorRender();}
+  function edit(){clearTimeout(toastTimer);$('gp-toast').hidden=true;draft=clone(saved);touched.clear();showPage('editor');loadScope(currentScope());}
+  $('gp-settings').onclick=edit;$('gp-edit-server').onclick=edit;
+  root.querySelectorAll('[data-config]').forEach(button=>{button.onclick=()=>loadScope(button.dataset.config);button.onkeydown=event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const scope=event.key==='Home'?'local':event.key==='End'?'public':editScope==='local'?'public':'local';loadScope(scope);$('gp-'+scope+'-tab').focus();}};});
+  for(const key of ['host','port','username','password'])$('gp-'+key).addEventListener('input',()=>{draft[editScope][key]=$('gp-'+key).value;touched.add(editScope+'.'+key);validate();});
+  $('gp-auth').onchange=()=>{draft[editScope].auth=$('gp-auth').checked;touched.add(editScope+'.auth');editorRender();};
+  $('gp-password-row').addEventListener('click',event=>{if(event.target.closest('button,input,label'))return;if(!$('gp-password').disabled)$('gp-password').focus();});
+  $('gp-show-password').onclick=()=>{const visible=$('gp-password').type==='password';$('gp-password').type=visible?'text':'password';$('gp-show-password').textContent=visible?'隐藏':'显示';$('gp-show-password').setAttribute('aria-label',visible?'隐藏密码':'显示密码');$('gp-show-password').setAttribute('aria-pressed',String(visible));};
+  $('gp-close').onclick=()=>{if(changed())openDialog('放弃本次修改？','内网和公网配置的未保存修改都将丢失。','继续编辑','放弃修改',()=>showPage('main'),undefined,true);else showPage('main');};
+  function save(){if($('gp-save').disabled)return;const commit=()=>{saved=clone(draft);for(const c of Object.values(saved)){c.host=c.host.trim();if(!c.auth){c.username='';c.password='';}}showPage('main');if(wantsConnection)begin(true);else render();toast('内网与公网配置已保存');};if(wantsConnection)openDialog('保存并重新连接？','将保存两套配置，并按当前连接方式重新连接代理。','继续编辑','保存并重连',commit);else commit();}
+  $('gp-save').onclick=save;$('gp-form').onsubmit=event=>{event.preventDefault();save();};
+  $('gp-back').onclick=()=>showPage('home');$('gp-open').onclick=()=>showPage('main');$('gp-workshop').onclick=$('gp-knife').onclick=()=>{$('gp-home-note').textContent='此原型仅演示「全局代理」。';};
+  $('gp-theme').onchange=()=>{ui.appearance=$('gp-theme').value;appearance();remember();};$('gp-outcome').onchange=()=>{ui.outcome=$('gp-outcome').value;};
+  if(globalThis.Tweak){$('gp-demo-options').hidden=true;const tweak=new Tweak({container:root,onChange:()=>{appearance();remember();}});tweak.addSelect(ui,'appearance',{label:'外观',options:[{label:'跟随系统',value:'system'},{label:'浅色',value:'light'},{label:'深色',value:'dark'}]});tweak.addSelect(ui,'outcome',{label:'下次连接结果',options:[{label:'连接成功',value:'success'},{label:'连接超时',value:'timeout'},{label:'认证失败',value:'auth'}]});}
+  setInterval(()=>{if(phase==='connected')duration();},1000);appearance();render();
+})();
+</script>
+</div>
+

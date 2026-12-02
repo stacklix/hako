@@ -19,7 +19,7 @@ internal static class CodeWorkshopChecks
     private static JsonElement Result(object? value) => Json(value!);
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 
-    public static async Task RunArtifactPagingAsync()
+    public static async Task RunArtifactPagingAsync(bool streaming = false)
     {
         var directory = Path.Combine(Path.GetTempPath(), "hako-artifact-pages-" + Guid.NewGuid().ToString("N"));
         var code = Path.Combine(directory, "Code");
@@ -34,15 +34,20 @@ internal static class CodeWorkshopChecks
             start.ArgumentList.Add("--codex-workshop-fixture");
             start.Environment["CODEX_WINDOWS_REGISTERED_CORE"] = "1";
             start.Environment["HAKO_CODEX_TEST_PROJECT"] = project;
-            start.Environment["HAKO_CODEX_TEST_SCENARIO"] = "artifact-history";
+            start.Environment["HAKO_CODEX_TEST_SCENARIO"] = streaming ? "artifact-stream" : "artifact-history";
             return CodexAppServer.StartAsync(token, start);
         }
-        try { await WorkshopArtifactPagingChecks.RunAsync(directory, code, project, FixtureThread, Start); }
+        try
+        {
+            if (streaming) await WorkshopArtifactStreamingChecks.RunAsync(directory, code, project, FixtureThread, Start);
+            else await WorkshopArtifactPagingChecks.RunAsync(directory, code, project, FixtureThread, Start);
+        }
         finally { Directory.Delete(directory, true); }
     }
 
     public static async Task RunAsync()
     {
+        await RunArtifactPagingAsync(streaming: true);
         await WorkshopWorktreeChecks.RunAsync();
         WorkshopTaskProgressChecks.Run();
         WorkshopQuotaChecks.Run();
@@ -1143,6 +1148,23 @@ internal static class CodeWorkshopChecks
             }
             if (method == "turn/start")
             {
+                if (scenario == "artifact-stream")
+                {
+                    var path = Path.Combine(project, "stream-card.html");
+                    File.WriteAllText(path, "<!doctype html><title>Streaming card</title><p>Ready before completion</p>");
+                    var reference = "visualize" + JsonSerializer.Serialize(new { path }) + "";
+                    var split = reference.IndexOf("stream-card", StringComparison.Ordinal) + 6;
+                    for (var index = 0; index < 30; index++)
+                        Write(new { method = "item/agentMessage/delta", @params = new { threadId = FixtureThread, turnId, itemId = "stream-card", delta = "准备预览\n" } });
+                    Write(new { method = "item/agentMessage/delta", @params = new { threadId = FixtureThread, turnId, itemId = "stream-card", delta = reference[..split] } });
+                    Write(new { method = "item/agentMessage/delta", @params = new { threadId = FixtureThread, turnId, itemId = "stream-card", delta = reference[split..] } });
+                    File.WriteAllText(Path.Combine(project, ".artifact-stream-ready"), "ready");
+                    var deadline = DateTime.UtcNow.AddSeconds(20);
+                    while (!File.Exists(Path.Combine(project, ".artifact-stream-finish")) && DateTime.UtcNow < deadline) await Task.Delay(10);
+                    Write(new { method = "item/completed", @params = new { threadId = FixtureThread, turnId, item = new { id = "stream-card", type = "agentMessage", text = reference } } });
+                    Write(new { method = "turn/completed", @params = new { threadId = FixtureThread, turn = new { id = turnId, status = "completed" } } });
+                    continue;
+                }
                 if (CodexJson.Items(CodexJson.Field(CodexJson.Field(input, "params"), "input")).Any(value => CodexJson.Text(value, "text") == "Async question fixture"))
                 {
                     Write(new { method = "item/completed", @params = new { threadId = FixtureThread, turnId, item = new {

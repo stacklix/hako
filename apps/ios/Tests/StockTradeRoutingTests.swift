@@ -45,9 +45,8 @@ private final class StockTradeRequestProtocol: URLProtocol {
         let bases = roots + ["https://example.com/cerno", "https://example.com/cerno/", "https://example.com/apps/cerno/"]
         let endpoints = [["meta"], ["auth", "native", "start"], ["auth", "native", "complete"], ["auth", "session"], ["selection", "latest"], ["stocks", "600519.SH", "bars"], ["alerts"]]
         for base in bases {
-            let connection = try StockTradeConnection(origin: base, clientID: "app_cerno").normalized()
+            let connection = try StockTradeConnection(origin: base).normalized()
             let client = try StockTradeClient(connection: connection)
-            precondition(connection.applicationOrigin == "https://example.com")
             for endpoint in endpoints {
                 let request = try client.request(endpoint, query: [.init(name: "cursor", value: "a/b?x=y")], token: "application-token")
                 let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
@@ -58,12 +57,11 @@ private final class StockTradeRequestProtocol: URLProtocol {
                 for header in ["Origin", "Sec-Fetch-Site", "X-Proxy", "Cookie"] { precondition(request.value(forHTTPHeaderField: header) == nil) }
             }
         }
-        let encoded = try StockTradeConnection(origin: " HTTPS://EXAMPLE.COM:443/%63erno/ ", clientID: " app ").normalized()
-        precondition(encoded.origin == "https://example.com/cerno" && encoded.clientID == "app")
-        let nested = try StockTradeConnection(origin: "https://example.com/apps/cerno/", clientID: "app").normalized()
-        precondition(nested.applicationOrigin == "https://example.com")
-        let unicode = try StockTradeConnection(origin: "https://example.com/选股/", clientID: "app").normalized()
-        let canonicalUnicode = try StockTradeConnection(origin: unicode.origin, clientID: "app").normalized()
+        let encoded = try StockTradeConnection(origin: " HTTPS://EXAMPLE.COM:443/%63erno/ ").normalized()
+        precondition(encoded.origin == "https://example.com/cerno")
+        let nested = try StockTradeConnection(origin: "https://example.com/apps/cerno/").normalized()
+        let unicode = try StockTradeConnection(origin: "https://example.com/选股/").normalized()
+        let canonicalUnicode = try StockTradeConnection(origin: unicode.origin).normalized()
         precondition(unicode == canonicalUnicode)
         let client = try StockTradeClient(connection: nested)
         for endpoint in [["..", "auth"], ["."], ["//other.example"], ["a/b"], ["a\\b"]] {
@@ -76,7 +74,29 @@ private final class StockTradeRequestProtocol: URLProtocol {
             precondition(StockTradeConnection.httpsBaseURL(bad) == nil, "Ambiguous or unsafe base address accepted: \(bad)")
         }
         try await cancelledRequestsDoNotBecomeViewErrors()
+        try await localTransportUsesOnlyLocalAddress()
         print("Cerno routing, caller cancellation, visible transport interruptions and unchanged network/API failures passed")
+    }
+
+    static func localTransportUsesOnlyLocalAddress() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StockTradeRequestProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let connection = StockTradeConnection(origin: "https://public.test/cerno", localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
+        let route = try connection.route(isLocal: true)
+        let client = try StockTradeClient(connection: connection, route: route, session: session)
+        for endpoint in [["meta"], ["auth", "native", "start"], ["auth", "native", "refresh"], ["runs", "latest"]] {
+            let request = try client.request(endpoint, token: "local-session")
+            precondition(request.url?.host == "192.168.0.10" && request.url?.port == 8004)
+            precondition(request.url?.path == "/cerno/api/v1/" + endpoint.joined(separator: "/"))
+        }
+        do { _ = try await client.data(["offline"]); preconditionFailure("LAN failure must remain visible") }
+        catch let error as URLError { precondition(error.code == .notConnectedToInternet) }
+        do {
+            _ = try StockTradeClient(connection: connection, route: .init(address: "https://unconfigured.test", local: true))
+            preconditionFailure("Unconfigured transport address accepted")
+        } catch StockTradeFailure.configuration { }
     }
 
     static func cancelledRequestsDoNotBecomeViewErrors() async throws {
@@ -84,7 +104,7 @@ private final class StockTradeRequestProtocol: URLProtocol {
         config.protocolClasses = [StockTradeRequestProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let client = try StockTradeClient(connection: .init(origin: "https://cerno.test", clientID: "test"), session: session)
+        let client = try StockTradeClient(connection: .init(origin: "https://cerno.test"), session: session)
         let pending = Task { try await client.data(["pending"]) }
         await StockTradeRequestProtocol.pending.wait()
         pending.cancel()

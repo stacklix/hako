@@ -2,6 +2,16 @@ import Foundation
 import Combine
 import CryptoKit
 
+private struct StockTradeBackendContext: Sendable {
+    let route: StockTradeRoute
+    let access: any StockTradeAccess
+    let epoch: UUID
+}
+
+private enum StockTradeBackendRequest {
+    @TaskLocal static var context: StockTradeBackendContext?
+}
+
 extension StockTradeLoginStart {
     var hakoRequest: NativeApplicationLoginRequest {
         .init(id: requestId, issuer: issuer, clientId: clientId, applicationOrigin: applicationOrigin, nonce: nonce, expiresAt: expiresAt)
@@ -29,6 +39,8 @@ extension StockTradeLoginStart {
     @Published private(set) var workflowError: String?
     @Published private(set) var displayedRunID: String?
     @Published private(set) var missingSnapshot = false
+    @Published private(set) var networkIsLocal: Bool
+    @Published private(set) var authorizationMetadata: StockTradeMeta?
     private var workflowsLoading = false
     private var resultGeneration = UUID()
     var activeWorkflow: StockTradeWorkflowTask? { workflowTasks.first { $0.state.active } }
@@ -36,13 +48,15 @@ extension StockTradeLoginStart {
     private let secrets: any SecretStorage
     private let authentication: any AuthenticatedServerAccess
     private let authorization: NativeApplicationAuthorization
-    private let clientFactory: (StockTradeConnection) throws -> any StockTradeAccess
-    private var client: (any StockTradeAccess)?
+    private let clientFactory: (StockTradeConnection, StockTradeRoute) throws -> any StockTradeAccess
+    private let network: any LocalNetworkProviding
+    private var authorizedRoutes: Set<StockTradeRoute> = []
     private var context: String
     private var epoch = UUID()
-    private var pending: (StockTradeLoginStart, NativeApplicationLoginProof, UUID, String)?
+    private var pending: (StockTradeLoginStart, NativeApplicationLoginProof, UUID, String, StockTradeBackendContext)?
     private var renewalTask: Task<StockTradeSession, Error>?
     private var observer: AnyCancellable?
+    private var networkObserver: AnyCancellable?
     private var explicitlyLoggedOut = false
     private var configurationError: String?
     private static let settingsKey = "stocktrade.connection.v1"
@@ -50,8 +64,11 @@ extension StockTradeLoginStart {
     init(defaults: UserDefaults = .standard,
          secrets: any SecretStorage = SecureStorage.namespace("me.stackli.hako.stocktrade.session"),
          authentication: (any AuthenticatedServerAccess)? = nil,
-         clientFactory: @escaping (StockTradeConnection) throws -> any StockTradeAccess = { try StockTradeClient(connection: $0) }) {
+         network: (any LocalNetworkProviding)? = nil,
+         clientFactory: @escaping (StockTradeConnection, StockTradeRoute) throws -> any StockTradeAccess = { try StockTradeClient(connection: $0, route: $1) }) {
         let authentication = authentication ?? AuthenticatedServerService.shared
+        let network = network ?? LocalNetworkService.shared
+        self.network = network; networkIsLocal = network.isLocal
         self.defaults = defaults; self.secrets = secrets; self.authentication = authentication
         self.authorization = NativeApplicationAuthorization(authentication: authentication)
         self.clientFactory = clientFactory
@@ -62,6 +79,9 @@ extension StockTradeLoginStart {
         } else { connection = .init() }
         observer = authentication.changes.sink { [weak self] _ in
             Task { @MainActor in self?.synchronizeContext() }
+        }
+        networkObserver = network.changes.sink { [weak self] _ in
+            Task { @MainActor in guard let self else { return }; self.networkIsLocal = self.network.isLocal }
         }
     }
 
@@ -78,14 +98,15 @@ extension StockTradeLoginStart {
         .resolve(hasSnapshot: run != nil, busy: loading, missingSnapshot: missingSnapshot, hasError: error != nil)
     }
     var scope: UUID { epoch }
-    var activationKey: String { connection.origin + "|" + connection.clientID + "|" + context }
+    var activationKey: String { connection.identityBase + "|" + context + "|" + String(networkIsLocal) }
     var preferenceKey: String? { favoriteKey.map { $0 + ".notifications" } }
     var accountName: String { session?.user.username ?? "尚未连接" }
-    private var sessionKey: String { "session.v2." + Self.digest(connection.origin + "\n" + connection.clientID + "\n" + context) }
-    private var favoriteKey: String? { session.map { "stocktrade.watchlist." + Self.digest(connection.origin + "\n" + $0.user.issuer + "\n" + $0.user.subject) } }
+    private var sessionKey: String { "session.v2." + Self.digest(connection.identityBase + "\n" + (authorizationMetadata?.auth.clientId ?? "") + "\n" + context) }
+    private var favoriteKey: String? { session.map { "stocktrade.watchlist." + Self.digest(connection.identityBase + "\n" + $0.user.issuer + "\n" + $0.user.subject) } }
     private static func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
 
     private func clearVisible() {
+        authorizationMetadata = nil; authorizedRoutes = []
         renewalTask?.cancel(); renewalTask = nil
         epoch = UUID(); pending = nil; consent = nil; session = nil; run = nil
         rows = []; nextCursor = nil; favorites = []; updatedAt = nil; loading = false; authenticating = false; error = nil
@@ -113,13 +134,14 @@ extension StockTradeLoginStart {
             identity = UUID().uuidString.lowercased()
             try secrets.save(Data(identity.utf8), account: key, accessibility: .whenUnlocked)
         }
-        return Self.digest("cerno-device-v1\n" + identity + "\n" + connection.origin + "\n" + connection.clientID)
+        guard let clientID = authorizationMetadata?.auth.clientId else { throw StockTradeFailure.authorizationMismatch }
+        return Self.digest("cerno-device-v1\n" + identity + "\n" + connection.identityBase + "\n" + clientID)
     }
     func configure(_ value: StockTradeConnection) throws {
         let normalized = try value.normalized()
         let data = try JSONEncoder().encode(normalized)
         if normalized != connection {
-            clearVisible(); client = nil; explicitlyLoggedOut = false
+            clearVisible(); explicitlyLoggedOut = false
         }
         defaults.set(data, forKey: Self.settingsKey); connection = normalized; configurationError = nil
     }
@@ -159,9 +181,40 @@ extension StockTradeLoginStart {
         error = StockTradeFailure.sessionRequired.localizedDescription
         try secrets.delete(account: key)
     }
-    private func backend() throws -> any StockTradeAccess {
-        if let client { return client }
-        let value = try clientFactory(connection); client = value; return value
+    private func withBackend<T>(_ action: @MainActor () async throws -> T) async throws -> T {
+        if StockTradeBackendRequest.context != nil { return try await action() }
+        await network.refresh()
+        try Task.checkCancellation()
+        networkIsLocal = network.isLocal
+        let route = try connection.route(isLocal: networkIsLocal)
+        let value = StockTradeBackendContext(route: route, access: try clientFactory(connection, route), epoch: epoch)
+        return try await StockTradeBackendRequest.$context.withValue(value) { try await action() }
+    }
+    private func checkBackend(_ value: StockTradeBackendContext) throws {
+        try checked(value.epoch)
+        guard value.route == (try connection.route(isLocal: network.isLocal)) else { throw StockTradeFailure.changedContext }
+    }
+    /// Settings reads never mutate the active account or its authorization binding.
+    func inspectConnection(_ value: StockTradeConnection, local: Bool? = nil) async throws -> (StockTradeRoute, StockTradeMeta) {
+        await network.refresh()
+        networkIsLocal = network.isLocal
+        let route = try value.route(isLocal: local ?? networkIsLocal)
+        let issuer = authentication.serverURL, consoleContext = context
+        let data = try await clientFactory(value, route).data(["meta"], query: [], method: "GET", body: nil, token: nil)
+        try Task.checkCancellation()
+        guard consoleContext == Self.identityContext(authentication) else { throw StockTradeFailure.changedContext }
+        if local == nil, route != (try value.route(isLocal: network.isLocal)) { throw StockTradeFailure.changedContext }
+        return (route, try decode(StockTradeMeta.self, data).validated(issuer: issuer))
+    }
+    private func backendMetadata(force: Bool = false) async throws -> StockTradeMeta {
+        guard let selected = StockTradeBackendRequest.context else { throw StockTradeFailure.changedContext }
+        try checkBackend(selected)
+        if !force, authorizedRoutes.contains(selected.route), let metadata = authorizationMetadata { return metadata }
+        let metadata: StockTradeMeta = try await raw(["meta"], as: StockTradeMeta.self)
+        _ = try metadata.validated(issuer: authentication.serverURL)
+        if let existing = authorizationMetadata, existing.auth != metadata.auth { throw StockTradeFailure.authorizationMismatch }
+        authorizationMetadata = metadata; authorizedRoutes.insert(selected.route)
+        return metadata
     }
     private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try JSONDecoder().decode(type, from: data) }
@@ -169,14 +222,21 @@ extension StockTradeLoginStart {
     }
     private func raw<T: Decodable>(_ path: [String], query: [URLQueryItem] = [], method: String = "GET",
                                    body: [String: String]? = nil, payload: Data? = nil, token: String? = nil, as: T.Type) async throws -> T {
-        let data = try await backend().data(path, query: query, method: method,
+        guard let selected = StockTradeBackendRequest.context else { throw StockTradeFailure.changedContext }
+        try checkBackend(selected)
+        let data = try await selected.access.data(path, query: query, method: method,
             body: try payload ?? body.map { try JSONEncoder().encode($0) }, token: token)
+        try checkBackend(selected)
         return try decode(T.self, data)
     }
     func read<T: Decodable>(_ path: [String], query: [URLQueryItem] = [], method: String = "GET", body: [String: String]? = nil, payload: Data? = nil, as: T.Type) async throws -> T {
         synchronizeContext()
+        if StockTradeBackendRequest.context == nil {
+            return try await withBackend { try await self.read(path, query: query, method: method, body: body, payload: payload, as: T.self) }
+        }
         let ticket = epoch
         guard var current = session else { throw StockTradeFailure.sessionRequired }
+        _ = try await backendMetadata()
         var didRenew = false
         do {
             if !current.valid || StockTradeTime.date(current.expiresAt).map({ $0.timeIntervalSinceNow < 120 }) == true {
@@ -212,12 +272,19 @@ extension StockTradeLoginStart {
 
     func login() async {
         synchronizeContext()
+        if StockTradeBackendRequest.context == nil {
+            do { try await withBackend { await self.login() } }
+            catch is CancellationError { }
+            catch { self.error = error.localizedDescription; initialActivationPending = false }
+            return
+        }
         guard !authenticating else { return }
         authenticating = true; error = nil; explicitlyLoggedOut = false
         let ticket = epoch
         defer { if ticket == epoch { authenticating = false; initialActivationPending = false } }
         do {
             _ = try connection.normalized()
+            let meta = try await backendMetadata(force: true)
             var stored = session
             if stored == nil, let data = try secrets.read(account: sessionKey) { stored = try decode(StockTradeSession.self, data) }
             if let stored {
@@ -238,15 +305,8 @@ extension StockTradeLoginStart {
             }
             guard authentication.authenticated, !authentication.logoutPending else { throw NativeApplicationAuthorizationError.loginRequired }
             let consoleContext = authentication.requestContext
-            let meta: StockTradeMeta = try await raw(["meta"], as: StockTradeMeta.self)
             try checkedLogin(ticket, consoleContext: consoleContext)
-            guard meta.auth.configured else { throw StockTradeFailure.api(status: 503, code: "auth_not_configured", requestID: "", retryable: false) }
-            guard meta.apiVersion == "1", meta.timezone == "Asia/Shanghai", meta.auth.refreshSupported,
-                  meta.auth.deviceBoundRefresh, meta.auth.sessionAuthority == "cerno", meta.auth.clientId == connection.clientID,
-                  let backendOrigin = connection.applicationOrigin,
-                  NativeApplicationAuthorization.origin(meta.auth.applicationOrigin) == backendOrigin,
-                  let issuer = NativeApplicationAuthorization.origin(authentication.serverURL),
-                  NativeApplicationAuthorization.origin(meta.auth.issuer) == issuer else { throw NativeApplicationAuthorizationError.bindingMismatch }
+            let backendOrigin = meta.auth.applicationOrigin
             let proof = try NativeApplicationLoginProof()
             let start: StockTradeLoginStart = try await raw(["auth", "native", "start"], method: "POST",
                 body: ["codeChallenge": proof.challenge, "codeChallengeMethod": "S256", "deviceFingerprint": try deviceFingerprint()], as: StockTradeLoginStart.self)
@@ -254,10 +314,12 @@ extension StockTradeLoginStart {
             guard !start.loginId.isEmpty, start.codeChallenge == proof.challenge, start.codeChallengeMethod == "S256" else { throw StockTradeFailure.invalidResponse }
             do {
                 let code = try await authorization.authorize(start.hakoRequest, proof: proof,
-                    expectedClientID: connection.clientID, backendOrigin: backendOrigin)
+                    expectedClientID: meta.auth.clientId, backendOrigin: backendOrigin)
                 try await complete(start, proof: proof, code: code, ticket: ticket, consoleContext: consoleContext)
             } catch NativeApplicationAuthorizationError.consentRequired(let value) {
-                try checkedLogin(ticket, consoleContext: consoleContext); pending = (start, proof, ticket, consoleContext); consent = value
+                try checkedLogin(ticket, consoleContext: consoleContext)
+                guard let selected = StockTradeBackendRequest.context else { throw StockTradeFailure.changedContext }
+                pending = (start, proof, ticket, consoleContext, selected); consent = value
             }
         } catch is CancellationError { }
         catch { if ticket == epoch { self.error = error.localizedDescription } }
@@ -265,15 +327,18 @@ extension StockTradeLoginStart {
 
     func confirmConsent() async throws {
         guard let pending, let consent else { throw StockTradeFailure.changedContext }
-        let (start, proof, ticket, consoleContext) = pending
+        let (start, proof, ticket, consoleContext, selected) = pending
         // Retire the pending context before exchange: a failed/uncertain complete is never replayed.
         self.pending = nil
         authenticating = true
         defer { if ticket == epoch { authenticating = false } }
         do {
-            try checkedLogin(ticket, consoleContext: consoleContext)
-            let code = try await authorization.confirm(consent)
-            try await complete(start, proof: proof, code: code, ticket: ticket, consoleContext: consoleContext)
+            try await StockTradeBackendRequest.$context.withValue(selected) {
+                try checkBackend(selected)
+                try checkedLogin(ticket, consoleContext: consoleContext)
+                let code = try await authorization.confirm(consent)
+                try await complete(start, proof: proof, code: code, ticket: ticket, consoleContext: consoleContext)
+            }
         } catch {
             if ticket == epoch { self.error = error.localizedDescription; self.consent = nil }
             throw error
@@ -293,11 +358,17 @@ extension StockTradeLoginStart {
         session = value; loadFavorites(); await refresh(); consent = nil
     }
     func logout() async {
+        if StockTradeBackendRequest.context == nil {
+            do { try await withBackend { await self.logout() } }
+            catch { self.error = error.localizedDescription }
+            return
+        }
         guard session != nil, !authenticating, !loading else { return }
         authenticating = true; error = nil
         let ticket = epoch
         defer { if ticket == epoch { authenticating = false } }
         do {
+            _ = try await backendMetadata()
             struct Result: Decodable { let ok: Bool }
             let current = session!
             let response: Result = try await raw(["auth", "native", "logout"], method: "POST",

@@ -1,0 +1,109 @@
+<div class="viz-dotted-background" id="daily-gain-c84e7a">
+<style>
+#daily-gain-c84e7a{padding:18px 0; color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+#daily-gain-c84e7a *{box-sizing:border-box}
+#daily-gain-c84e7a .dg-app{--dg-bg:light-dark(#f5f5f9,#141416);--dg-panel:light-dark(#fff,#242426);--dg-text:light-dark(#141416,#f4f4f6);--dg-muted:light-dark(#818187,#a0a0a6);--dg-line:light-dark(#e5e5e9,#3b3b3e);--dg-accent:light-dark(#5b4b96,#b6a7ee);--dg-tint:light-dark(#eeebf7,#34303f);--dg-up:light-dark(#237a65,#7fd3bc);--dg-down:light-dark(#af3d53,#fa9aad);background:var(--dg-bg);color:var(--dg-text);max-width:430px;min-height:760px;margin:auto;padding:20px 18px 28px;border-radius:28px; font-size:15px;line-height:1.45}
+#daily-gain-c84e7a button{font:inherit;color:inherit;border:0;background:none;touch-action:manipulation}
+#daily-gain-c84e7a button:focus-visible{outline:2px solid var(--dg-accent);outline-offset:3px}
+#daily-gain-c84e7a [hidden]{display:none!important}
+#daily-gain-c84e7a .dg-nav{display:flex;align-items:center;gap:12px;min-height:48px;margin-bottom:24px}
+#daily-gain-c84e7a .dg-back{border:1px solid var(--dg-line);border-radius:50%;width:44px;height:44px;display:grid;place-items:center;font-size:30px;line-height:1;padding:0}
+#daily-gain-c84e7a .dg-navtitle{font-size:17px;font-weight:600;flex:1;text-align:center;padding-right:56px}
+#daily-gain-c84e7a h1{font-size:30px;line-height:1.2;letter-spacing:-.6px;margin:0 0 20px;font-weight:700}
+#daily-gain-c84e7a h2{font-size:17px;line-height:1.4;margin:0;font-weight:600}
+#daily-gain-c84e7a p{margin:0}
+#daily-gain-c84e7a .dg-panel{background:var(--dg-panel);border-radius:20px;padding:18px;margin-bottom:16px}
+#daily-gain-c84e7a .dg-label{color:var(--dg-muted);font-size:13px}
+#daily-gain-c84e7a .dg-money{font-variant-numeric:tabular-nums;font-size:31px;font-weight:650;letter-spacing:-.5px;line-height:1.3;margin:6px 0 2px;overflow-wrap:anywhere}
+#daily-gain-c84e7a .dg-up{color:var(--dg-up)}
+#daily-gain-c84e7a .dg-down{color:var(--dg-down)}
+#daily-gain-c84e7a .dg-zero{color:var(--dg-muted)}
+#daily-gain-c84e7a .dg-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#daily-gain-c84e7a .dg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 0;min-height:78px;width:100%;text-align:left;border-bottom:1px solid var(--dg-line)}
+#daily-gain-c84e7a .dg-row:last-child{border-bottom:0;padding-bottom:2px}
+#daily-gain-c84e7a .dg-name{font-size:15px;font-weight:550;overflow-wrap:anywhere}
+#daily-gain-c84e7a .dg-symbol{font-size:12px;color:var(--dg-muted);margin-top:4px}
+#daily-gain-c84e7a .dg-number{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:17px;font-weight:550}
+#daily-gain-c84e7a .dg-rate{font-size:13px;font-weight:400;margin-top:4px}
+#daily-gain-c84e7a .dg-chevron{font-size:23px;color:var(--dg-muted);font-weight:400}
+#daily-gain-c84e7a .dg-rowmain{flex:1;min-width:0}
+#daily-gain-c84e7a .dg-tabs{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--dg-line);margin:0 -18px 20px;padding:0 18px;scroll-behavior:smooth}
+#daily-gain-c84e7a .dg-tabs::-webkit-scrollbar{display:none}
+#daily-gain-c84e7a .dg-tab{flex-shrink:0;padding:12px 0 13px;min-height:48px;color:var(--dg-muted);position:relative;white-space:nowrap}
+#daily-gain-c84e7a .dg-tab[aria-selected=true]{color:var(--dg-accent);font-weight:600}
+#daily-gain-c84e7a .dg-tab[aria-selected=true]:after{content:"";position:absolute;bottom:0;left:0;right:0;height:3px;border-radius:3px;background:var(--dg-accent)}
+#daily-gain-c84e7a .dg-date{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;font-size:13px;color:var(--dg-muted)}
+#daily-gain-c84e7a .dg-summaryfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--dg-line);font-size:13px;color:var(--dg-muted)}
+#daily-gain-c84e7a .dg-note{color:var(--dg-muted);font-size:12px;line-height:1.65;margin-top:14px}
+#daily-gain-c84e7a .dg-sample{font-size:11px;text-align:center;color:var(--dg-muted);margin-top:24px}
+#daily-gain-c84e7a .dg-missing{color:var(--dg-accent)}
+#daily-gain-c84e7a .dg-homevalues{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0 18px}
+#daily-gain-c84e7a .dg-homevalues strong{display:block;font-size:18px;margin-top:4px;font-variant-numeric:tabular-nums}
+@media(max-width:360px){#daily-gain-c84e7a{padding:0}#daily-gain-c84e7a .dg-app{padding:16px 14px;border-radius:18px}#daily-gain-c84e7a .dg-panel{padding:15px}#daily-gain-c84e7a .dg-tabs{margin-left:-14px;margin-right:-14px;padding-left:14px;padding-right:14px}#daily-gain-c84e7a .dg-number{font-size:16px}}
+@media(prefers-reduced-motion:reduce){#daily-gain-c84e7a .dg-tabs{scroll-behavior:auto}}
+</style>
+<div class="dg-app" aria-label="投资记账当日盈亏原型">
+  <section id="dg-home" hidden>
+    <div class="dg-nav"><span class="dg-back" aria-hidden="true">‹</span></div>
+    <h1>投资记账</h1>
+    <div class="dg-panel">
+      <div class="dg-label">总资产 · CNY</div><div class="dg-money">CN¥1,009,310.06</div>
+      <div class="dg-label">折合美元 · US$150,465.88</div>
+      <div class="dg-homevalues"><div><span class="dg-label">当日盈亏（暂估）</span><strong class="dg-down">-CN¥415.63</strong></div><div><span class="dg-label">历史总盈亏</span><strong class="dg-up">+CN¥18,784.33</strong></div></div>
+      <div class="dg-heading"><h2>账户当日盈亏</h2><span class="dg-label">9个账户</span></div>
+      <div id="dg-homelist"></div>
+    </div>
+  </section>
+  <section id="dg-detail">
+    <div class="dg-nav"><button class="dg-back cursor-interaction" id="dg-back" aria-label="返回投资记账">‹</button><div class="dg-navtitle">当日盈亏</div></div>
+    <div class="dg-date"><span>2026年12月2日</span><span>今日暂估</span></div>
+    <div class="dg-tabs" id="dg-tabs" role="tablist" aria-label="选择盈亏账户"></div>
+    <div id="dg-content" role="tabpanel" aria-live="polite"></div>
+  </section>
+  <div class="dg-sample">交互原型 · 示例数据</div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('daily-gain-c84e7a');
+const accounts=[
+ {id:'ib',name:'盈透证券',unit:'US$',gain:102.50,rate:1.31,items:[['纳斯达克100 ETF','QQQM · 美股 ETF',68.20,1.82],['标普500 ETF','SPYM · 美股 ETF',34.30,0.83]]},
+ {id:'bus',name:'币安美股',unit:'US$',gain:46.38,rate:0.98,items:[['纳斯达克100 ETF','QQQM · 美股 ETF',28.60,1.45],['标普500 ETF','SPYM · 美股 ETF',21.08,0.91],['Space Exploration Technologies','SPCX · 美股',-3.30,-0.42]]},
+ {id:'arb',name:'加密套利',unit:'US$',gain:41.44,rate:0.22,items:[['比特币','BTC · 加密资产',33.80,0.28],['以太坊','ETH · 加密资产',7.64,0.11]]},
+ {id:'cmb',name:'招商银行',unit:'CN¥',gain:0,rate:0,items:[['现金理财','理财产品',0,0]]},
+ {id:'fm',name:'富民银行',unit:'CN¥',gain:0,rate:0,items:[['定期存款','银行存款',0,0]]},
+ {id:'pension',name:'个人养老金',unit:'CN¥',gain:0,rate:0,items:[['养老目标基金','场外基金',0,0]]},
+ {id:'insurance',name:'香港保险',unit:'HK$',gain:0,rate:0,items:[['储蓄保险','保单现金价值',0,0]]},
+ {id:'crypto',name:'加密投机',unit:'US$',gain:-1.44,rate:-0.04,items:[['以太坊','ETH · 加密资产',-1.44,-0.04]]},
+ {id:'galaxy',name:'银河证券',unit:'CN¥',gain:-1682.26,rate:-0.76,items:[['A500ETF招商','563300 · 境内 ETF',-726.10,-0.95],['纳指ETF广发','159941 · 境内 ETF',-508.36,-0.83],['电力ETF华泰柏瑞','561560 · 境内 ETF',-289.50,-0.62],['消费ETF嘉实','159928 · 境内 ETF',-158.30,-0.48],['招商银行','600036 · A股',0,0]]}
+];
+const state={account:'ib',page:'detail',missing:false};
+const saved=window.openai?.widgetState?.modelContent;
+if(saved && accounts.some(a=>a.id===saved.account))state.account=saved.account;
+const tone=n=>n==null?'dg-missing':n>0?'dg-up':n<0?'dg-down':'dg-zero';
+const money=(n,unit)=>n==null?'—':(n<0?'-':n>0?'+':'')+unit+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const percent=n=>(n>0?'+':'')+n.toFixed(2)+'%';
+function remember(){window.openai?.setWidgetState?.({modelContent:{account:state.account,page:state.page},privateContent:null})?.catch(()=>{});}
+function row(a){return `<button class="dg-row cursor-interaction" data-account="${a.id}" aria-label="查看${a.name}当日盈亏"><span class="dg-rowmain dg-name">${a.name}</span><span class="dg-number ${tone(a.gain)}">${money(a.gain,a.unit)}<span class="dg-rate" style="display:block">${percent(a.rate)}</span></span><span class="dg-chevron" aria-hidden="true">›</span></button>`;}
+function render(){
+ root.querySelector('#dg-home').hidden=state.page!=='home';root.querySelector('#dg-detail').hidden=state.page!=='detail';
+ root.querySelector('#dg-homelist').innerHTML=accounts.map(row).join('');
+ root.querySelector('#dg-tabs').innerHTML=[{id:'all',name:'全部账户'},...accounts].map(a=>`<button class="dg-tab cursor-interaction" role="tab" id="dg-tab-${a.id}" aria-controls="dg-content" aria-selected="${a.id===state.account}" data-tab="${a.id}">${a.name}</button>`).join('');
+ const selected=accounts.find(a=>a.id===state.account),content=root.querySelector('#dg-content');
+ content.setAttribute('aria-labelledby','dg-tab-'+state.account);
+ if(!selected){content.innerHTML=`<div class="dg-panel"><div class="dg-label">全部账户当日盈亏 · CNY</div><div class="dg-money dg-down">-CN¥415.63</div><div class="dg-label">9个账户 · 统一折合人民币</div></div><div class="dg-panel"><div class="dg-heading"><h2>账户明细</h2><span class="dg-label">当日盈亏 / 盈亏率</span></div>${accounts.map(row).join('')}<p class="dg-note">各账户按账户币种显示。点击账户查看标的明细。</p></div>`;}
+ else{
+ const missing=state.missing, gain=missing?null:selected.gain;
+ content.innerHTML=`<div class="dg-panel"><div class="dg-heading"><span class="dg-label">${selected.name} · 当日盈亏</span><span class="dg-label">${selected.unit==='CN¥'?'CNY':selected.unit==='HK$'?'HKD':'USD'}</span></div><div class="dg-money ${tone(gain)}">${money(gain,selected.unit)}</div><div class="${tone(gain)}">${missing?'部分标的待更新':percent(selected.rate)}</div><div class="dg-summaryfoot"><span>${selected.items.length}个标的</span><span>报价更新于 13:05</span></div></div><div class="dg-panel"><div class="dg-heading"><h2>标的当日盈亏</h2><span class="dg-label">盈亏 / 盈亏率</span></div>${selected.items.map((item,i)=>`<div class="dg-row"><div class="dg-rowmain"><div class="dg-name">${item[0]}</div><div class="dg-symbol">${item[1]}</div></div><div class="dg-number ${tone(missing&&i===0?null:item[2])}">${money(missing&&i===0?null:item[2],selected.unit)}<div class="dg-rate">${missing&&i===0?'待补齐报价':percent(item[3])}</div></div></div>`).join('')}<p class="dg-note">按账户币种显示，包含今日已清仓标的的当日盈亏。资金转入、转出及买卖本金不计入收益。</p></div>`;
+ }
+ content.insertAdjacentHTML('beforeend','<p class="dg-note">今日为盘中暂估，与首页账户当日盈亏一致。按北京时间归属日期，正式日终快照生成后替换；缺少必要估值时显示「—」。</p>');
+ const active=root.querySelector('[data-tab="'+state.account+'"]');
+ if(active && state.page==='detail'){const strip=root.querySelector('#dg-tabs');strip.scrollLeft=Math.max(0,active.offsetLeft-strip.offsetLeft-24);}
+}
+root.addEventListener('click',event=>{const tab=event.target.closest('[data-tab]'),account=event.target.closest('[data-account]');if(tab){state.account=tab.dataset.tab;render();remember();}else if(account){state.account=account.dataset.account;state.page='detail';render();remember();}else if(event.target.closest('#dg-back')){state.page='home';render();remember();}});
+root.addEventListener('keydown',event=>{const tab=event.target.closest('[data-tab]');if(!tab||!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();const tabs=[...root.querySelectorAll('[data-tab]')],index=tabs.indexOf(tab),next=tabs[(index+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];state.account=next.dataset.tab;render();root.querySelector('[data-tab="'+state.account+'"]').focus();remember();});
+window.addEventListener('openai:set_globals',event=>{const saved=event.detail?.globals?.widgetState?.modelContent;if(saved&&(saved.account==='all'||accounts.some(a=>a.id===saved.account))){state.account=saved.account;state.page=saved.page==='home'?'home':'detail';render();}});
+render();
+if(globalThis.Tweak){const tweak=new Tweak({container:root.querySelector('.dg-app'),onChange:render});tweak.addToggle(state,'missing',{label:'预览报价缺失'});}
+})();
+</script>
+</div>

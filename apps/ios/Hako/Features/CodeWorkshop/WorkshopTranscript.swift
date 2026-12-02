@@ -156,7 +156,30 @@ enum WorkshopArtifactPlacement {
     }
 }
 
+// A head read only satisfies refresh requests already known when it began.
+// In particular, completion arriving during a read needs another head snapshot.
+struct WorkshopHistoryRefresh {
+    private(set) var revision = 0
+    private(set) var pending = false
+
+    mutating func request() { revision += 1; pending = true }
+    mutating func complete(_ startedRevision: Int) {
+        if startedRevision == revision { pending = false }
+    }
+}
+
 enum WorkshopTranscriptMerge {
+    // An accepted in-turn answer still represented by a queue receipt needs
+    // its canonical user item, even if a newer tool row already overlaps cache.
+    static func unresolvedSteers(in entries: [WorkshopEntry], followups: [WorkshopFollowupState]) -> Set<String> {
+        let accepted = Set(followups.filter { $0.state == "steered" }.map(\.id))
+        return Set(entries.filter { $0.kind == "followup" && ($0.state == "steered" || accepted.contains($0.id)) }.map(\.id))
+    }
+
+    static func missingCanonicalUsers(_ ids: Set<String>, in page: [WorkshopEntry]) -> Bool {
+        !ids.isSubset(of: Set(page.filter { $0.role == "user" && $0.kind != "followup" }.map(\.id)))
+    }
+
     // Preserve item/status boundaries, but concatenate adjacent fragments before
     // searching and replacing the corresponding transcript row.
     static func apply(_ events: [WorkshopEntry], entries: inout [WorkshopEntry], streamText: inout [String: String]) {
@@ -187,9 +210,12 @@ enum WorkshopTranscriptMerge {
         return entries.filter { $0.kind != "notice" || !resolved.contains($0.id) }
     }
 
-    static func history(_ existing: [WorkshopEntry], page: [WorkshopEntry]) -> [WorkshopEntry] {
+    static func history(_ existing: [WorkshopEntry], page: [WorkshopEntry], older: Bool = false) -> [WorkshopEntry] {
         let replaced = Set(page.compactMap(\.replacesId))
         var result = existing.filter { !replaced.contains($0.id) }
+        // Anchor a new suffix to its preceding known row. Appending it to the
+        // whole transcript would put an older page after a newer turn/final reply.
+        let precedingAnchor = page.last { candidate in result.contains { $0.id == candidate.id } }?.id
         var nextID: String?
         for entry in page.reversed() {
             if let index = result.firstIndex(where: { $0.id == entry.id }) {
@@ -200,7 +226,10 @@ enum WorkshopTranscriptMerge {
                 } else { result[index] = old.preservingTiming(from: entry) }
             } else if let nextID, let index = result.firstIndex(where: { $0.id == nextID }) {
                 result.insert(entry, at: index)
-            } else { result.append(entry) }
+            } else if let precedingAnchor, let index = result.firstIndex(where: { $0.id == precedingAnchor }) {
+                result.insert(entry, at: index + 1)
+            } else if older { result.insert(entry, at: 0) }
+            else { result.append(entry) }
             nextID = entry.id
         }
         // Canonical history defines turn order. An optimistic queued message
@@ -255,6 +284,10 @@ enum WorkshopTranscriptMerge {
                 let tail = entries.firstIndex(where: { WorkshopTranscriptPresentation.isQueued($0) }) ?? entries.endIndex
                 entries.insert(entry, at: tail)
             } else { entries[index] = entry }
+        } else if let turnID = entry.turnId,
+                  let last = entries.lastIndex(where: { $0.turnId == turnID }) {
+            let boundary = entries[last].kind == "turn" ? last : last + 1
+            entries.insert(entry, at: boundary)
         } else if !WorkshopTranscriptPresentation.isQueued(entry),
                   let tail = entries.firstIndex(where: { WorkshopTranscriptPresentation.isQueued($0) }) {
             entries.insert(entry, at: tail)

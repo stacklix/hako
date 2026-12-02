@@ -43,8 +43,23 @@ import Foundation
         precondition(roundTrip == missing)
         let page = try decoded(StockTradePage<StockTradeRecord>.self, #"{"snapshotId":"snapshot","revision":"rev","publishedAt":"2026-11-24T16:00:00+08:00","dataAsOf":null,"stale":false,"items":[],"nextCursor":null,"total":0}"#)
         precondition(page.dataAsOf == nil && page.nextCursor == nil)
-        let connection = try StockTradeConnection(origin: " HTTPS://TRADE.example.com:443/ ", clientID: " client ").normalized()
-        precondition(connection.origin == "https://trade.example.com" && connection.clientID == "client")
+        let connection = try StockTradeConnection(origin: " HTTPS://TRADE.example.com:443/ ").normalized()
+        precondition(connection.origin == "https://trade.example.com")
+        let dual = try StockTradeConnection(origin: "https://trade.example.com/cerno/", localAddress: "http://192.168.0.10:8004/cerno/", allowHTTP: true).normalized()
+        let localRoute = try dual.route(isLocal: true), publicRoute = try dual.route(isLocal: false)
+        precondition(localRoute.address == "http://192.168.0.10:8004/cerno")
+        precondition(publicRoute.address == "https://trade.example.com/cerno")
+        do { _ = try connection.route(isLocal: true); preconditionFailure("LAN must not fall back to public") }
+        catch StockTradeFailure.localAddressRequired { }
+        let privateOnly = try StockTradeConnection(localAddress: "http://192.168.0.10:8004/cerno", publicEnabled: false, allowHTTP: true).normalized()
+        do { _ = try privateOnly.route(isLocal: false); preconditionFailure("Disabled public connection must not be used") }
+        catch StockTradeFailure.publicConnectionDisabled { }
+        do { _ = try StockTradeConnection(localAddress: "http://192.168.0.10/cerno").normalized(); preconditionFailure("HTTP must require opt-in") }
+        catch StockTradeFailure.configuration { }
+        let metadata = try decoded(StockTradeMeta.self, #"{"apiVersion":"1","timezone":"Asia/Shanghai","auth":{"configured":true,"issuer":"https://hako.test","clientId":"from-backend","applicationOrigin":"https://public.test","refreshSupported":true,"deviceBoundRefresh":true,"sessionAuthority":"cerno"},"features":{}}"#)
+        _ = try metadata.validated(issuer: "https://hako.test")
+        do { _ = try metadata.validated(issuer: "https://other.test"); preconditionFailure("Unrelated Hako issuer accepted") }
+        catch StockTradeFailure.authorizationMismatch { }
         for bad in ["http://trade.example.com", "https://user:password@trade.example.com", "https://trade.example.com/path", "https://trade.example.com?token=secret", "https://trade.example.com#part", "https://trade.example.com:99999"] {
             precondition(StockTradeConnection.httpsOrigin(bad) == nil)
         }

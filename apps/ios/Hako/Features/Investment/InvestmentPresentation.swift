@@ -37,6 +37,16 @@ struct InvestmentPresentation {
         let gain: Decimal?
         let rate: Decimal?
         let gainCNY: Decimal?
+        var assets: [DailyAssetGain] = []
+        var cashGain: Decimal?
+    }
+    struct DailyAssetGain: Identifiable {
+        let id: UUID
+        let name: String
+        let code: String
+        let kindLabel: String
+        let gain: Decimal?
+        let rate: Decimal?
     }
     struct Account {
         var ledger: InvestmentLedger?
@@ -80,14 +90,21 @@ struct InvestmentPresentation {
         confirmedDay = book.lastCompleteSnapshotDay(through: day)
         var liveAccountGains: [UUID: Decimal] = [:]
         var dailyValues: [UUID: InvestmentValuation] = [:]
+        var dailyAssets: [UUID: [DailyAssetGain]] = [:]
+        var dailyCashGains: [UUID: Decimal] = [:]
         for account in book.accounts {
             do {
                 let ledger = try book.ledger(account, through: day, includeRows: true)
-                let previous = book.value(account, on: InvestmentBook.addDays(-1, to: day), requiresDailyPrices: true,
+                let previousDay = InvestmentBook.addDays(-1, to: day)
+                let previousLedger = try book.ledger(account, through: previousDay)
+                let previous = book.value(previousLedger, on: previousDay, requiresDailyPrices: true,
                                           allowsProvisionalUSBaseline: day == InvestmentBook.day())
                 let daily = book.value(ledger, on: day, requiresDailyPrices: day < InvestmentBook.day())
                 dailyValues[account.id] = daily
                 liveAccountGains[account.id] = daily.flatMap { now in previous.map { now.gain - $0.gain } }
+                dailyAssets[account.id] = Self.dailyAssetGains(book: book, account: account, ledger: ledger,
+                                                             previous: previousLedger, on: day)
+                dailyCashGains[account.id] = ledger.cashIncome - previousLedger.cashIncome
                 let valuationDay = book.lastCompleteSnapshotDay(through: day, accountID: account.id)
                 let closing = valuationDay.map { book.closingValuationBook(on: $0) }
                 let closingLedger = valuationDay.flatMap { try? book.ledger(account, through: $0) } ?? (account.earliest == nil ? ledger : nil)
@@ -114,7 +131,8 @@ struct InvestmentPresentation {
             let rate = basis.flatMap { basis in basis > 0 ? gain.map { $0 / basis } : nil }
             return (index, DailyAccountGain(id: account.id, name: account.name, currency: account.currency,
                 isArchived: account.isArchived, gain: gain, rate: rate,
-                gainCNY: gain.flatMap { book.convert($0, from: account.currency, to: .cny, on: day) }))
+                gainCNY: gain.flatMap { book.convert($0, from: account.currency, to: .cny, on: day) },
+                assets: dailyAssets[account.id] ?? [], cashGain: dailyCashGains[account.id]))
         }.sorted { left, right in
             switch (left.1.gainCNY, right.1.gainCNY) {
             case let (a?, b?) where a != b: return a > b
@@ -165,6 +183,44 @@ struct InvestmentPresentation {
                     break
                 }
                 gainUsingInsurancePremiums = gain + adjustment * rate
+            }
+        }
+    }
+
+    private static func dailyAssetGains(book: InvestmentBook, account: InvestmentAccount,
+                                        ledger: InvestmentLedger, previous: InvestmentLedger, on day: Date) -> [DailyAssetGain] {
+        let previousDay = InvestmentBook.addDays(-1, to: day)
+        let events = book.orderedEvents(account, through: day).filter { $0.day == day }
+        let touched = Set(events.compactMap(\.assetID))
+        let ids = Set(ledger.positions.keys).union(previous.positions.keys).union(touched)
+        return ids.compactMap { id -> DailyAssetGain? in
+            guard let asset = book.asset(id) else { return nil }
+            let current = ledger.positions[id] ?? InvestmentPosition()
+            let prior = previous.positions[id] ?? InvestmentPosition()
+            guard current.quantity > 0 || prior.quantity > 0 || touched.contains(id) else { return nil }
+            let currentValue = book.positionValue(current, asset: asset, on: day, requiresDailyPrices: day < InvestmentBook.day())
+            let previousValue = book.positionValue(prior, asset: asset, on: previousDay, requiresDailyPrices: true,
+                                                    allowsProvisionalUSBaseline: day == InvestmentBook.day())
+            let gain = currentValue.flatMap { now in previousValue.map {
+                (now - current.netCost + current.realized) - ($0 - prior.netCost + prior.realized)
+            } }
+            // A sale moves value into cash, so keep yesterday's exposure in the
+            // denominator, including fully closed positions. Purchases add capital.
+            let purchases = events.filter { $0.assetID == id && ($0.kind == .buy || $0.kind == .opening) }
+                .reduce(Decimal.zero) { total, event in
+                    let amount = asset.kind.usesBalance ? event.price : asset.kind.usesMargin ? event.margin * event.quantity :
+                        asset.isStockConnect ? (event.settledAmount ?? 0) : event.price * event.quantity * asset.multiplier
+                    return total + InvestmentPrecision.rounded(amount + (event.fee ?? 0))
+                }
+            let basis = previousValue.map { $0 + purchases }
+            return DailyAssetGain(id: id, name: asset.name, code: asset.code, kindLabel: asset.kindLabel, gain: gain,
+                                  rate: basis.flatMap { basis in basis > 0 ? gain.map { $0 / basis } : nil })
+        }.sorted { left, right in
+            switch (left.gain, right.gain) {
+            case let (a?, b?) where a != b: return a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return left.code == right.code ? left.id.uuidString < right.id.uuidString : left.code < right.code
             }
         }
     }

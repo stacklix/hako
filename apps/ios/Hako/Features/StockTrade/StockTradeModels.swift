@@ -125,7 +125,7 @@ struct StockTradeRun: Decodable, Sendable {
 }
 
 struct StockTradeMeta: Decodable, Sendable {
-    struct Auth: Decodable, Sendable {
+    struct Auth: Decodable, Equatable, Sendable {
         let configured: Bool
         let issuer, clientId, applicationOrigin: String
         let refreshSupported, deviceBoundRefresh: Bool
@@ -134,6 +134,18 @@ struct StockTradeMeta: Decodable, Sendable {
     let apiVersion, timezone: String
     let auth: Auth
     let features: [String: StockTradeValue]
+
+    func validated(issuer: String) throws -> Self {
+        guard auth.configured else { throw StockTradeFailure.api(status: 503, code: "auth_not_configured", requestID: "", retryable: false) }
+        guard apiVersion == "1", timezone == "Asia/Shanghai", auth.refreshSupported,
+              auth.deviceBoundRefresh, auth.sessionAuthority == "cerno",
+              !auth.clientId.isEmpty, auth.clientId.utf8.count <= 256,
+              !auth.clientId.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
+              StockTradeConnection.httpsOrigin(auth.applicationOrigin) != nil,
+              let expectedIssuer = StockTradeConnection.httpsOrigin(issuer),
+              StockTradeConnection.httpsOrigin(auth.issuer) == expectedIssuer else { throw StockTradeFailure.authorizationMismatch }
+        return self
+    }
 }
 
 struct StockTradeBar: Decodable, Equatable, Identifiable, Sendable {
@@ -226,30 +238,59 @@ struct StockTradeLoginStart: Decodable, Sendable {
     let loginId, requestId, issuer, clientId, application, applicationOrigin, nonce, expiresAt, codeChallenge, codeChallengeMethod: String
 }
 
-struct StockTradeConnection: Codable, Equatable, Sendable {
+struct StockTradeConnection: Codable, Hashable, Sendable {
     var origin = ""
-    var clientID = ""
+    var localAddress: String?
+    var publicEnabled: Bool?
+    var allowHTTP: Bool?
+    var usesPublicConnection: Bool { publicEnabled ?? !origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var identityBase: String { origin.isEmpty ? (localAddress ?? "") : origin }
     func normalized() throws -> Self {
-        guard let origin = Self.httpsBaseURL(origin.trimmingCharacters(in: .whitespacesAndNewlines)),
-              !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StockTradeFailure.configuration }
-        return Self(origin: origin, clientID: clientID.trimmingCharacters(in: .whitespacesAndNewlines))
+        var result = self
+        let publicText = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        if publicText.isEmpty { result.origin = "" }
+        else {
+            guard let value = Self.httpsBaseURL(publicText) else { throw StockTradeFailure.configuration }
+            result.origin = value
+        }
+        let localText = (localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if localText.isEmpty { result.localAddress = nil }
+        else {
+            guard let value = Self.baseURL(localText, allowHTTP: allowHTTP == true) else { throw StockTradeFailure.configuration }
+            result.localAddress = value
+        }
+        guard (!usesPublicConnection || !result.origin.isEmpty), usesPublicConnection || result.localAddress != nil else { throw StockTradeFailure.configuration }
+        return result
     }
-    // The persisted address includes the application path. Authorization still
-    // binds to the HTTPS origin and the separately configured client ID.
-    var applicationOrigin: String? {
-        guard let base = Self.httpsBaseURL(origin.trimmingCharacters(in: .whitespacesAndNewlines)),
-              var parts = URLComponents(string: base) else { return nil }
-        parts.percentEncodedPath = ""
-        return parts.string.flatMap(Self.httpsOrigin)
+    func route(isLocal: Bool) throws -> StockTradeRoute {
+        let value = try normalized()
+        if isLocal {
+            guard let address = value.localAddress else { throw StockTradeFailure.localAddressRequired }
+            return StockTradeRoute(address: address, local: true)
+        }
+        guard value.usesPublicConnection else { throw StockTradeFailure.publicConnectionDisabled }
+        return StockTradeRoute(address: value.origin, local: false)
     }
     static func httpsBaseURL(_ text: String) -> String? {
+        baseURL(text, allowHTTP: false)
+    }
+    static func baseURL(_ text: String, allowHTTP: Bool) -> String? {
         guard !text.contains(where: { $0.isWhitespace || $0.isNewline }), !text.contains("\\"),
               var parts = URLComponents(string: text), parts.query == nil, parts.fragment == nil else { return nil }
         var path = parts.percentEncodedPath
         guard !path.contains("//") else { return nil }
         if path.hasSuffix("/") { path.removeLast() }
         parts.percentEncodedPath = ""
-        guard let root = parts.string.flatMap(Self.httpsOrigin) else { return nil }
+        let root: String
+        if parts.scheme?.lowercased() == "http", allowHTTP,
+           let host = parts.host?.lowercased(), !host.isEmpty, parts.user == nil, parts.password == nil,
+           parts.port.map({ (1...65535).contains($0) }) ?? true {
+            let address = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+            root = "http://" + address + (parts.port == nil || parts.port == 80 ? "" : ":\(parts.port!)")
+        } else {
+            guard let value = parts.string.flatMap(Self.httpsOrigin) else { return nil }
+            root = value
+        }
         if path.isEmpty { return root }
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         var segments: [String] = []
@@ -273,6 +314,11 @@ struct StockTradeConnection: Codable, Equatable, Sendable {
     }
 }
 
+struct StockTradeRoute: Hashable, Sendable {
+    let address: String
+    let local: Bool
+}
+
 enum StockTradeTime {
     static func date(_ text: String) -> Date? {
         let f = ISO8601DateFormatter()
@@ -289,10 +335,14 @@ enum StockTradeTime {
 
 enum StockTradeFailure: Error, LocalizedError {
     case configuration, invalidResponse, sessionRequired, changedContext, requestInterrupted
+    case localAddressRequired, publicConnectionDisabled, authorizationMismatch
     case api(status: Int, code: String, requestID: String, retryable: Bool)
     var errorDescription: String? {
         switch self {
-        case .configuration: "请填写有效的 HTTPS 后端基础地址和 Hako 应用 ID；不要包含账号、查询参数、片段或路径跳转。"
+        case .configuration: "请填写有效的公网 HTTPS 或内网地址；内网 HTTP 需开启不加密连接。地址不要包含账号、查询参数、片段或路径跳转。"
+        case .localAddressRequired: "当前处于可信内网，请先配置 Cerno 内网地址；不会改用公网。"
+        case .publicConnectionDisabled: "当前不在可信内网，公网连接未启用；请开启公网连接或连接可信内网。"
+        case .authorizationMismatch: "后台授权配置与当前 Hako 服务器或已连接的 Cerno 应用不一致，已停止使用会话凭据。"
         case .invalidResponse: "Cerno 响应与接口契约不符，已停止使用这份数据。"
         case .sessionRequired: "Cerno 会话已失效，请重新使用 Hako 登录。"
         case .changedContext: "账号或连接已切换，请重新进入。"

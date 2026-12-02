@@ -37,6 +37,8 @@ struct InvestmentProfitCalendarData: Sendable {
     }
 
     let start: Date
+    let today: Date
+    let hasConfirmedToday: Bool
     let dailyGains: [Date: Decimal]
     let months: [Month]
     let summary: Summary
@@ -44,9 +46,11 @@ struct InvestmentProfitCalendarData: Sendable {
     init(book: InvestmentBook, yearContaining date: Date, today: Date) {
         let calendar = InvestmentBook.calendar
         let today = InvestmentBook.day(today)
+        self.today = today
+        hasConfirmedToday = book.dailySnapshots?.values[today]?.valueUSD != nil
         let year = calendar.dateInterval(of: .year, for: date)!
         start = year.start
-        let confirmedEnd = book.dailySnapshots?.values[today]?.valueUSD != nil ? today : InvestmentBook.addDays(-1, to: today)
+        let confirmedEnd = hasConfirmedToday ? today : InvestmentBook.addDays(-1, to: today)
         let end = min(confirmedEnd, InvestmentBook.addDays(-1, to: year.end))
         // One local replay for the entire year; changing the selected month/day
         // reuses these results and never starts a market data request.
@@ -80,5 +84,13 @@ struct InvestmentProfitCalendarData: Sendable {
             return Month(start: first, end: last, number: offset + 1, summary: summarize(from: first, through: last))
         }
         summary = summarize(from: year.start, through: end)
+    }
+
+    func isProvisional(_ day: Date) -> Bool {
+        day == today && !hasConfirmedToday && InvestmentBook.calendar.isDate(today, equalTo: start, toGranularity: .year)
+    }
+
+    func displayedGain(on day: Date, todayEstimate: Decimal?) -> Decimal? {
+        isProvisional(day) ? todayEstimate : dailyGains[day]
     }
 }

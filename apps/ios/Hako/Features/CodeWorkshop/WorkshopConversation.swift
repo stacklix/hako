@@ -97,7 +97,8 @@ import Combine
         }
     }
     private var catalogHint: WorkshopSession?
-    private var needsHistoryRefresh = false
+    private var historyRefresh = WorkshopHistoryRefresh()
+    private var needsHistoryRefresh: Bool { historyRefresh.pending }
     var connectionVerified: Bool {
         hasVerifiedSync || (threadId == nil && !models.isEmpty && modelError == nil)
     }
@@ -309,7 +310,7 @@ import Combine
             ["threadId": threadId, "applicationId": application.id, "planId": preview.id])
         guard scope == store.scope, self.threadId == result.threadId else { throw CancellationError() }
         observeAccess(result.access)
-        if result.released { error = nil; takeoverNotice = result.message; needsHistoryRefresh = true }
+        if result.released { error = nil; takeoverNotice = result.message; historyRefresh.request() }
         return result
     }
 
@@ -417,7 +418,7 @@ import Combine
         if WorkshopWatchStep.catalogNeedsSynchronization(previous: catalogHint, current: session,
             operationId: operationId, operationActive: operation?.active == true, completionId: latestCompletionID) {
             lastVerifiedAt = nil
-            needsHistoryRefresh = true
+            historyRefresh.request()
             eventStream?.cancel()
         }
         catalogHint = session
@@ -429,7 +430,7 @@ import Combine
         // connection failure on this visit. Keep receipts and uncertain results.
         if connectionIssue != nil {
             connectionIssue = nil
-            needsHistoryRefresh = true
+            historyRefresh.request()
         }
     }
 
@@ -606,10 +607,12 @@ import Combine
         await restoreTranscript()
         guard !Task.isCancelled, let threadId, !loadingHistory, scope == store.scope else { return false }
         loadingHistory = true
+        let refreshRevision = historyRefresh.revision
         defer { loadingHistory = false }
         do {
             let originalOperation = operationId
             let existingIDs = Set(entries.filter { $0.kind != "followup" }.map(\.id))
+            let unresolvedSteers = WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups)
             let previousCursor = historyCursor
             var params: [String: Any] = ["threadId": threadId]
             if more { params["cursor"] = historyCursor }
@@ -630,7 +633,8 @@ import Combine
             // Fill a gap since the cached tail, or skip older pages already in the cache.
             while let cursor = result.nextCursor, pages < 32,
                   more ? result.entries.allSatisfy({ existingIDs.contains($0.id) }) :
-                    (page.isEmpty || (!existingIDs.isEmpty && !page.contains(where: { existingIDs.contains($0.id) }))) {
+                    (page.isEmpty || (!existingIDs.isEmpty && !page.contains(where: { existingIDs.contains($0.id) })) ||
+                     WorkshopTranscriptMerge.missingCanonicalUsers(unresolvedSteers, in: page)) {
                 try Task.checkCancellation()
                 let next: WorkshopHistory = try await store.call(agent, "history.read", ["threadId": threadId, "cursor": cursor])
                 guard scope == store.scope, next.threadId == threadId, next.nextCursor != cursor else { break }
@@ -638,7 +642,7 @@ import Combine
                 newestArtifacts += next.artifacts.filter { artifact in !newestArtifacts.contains(where: { $0.id == artifact.id }) }
             }
             guard scope == store.scope else { return false }
-            entries = WorkshopTranscriptMerge.history(entries, page: page)
+            entries = WorkshopTranscriptMerge.history(entries, page: page, older: more)
             if more {
                 historyCursor = result.nextCursor
             } else {
@@ -676,6 +680,7 @@ import Combine
                 }
             }
             if !more, !uncertain, operationId == nil || observedTerminal == operationId { lastVerifiedAt = .now }
+            if !more { historyRefresh.complete(refreshRevision) }
             saveTranscript()
             return true
         } catch { readFailed(error); return false }
@@ -766,11 +771,10 @@ import Combine
         if let operationId {
             do {
                 if operationId != previousOperation { try await poll(operationId) }
-                needsHistoryRefresh = !loadedHistory
+                if !loadedHistory { historyRefresh.request() }
             }
             catch { readFailed(error) }
         } else {
-            needsHistoryRefresh = false
             // External conversations have no operation stream to confirm recovery.
             // A successful history read is their complete connection check.
             if loadedHistory { clearConnectionIssue() }
@@ -821,7 +825,7 @@ import Combine
             }
             operationId = nil; operation = nil; approvals = []; followups = []
             observedTerminal = nil; eventCursor = 0; streamText = [:]; hasMoreEvents = false
-            uncertain = false; needsHistoryRefresh = true
+            uncertain = false; historyRefresh.request()
             clearConnectionIssue()
             error = "电脑端找不到这条任务记录，发送结果尚未确认。请核对会话历史；原消息已保留，不会自动重发。"
             saveTranscript()
@@ -838,6 +842,9 @@ import Combine
         if uncertain { uncertain = false }
         if cachedAt != nil { cachedAt = nil }
         let nextFollowups = WorkshopFollowupState.merging(result.followups, into: followups)
+        let newlyAcceptedSteers = Set(nextFollowups.filter { next in
+            next.state == "steered" && !followups.contains { $0.id == next.id && $0.state == "steered" }
+        }.map(\.id))
         if followups != nextFollowups { followups = nextFollowups }
         if let receipt, receipt.id == id {
             outbox.acknowledge(id)
@@ -858,6 +865,10 @@ import Combine
             }
         }
         if entries != nextEntries { entries = nextEntries }
+        if !needsHistoryRefresh, !newlyAcceptedSteers.isDisjoint(with:
+            WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups)) {
+            historyRefresh.request()
+        }
         hasMoreEvents = result.hasMore && result.cursor > eventCursor
         eventCursor = result.cursor
         if approvals != result.approvals { approvals = result.approvals }
@@ -889,8 +900,8 @@ import Combine
                 state: result.operation.state, followups: followups)
             saveTranscript()
             if firstTerminalObservation {
-                if !loadingHistory, result.operation.state == "completed" || result.operation.state == "interrupted" {
-                    needsHistoryRefresh = true
+                if result.operation.state == "completed" || result.operation.state == "interrupted" {
+                    historyRefresh.request()
                 }
                 // The conversation is already verified. Catalog I/O must not
                 // delay the foreground result or duplicate history in flight.
@@ -1176,7 +1187,7 @@ import Combine
         guard !Task.isCancelled, scope == store.scope, !WorkshopReadIssue.isCancellation(failure) else { return }
         lastVerifiedAt = nil
         hasMoreEvents = false
-        if WorkshopReadIssue.isMissingOperation(failure) { needsHistoryRefresh = true }
+        if WorkshopReadIssue.isMissingOperation(failure) { historyRefresh.request() }
         syncFailureStarted = syncFailureStarted ?? .now
         syncFailureCount += 1
         let code = WorkshopSocketDiagnostics.error(failure)
@@ -1190,7 +1201,7 @@ import Combine
         if let message = WorkshopReadIssue.message(for: failure) {
             error = nil
             connectionIssue = message
-            needsHistoryRefresh = true
+            historyRefresh.request()
         } else { error = failure.localizedDescription }
     }
 
@@ -1260,9 +1271,11 @@ import Combine
     }
 
     private func acceptFollowup(_ result: WorkshopFollowupReply) {
+        let newlySteered = result.state == "steered" && !followups.contains { $0.id == result.id && $0.state == "steered" }
         followups = WorkshopFollowupState.merging([result.status], into: followups)
         guard followups.first(where: { $0.id == result.id }) == result.status else { return }
         apply(result.entry)
+        if newlySteered { historyRefresh.request() }
         saveTranscript()
     }
 
