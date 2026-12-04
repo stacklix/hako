@@ -6,14 +6,23 @@ struct BuildCenterApplicationView: View {
     @ObservedObject private var store = BuildCenterStore.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @State private var source = BuildCenterSource.service
+    @State private var source: BuildCenterSource
     @State private var visible = false
     @State private var expanded = false
     @State private var expandedWorkflows: Set<String> = []
+    @State private var selectedWorkflowID: String
     @State private var editing = false
     @State private var selectedTask: TaskRoute?
     @State private var alertMessage: String?
     @State private var handledNotice = false
+
+    init(initialApplication: BuildCenterApplication, noticeTaskID: String? = nil,
+         initialSource: BuildCenterSource? = nil) {
+        self.initialApplication = initialApplication
+        self.noticeTaskID = noticeTaskID
+        _source = State(initialValue: initialSource ?? initialApplication.sources.first ?? .service)
+        _selectedWorkflowID = State(initialValue: initialApplication.githubWorkflows.first!.id)
+    }
 
     private enum TaskRoute: Identifiable {
         case service(ServiceBuildTask), github(BuildStatusClient.Run, BuildCenterGitHubWorkflow)
@@ -28,6 +37,9 @@ struct BuildCenterApplicationView: View {
     private var temporary: Bool { !store.applications.contains { $0.id == initialApplication.id } }
     private var state: BuildCenterSourceState { store.state(application, source) }
     private var serviceState: BuildCenterSourceState { store.state(application, .service) }
+    private var selectedGitHubBuild: BuildCenterGitHubState? {
+        state.githubBuilds?.first { $0.id == selectedWorkflowID } ?? state.githubBuilds?.first
+    }
 
     var body: some View {
         ScrollView {
@@ -47,6 +59,7 @@ struct BuildCenterApplicationView: View {
                     BuildCenterErrorText(message: "请先在应用与来源中配置构建服务。")
                 } else {
                     publication
+                    if source == .github && application.githubWorkflows.count > 1 { workflowTabs }
                     sectionTitle("当前构建")
                     currentBuilds
                     sectionTitle("最近构建")
@@ -115,6 +128,28 @@ struct BuildCenterApplicationView: View {
         }
     }
 
+    private var workflowTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(application.githubWorkflows) { workflow in
+                let selected = selectedWorkflowID == workflow.id
+                Button { selectedWorkflowID = workflow.id } label: {
+                    VStack(spacing: 0) {
+                        Text(workflow.name)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.primary : Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        Capsule().fill(selected ? Color.primary : Color.clear)
+                            .frame(height: 2).padding(.horizontal, 16)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(workflow.name) 构建")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
     private var publication: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -159,17 +194,14 @@ struct BuildCenterApplicationView: View {
         if source == .service, let snapshot = state.local {
             if snapshot.active.isEmpty { emptyBuilds("暂无进行中的构建") }
             else { ForEach(snapshot.active) { task in serviceRow(task, current: true) } }
-        } else if source == .github, let builds = state.githubBuilds {
-            ForEach(builds) { build in
-                VStack(alignment: .leading, spacing: 8) {
-                    if application.isBuiltin { sectionTitle(build.workflow.name) }
-                    if let runs = build.runs {
-                        let active = runs.filter(\.isActive)
-                        if active.isEmpty { emptyBuilds("暂无进行中的构建") }
-                        else { ForEach(active) { githubRow($0, workflow: build.workflow) } }
-                    } else { emptyBuilds(build.error == nil ? "正在读取构建进度…" : "构建进度暂不可用") }
-                    if let error = build.error { BuildCenterErrorText(message: error) }
-                }
+        } else if source == .github, let build = selectedGitHubBuild {
+            VStack(alignment: .leading, spacing: 8) {
+                if let runs = build.runs {
+                    let active = runs.filter(\.isActive)
+                    if active.isEmpty { emptyBuilds("暂无进行中的构建") }
+                    else { ForEach(active) { githubRow($0, workflow: build.workflow) } }
+                } else { emptyBuilds(build.error == nil ? "正在读取构建进度…" : "构建进度暂不可用") }
+                if let error = build.error { BuildCenterErrorText(message: error) }
             }
         } else { emptyBuilds(state.buildError == nil ? "正在读取构建进度…" : "构建进度暂不可用") }
     }
@@ -186,31 +218,26 @@ struct BuildCenterApplicationView: View {
                     historyToggle(snapshot.history.count)
                 }.buildCenterCard()
             }
-        } else if source == .github, let builds = state.githubBuilds {
-            ForEach(builds) { build in
-                VStack(alignment: .leading, spacing: 8) {
-                    if application.isBuiltin { sectionTitle(build.workflow.name) }
-                    if let runs = build.runs {
-                        let history = runs.filter { !$0.isActive }
-                        if history.isEmpty { emptyBuilds("暂无历史构建") }
-                        else {
-                            VStack(spacing: 0) {
-                                ForEach(Array(history.prefix(expandedWorkflows.contains(build.id) ? 10 : 3).enumerated()), id: \.element.id) { index, run in
-                                    if index > 0 { Divider().padding(.horizontal, 15) }
-                                    githubRow(run, workflow: build.workflow)
-                                }
-                                if history.count > 3 {
-                                    Divider().padding(.horizontal, 15)
-                                    Button(expandedWorkflows.contains(build.id) ? "收起" : "查看全部 \(min(history.count, 10)) 条记录") {
-                                        if !expandedWorkflows.insert(build.id).inserted { expandedWorkflows.remove(build.id) }
-                                    }
-                                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                            }.buildCenterCard()
+        } else if source == .github, let build = selectedGitHubBuild {
+            if let runs = build.runs {
+                let history = runs.filter { !$0.isActive }
+                if history.isEmpty { emptyBuilds("暂无历史构建") }
+                else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(history.prefix(expandedWorkflows.contains(build.id) ? 10 : 3).enumerated()), id: \.element.id) { index, run in
+                            if index > 0 { Divider().padding(.horizontal, 15) }
+                            githubRow(run, workflow: build.workflow)
                         }
-                    } else { emptyBuilds(build.error == nil ? "正在读取构建记录…" : "构建记录暂不可用") }
+                        if history.count > 3 {
+                            Divider().padding(.horizontal, 15)
+                            Button(expandedWorkflows.contains(build.id) ? "收起" : "查看全部 \(min(history.count, 10)) 条记录") {
+                                if !expandedWorkflows.insert(build.id).inserted { expandedWorkflows.remove(build.id) }
+                            }
+                            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                    }.buildCenterCard()
                 }
-            }
+            } else { emptyBuilds(build.error == nil ? "正在读取构建记录…" : "构建记录暂不可用") }
         } else { emptyBuilds(state.buildError == nil ? "正在读取构建记录…" : "构建记录暂不可用") }
     }
 
