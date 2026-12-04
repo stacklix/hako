@@ -35,8 +35,8 @@ struct ApplicationNotificationRegistryTests {
                 return Preview(notice: notice, onOpen: onOpen)
             })
         precondition(created == 0 && previews == 0, "Registration must not create runtime or preview objects")
-        precondition(!registry.isViewing("notice", for: .settings))
-        precondition(registry.preview(for: "notice", destination: .settings, onOpen: {}) == nil)
+        precondition(!registry.isViewing("notice", for: .builds))
+        precondition(registry.preview(for: "notice", destination: .builds, onOpen: {}) == nil)
         precondition(created == 0 && previews == 0, "An unrelated destination must not invoke child callbacks")
 
         precondition(!registry.isViewing("notice", for: .codeWorkshop))
