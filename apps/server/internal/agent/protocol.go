@@ -66,16 +66,17 @@ func (request Request) envelope(id string) map[string]json.RawMessage {
 
 type Message struct {
 	Reply
-	Type         string          `json:"type"`
-	ID           string          `json:"id,omitempty"`
-	Method       string          `json:"method,omitempty"`
-	Version      int             `json:"version,omitempty"`
-	Username     string          `json:"username,omitempty"`
-	KeyID        string          `json:"keyId,omitempty"`
-	Signature    string          `json:"signature,omitempty"`
-	Params       json.RawMessage `json:"params,omitempty"`
-	Capabilities []Capability    `json:"capabilities,omitempty"`
-	SSHTunnel    bool            `json:"sshTunnel,omitempty"`
-	Data         []byte          `json:"data,omitempty"`
-	Payload      json.RawMessage `json:"-"`
+	Type             string          `json:"type"`
+	ID               string          `json:"id,omitempty"`
+	Method           string          `json:"method,omitempty"`
+	Version          int             `json:"version,omitempty"`
+	Username         string          `json:"username,omitempty"`
+	KeyID            string          `json:"keyId,omitempty"`
+	Signature        string          `json:"signature,omitempty"`
+	Params           json.RawMessage `json:"params,omitempty"`
+	Capabilities     []Capability    `json:"capabilities,omitempty"`
+	TerminalProtocol int             `json:"terminalProtocol,omitempty"`
+	Kind             int             `json:"kind,omitempty"`
+	Data             []byte          `json:"data,omitempty"`
+	Payload          json.RawMessage `json:"-"`
 }

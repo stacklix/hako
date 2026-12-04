@@ -1,252 +1,125 @@
 package server
 
 import (
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
-	"crypto/rand"
-	"errors"
-	"io"
-	"net"
+	"bytes"
 	"net/http"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
-	"golang.org/x/crypto/ssh"
-
 	"hako/server/internal/agent"
 )
 
-func TestConsoleSSHRelaysPowerShell(t *testing.T) {
-	t.Run("pinned host", func(t *testing.T) { testConsoleSSH(t, "pinned") })
-	t.Run("wrong host key", func(t *testing.T) { testConsoleSSH(t, "mismatch") })
-	t.Run("first connection", func(t *testing.T) { testConsoleSSH(t, "discovery") })
+func readTerminalMessage(t *testing.T, ws *websocket.Conn, kind int, expected []byte) {
+	t.Helper()
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	actualKind, data, err := ws.ReadMessage()
+	if err != nil || actualKind != kind || !bytes.Equal(data, expected) {
+		t.Fatalf("terminal transport mismatch: kind=%d bytes=%d error=%v", actualKind, len(data), err)
+	}
 }
 
-func testConsoleSSH(t *testing.T, mode string) {
+func TestConsoleSSHIsAuthenticatedOpaqueMultiplexedTransport(t *testing.T) {
 	f := newFixture(t, true)
 	const path = "/ws/console/agents/terminal/PC"
 	if ws, response, err := dialConsoleAgentSocket(f, path, false, ""); err == nil || response == nil || response.StatusCode != http.StatusUnauthorized {
 		if ws != nil {
 			ws.Close()
 		}
-		t.Fatalf("terminal accepted an unauthenticated request: %v, %v", response, err)
+		t.Fatal("terminal accepted an unauthenticated request")
 	} else {
 		response.Body.Close()
 	}
 	peer := f.connectAgentFeatures("PC", false, true)
-	console, _, err := dialConsoleAgentSocket(f, path, true, "")
+	first, _, err := dialConsoleAgentSocket(f, path, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer console.Close()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	defer first.Close()
+	readTerminalMessage(t, first, websocket.TextMessage, []byte("terminal_transport_ready"))
+	opening1 := readAgentFrame[agent.SSHFrame](t, peer)
+	second, _, err := dialConsoleAgentSocket(f, path, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
+	defer second.Close()
+	readTerminalMessage(t, second, websocket.TextMessage, []byte("terminal_transport_ready"))
+	opening2 := readAgentFrame[agent.SSHFrame](t, peer)
+	if opening1.Type != "ssh_open" || opening2.Type != "ssh_open" || opening1.ID == "" || opening1.ID == opening2.ID {
+		t.Fatal("terminal sessions did not receive independent stream IDs")
 	}
-	var passwordReceived atomic.Bool
-	config := &ssh.ServerConfig{
-		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
-			passwordReceived.Store(true)
-			if meta.User() != "windows-user" || string(password) != "fixture-password" {
-				return nil, errors.New("invalid SSH credentials")
-			}
-			return nil, nil
-		},
-	}
-	// OpenSSH can advertise several host keys. Prefer the Ed25519 key shown by
-	// the device setup instructions even when an ECDSA key is also available.
-	alternateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	alternate, err := ssh.NewSignerFromKey(alternateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.AddHostKey(alternate)
-	config.AddHostKey(signer)
-	local, host := net.Pipe()
-	defer local.Close()
-	defer host.Close()
-	_ = host.SetDeadline(time.Now().Add(10 * time.Second))
-	go serveTestSSH(host, config)
-	readConsole := func(expectedKind int, expected string) {
-		t.Helper()
-		_ = console.SetReadDeadline(time.Now().Add(5 * time.Second))
-		kind, data, err := console.ReadMessage()
-		if err != nil || kind != expectedKind || string(data) != expected {
-			t.Fatalf("expected SSH frame %q, got kind %d %q (%v)", expected, kind, data, err)
+	// Deliberately not valid SSH settings: the relay must not interpret business
+	// data, including unknown JSON fields, wrong field types or non-JSON text.
+	for _, payload := range [][]byte{[]byte(`{"host":42,"password":false,"future":{"x":1}}`), []byte("opaque-device-command")} {
+		if first.WriteMessage(websocket.TextMessage, payload) != nil {
+			t.Fatal("console write failed")
+		}
+		frame := readAgentFrame[agent.SSHFrame](t, peer)
+		if frame.ID != opening1.ID || frame.Kind != websocket.TextMessage || !bytes.Equal(frame.Data, payload) {
+			t.Fatal("terminal business payload was interpreted or routed to another session")
 		}
 	}
-	readConsole(websocket.TextMessage, "ssh_login")
-	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
-	if mode == "mismatch" {
-		fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	} else if mode == "discovery" {
-		fingerprint = ""
+	for _, sample := range []struct {
+		target *websocket.Conn
+		id     string
+		data   []byte
+	}{
+		{first, opening1.ID, []byte("independent-one\x1b[31m")},
+		{second, opening2.ID, []byte("independent-two\r\n")},
+	} {
+		writeAgentFrame(t, peer, agent.SSHFrame{Type: "ssh_data", ID: sample.id, Kind: websocket.BinaryMessage, Data: sample.data})
+		readTerminalMessage(t, sample.target, websocket.BinaryMessage, sample.data)
 	}
-	writeAgentFrame(t, console, sshTerminalLogin{
-		sshTerminalSize: sshTerminalSize{Columns: 80, Rows: 24},
-		Username:        "windows-user", Password: "fixture-password", Fingerprint: fingerprint,
-	})
-	open := readAgentFrame[agent.SSHFrame](t, peer)
-	if open.Type != "ssh_open" || open.ID == "" {
-		t.Fatalf("unexpected agent tunnel request: %+v", open)
+	offer := []byte(`{"type":"ssh_host_key","fingerprint":"SHA256:opaque-device-value"}`)
+	writeAgentFrame(t, peer, agent.SSHFrame{Type: "ssh_data", ID: opening2.ID, Kind: websocket.TextMessage, Data: offer})
+	readTerminalMessage(t, second, websocket.TextMessage, offer)
+	first.Close()
+	closing := readAgentFrame[agent.SSHFrame](t, peer)
+	if closing.Type != "ssh_close" || closing.ID != opening1.ID {
+		t.Fatal("closing one terminal closed another stream")
 	}
-	closed := make(chan error, 1)
-	go func() {
-		defer local.Close()
-		for {
-			var frame agent.SSHFrame
-			if err := peer.ReadJSON(&frame); err != nil {
-				closed <- err
-				return
-			}
-			if frame.ID != open.ID || (frame.Type != "ssh_close" && frame.Type != "ssh_data") {
-				closed <- errors.New("unexpected tunnel frame")
-				return
-			}
-			if frame.Type == "ssh_close" {
-				closed <- nil
-				return
-			}
-			if _, err := local.Write(frame.Data); err != nil {
-				closed <- err
-				return
-			}
-		}
-	}()
-	go func() {
-		buf := make([]byte, agent.SSHChunk)
-		for {
-			n, err := local.Read(buf)
-			if n > 0 && peer.WriteJSON(agent.SSHFrame{Type: "ssh_data", ID: open.ID, Data: buf[:n]}) != nil {
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	if mode == "pinned" {
-		readConsole(websocket.TextMessage, "ssh_ready")
-		readConsole(websocket.BinaryMessage, "PS> ")
-		if err := console.WriteMessage(websocket.BinaryMessage, []byte("pwd\r")); err != nil {
-			t.Fatal(err)
-		}
-		readConsole(websocket.BinaryMessage, "pwd\r")
-	} else if mode == "mismatch" {
-		readConsole(websocket.TextMessage, "ssh_host_key_mismatch")
-	} else {
-		var offer struct {
-			Type        string `json:"type"`
-			Fingerprint string `json:"fingerprint"`
-		}
-		if err := console.ReadJSON(&offer); err != nil {
-			t.Fatal(err)
-		}
-		if offer.Type != "ssh_host_key" || offer.Fingerprint != ssh.FingerprintSHA256(signer.PublicKey()) {
-			t.Fatalf("incorrect host key offer: %+v", offer)
-		}
-		if _, _, err := console.ReadMessage(); err == nil {
-			t.Fatal("discovery kept the terminal open before confirmation")
-		}
+	if second.WriteMessage(websocket.BinaryMessage, []byte("pwd\r")) != nil {
+		t.Fatal("remaining terminal was disconnected")
 	}
-	console.Close()
-	select {
-	case err := <-closed:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("agent tunnel remained open after console disconnected")
-	}
-	if mode != "pinned" && passwordReceived.Load() {
-		t.Fatal("SSH password sent to an unverified host")
-	}
-	if mode == "discovery" {
-		// The user may spend any amount of time reviewing the fingerprint.
-		// Probe completion must release the device's single terminal slot.
-		next, _, err := dialConsoleAgentSocket(f, path, true, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer next.Close()
-		_ = next.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if _, _, err := next.ReadMessage(); err != nil {
-			t.Fatal(err)
-		}
-		writeAgentFrame(t, next, sshTerminalLogin{
-			sshTerminalSize: sshTerminalSize{Columns: 80, Rows: 24},
-			Username:        "windows-user", Password: "fixture-password", Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
-		})
-		_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if frame := readAgentFrame[agent.SSHFrame](t, peer); frame.Type != "ssh_open" || frame.ID == open.ID {
-			t.Fatalf("probe did not release terminal slot: %+v", frame)
-		}
+	frame := readAgentFrame[agent.SSHFrame](t, peer)
+	if frame.ID != opening2.ID || frame.Kind != websocket.BinaryMessage || string(frame.Data) != "pwd\r" {
+		t.Fatal("remaining stream lost input")
 	}
 }
 
-func TestSSHLoginFingerprintValidation(t *testing.T) {
-	login := sshTerminalLogin{
-		sshTerminalSize: sshTerminalSize{Columns: 80, Rows: 24},
-		Username:        "windows-user", Password: "fixture-password",
-	}
-	for _, fingerprint := range []string{"", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"} {
-		login.Fingerprint = fingerprint
-		if !login.valid() {
-			t.Fatalf("valid fingerprint rejected: %q", fingerprint)
+func TestConsoleSSHConcurrentLimitAndSlotRelease(t *testing.T) {
+	f := newFixture(t, true)
+	peer := f.connectAgentFeatures("PC", false, true)
+	var sessions []*websocket.Conn
+	for i := 0; i < agent.MaxSSHSessions; i++ {
+		ws, _, err := dialConsoleAgentSocket(f, "/ws/console/agents/terminal/PC", true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, ws)
+		defer ws.Close()
+		readTerminalMessage(t, ws, websocket.TextMessage, []byte("terminal_transport_ready"))
+		if frame := readAgentFrame[agent.SSHFrame](t, peer); frame.Type != "ssh_open" {
+			t.Fatal("missing stream open")
 		}
 	}
-	for _, fingerprint := range []string{" ", "SHA256:bad", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "MD5:abcd"} {
-		login.Fingerprint = fingerprint
-		if login.valid() {
-			t.Fatalf("malformed fingerprint accepted: %q", fingerprint)
-		}
-	}
-}
-
-func serveTestSSH(host net.Conn, config *ssh.ServerConfig) {
-	conn, channels, requests, err := ssh.NewServerConn(host, config)
+	blocked, _, err := dialConsoleAgentSocket(f, "/ws/console/agents/terminal/PC", true, "")
 	if err != nil {
-		return
+		t.Fatal(err)
 	}
-	defer conn.Close()
-	go ssh.DiscardRequests(requests)
-	request, ok := <-channels
-	if !ok || request.ChannelType() != "session" {
-		return
+	defer blocked.Close()
+	readTerminalMessage(t, blocked, websocket.TextMessage, []byte("ssh_busy"))
+	sessions[0].Close()
+	if frame := readAgentFrame[agent.SSHFrame](t, peer); frame.Type != "ssh_close" {
+		t.Fatal("session slot did not close")
 	}
-	session, messages, err := request.Accept()
+	next, _, err := dialConsoleAgentSocket(f, "/ws/console/agents/terminal/PC", true, "")
 	if err != nil {
-		return
+		t.Fatal(err)
 	}
-	defer session.Close()
-	pty := false
-	for message := range messages {
-		switch message.Type {
-		case "pty-req":
-			pty = true
-			_ = message.Reply(true, nil)
-		case "exec":
-			var command struct{ Command string }
-			if !pty || ssh.Unmarshal(message.Payload, &command) != nil || command.Command != "powershell.exe -NoLogo" {
-				_ = message.Reply(false, nil)
-				return
-			}
-			_ = message.Reply(true, nil)
-			_, _ = session.Write([]byte("PS> "))
-			_, _ = io.Copy(session, session)
-			return
-		default:
-			_ = message.Reply(false, nil)
-		}
+	defer next.Close()
+	readTerminalMessage(t, next, websocket.TextMessage, []byte("terminal_transport_ready"))
+	if frame := readAgentFrame[agent.SSHFrame](t, peer); frame.Type != "ssh_open" {
+		t.Fatal("session slot was not reusable")
 	}
 }

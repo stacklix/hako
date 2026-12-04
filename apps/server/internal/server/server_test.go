@@ -138,7 +138,8 @@ func TestPublicVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if versions["serverVersion"] != releaseVersion || versions["minimumIosVersion"] != minimumIOSVersion ||
-		versions["minimumAgentVersion"] != minimumAgentVersion || versions["minimumAndroidVersion"] != minimumAndroidVersion {
+		versions["minimumAgentVersion"] != minimumAgentVersion || versions["minimumAndroidVersion"] != minimumAndroidVersion ||
+		versions["terminalTransportProtocol"] != "2" {
 		t.Fatalf("unexpected version metadata: %v", versions)
 	}
 }
@@ -395,7 +396,10 @@ func (f *fixture) connectChannelMetadata(id string, wrongKey, sshTunnel bool, me
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() { ws.Close() })
-	hello := map[string]any{"type": "hello", "version": version, "username": "owner", "keyId": f.s.config.Agents[0].keyID, "capabilities": metadata, "sshTunnel": sshTunnel}
+	hello := map[string]any{"type": "hello", "version": version, "username": "owner", "keyId": f.s.config.Agents[0].keyID, "capabilities": metadata}
+	if sshTunnel {
+		hello["terminalProtocol"] = agent.TerminalProtocol
+	}
 	if len(modules) > 0 {
 		hello["modules"] = modules[0]
 	}

@@ -35,12 +35,12 @@ func (s *Server) agentSocket(w http.ResponseWriter, r *http.Request) {
 		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "authentication failed"), time.Now().Add(time.Second))
 	}
 	var hello struct {
-		Type         string          `json:"type"`
-		Username     string          `json:"username"`
-		KeyID        string          `json:"keyId"`
-		Capabilities json.RawMessage `json:"capabilities"`
-		Modules      json.RawMessage `json:"modules"`
-		SSHTunnel    bool            `json:"sshTunnel"`
+		Type             string          `json:"type"`
+		Username         string          `json:"username"`
+		KeyID            string          `json:"keyId"`
+		Capabilities     json.RawMessage `json:"capabilities"`
+		Modules          json.RawMessage `json:"modules"`
+		TerminalProtocol int             `json:"terminalProtocol"`
 	}
 	if ws.ReadJSON(&hello) != nil || hello.Type != "hello" {
 		authFail()
@@ -60,7 +60,7 @@ func (s *Server) agentSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domain := "hako-agent-auth/v4\n"
-	c := agent.NewConnection(ws, hello.Capabilities, hello.SSHTunnel, randomToken)
+	c := agent.NewConnection(ws, hello.Capabilities, hello.TerminalProtocol == agent.TerminalProtocol, randomToken)
 	c.SetModules(hello.Modules)
 	payload := []byte(domain + s.config.PublicURL + "\n" + hello.Username + "\n" + hello.KeyID + "\n" + randomToken())
 	if c.Send(map[string]any{"type": "challenge", "payload": base64.StdEncoding.EncodeToString(payload)}) != nil {

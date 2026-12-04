@@ -4,65 +4,64 @@ import (
 	"context"
 	"net"
 	"sync"
+
+	"github.com/gorilla/websocket"
 )
 
-const SSHChunk = 4096
+const MaxSSHFrame = 64 * 1024
+const MaxSSHSessions = 8
+const TerminalProtocol = 2
 
+// Only transport kind, size and stream ID are interpreted here. SSH payloads
+// remain opaque and are validated by the device and calling client.
 type SSHFrame struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+	Kind int    `json:"kind,omitempty"`
 	Data []byte `json:"data,omitempty"`
 }
 
 type agentSSH struct {
 	id    string
-	pipe  net.Conn
-	input chan []byte
+	input chan Message
+	done  chan struct{}
+	close func()
+}
+
+type SSHChannel struct {
+	Incoming <-chan Message
+	Done     <-chan struct{}
+	Send     func(int, []byte) error
 }
 
 func (c *Connection) publishSSH(message Message) {
 	c.mu.Lock()
-	tunnel := c.ssh
+	tunnel := c.ssh[message.ID]
 	c.mu.Unlock()
-	if tunnel == nil || tunnel.id != message.ID {
+	if tunnel == nil {
 		return
 	}
-	var data []byte
-	if message.Type == "ssh_data" {
-		data = message.Data
-		if len(data) == 0 || len(data) > SSHChunk {
-			_ = tunnel.pipe.Close()
-			return
-		}
+	if message.Type == "ssh_data" && ((message.Kind != websocket.TextMessage && message.Kind != websocket.BinaryMessage) || len(message.Data) > MaxSSHFrame) {
+		tunnel.close()
+		return
 	}
 	select {
-	case tunnel.input <- data:
+	case <-tunnel.done:
+	case tunnel.input <- message:
 	default:
-		_ = tunnel.pipe.Close()
+		tunnel.close()
 	}
 }
 
-func (c *Connection) OpenSSH(ctx context.Context) (net.Conn, func(), error) {
-	client, pipe := net.Pipe()
-	tunnel := &agentSSH{id: c.newID(), pipe: pipe, input: make(chan []byte, 32)}
-	c.mu.Lock()
-	if c.ssh != nil {
-		c.mu.Unlock()
-		_ = client.Close()
-		_ = pipe.Close()
-		return nil, nil, ErrBusy
-	}
-	c.ssh = tunnel
-	c.mu.Unlock()
-
-	ctx, cancel := context.WithCancel(ctx)
-	var stop sync.Once
-	closeTunnel := func() {
-		stop.Do(func() {
-			cancel()
-			_ = client.Close()
-			_ = pipe.Close()
-			// Retain the slot until close is ordered before the next open.
+func (c *Connection) OpenSSH(ctx context.Context) (*SSHChannel, func(), error) {
+	tunnel := &agentSSH{id: c.newID(), input: make(chan Message, 64), done: make(chan struct{})}
+	var once sync.Once
+	tunnel.close = func() {
+		once.Do(func() {
+			close(tunnel.done)
+			c.mu.Lock()
+			delete(c.ssh, tunnel.id)
+			c.mu.Unlock()
 			select {
 			case <-c.done:
 			default:
@@ -70,58 +69,48 @@ func (c *Connection) OpenSSH(ctx context.Context) (net.Conn, func(), error) {
 					c.Close()
 				}
 			}
-			c.mu.Lock()
-			c.ssh = nil
-			c.mu.Unlock()
 		})
 	}
+	c.mu.Lock()
+	if len(c.ssh) >= MaxSSHSessions {
+		c.mu.Unlock()
+		return nil, nil, ErrBusy
+	}
+	if c.ssh == nil {
+		c.ssh = make(map[string]*agentSSH)
+	}
+	c.ssh[tunnel.id] = tunnel
+	c.mu.Unlock()
 	select {
 	case <-c.done:
-		closeTunnel()
+		tunnel.close()
 		return nil, nil, net.ErrClosed
 	default:
 	}
 	if err := c.Send(SSHFrame{Type: "ssh_open", ID: tunnel.id}); err != nil {
 		c.Close()
-		closeTunnel()
+		tunnel.close()
 		return nil, nil, err
 	}
 	go func() {
 		select {
 		case <-ctx.Done():
 		case <-c.done:
+		case <-tunnel.done:
 		}
-		_ = pipe.Close()
+		tunnel.close()
 	}()
-	go func() {
-		defer pipe.Close()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case data := <-tunnel.input:
-				if data == nil {
-					return
-				}
-				if _, err := pipe.Write(data); err != nil {
-					return
-				}
-			}
+	channel := &SSHChannel{Incoming: tunnel.input, Done: tunnel.done}
+	channel.Send = func(kind int, data []byte) error {
+		if (kind != websocket.TextMessage && kind != websocket.BinaryMessage) || len(data) > MaxSSHFrame {
+			return net.ErrClosed
 		}
-	}()
-	go func() {
-		defer pipe.Close()
-		buf := make([]byte, SSHChunk)
-		for {
-			n, err := pipe.Read(buf)
-			if n != 0 && c.Send(SSHFrame{Type: "ssh_data", ID: tunnel.id, Data: buf[:n]}) != nil {
-				c.Close()
-				return
-			}
-			if err != nil {
-				return
-			}
+		select {
+		case <-tunnel.done:
+			return net.ErrClosed
+		default:
+			return c.Send(SSHFrame{Type: "ssh_data", ID: tunnel.id, Kind: kind, Data: data})
 		}
-	}()
-	return client, closeTunnel, nil
+	}
+	return channel, tunnel.close, nil
 }

@@ -26,7 +26,7 @@ type Connection struct {
 	capabilities    json.RawMessage
 	modules         json.RawMessage
 	sshTunnel       bool
-	ssh             *agentSSH
+	ssh             map[string]*agentSSH
 	telemetryMu     sync.Mutex
 	telemetryID     string
 	subscribers     map[*Subscription]struct{}
