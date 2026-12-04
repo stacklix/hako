@@ -26,7 +26,7 @@ import Foundation
         try fm.createSymbolicLink(at: caches.appendingPathComponent("loop"), withDestinationURL: caches)
         let roots: [HakoStorageRoot] = [.init(area: .support, url: support), .init(area: .caches, url: caches), .init(area: .documents, url: documents)]
         let report = try HakoStorageInspection.scan(roots: roots)
-        precondition(report.totalBytes == 33, "Only files within inspected directories count; links must not be followed")
+        precondition(report.totalBytes == 33, "Only files within inspected directories count; links must not be followed: \(report)")
         precondition(report.entries.first { $0.path == "CaddyDrafts" }?.usage == .active, "Old modification dates do not mean unused")
         precondition(report.entries.first { $0.path == "Clipboard" }?.usage == .retired)
         precondition(report.entries.first { $0.path == "Clipboard" }?.bytes == 8)

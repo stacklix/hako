@@ -41,11 +41,11 @@ internal static class AgentInstallationChecks
             var configurationHash = AgentGuardian.Hash(Path.Combine(fixture.Profile, "agent.dat"));
             var blockedRelease = new TaskCompletionSource<AgentUpdateCandidate?>();
             var guardian = new AgentGuardian(fixture.Options, new GuardianChecks.Source { Waiting = blockedRelease.Task }, GuardianChecks.Fixture.Launch, fixture.PreviousVersion);
-            server.Version = "0.3.1";
+            server.MinimumAgentVersion = "99.0.0";
             await guardian.TickAsync(default);
             Check(!old.HasExited && AgentGuardian.Hash(fixture.Target) == originalHash && AgentInstallQueue.Read(fixture.Profile, id)!.State == "waiting_server",
                 "Incompatible candidate stopped or replaced the main process.");
-            server.Version = "0.11.0";
+            server.MinimumAgentVersion = "1.6.0";
             await Task.Delay(5100); await guardian.TickAsync(default);
             var complete = AgentInstallQueue.Read(fixture.Profile, id)!;
             Check(complete.State == "complete" && complete.ProcessId == fixture.Session!.ProcessId && old.HasExited,
@@ -149,7 +149,7 @@ internal static class AgentInstallationChecks
     {
         root = Path.GetFullPath(root); Directory.CreateDirectory(root);
         var profile = Path.Combine(root, "profile"); var directory = Path.Combine(root, "installation");
-        await using var server = new GuardianChecks.Server { Version = "0.3.1" };
+        await using var server = new GuardianChecks.Server { MinimumAgentVersion = "99.0.0" };
         using var key = RSA.Create(2048);
         new AgentSettingsStore(profile).Save(new AgentSettings(server.Origin, "installation-ui", key.ExportPkcs8PrivateKeyPem()));
         var session = AgentInstallClient.Begin(executable, profile, true, directory);
@@ -162,7 +162,7 @@ internal static class AgentInstallationChecks
             AgentGuardianControl.Write(Path.Combine(root, "ready.json"), state);
             Console.WriteLine("UI fixture waiting: " + root);
             while (!File.Exists(Path.Combine(root, "release"))) await Task.Delay(200, deadline.Token);
-            server.Version = "0.11.0";
+            server.MinimumAgentVersion = "1.6.0";
             state = await AgentInstallClient.WaitAsync(session, deadline.Token);
             Check(state.State == "complete", "UI candidate did not finish installation: " + state.Error);
             Console.WriteLine("PASS: waiting UI remained active until guardian completion and installed-program readiness.");
