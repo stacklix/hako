@@ -50,13 +50,22 @@ class AgentProtocolTest {
         assertThrows(AgentError::class.java) { AgentProtocol.request(JSONObject(valid.toString()).put("unexpected", true)) }
     }
 
-    @Test fun serverVersionUsesDeclaredCompatibilityLine() {
-        assertEquals("0.9.0", AgentProtocol.MINIMUM_SERVER)
-        assertTrue(AgentProtocol.compatibleServer("0.9.0"))
-        assertTrue(AgentProtocol.compatibleServer("0.9.1"))
-        assertTrue(AgentProtocol.compatibleServer("0.9.20"))
-        for (version in listOf("0.8.99", "0.10.0", "0.9", "0.9.0-beta", "0.9.-1", "0.09.0", "0.9.2147483648")) {
-            assertFalse(AgentProtocol.compatibleServer(version))
+    @Test fun serverDeclaresAndroidFloorIndependentlyOfOtherClients() {
+        val metadata = JSONObject("""{"serverVersion":"0.11.0","minimumAndroidVersion":"1.1.2","minimumAgentVersion":"99.0.0","minimumIosVersion":"99.0.0"}""")
+        for (version in listOf("1.1.2", "1.1.10", "1.2.0", "2.0.0")) {
+            assertNull(AgentProtocol.compatibilityWarning(metadata, version))
         }
+        for (version in listOf("0.99.99", "1.0.99", "1.1.1", "1.1", "1.1.2-beta", "1.-1.2", "1.01.2", "1.1.2147483648"))
+            assertNotNull(AgentProtocol.compatibilityWarning(metadata, version))
+        for (version in listOf("0.1.0", "0.12.0", "2.0.0")) {
+            metadata.put("serverVersion", version)
+            assertNull(AgentProtocol.compatibilityWarning(metadata, "1.1.2"))
+        }
+        for (version in listOf("", "1.2", "1.2.3.4", "1.01.0", "1.0.2147483648", "1.1.0-beta")) {
+            assertNotNull(AgentProtocol.compatibilityWarning(JSONObject(metadata.toString()).put("minimumAndroidVersion", version), "1.1.2"))
+            assertNotNull(AgentProtocol.compatibilityWarning(JSONObject(metadata.toString()).put("serverVersion", version), "1.1.2"))
+        }
+        metadata.remove("minimumAndroidVersion")
+        assertNotNull(AgentProtocol.compatibilityWarning(metadata, "1.1.2"))
     }
 }

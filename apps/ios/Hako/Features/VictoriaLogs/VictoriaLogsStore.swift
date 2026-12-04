@@ -2,6 +2,12 @@ import Foundation
 import Combine
 
 @MainActor final class VLogsStore: ObservableObject {
+    private var publicConnectionChanges: AnyCancellable?
+    init() {
+        publicConnectionChanges = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.revision = UUID() }
+        }
+    }
     @Published private(set) var configuration = VLogsConfiguration()
     @Published private(set) var revision = UUID()
     @Published private(set) var searchRevision = UUID()
@@ -66,9 +72,12 @@ import Combine
         try VLogsCredentials.save(value); configuration = value
     }
     func save(_ connection: VLogsConnection) throws {
-        var next = configuration; next.connection = try connection.normalized()
+        let value = try connection.normalized()
+        var next = configuration; next.connection = value
         let changed = configuration.connection != next.connection
-        try persist(next)
+        try HakoRouteTokens.shared.registerChild(owner: "victoria-logs", applications: value.routeDefinitions()) {
+            try persist(next)
+        }
         if changed {
             revision = UUID(); requestID = UUID(); live = false
             query = VLogsQuery(range: configuration.defaultRange)

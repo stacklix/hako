@@ -36,12 +36,20 @@ struct InvestmentProfitCalendarData: Sendable {
         let day: Date?
     }
 
+    struct MissingSnapshot: Identifiable, Sendable {
+        let accountID: UUID?
+        let accountName: String
+        let dates: [Date]
+        var id: String { accountID?.uuidString ?? "portfolio" }
+    }
+
     let start: Date
     let today: Date
     let hasConfirmedToday: Bool
     let dailyGains: [Date: Decimal]
     let months: [Month]
     let summary: Summary
+    private let snapshotGaps: [Date: [MissingSnapshot]]
 
     init(book: InvestmentBook, yearContaining date: Date, today: Date) {
         let calendar = InvestmentBook.calendar
@@ -84,6 +92,43 @@ struct InvestmentProfitCalendarData: Sendable {
             return Month(start: first, end: last, number: offset + 1, summary: summarize(from: first, through: last))
         }
         summary = summarize(from: year.start, through: end)
+
+        // Diagnose saved rows only. A daily delta may be blocked by either its
+        // own snapshot or the previous day's; never replay/fetch to fill a gap.
+        var gaps: [Date: [MissingSnapshot]] = [:]
+        if let earliest = book.earliest.map(InvestmentBook.day) {
+            var day = max(year.start, earliest)
+            while day <= end {
+                if gains[day] == nil {
+                    var missing: [UUID: [Date]] = [:], portfolio: [Date] = []
+                    for date in [InvestmentBook.addDays(-1, to: day), day] where date >= earliest {
+                        guard book.dailySnapshots?.values[date]?.valueUSD == nil else { continue }
+                        var hasMissingAccount = false
+                        for account in book.accounts {
+                            guard let first = account.earliest, InvestmentBook.day(first) <= date else { continue }
+                            let saved = book.dailySnapshots?.accountValues?[account.id]?[date]
+                            if saved?.holdings == nil || saved?.gain == nil {
+                                missing[account.id, default: []].append(date)
+                                hasMissingAccount = true
+                            }
+                        }
+                        if !hasMissingAccount { portfolio.append(date) }
+                    }
+                    var details = book.accounts.compactMap { account -> MissingSnapshot? in
+                        guard let dates = missing[account.id] else { return nil }
+                        let duplicate = book.accounts.contains { $0.id != account.id && $0.name == account.name }
+                        let name = account.name + (duplicate ? "（" + account.currency.rawValue + "）" : "")
+                        return MissingSnapshot(accountID: account.id, accountName: name, dates: dates)
+                    }
+                    if !portfolio.isEmpty {
+                        details.append(MissingSnapshot(accountID: nil, accountName: "总账", dates: portfolio))
+                    }
+                    gaps[day] = details
+                }
+                day = InvestmentBook.addDays(1, to: day)
+            }
+        }
+        snapshotGaps = gaps
     }
 
     func isProvisional(_ day: Date) -> Bool {
@@ -92,5 +137,18 @@ struct InvestmentProfitCalendarData: Sendable {
 
     func displayedGain(on day: Date, todayEstimate: Decimal?) -> Decimal? {
         isProvisional(day) ? todayEstimate : dailyGains[day]
+    }
+
+    func missingSnapshots(on days: [Date]) -> [MissingSnapshot] {
+        var order: [String] = [], groups: [String: MissingSnapshot] = [:]
+        for day in Set(days).sorted() {
+            for gap in snapshotGaps[day] ?? [] {
+                if let old = groups[gap.id] {
+                    groups[gap.id] = MissingSnapshot(accountID: gap.accountID, accountName: gap.accountName,
+                                                    dates: Set(old.dates + gap.dates).sorted())
+                } else { order.append(gap.id); groups[gap.id] = gap }
+            }
+        }
+        return order.compactMap { groups[$0] }
     }
 }

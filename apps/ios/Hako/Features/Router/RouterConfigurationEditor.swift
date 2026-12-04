@@ -22,6 +22,7 @@ struct RouterConfigurationEditor: View {
     @State private var baseline: [String: String] = [:]
     @State private var error: String?
     @State private var confirming = false
+    @State private var saving = false
     private var changes: [String: String] {
         switch selection.kind {
         case .wifi: ["enabled": String(enabled), "ssid": ssid, "password": password]
@@ -38,14 +39,14 @@ struct RouterConfigurationEditor: View {
         switch selection.kind { case .forward(let id), .schedule(let id): id == nil; default: false }
     }
     var body: some View {
-        SettingsSheet(title: title, hasChanges: dirty, isBusy: store.busy,
-                      saveEnabled: store.canEdit(resource) && (dirty || needsNewRecord), onSave: prepare) {
+        SettingsSheet(title: title, hasChanges: dirty, isBusy: store.busy || saving,
+                      saveEnabled: store.canEdit(resource) && (dirty || needsNewRecord), onSave: prepare,
+                      saveInProgress: saving) {
             Form {
                 fields
                 if let error { Section { Text(error).font(.footnote).foregroundStyle(.orange) } }
-                Section {
-                    Button("保存配置") { prepare() }.buttonStyle(HakoActionButtonStyle()).disabled(!store.canEdit(resource) || !dirty && !needsNewRecord)
-                    if !store.canEdit(resource) {
+                if !store.canEdit(resource) {
+                    Section {
                         Button("刷新并核对状态") { Task { await store.refresh([resource]) } }.disabled(store.busy)
                         Text("刷新后如原配置已改变，请保留草稿并重新打开最新配置。").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -56,10 +57,8 @@ struct RouterConfigurationEditor: View {
         .alert("保存此配置？", isPresented: $confirming) {
             Button("取消", role: .cancel) { }
             Button("确认保存") {
-                Task {
-                    do { try await store.apply(makeChange()); dismiss() }
-                    catch { self.error = error.localizedDescription }
-                }
+                do { save(try makeChange()) }
+                catch { self.error = error.localizedDescription }
             }
         } message: {
             Text(resource == .wireless || resource == .guest ? "将修改无线网络设置，当前连接可能暂时中断。\(password.isEmpty ? "密码为空，网络将不受密码保护。" : "")保存后会回查状态。" : resource == .maintenance ? "将保存自动重启计划。计划执行时网络将暂时中断；总开关需在计划列表中单独开启。" : "将修改路由器配置，并回查实际结果。")
@@ -89,10 +88,10 @@ struct RouterConfigurationEditor: View {
             }
         case .forward:
             Section {
-                RouterField(title: "目标设备 IP") { TextField("192.168.0.100", text: $forward.ip).keyboardType(.decimalPad).accessibilityLabel("目标设备 IP") }
-                RouterField(title: "外部起始端口") { TextField("1–65535", text: $forward.externalStart).keyboardType(.numberPad).accessibilityLabel("外部起始端口") }
-                RouterField(title: "外部结束端口（可选）") { TextField("留空使用起始端口", text: $forward.externalEnd).keyboardType(.numberPad).accessibilityLabel("外部结束端口") }
-                RouterField(title: "内部端口") { TextField("1–65535", text: $forward.internalPort).keyboardType(.numberPad).accessibilityLabel("内部端口") }
+                HakoFormTextInput(title: "目标设备 IP", placeholder: "192.168.0.100", text: $forward.ip, keyboard: .decimalPad)
+                HakoFormTextInput(title: "外部起始端口", placeholder: "1–65535", text: $forward.externalStart, keyboard: .numberPad)
+                HakoFormTextInput(title: "外部结束端口（可选）", placeholder: "留空使用起始端口", text: $forward.externalEnd, keyboard: .numberPad)
+                HakoFormTextInput(title: "内部端口", placeholder: "1–65535", text: $forward.internalPort, keyboard: .numberPad)
                 Picker("协议", selection: $forward.proto) { Text("TCP").tag("tcp"); Text("UDP").tag("udp"); Text("TCP + UDP").tag("all") }
                 Picker("生效接口", selection: $forward.wan) { Text("全部 WAN").tag("0"); Text("WAN 1").tag("1"); Text("WAN 2").tag("2") }
                 Text("端口转发会允许外部网络访问指定的局域网服务，请核对地址、端口与目标服务的访问保护。").font(.footnote).foregroundStyle(.secondary)
@@ -142,8 +141,23 @@ struct RouterConfigurationEditor: View {
         })
     }
     private func prepare() {
-        do { _ = try makeChange(); error = nil; confirming = true }
+        guard !saving, store.canEdit(resource), dirty || needsNewRecord else { return }
+        do {
+            let change = try makeChange()
+            error = nil
+            if case .forward = selection.kind { save(change) }
+            else { confirming = true }
+        }
         catch { self.error = error.localizedDescription }
+    }
+    private func save(_ change: RouterConfigurationChange) {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do { try await store.apply(change); dismiss() }
+            catch { self.error = error.localizedDescription }
+        }
     }
     private func makeChange() throws -> RouterConfigurationChange {
         guard let snapshot = store.snapshot else { throw RouterFailure(message: "请先读取路由器状态。") }

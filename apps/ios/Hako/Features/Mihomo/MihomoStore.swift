@@ -20,6 +20,15 @@ import Combine
     @Published private(set) var message: String?
     @Published var operationError: String?
     private var loaded = false
+    private var publicConnectionChanges: AnyCancellable?
+    init() {
+        publicConnectionChanges = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.revision = UUID(); self.refreshID = nil; self.loading = false
+            }
+        }
+    }
     private var resetPreferencesLoaded = false
     private var refreshID: UUID?
     private var messageDismissal: Task<Void, Never>?
@@ -135,7 +144,9 @@ import Combine
         if let index = next.connections.firstIndex(where: { $0.id == value.id }) { next.connections[index] = value }
         else { next.connections.append(value) }
         next.selectedID = value.id
-        try persist(next, reset: true)
+        try HakoRouteTokens.shared.registerChild(owner: value.routeOwner, applications: value.routeDefinitions()) {
+            try persist(next, reset: true)
+        }
     }
     func select(_ id: String) throws {
         guard configuration.connections.contains(where: { $0.id == id }) else { return }
@@ -145,7 +156,9 @@ import Combine
     func remove(_ id: String) throws {
         var next = configuration; next.connections.removeAll { $0.id == id }; next.favorites[id] = nil
         if next.selectedID == id { next.selectedID = next.connections.first?.id }
-        try persist(next, reset: true)
+        try HakoRouteTokens.shared.registerChild(owner: "mihomo:" + id, applications: []) {
+            try persist(next, reset: true)
+        }
     }
     func favorite(_ node: String) {
         guard let id = connection?.id else { return }

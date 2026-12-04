@@ -27,7 +27,7 @@ public partial class MainWindow : Window
         UpdateVersionNotice();
         monitor = new MonitorView(runtime.Metrics, runtime.Connection);
         settings = new ServerSettingsView(ApplyAsync, ClearAsync, SaveKeyAsync, AgentStartup.ForCurrentProcess(runtime.Store.DirectoryPath),
-            port => runtime.UpdateConfigurationAsync(null, null, connect: false, directPort: port));
+            (port, devicePort) => runtime.UpdateConfigurationAsync(null, null, connect: false, directPort: port, devicePort: devicePort));
         runtime.StatusChanged += StatusChanged;
         runtime.MetricsReceived += MetricsReceived;
         runtime.SettingsChanged += SettingsChanged;
@@ -54,7 +54,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private Task ApplyAsync(AgentSettings value) => runtime.UpdateConfigurationAsync(value.Url, value.Username, connect: true, directPort: value.DirectPort);
+    private Task ApplyAsync(AgentSettings value) => runtime.UpdateConfigurationAsync(value.Url, value.Username, connect: true, directPort: value.DirectPort, devicePort: value.DevicePort);
     private async Task SaveKeyAsync(string privateKey)
     {
         await runtime.UpdatePrivateKeyAsync(privateKey, reloadForm: false);
@@ -70,7 +70,7 @@ public partial class MainWindow : Window
     {
         var warning = runtime.Connection.CompatibilityWarning;
         VersionNotice.Visibility = warning is null ? Visibility.Collapsed : Visibility.Visible;
-        VersionNoticeText.Text = warning is null ? "" : warning + "\n\n每 30 秒检查一次，版本兼容后自动连接。";
+        VersionNoticeText.Text = warning is null ? "" : warning + "\n\n仅版本提示，不影响继续连接和使用。";
     }
     private void MetricsReceived(Metrics result) => Dispatcher.InvokeAsync(() => monitor.Display(result));
     private void SettingsChanged(AgentSettings value, bool reloadForm) { if (reloadForm) Dispatcher.InvokeAsync(() => settings.Load(value)); }

@@ -120,7 +120,6 @@ struct AndroidDeviceStatus: Decodable {
     let androidVersion: String
     let sdk: Int
     let appVersion: String
-    let minimumServerVersion: String
     let uptimeMs: Int64
     let network: String
     let memoryTotalBytes: UInt64

@@ -17,7 +17,10 @@ struct MihomoSettingsView: View {
                                 Label(value.name, systemImage: value.id == store.connection?.id ? "checkmark.circle.fill" : "server.rack")
                             }.buttonStyle(.plain)
                             Spacer()
-                            Button { editing = value } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).accessibilityLabel("编辑 " + value.name)
+                            Button { editing = value } label: {
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                            }.buttonStyle(.borderless).accessibilityLabel("编辑 " + value.name)
                         }.mihomoSeparator()
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button("删除", role: .destructive) { deleting = value }
@@ -70,9 +73,14 @@ struct MihomoConnectionEditor: View {
     }
     var body: some View {
         SettingsSheet(title: "连接设置", hasChanges: draft != initial, isBusy: testing || store.busy,
-                      saveEnabled: (try? draft.normalized()) != nil, onSave: save) {
+                      saveEnabled: (try? draft.normalized()) != nil && (try? draft.routeDefinitions()) != nil, onSave: save) {
             Form {
-                Section { MihomoField(title: "实例名称", text: $draft.name) }
+                Section {
+                    MihomoField(title: "实例名称", text: $draft.name)
+                    HakoRouteInstanceIDField(value: $draft.routeInstanceID)
+                    HakoRouteAppIDField(identity: draft.routeIdentity("core"), title: "内核 App ID")
+                    HakoRouteAppIDField(identity: draft.routeIdentity("control"), title: "配置管理 App ID")
+                } footer: { Text("英文实例 ID 在 Mihomo 内唯一。修改后会注册新的 App ID，需要同步调整 Caddy 规则。") }
                 Section {
                     MihomoField(title: "Clash Secret", text: $draft.secret, sensitive: true)
                     MihomoField(title: "Control Token", text: $draft.controlToken, sensitive: true)
@@ -85,6 +93,7 @@ struct MihomoConnectionEditor: View {
                 if !local {
                     Section {
                         Toggle("使用公网连接", isOn: $draft.publicEnabled)
+                        if draft.publicEnabled { HakoPublicConnectionFields() }
                         if !draft.publicEnabled { Text("已停用 · 地址与 Header 已保留").font(.footnote).foregroundStyle(.secondary) }
                     } footer: { Text("公网与内网、内核与配置管理 API 分别保存 Header，不继承或混用。两个 API 应填写根地址。") }
                     if draft.publicEnabled {
@@ -120,10 +129,10 @@ struct MihomoConnectionEditor: View {
     }
     private func endpointFields(local: Bool, api: MihomoOperation.API) -> some View {
         Section {
-            MihomoField(title: api.title + " 根地址", text: address(local: local, api: api))
+            if local { MihomoField(title: api.title + " 根地址", text: address(local: true, api: api)) }
             if !local {
                 HakoRouteAuthenticationFields(enabled: http(local: false, api: api).routeAuthenticationEnabled,
-                                             appID: api == .core ? "mihomo-core" : "mihomo-control")
+                                             appID: draft.routeIdentity(api.rawValue).appID, showsAppID: false)
             }
             Toggle("启用此 API 的 Header", isOn: http(local: local, api: api).enabled).mihomoSeparator()
             HakoConnectionHTTPFields(headers: headers(local: local, api: api), scope: scope(local: local, api: api)) {

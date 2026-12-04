@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json;
 using Hako.Platform;
@@ -40,6 +41,23 @@ internal static class WorkshopConnectionLogChecks
             reports.AppendServer(serverBatch.RootElement);
             if (new WorkshopDiagnosticReports(directory).ServerCursor != 12 || File.ReadAllLines(remotePath).Length != 2)
                 throw new Exception("Server report replay or durable cursor failed");
+            var local = new WorkshopLocalConnectionLog(directory, "workshop", maximumBytes: 1);
+            var direct = local.Begin(new IPEndPoint(IPAddress.Parse("::ffff:192.168.0.2"), 12345), 8005);
+            direct.Stage = "headers";
+            direct.Reason = "peer_closed";
+            direct.Write("rejected", new IOException("secret-token-and-message"));
+            direct.Write("closed");
+            var localPath = Path.Combine(directory, "logs", "workshop-local-connection.jsonl");
+            var localPrevious = File.ReadAllText(localPath + ".previous");
+            if (localPrevious.Contains("secret-token-and-message")) throw new Exception("Local log leaked exception text");
+            using var localRow = JsonDocument.Parse(localPrevious);
+            if (localRow.RootElement.GetProperty("peerAddress").GetString() != "192.168.0.2"
+                || localRow.RootElement.GetProperty("connectionId").GetString() != direct.Id
+                || localRow.RootElement.GetProperty("reason").GetString() != "peer_closed")
+                throw new Exception("Local log lost normalized peer, connection identity or failure reason");
+            var blocked = Path.Combine(directory, "not-a-directory");
+            File.WriteAllText(blocked, "fixture");
+            new WorkshopLocalConnectionLog(blocked, "workshop").Begin(null, 8005).Write("accepted");
             Console.WriteLine("PASS: connection log privacy, close code, recovery duration and rotation");
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }

@@ -48,7 +48,7 @@ class AgentConnectionTest {
         lateinit var peer: WebSocket
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                if (request.path == "/api/v1/version") return MockResponse().setChunkedBody("""{"serverVersion":"0.9.1","minimumAgentVersion":"1.5.10"}""", 7)
+                if (request.path == "/api/v1/version") return MockResponse().setChunkedBody("""{"serverVersion":"0.11.0","minimumAndroidVersion":"99.0.0"}""", 7)
                 if (request.path != "/ws/agent") return MockResponse().setResponseCode(404)
                 assertNull(request.getHeader("Origin"))
                 return MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
@@ -100,6 +100,7 @@ class AgentConnectionTest {
         try {
             connection.start()
             assertEquals("connecting", states.poll(10, TimeUnit.SECONDS))
+            assertEquals("version_warning", states.poll(10, TimeUnit.SECONDS))
             val next = states.poll(10, TimeUnit.SECONDS)
             assertEquals(failures.peek() ?: "Version request failed", "connecting", next)
             assertEquals("authenticating", states.poll(10, TimeUnit.SECONDS))
@@ -155,6 +156,7 @@ class AgentConnectionTest {
         try {
             connection.start()
             assertEquals("connecting", states.poll(5, TimeUnit.SECONDS)?.first)
+            assertEquals("version_warning", states.poll(5, TimeUnit.SECONDS)?.first)
             assertEquals("connecting", states.poll(5, TimeUnit.SECONDS)?.first)
             val timeout = states.poll(5, TimeUnit.SECONDS)!!
             assertEquals("retrying", timeout.first)

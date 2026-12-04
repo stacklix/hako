@@ -698,7 +698,8 @@ struct WorkshopConversationView: View {
                 WorkshopProjectConnectionLabel(store: conversation.store, name: conversation.application.name,
                     agentID: conversation.agent.id, scope: conversation.scope,
                     verified: conversation.connectionVerified,
-                    needsRecovery: conversation.needsConnectionRecovery, checking: conversation.checkingConnection)
+                    needsRecovery: conversation.needsConnectionRecovery, checking: conversation.checkingConnection,
+                    unavailable: conversation.isArchived || conversation.operation?.failedToStart == true)
                 Spacer(minLength: 8)
                 HStack(spacing: 8) {
                     if let model = conversation.generation.model, !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -996,19 +997,20 @@ private struct WorkshopProjectConnectionLabel: View {
     let verified: Bool
     let needsRecovery: Bool
     let checking: Bool
+    let unavailable: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var state: WorkshopConnectionState {
         guard store.authenticated, scope == store.scope else { return .disconnected }
         return (store.connections[agentID] ?? .disconnected)
-            .forConversation(verified: verified, needsRecovery: needsRecovery, checking: checking)
+            .forConversation(verified: verified, needsRecovery: needsRecovery, checking: checking, unavailable: unavailable)
     }
 
     private var connectedColor: Color { HakoStyle.adaptive(0x16803c, 0x6edb91) }
     private var statusColor: Color {
         switch state {
         case .connected: connectedColor
-        case .reconnecting: HakoStyle.adaptive(0xa87900, 0xf5cf58)
+        case .reconnecting, .unavailable: HakoStyle.adaptive(0xa87900, 0xf5cf58)
         default: HakoStyle.muted
         }
     }
@@ -1017,11 +1019,12 @@ private struct WorkshopProjectConnectionLabel: View {
         HStack(spacing: 6) {
             // Symbol effects animate drawing only. A phase animation on the
             // whole label also animates its initial safe-area layout on entry.
-            Image(systemName: state == .connected ? "folder.fill" : "folder")
+            Image(systemName: state == .unavailable ? "exclamationmark.triangle" : state == .connected ? "folder.fill" : "folder")
                 .symbolEffect(.pulse, options: .repeating,
                     isActive: (state == .connecting || state == .reconnecting) && !reduceMotion)
                 .accessibilityHidden(true)
             Text(name)
+            if state == .unavailable { Text("未就绪").font(.caption) }
         }
         .foregroundStyle(statusColor)
         .accessibilityElement(children: .combine)

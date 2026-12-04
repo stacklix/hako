@@ -122,8 +122,10 @@ struct MihomoTrafficDetailView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(title).font(.headline).textSelection(.enabled)
+                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                         if selection.kind == .devices {
                             Text("来源 IP · " + (selection.key.isEmpty ? "未提供" : selection.key)).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                         }
                         LabeledContent("活跃连接", value: "\(connections.count)")
                         LabeledContent("下载", value: MihomoFormat.bytes(summary?.download ?? 0))
@@ -191,7 +193,7 @@ private struct MihomoDeviceAliasView: View {
         SettingsSheet(title: "本机设备备注", hasChanges: name != initial,
             saveEnabled: store.devicePreferenceError == nil && name.count <= 80 && store.connection?.id == connectionID, onSave: save) {
             Form {
-                Section { LabeledContent("来源 IP", value: ip) }
+                Section { HakoAdaptiveValueRow(title: "来源 IP", value: ip) }
                 Section { HakoFormTextInput(title: "设备备注", placeholder: "留空移除备注", text: $name) }
                 if let error = error ?? store.devicePreferenceError {
                     Section { MihomoNotice(text: error, error: true); Button("重新读取备注") { store.loadDevicePreferences() } }

@@ -18,7 +18,15 @@ import UIKit
         store = WorkshopStore()
         store.setConnectionForeground(UIApplication.shared.applicationState != .background)
         context = store.scope
+        store.didConnectComputer = { [weak self] _ in
+            guard let self, let token = RemoteNotificationRegistration.deviceToken else { return }
+            WorkshopPushRegistration.sync(token, store: self.store)
+        }
         registerCatalog()
+        RemoteNotificationRegistration.tokenChanges.sink { [weak self] token in
+            guard let self else { return }
+            WorkshopPushRegistration.sync(token, store: self.store)
+        }.store(in: &subscriptions)
         store.sessionArchived.sink { [weak self] notice in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -93,7 +101,7 @@ import UIKit
         guard UIApplication.shared.applicationState == .active else { return false }
         return visibility.foreground.contains { id in
             guard let conversation = conversations[id]?.conversation, conversation.scope == store.scope else { return false }
-            return notice.belongsToConversation(computerId: conversation.agent.id, threadId: conversation.threadId,
+            return notice.belongsToConversation(computerId: store.computerID(forAgentID: conversation.agent.id), threadId: conversation.threadId,
                 operationId: conversation.notificationOperationID)
         }
     }
@@ -145,7 +153,7 @@ import UIKit
     // Resolve a notification without changing the project/computer selection
     // underneath a preview. A later full-page switch reuses this same object.
     func notificationConversation(_ notice: WorkshopPushNotice) async throws -> WorkshopConversation {
-        try await pageConversation(computerID: notice.computerId, threadID: notice.threadId, title: notice.subtitle)
+        try await pageConversation(computerID: store.agentID(forComputerID: notice.computerId), threadID: notice.threadId, title: notice.subtitle)
     }
 
     func pageConversation(computerID: String, threadID: String, title: String) async throws -> WorkshopConversation {

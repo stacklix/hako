@@ -42,6 +42,7 @@ jobs:
       - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- workshop-stdio
       - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- agent-direct
       - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- agent-lan
+      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- workshop-direct-push
       - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- binary-uploads
       - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- command-tasks
       - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- android
@@ -61,6 +62,8 @@ jobs:
         run: ./tests/release-script.ps1 -Executable ../../dist/windows/Kage.exe
       - name: Verify published CLI and help
         run: ./tests/cli-smoke.ps1 -Executable ../../dist/windows/Kage.exe
+      - name: Verify isolated CLI fixture cleanup after failures
+        run: ./tests/cli-smoke-cleanup.ps1 -Executable ../../dist/windows/Kage.exe
       - name: Verify startup under a restrictive Windows job
         run: ./tests/cli-smoke.ps1 -Executable ../../dist/windows/Kage.exe -RestrictBackgroundLaunch
       - name: Verify guardian update and recovery

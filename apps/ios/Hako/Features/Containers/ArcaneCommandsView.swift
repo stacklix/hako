@@ -275,7 +275,7 @@ private struct ArcaneCommandResultSections: View {
             Text(library.visibleOutput(result).isEmpty ? result.running ? "等待输出…" : "命令没有文本输出。" : library.visibleOutput(result))
                 .font(.system(size: 12, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).arcaneRowSeparators()
             if result.truncated { Text("仅显示前 256 KB 输出。").font(.caption).foregroundStyle(.secondary).arcaneRowSeparators() }
-            Button("复制输出") { HakoClipboard.copy(library.visibleOutput(result), source: "容器命令输出") }.disabled(result.running).arcaneRowSeparators()
+            Button("复制输出") { HakoClipboard.copy(library.visibleOutput(result)) }.disabled(result.running).arcaneRowSeparators()
         } header: { Text("执行结果") }
     }
 }

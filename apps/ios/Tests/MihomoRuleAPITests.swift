@@ -53,7 +53,7 @@ private final class RuleAPI: URLProtocol, @unchecked Sendable {
     static func main() async throws {
         let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [RuleAPI.self]
         let session = URLSession(configuration: configuration); defer { session.invalidateAndCancel() }
-        let operation = MihomoOperation(endpoint: .init(core:"https://core.invalid",control:"https://control.invalid"), secret:"clash-fixture",controlToken:"control-fixture",session:session,route:nil,routeTitle:"fixture",publicAuthentication:true)
+        let operation = MihomoOperation(endpoint: .init(core:"https://core.invalid",control:"https://control.invalid"), secret:"clash-fixture",controlToken:"control-fixture",session:session,route:nil,routeTitle:"fixture",publicAuthentication:true,routeIdentities:[.core:MihomoConnection(routeInstanceID:"home").routeIdentity("core"),.control:MihomoConnection(routeInstanceID:"home").routeIdentity("control")])
         let document = try MihomoGroupEngine.document(RuleAPI.after)
         let draft = MihomoGroupDraft(profileID:"p",profileName:"fixture",revision:"original",source:RuleAPI.before,document:document,changes:["rules"])
         let patch = MihomoJSON.object(["version":.number(1),"baseRevision":.string("original"),"operations":.array([.object(["op":.string("set"),"target":.object(["path":.array([.string("rules")])]),"value":document.data["rules"]])])])

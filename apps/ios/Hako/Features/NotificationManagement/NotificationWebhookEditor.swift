@@ -112,7 +112,7 @@ struct HakoWebhookSecretView: View {
                     Text(secret.address).font(.caption.monospaced()).textSelection(.enabled)
                         .privacySensitive().notificationRow()
                     Button(copied ? "已复制完整地址" : "复制完整地址") {
-                        HakoClipboard.copy(secret.address, source: "通知 Webhook 地址", sensitive: true, localOnly: true, expirationDate: Date.now.addingTimeInterval(120))
+                        HakoClipboard.copy(secret.address, localOnly: true, expirationDate: Date.now.addingTimeInterval(120))
                         copied = true
                     }.buttonStyle(HakoActionButtonStyle()).notificationRow()
                 } footer: { Text("完整地址包含访问凭证。复制后可在快捷访问的剪贴板历史中再次复制；关闭后如未保存，需要重置 Token。") }

@@ -16,6 +16,7 @@ actor QinglongClient {
         var connection: QinglongConnection
         var proxy: FRPHTTPRoute?
         var local = false
+        var title = "内网直连"
         var cacheKey: String { (proxy?.id.uuidString ?? (local ? "local" : "public")) + "|" + connection.address }
     }
 
@@ -40,7 +41,11 @@ actor QinglongClient {
             value.publicEnabled = true
             return Selection(connection: value, local: true)
         }
-        if connection.usesPublicConnection { return Selection(connection: value) }
+        if connection.usesPublicConnection {
+            let selectedPublic = try HakoRouteTokens.publicConnection()
+            value.address = selectedPublic.address
+            return Selection(connection: value, title: selectedPublic.name)
+        }
         if connection.localUsesProxy == true, let address = connection.localAddress {
             guard let frp else { throw QinglongFailure(message: "内网代理不可用，请检查主应用的 FRP 配置。") }
             let id = try await frp.prepareConnection()
@@ -48,7 +53,7 @@ actor QinglongClient {
             value.address = address; value.headers = connection.localHeaders ?? []
             value.routeAuthenticationEnabled = false
             value.publicEnabled = true
-            return Selection(connection: value, proxy: FRPHTTPRoute(access: frp, id: id), local: true)
+            return Selection(connection: value, proxy: FRPHTTPRoute(access: frp, id: id), local: true, title: "FRP / SOCKS5 内网代理")
         }
         throw QinglongFailure(message: "仅配置了内网地址，请连接已登记的可信 Wi-Fi，或启用内网代理后重试。")
     }
@@ -81,8 +86,12 @@ actor QinglongClient {
         } catch { authentications[key] = nil; throw error }
     }
 
-    func testConnection() async throws {
-        do { _ = try await accessToken(for: selectedConnection()) }
+    @discardableResult func testConnection() async throws -> String {
+        do {
+            let selection = try await selectedConnection()
+            _ = try await accessToken(for: selection)
+            return selection.title
+        }
         catch let failure as FRPHTTPUnavailable { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as HTTPTransport.TransportFailure { throw QinglongFailure(message: failure.localizedDescription) }
         catch let failure as QinglongFailure { throw failure }

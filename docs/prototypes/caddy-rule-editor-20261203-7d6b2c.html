@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Hako · 编辑规则</title></head><body style="margin:0;background:transparent">
+<div id="caddy-editor-7d6b2c" class="viz-dotted-background">
+<style>
+#caddy-editor-7d6b2c{color-scheme:light dark;--ce-bg:light-dark(#f2f2f7,#111113);--ce-card:light-dark(#fff,#232325);--ce-text:light-dark(#171719,#f5f5f7);--ce-sub:light-dark(#85858b,#aaaab1);--ce-line:light-dark(#e5e5ea,#39393e);--ce-blue:light-dark(#007aff,#409cff);--ce-green:#30c75a;--ce-nav:light-dark(#f1f1f3,#29292d);--ce-active:light-dark(#f0f6ff,#1c2b40);font:17px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ce-text);padding:12px 0 24px}
+#caddy-editor-7d6b2c *{box-sizing:border-box}#caddy-editor-7d6b2c [hidden]{display:none!important}
+#caddy-editor-7d6b2c button,#caddy-editor-7d6b2c input,#caddy-editor-7d6b2c select{font:inherit;color:inherit}
+#caddy-editor-7d6b2c button{cursor:var(--cursor-interactive,pointer);-webkit-tap-highlight-color:transparent}
+#caddy-editor-7d6b2c .phone{width:100%;max-width:430px;margin:auto;background:var(--ce-bg);border-radius:30px;overflow:hidden;border:1px solid var(--ce-line)}
+#caddy-editor-7d6b2c header{display:grid;grid-template-columns:46px 1fr 46px;gap:12px;align-items:center;padding:20px 17px 18px;border-bottom:1px solid var(--ce-line);background:var(--ce-card)}
+#caddy-editor-7d6b2c h1{font-size:19px;font-weight:500;margin:0;text-align:center}
+#caddy-editor-7d6b2c .nav{height:46px;width:46px;padding:0;background:var(--ce-nav);border:1px solid var(--ce-line);border-radius:50%;display:grid;place-items:center;font-size:30px;line-height:1}
+#caddy-editor-7d6b2c .nav:disabled{opacity:.35;cursor:default}
+#caddy-editor-7d6b2c main{padding:23px 17px 29px}
+#caddy-editor-7d6b2c section{margin-bottom:25px}#caddy-editor-7d6b2c section:last-child{margin-bottom:0}
+#caddy-editor-7d6b2c h2{font-size:14px;font-weight:400;color:var(--ce-sub);margin:0 19px 8px}
+#caddy-editor-7d6b2c .group{background:var(--ce-card);border-radius:22px;padding:0 20px}
+#caddy-editor-7d6b2c .field{display:block;padding:14px 0;cursor:text}
+#caddy-editor-7d6b2c .field-name{display:block;color:var(--ce-sub);font-size:14px;margin-bottom:6px}
+#caddy-editor-7d6b2c input[type=text],#caddy-editor-7d6b2c input[type=password]{display:block;width:100%;min-width:0;min-height:28px;border:0;padding:0;background:transparent;font-size:18px;outline-offset:3px}
+#caddy-editor-7d6b2c input::placeholder{color:var(--ce-sub)}
+#caddy-editor-7d6b2c .app-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;column-gap:12px;min-height:91px;cursor:text}
+#caddy-editor-7d6b2c .app-row .field{min-width:0}
+#caddy-editor-7d6b2c .drop{width:44px;min-height:44px;background:transparent;border:0;color:var(--ce-sub);font-size:24px;display:grid;place-items:center;padding:0}
+#caddy-editor-7d6b2c .drop[aria-expanded=true]{color:var(--ce-blue)}
+#caddy-editor-7d6b2c .chevron{display:block;width:9px;height:9px;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;transform:translateY(-2px) rotate(45deg)}
+#caddy-editor-7d6b2c .drop[aria-expanded=true] .chevron{transform:translateY(2px) rotate(225deg)}
+#caddy-editor-7d6b2c .suggestions{border-top:1px solid var(--ce-line);padding:4px 0 7px}
+#caddy-editor-7d6b2c .option{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;border:0;border-bottom:1px solid var(--ce-line);background:transparent;min-height:50px;padding:10px 0;font-size:16px;overflow-wrap:anywhere}
+#caddy-editor-7d6b2c .option:last-child{border-bottom:0}#caddy-editor-7d6b2c .option[aria-selected=true]{color:var(--ce-blue)}
+#caddy-editor-7d6b2c .option.is-active{background:var(--ce-active)}
+#caddy-editor-7d6b2c .new-id{font-size:13px;color:var(--ce-sub);padding:12px 0}
+#caddy-editor-7d6b2c .note{color:var(--ce-sub);font-size:13px;margin:9px 19px 0;overflow-wrap:anywhere}
+#caddy-editor-7d6b2c .error{color:light-dark(#c42e39,#ff9da8)}
+#caddy-editor-7d6b2c .switch-row{min-height:59px;padding:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--ce-line)}
+#caddy-editor-7d6b2c .switch{appearance:none;-webkit-appearance:none;width:51px;height:31px;margin:0;flex:none;background:var(--ce-line);border-radius:18px;position:relative;cursor:var(--cursor-interactive,pointer)}
+#caddy-editor-7d6b2c .switch:checked{background:var(--ce-green)}
+#caddy-editor-7d6b2c .switch:after{content:"";position:absolute;left:2px;top:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0002;transition:transform .15s}
+#caddy-editor-7d6b2c .switch:checked:after{transform:translateX(20px)}
+#caddy-editor-7d6b2c .secret-row{padding:14px 0 13px;border-bottom:1px solid var(--ce-line);cursor:text}
+#caddy-editor-7d6b2c .secret-content{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px}
+#caddy-editor-7d6b2c .accessory{min-height:44px;min-width:44px;background:transparent;border:0;padding:0 3px;color:var(--ce-sub);font-size:14px}
+#caddy-editor-7d6b2c .plain-action{display:block;min-height:53px;background:transparent;border:0;padding:12px 0;text-align:left;color:var(--ce-blue);font-size:17px}
+#caddy-editor-7d6b2c .row{min-height:57px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--ce-line)}
+#caddy-editor-7d6b2c select{border:0;background:transparent;text-align:right;font-size:17px;min-height:32px}
+#caddy-editor-7d6b2c .line{border-bottom:1px solid var(--ce-line)}
+#caddy-editor-7d6b2c .feedback{font-size:13px;color:var(--ce-blue);margin:14px 19px 0;min-height:19px}
+#caddy-editor-7d6b2c .home{height:5px;width:126px;border-radius:4px;margin:0 auto 9px;background:var(--ce-text)}
+@media(max-width:360px){#caddy-editor-7d6b2c main{padding-inline:12px}#caddy-editor-7d6b2c .group{padding-inline:17px}#caddy-editor-7d6b2c .note{margin-inline:17px}}
+@media(prefers-reduced-motion:reduce){#caddy-editor-7d6b2c *{transition:none!important}}
+</style>
+<div class="phone" aria-label="Caddy 应用规则编辑原型">
+<header><button class="nav" data-action="cancel" aria-label="取消编辑">×</button><h1>编辑规则</h1><button class="nav" data-action="save" aria-label="保存规则">✓</button></header>
+<main>
+<section aria-labelledby="ce-match"><h2 id="ce-match">匹配条件</h2>
+<div class="group">
+<div class="app-row" data-focus="app-id">
+<label class="field" for="ce-app-id"><span class="field-name">App ID</span><input id="ce-app-id" data-field="app-id" type="text" value="lingrove" placeholder="输入或选择 App ID" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ce-options" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128"></label>
+<button class="drop" data-action="dropdown" aria-label="选择已有 App ID" aria-expanded="false" aria-controls="ce-options"><span class="chevron" aria-hidden="true"></span></button>
+</div>
+<div id="ce-options" class="suggestions" role="listbox" aria-label="已有 App ID" hidden></div>
+<div class="new-id" data-empty hidden>未找到已有项，可直接保存此 App ID。</div>
+</div>
+<p class="note" data-id-help>可选择已有 App ID，也可直接输入新 ID。X-App-Id 精确匹配，优先于路径规则。</p>
+<p class="note error" data-error role="alert" hidden></p>
+</section>
+<section aria-labelledby="ce-auth"><h2 id="ce-auth">认证</h2><div class="group">
+<label class="switch-row"><span>需要 Token 认证</span><input class="switch" data-field="requires-token" type="checkbox" checked aria-label="需要 Token 认证"></label>
+<div data-token-fields>
+<div class="secret-row" data-focus="token"><label class="field-name" for="ce-token">App Token</label><div class="secret-content"><input id="ce-token" data-field="token" type="password" value="demo_caddy_route_token_7d6b2c" aria-label="App Token" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="accessory" data-action="visibility" aria-label="显示 Token">显示</button><button class="accessory" data-action="copy" aria-label="复制 Token">复制</button></div></div>
+<button class="plain-action" data-action="generate">重新生成 Token</button>
+</div></div>
+<p class="note">可手动填写或随机生成 Token。仅保存草稿不会同步；预览并应用、重载成功后才更新主应用。</p>
+</section>
+<section aria-labelledby="ce-upstream"><h2 id="ce-upstream">上游</h2><div class="group">
+<label class="row"><span>协议</span><select aria-label="协议"><option>HTTP</option><option>HTTPS</option></select></label>
+<label class="field line" for="ce-host"><span class="field-name">IP 或主机名</span><input id="ce-host" type="text" value="192.0.2.10" aria-label="IP 或主机名" autocomplete="off"></label>
+<label class="field" for="ce-port"><span class="field-name">端口</span><input id="ce-port" type="text" value="8001" inputmode="numeric" aria-label="端口"></label>
+</div></section>
+<p class="feedback" role="status" aria-live="polite"></p>
+</main><div class="home" aria-hidden="true"></div></div>
+<script>
+(()=>{
+const root=document.getElementById('caddy-editor-7d6b2c');
+const input=root.querySelector('[data-field="app-id"]'), options=root.querySelector('#ce-options'), empty=root.querySelector('[data-empty]'), dropdown=root.querySelector('[data-action="dropdown"]'), error=root.querySelector('[data-error]'), save=root.querySelector('[data-action="save"]'), token=root.querySelector('[data-field="token"]'), requires=root.querySelector('[data-field="requires-token"]'), tokenFields=root.querySelector('[data-token-fields]'), feedback=root.querySelector('.feedback');
+const apps=['mihomo-core','mihomo-control','qinglong','router','victoria-logs'];
+let mode=null, active=-1, visible=[], savedID='lingrove', savedToken=token.value;
+const announce=text=>{feedback.textContent=text;};
+function persist(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{appID:input.value,requiresToken:requires.checked},privateContent:{appID:input.value}}).catch(()=>{});}
+function restore(state){const id=state?.privateContent?.appID;if(typeof id==='string'&&id.length<=128){input.value=id;validate();render();}}
+function validate(){const valid=/^[A-Za-z0-9_-]{1,128}$/.test(input.value);error.hidden=valid;error.textContent=valid?'':'App ID 需为 1～128 位字母、数字、下划线或短横线。';save.disabled=!valid||(requires.checked&&!token.value);return valid;}
+function render(){const open=mode!==null;input.setAttribute('aria-expanded',String(open));dropdown.setAttribute('aria-expanded',String(open));visible=mode==='all'?apps:apps.filter(id=>id.toLowerCase().includes(input.value.toLowerCase()));options.replaceChildren();empty.hidden=!open||visible.length>0;options.hidden=!open||visible.length===0;visible.forEach((id,index)=>{const b=document.createElement('button');b.type='button';b.className='option'+(active===index?' is-active':'');b.id='ce-option-'+index;b.setAttribute('role','option');b.setAttribute('aria-selected',String(input.value===id));const label=document.createElement('span');label.textContent=id;b.append(label);if(input.value===id){const check=document.createElement('span');check.textContent='✓';check.setAttribute('aria-hidden','true');b.append(check);}b.addEventListener('click',()=>{input.value=id;mode=null;active=-1;validate();render();persist();announce('已选择 '+id);});options.append(b);});if(open&&active>=0&&visible[active])input.setAttribute('aria-activedescendant','ce-option-'+active);else input.removeAttribute('aria-activedescendant');}
+input.addEventListener('focus',()=>{mode='filter';active=-1;render();});
+input.addEventListener('input',()=>{mode='filter';active=-1;validate();render();persist();announce('');});
+dropdown.addEventListener('click',()=>{mode=mode==='all'?null:'all';active=-1;render();});
+input.addEventListener('keydown',event=>{if(event.key==='Escape'){mode=null;active=-1;render();}else if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();if(mode===null)mode='all';const list=mode==='all'?apps:apps.filter(id=>id.toLowerCase().includes(input.value.toLowerCase()));active=list.length?(active+(event.key==='ArrowDown'?1:-1)+list.length)%list.length:-1;render();}else if(event.key==='Enter'){event.preventDefault();if(active>=0&&visible[active]){input.value=visible[active];persist();}mode=null;active=-1;validate();render();}});
+root.addEventListener('click',event=>{const row=event.target.closest('[data-focus]');if(row&&!event.target.closest('input,button,label'))row.querySelector('input')?.focus();if(!event.target.closest('.app-row,.suggestions,[data-empty]')){mode=null;active=-1;render();}});
+document.addEventListener('click',event=>{if(!root.contains(event.target)){mode=null;active=-1;render();}});
+root.addEventListener('focusout',()=>{setTimeout(()=>{if(!root.querySelector('.app-row')?.contains(document.activeElement)&&!options.contains(document.activeElement)){mode=null;active=-1;render();}},0);});
+token.addEventListener('input',()=>{validate();announce('');});
+root.querySelector('[data-action="generate"]').addEventListener('click',()=>{const bytes=crypto.getRandomValues(new Uint8Array(24));token.value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');validate();announce('已生成新的 Token');});
+root.querySelector('[data-action="visibility"]').addEventListener('click',event=>{const show=token.type==='password';token.type=show?'text':'password';event.currentTarget.textContent=show?'隐藏':'显示';event.currentTarget.setAttribute('aria-label',show?'隐藏 Token':'显示 Token');});
+root.querySelector('[data-action="copy"]').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(token.value);announce('已复制 Token');}catch{announce('当前环境无法复制，可显示后长按选择。');}});
+requires.addEventListener('change',()=>{tokenFields.hidden=!requires.checked;validate();persist();});
+save.addEventListener('click',()=>{if(!validate())return;savedID=input.value;savedToken=token.value;mode=null;render();document.activeElement?.blur();persist();announce('规则草稿已保存 · '+savedID);});
+root.querySelector('[data-action="cancel"]').addEventListener('click',()=>{input.value=savedID;token.value=savedToken;mode=null;active=-1;validate();render();announce('已还原到上次保存的草稿');});
+validate();render();restore(window.openai?.widgetState);window.addEventListener('openai:set_globals',event=>restore(event.detail?.globals?.widgetState));
+})();
+</script>
+</div></body></html>

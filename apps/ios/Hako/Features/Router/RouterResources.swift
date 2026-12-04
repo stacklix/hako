@@ -39,11 +39,11 @@ indirect enum RouterJSON: Equatable, Sendable {
 }
 
 enum RouterResource: String, CaseIterable, Identifiable, Sendable {
-    case wan, hardware, capabilities, wireless, guest, dhcp, ports, mesh, behavior, upnp, forward, ddns, dmz, wirelessSchedule, access, advanced, maintenance, logs, wake
+    case wan, internet, hardware, capabilities, wireless, guest, dhcp, ports, mesh, behavior, upnp, forward, ddns, dmz, wirelessSchedule, access, advanced, maintenance, logs, wake
     var id: Self { self }
     var title: String {
         switch self {
-        case .wan: "互联网与 IPv6"
+        case .wan, .internet: "互联网与 IPv6"
         case .hardware: "系统信息"
         case .capabilities: "路由器能力"
         case .wireless: "主 Wi-Fi"
@@ -67,6 +67,9 @@ enum RouterResource: String, CaseIterable, Identifiable, Sendable {
     var query: [String: Any] {
         switch self {
         case .wan: ["network": ["name": ["wan_status", "wanv6_status"]]]
+        case .internet: ["network": ["name": ["wan_status", "wanv6_status", "lanv6_status"]], "port_manage": ["table": "mwan"],
+                         "protocol": ["name": ["ipv6_info", "lanv6", "dhcpsv6", "slaac", "rdnss", "wanv6", "pppoev6", "dhcpcv6", "staticv6", "pppoe"]],
+                         "firewall": ["name": "ipv6_firewall"], "function": ["name": "new_module_spec"]]
         case .hardware: ["device_info": ["name": "info"]]
         case .capabilities: ["function": ["name": "new_module_spec"]]
         case .wireless: ["wireless": ["name": ["wlan_host_2g", "wlan_host_5g", "wlan_bs"]]]
@@ -92,6 +95,15 @@ enum RouterResource: String, CaseIterable, Identifiable, Sendable {
         let expected: RouterJSON
         switch self {
         case .wan: expected = data["network"]["wan_status"]
+        case .internet:
+            guard data["network"]["wanv6_status"].exists, data["network"]["lanv6_status"].exists,
+                  case .array(let ports) = data["port_manage"]["mwan"] else { throw RouterFailure.incompatible }
+            let rows = data["port_manage"]["mwan"].rows
+            guard !rows.isEmpty, ports.count == rows.count, Set(rows.map(\.0)).count == rows.count,
+                  rows.allSatisfy({ key, value in
+                      key.hasPrefix("mwan_") && (Int(key.dropFirst(5)) ?? 0) > 0 && ["0", "1"].contains(value["enable"].text)
+                  }) else { throw RouterFailure.incompatible }
+            expected = data["network"]["wan_status"]
         case .hardware: expected = data["device_info"]["info"]
         case .capabilities: expected = data["function"]["new_module_spec"]
         case .wireless: expected = data["wireless"]["wlan_host_2g"]
@@ -112,6 +124,40 @@ enum RouterResource: String, CaseIterable, Identifiable, Sendable {
         case .wake: expected = data["wake_on_lan"]["device_list"]
         }
         guard expected.exists else { throw RouterFailure.incompatible }
+    }
+}
+
+struct RouterForwardMapping: Identifiable, Sendable {
+    let id: String
+    let original: RouterJSON
+    var externalPorts: String {
+        let start = original["src_dport_start"].text, end = original["src_dport_end"].text
+        return start.isEmpty ? "未提供端口" : end.isEmpty || end == start ? start : "\(start)–\(end)"
+    }
+    var protocolTitle: String {
+        let value = original["proto"].text
+        return value == "all" ? "TCP + UDP" : value.isEmpty ? "未提供协议" : value.uppercased()
+    }
+    var wanTitle: String {
+        switch original["wan_port"].text {
+        case "0": "全部 WAN"
+        case "1": "WAN 1"
+        case "2": "WAN 2"
+        case "": "未提供接口"
+        case let value: "接口 \(value)"
+        }
+    }
+    var targetAddress: String {
+        let ip = original["dest_ip"].text, port = original["dest_port"].text
+        return ip.isEmpty || port.isEmpty ? "未提供目标地址" : "\(ip):\(port)"
+    }
+    var hasTarget: Bool { !original["dest_ip"].text.isEmpty && !original["dest_port"].text.isEmpty }
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || [externalPorts, protocolTitle, wanTitle, targetAddress, original["proto"].text]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+    static func all(_ data: RouterJSON) -> [Self] {
+        data["firewall"]["redirect"].rows.map { Self(id: $0.0, original: $0.1) }
     }
 }
 

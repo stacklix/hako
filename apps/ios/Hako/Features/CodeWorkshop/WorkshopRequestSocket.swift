@@ -195,6 +195,7 @@ actor WorkshopSocketDecoder {
 
     private let requestContext: () -> String
     private let openSocket: () async throws -> (any WorkshopSocketConnection, Data)
+    private let computerIDOverride: String?
     private let requestTimeout: Duration
     private let idleTimeout: Duration
     private var context: String?
@@ -230,8 +231,9 @@ actor WorkshopSocketDecoder {
     }
 
     init(context: @escaping () -> String, open: @escaping () async throws -> (any WorkshopSocketConnection, Data),
-         requestTimeout: Duration = .seconds(15), idleTimeout: Duration = .seconds(45),
+         computerIDOverride: String? = nil, requestTimeout: Duration = .seconds(15), idleTimeout: Duration = .seconds(45),
          diagnostic: @escaping (String, String) -> Void = { _, _ in }) {
+        self.computerIDOverride = computerIDOverride
         requestContext = context; openSocket = open
         self.requestTimeout = requestTimeout; self.idleTimeout = idleTimeout
         self.diagnosticSink = diagnostic
@@ -282,7 +284,7 @@ actor WorkshopSocketDecoder {
             }
             if pending.isEmpty && streams.isEmpty { scheduleIdle() }
         }
-        let frame: [String: Any] = ["kind": "watch", "id": id, "computerId": computerID,
+        let frame: [String: Any] = ["kind": "watch", "id": id, "computerId": computerIDOverride ?? computerID,
                                     "operationId": operationID, "cursor": cursor]
         do {
             try await socket.sendWorkshop(.string(String(decoding: JSONSerialization.data(withJSONObject: frame), as: UTF8.self)))
@@ -304,7 +306,7 @@ actor WorkshopSocketDecoder {
         defer { if transfer { releaseBinarySlot() } }
         let id = UUID().uuidString
         var frame: [String: Any] = ["id": id, "kind": "call", "method": method, "params": params]
-        frame["computerId"] = computerID
+        frame["computerId"] = computerIDOverride ?? computerID
         let message = URLSessionWebSocketTask.Message.string(String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self))
         return try await perform(message, id: id, reportFailure: method != "diagnostics.append")
     }
@@ -318,7 +320,7 @@ actor WorkshopSocketDecoder {
         try Task.checkCancellation()
         guard generation == self.generation else { throw CancellationError() }
         let id = UUID().uuidString
-        let header = try JSONSerialization.data(withJSONObject: ["id": id, "computerId": computerID])
+        let header = try JSONSerialization.data(withJSONObject: ["id": id, "computerId": computerIDOverride ?? computerID])
         var length = UInt32(header.count).bigEndian
         var frame = withUnsafeBytes(of: &length) { Data($0) }
         frame.append(header); frame.append(payload)

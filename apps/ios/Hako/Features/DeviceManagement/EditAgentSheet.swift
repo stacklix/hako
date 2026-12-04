@@ -41,21 +41,6 @@ struct EditAgentSheet: View {
                     }
                     AgentDataQueryPermissionSection(client: client, agent: currentAgent)
                         .id(client.requestContext + "\n" + agent.id)
-                    Section("支持能力") {
-                        LabeledContent("Agent 命令", value: currentAgent.capabilities == nil ? "未声明" : currentAgent.supportsCommands ? "支持" : "不支持")
-                        LabeledContent("代码工坊", value: currentAgent.modules == nil ? "未声明" : currentAgent.supportsWorkshop ? "支持" : "不支持")
-                    }
-                    if let commands = currentAgent.capabilities, !commands.isEmpty {
-                        Section("Agent 命令列表") {
-                            ForEach(commands) { command in
-                                LabeledContent(command.name, value: "v\(command.version)")
-                                    .font(.caption.monospaced())
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                                    .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                            }
-                        }
-                    }
                     Section {
                         TextEditor(text: $publicKeyPEM)
                             .font(.caption.monospaced()).frame(minHeight: 180)

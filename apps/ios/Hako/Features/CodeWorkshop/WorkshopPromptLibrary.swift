@@ -11,12 +11,24 @@ import CryptoKit
 
     init(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) {
         self.agent = agent; self.application = application
-        let key = SHA256.hash(data: Data((store.authentication.serverURL + "\n" + agent.id + "\n" + application.id).utf8))
+        let key = SHA256.hash(data: Data((store.networkNamespace + "\n" + agent.id + "\n" + application.id).utf8))
             .map { String(format: "%02x", $0) }.joined()
         // Keep the existing prompt file and backup scope; script task files are no longer read.
         file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("WorkshopCommands", isDirectory: true).appendingPathComponent(key + ".prompts.json")
+        // Import the current device's previous prompt file without deleting or overwriting it.
+        if !FileManager.default.fileExists(atPath: file.path) {
+            let previousKey = SHA256.hash(data: Data((store.authentication.serverURL + "\n" + agent.id + "\n" + application.id).utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            let previous = file.deletingLastPathComponent().appendingPathComponent(previousKey + ".prompts.json")
+            if FileManager.default.fileExists(atPath: previous.path) {
+                do { try FileManager.default.copyItem(at: previous, to: file) }
+                catch { loadError = "旧快捷提示词仍保留，暂未导入。" }
+            }
+        }
+        let migrationIssue = loadError
         reload()
+        if loadError == nil { loadError = migrationIssue }
     }
 
     func reload() {

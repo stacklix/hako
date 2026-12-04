@@ -67,9 +67,13 @@ struct QinglongConnectionEditor: View {
     }
     var body: some View {
         SettingsSheet(title: "连接设置", hasChanges: draft != initial, isBusy: testing || store.busy,
-                      saveEnabled: (try? draft.normalized()) != nil, onSave: save) {
+                      saveEnabled: (try? draft.normalized()) != nil && (try? draft.routeDefinitions()) != nil, onSave: save) {
             Form {
-                Section { QinglongTextField("连接名称", text: $draft.name) }
+                Section {
+                    QinglongTextField("连接名称", text: $draft.name)
+                    HakoRouteInstanceIDField(value: $draft.routeInstanceID)
+                    HakoRouteAppIDField(identity: draft.routeIdentity)
+                } footer: { Text("英文实例 ID 在青龙面板内唯一。保存连接时注册 App ID，无需同时配置路由 Token。") }
                 Section {
                     QinglongTextField("Client ID", text: $draft.clientID)
                     QinglongTextField("Client Secret", text: $draft.clientSecret, secure: true)
@@ -87,8 +91,8 @@ struct QinglongConnectionEditor: View {
                     Section {
                         Toggle("使用公网连接", isOn: Binding(get: { draft.usesPublicConnection }, set: { draft.publicEnabled = $0 }))
                         if draft.usesPublicConnection {
-                            QinglongTextField("访问地址", text: $draft.address, keyboard: .URL)
-                            HakoRouteAuthenticationFields(enabled: $draft.routeAuthenticationEnabled, appID: "qinglong")
+                            HakoPublicConnectionFields()
+                            HakoRouteAuthenticationFields(enabled: $draft.routeAuthenticationEnabled, appID: draft.routeIdentity.appID, showsAppID: false)
                             HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网") {
                                 editingHeader = HakoConnectionHeaderSelection(header: $0, local: false)
                             }
@@ -166,8 +170,9 @@ struct QinglongConnectionEditor: View {
         Task {
             defer { testing = false }
             do {
-                let api = try QinglongStore.makeClient(draft.forConnectionTest(local: selectedLocal)); try await api.testConnection()
-                testResults[selectedLocal] = "\(selectedLocal ? "内网" : "公网")连接成功，应用凭据有效。本次测试未保存配置。"
+                let api = try QinglongStore.makeClient(draft.forConnectionTest(local: selectedLocal))
+                let title = try await api.testConnection()
+                testResults[selectedLocal] = "\(title) · 连接成功，应用凭据有效。本次测试未保存配置。"
                 testFeedback[selectedLocal] = HakoConnectionTestFeedback(succeeded: true)
             } catch {
                 testErrors[selectedLocal] = error.localizedDescription

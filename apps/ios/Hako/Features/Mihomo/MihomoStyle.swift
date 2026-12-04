@@ -47,7 +47,11 @@ struct MihomoMenuRow: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                    if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    if !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 Image(systemName: symbol).font(.caption).foregroundStyle(.secondary)
@@ -90,6 +94,7 @@ struct MihomoMenuField<Selection: Hashable, Options: View>: View {
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     Text(value).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
                 }

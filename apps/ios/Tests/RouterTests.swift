@@ -86,9 +86,15 @@ final class RouterMockProtocol: URLProtocol {
     }
 
     static func main() async throws {
+        try RouteTokenFixture.install(publicAddress: "https://router.example.com")
         try loginSessionDecoding()
         try customHeaders()
         try storedConfiguration()
+        bindingStatus()
+        try forwardPresentation()
+        try ipv6Addresses()
+        try await ipv6Queries()
+        try await ipv6ConfigurationTransport()
         for address in ["https://u:p@example.com", "https://example.com/?token=x", "file:///tmp/router", "https://example.com/#x", "https://example.com/a/../b"] {
             expectFailure { _ = try RouterConnection(address: address, password: "admin").normalized() }
         }
@@ -167,6 +173,41 @@ final class RouterMockProtocol: URLProtocol {
         try await connectionRouting()
         print("Router public/private selection, pinned operations, isolated sessions, password login/stok renewal, no proxy, single-dispatch writes, parsing and redaction passed")
     }
+    static func forwardPresentation() throws {
+        let data = try RouterJSON(["firewall": ["redirect": [
+            ["redirect_1": ["src_dport_start": "8000", "src_dport_end": "8000", "dest_ip": "192.168.0.10", "dest_port": "8080", "proto": "tcp", "wan_port": "0"]],
+            ["redirect_2": ["src_dport_start": "5000", "src_dport_end": "5005", "dest_ip": "192.168.0.20", "dest_port": "6000", "proto": "all", "wan_port": "2"]]
+        ]]])
+        let rows = RouterForwardMapping.all(data)
+        precondition(rows.count == 2 && rows[0].id == "redirect_1")
+        precondition(rows[0].externalPorts == "8000" && rows[0].targetAddress == "192.168.0.10:8080")
+        precondition(rows[0].wanTitle == "全部 WAN" && rows[0].protocolTitle == "TCP")
+        precondition(rows[1].externalPorts == "5000–5005" && rows[1].protocolTitle == "TCP + UDP" && rows[1].wanTitle == "WAN 2")
+        precondition(rows[1].targetAddress == "192.168.0.20:6000", "Display the returned target port without inventing unreported internal ranges")
+        precondition(rows[1].matches("udp") && rows[1].matches("WAN 2") && rows[1].matches("6000") && rows[1].matches("192.168.0.20") && !rows[0].matches("udp"))
+        precondition(rows[1].original == data["firewall"]["redirect"].rows[1].1, "Keep the exact source row for edit/delete concurrency checks")
+        let missing = RouterForwardMapping(id: "redirect_3", original: .null)
+        precondition(!missing.hasTarget && missing.wanTitle == "未提供接口" && missing.targetAddress == "未提供目标地址")
+        precondition(RouterForwardMapping.all(.null).isEmpty)
+    }
+    static func bindingStatus() {
+        let first = RouterBinding(id: "user_bind_1", ip: "192.168.0.2", mac: "02-AA-BB-CC-DD-EE", name: "NAS")
+        let second = RouterBinding(id: "user_bind_2", ip: "192.168.0.5", mac: first.mac, name: "NAS")
+        let records = [first, second]
+        let exact = RouterBindingStatus(ip: "192.168.0.5", mac: "02:aa:bb:cc:dd:ee", bindings: records)
+        precondition(exact.state == .bound && exact.preferredRecord == second && exact.records.count == 2,
+            "Show actual binding records and edit the current IP match instead of the first MAC match")
+        let other = RouterBindingStatus(ip: "192.168.0.9", mac: first.mac, bindings: records)
+        precondition(other.state == .otherIP && other.ips == "192.168.0.2、192.168.0.5",
+            "A MAC bound to a different IP must not label the current IP as bound")
+        precondition(exact.title == "已绑定" && other.title == "已绑定",
+            "Binding status describes the MAC record; recorded IPs show the actual bound addresses")
+        precondition(RouterBindingStatus(ip: first.ip, mac: "02-AA-BB-CC-DD-FF", bindings: records).state == .unbound,
+            "An IP binding for another MAC does not bind this device")
+        precondition(RouterBindingStatus(ip: first.ip, mac: "", bindings: records).state == .invalidMAC)
+        precondition(RouterBindingStatus(ip: first.ip, mac: first.mac, bindings: []).state == .unbound,
+            "Opening an editor or carrying an old original record never means a binding still exists")
+    }
     static func storedConfiguration() throws {
         let empty = try RouterConnection.decodeStored(nil)
         precondition(empty == nil, "Never-configured storage is an ordinary empty state")
@@ -209,6 +250,7 @@ final class RouterMockProtocol: URLProtocol {
         }
     }
     static func directPublicAccess() async throws {
+        try RouteTokenFixture.usePublicAddress("https://router.example.com:9443/panel")
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let connection = RouterConnection(address: "https://router.example.com:9443/panel/", password: "admin")
@@ -255,6 +297,7 @@ final class RouterMockProtocol: URLProtocol {
         let route = await client.currentRoute(); precondition(route == .internet)
     }
     static func dualAddressAccess() async throws {
+        try RouteTokenFixture.usePublicAddress("https://router.example.com:9443/public")
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let network = RouterTestNetwork()

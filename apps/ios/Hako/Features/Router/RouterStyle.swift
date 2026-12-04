@@ -52,11 +52,8 @@ struct RouterFact: View {
     let title: String
     let value: String
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Text(title).foregroundStyle(.secondary)
-            Spacer(minLength: 6)
-            Text(value.isEmpty ? "未提供" : value).multilineTextAlignment(.trailing).textSelection(.enabled)
-        }.font(.subheadline).frame(maxWidth: .infinity)
+        HakoAdaptiveValueRow(title: title, value: value.isEmpty ? "未提供" : value)
+            .font(.subheadline).frame(maxWidth: .infinity)
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
     }

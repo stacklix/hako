@@ -17,7 +17,7 @@ extension RouterTests {
                                 headers: [.init(name: "X-App-Id", value: "public-only")],
                                 localHeaders: [.init(name: "X-Service", value: "local-only")], localUsesProxy: useProxy, publicEnabled: enabled)
                             let effectivePublic = enabled ?? hasPublic
-                            if effectivePublic && !hasPublic || !effectivePublic && !hasLocal && enabled != false || useProxy && !hasLocal {
+                            if !effectivePublic && !hasLocal && enabled != false || useProxy && !hasLocal {
                                 expectFailure { _ = try connection.normalized() }; continue
                             }
                             let normalized = try connection.normalized()

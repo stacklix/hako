@@ -4,19 +4,20 @@ import CryptoKit
 
 @MainActor final class WorkshopStore: ObservableObject {
     let authentication: any AuthenticatedServerAccess
-    private var cloudSockets: [String: WorkshopRequestSocket] = [:]
     private var directSockets: [String: WorkshopRequestSocket] = [:]
     @Published private var localEndpoints: [String: LocalNetworkEndpoint] = [:]
     private var localCandidates: [String: [LocalNetworkEndpoint]] = [:]
     var localEndpoint: LocalNetworkEndpoint? { localEndpoint(for: selectedAgentID) }
     func localEndpoint(for agentID: String) -> LocalNetworkEndpoint? { localEndpoints[agentID] }
-    var networkNamespace: String { authentication.serverURL + "\n" + authentication.username }
+    var networkNamespace: String { "workshop-global" }
+    var didConnectComputer: ((WorkshopAgent) -> Void)?
     let routeChanges = PassthroughSubject<Void, Never>()
     let sessionArchived = PassthroughSubject<(scope: String, agentID: String, threadID: String), Never>()
     private var networkCheck = UUID()
     private var transportRevision = UUID()
     private var connectionPersistent = false
     private var subscription: AnyCancellable?
+    private var publicConnectionSubscription: AnyCancellable?
     private var context = ""
     private var contextLoad: Task<Void, Never>?
     private var contextLoadID = UUID()
@@ -25,7 +26,13 @@ import CryptoKit
     private var savedListSnapshot: WorkshopListSnapshot?
     private var savedPreferences: WorkshopPreferences?
     private let quotaCache = WorkshopQuotaCache()
-    private lazy var usageSocket = AgentRequestSocket(authentication: authentication, logSource: .codeWorkshop)
+    @Published private(set) var connectionProfiles: [WorkshopConnectionProfile] = []
+    @Published private(set) var connectionConfigurationError: String?
+    @Published private(set) var migrationSources: [WorkshopLegacyMigration.Source] = []
+    private let connectionStorage = SecureStorage.namespace("me.stackli.hako.workshop.connections")
+    private var routeTokenFingerprint = ""
+    private var activeRoute: WorkshopNetworkConfiguration.Route?
+    private var activeRoutes: [String: Bool] = [:]
     @Published private(set) var agents: [WorkshopAgent] = []
     @Published private(set) var applications: [WorkshopApplication] = []
     @Published private(set) var sessions: [WorkshopSession] = []
@@ -54,6 +61,7 @@ import CryptoKit
     private let stateDisk = WorkshopPersistence()
     private var queuedSends: [WorkshopQueuedSend] = []
     private let draftWriter = WorkshopDraftWriter()
+    private let archiveCacheWork = WorkshopArchiveCacheWork()
     private var draftCache: [URL: WorkshopComposerDraft] = [:]
     private var draftLoads: [URL: Task<Void, Never>] = [:]
     private var draftFailures = Set<URL>()
@@ -71,16 +79,87 @@ import CryptoKit
     init(authentication: (any AuthenticatedServerAccess)? = nil) {
         let authentication = authentication ?? AuthenticatedServerService.shared
         self.authentication = authentication
-        subscription = authentication.changes.sink { [weak self] _ in
-            Task { @MainActor [weak self] in self?.prepareContext() }
+        do {
+            if let data = try connectionStorage.read(account: "connections") {
+                connectionProfiles = try JSONDecoder().decode([WorkshopConnectionProfile].self, from: data)
+            }
+        } catch { connectionConfigurationError = "无法读取工坊连接配置，请检查本机钥匙串。" }
+        routeTokenFingerprint = currentRouteTokenFingerprint()
+        subscription = NotificationCenter.default.publisher(for: HakoRouteTokenVault.didSave).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let fingerprint = self.currentRouteTokenFingerprint()
+                guard fingerprint != self.routeTokenFingerprint else { return }
+                self.routeTokenFingerprint = fingerprint
+                self.activeRoute = nil
+                await self.prepareNetwork()
+            }
+        }
+        publicConnectionSubscription = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.objectWillChange.send()
+                await self.prepareNetwork()
+            }
         }
         prepareContext()
     }
 
+    private func currentRouteTokenFingerprint() -> String {
+        let data = WorkshopNetworkConfiguration.routeTokenMaterial(profiles: connectionProfiles, readToken: HakoRouteTokens.read)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     // Authorization fences in-flight work; neither it nor the route identifies disk data.
-    var scope: String { authentication.requestContext }
-    var authenticated: Bool { !localEndpoints.isEmpty || authentication.authenticated && !authentication.logoutPending }
-    var transportLabel: String { localEndpoint.map { "局域网直连 · " + $0.address } ?? "服务器转发" }
+    var scope: String { "workshop-global/1" }
+    var authenticated: Bool { !connectionProfiles.isEmpty }
+    var transportLabel: String {
+        guard let profile = profile(for: selectedAgentID), let local = activeRoutes[selectedAgentID] else { return "连接未配置" }
+        return (try? WorkshopNetworkConfiguration.transportLabel(profile: profile, local: local,
+            publicConnection: local ? nil : HakoRouteTokens.publicConnection())) ?? "连接未配置"
+    }
+    func profile(for agentID: String) -> WorkshopConnectionProfile? { connectionProfiles.first { $0.id == agentID } }
+    func agentID(forComputerID id: String) -> String { connectionProfiles.first { $0.computerID == id }?.id ?? id }
+    func computerID(forAgentID id: String) -> String { profile(for: id)?.computerID ?? id }
+
+    func saveConnection(_ supplied: WorkshopConnectionProfile) async throws {
+        guard connectionConfigurationError == nil else { throw HakoError(message: "连接配置尚未成功读取，原数据已保留。请重新打开应用后再试。") }
+        var value = try supplied.normalized()
+        guard !value.computerID.isEmpty else { throw HakoError(message: "请先测试一个可用地址，确认执行电脑身份。") }
+        if let existing = connectionProfiles.first(where: { $0.computerID == value.computerID }) { value.id = existing.id }
+        if !connectionProfiles.contains(where: { $0.id == value.id }), let legacy = value.legacyComputerID, !legacy.isEmpty,
+           !connectionProfiles.contains(where: { $0.id == legacy }) {
+            let sources = WorkshopLegacyMigration.sources(root: cacheFile.deletingLastPathComponent(), computerID: legacy)
+            if !sources.isEmpty { value.id = legacy; migrationSources = sources }
+        }
+        var values = connectionProfiles
+        if let index = values.firstIndex(where: { $0.id == value.id }) { values[index] = value } else { values.append(value) }
+        try HakoRouteTokens.shared.registerChild(owner: value.routeOwner, applications: value.routeDefinitions()) {
+            try connectionStorage.save(JSONEncoder().encode(values), account: "connections", accessibility: .afterFirstUnlock)
+        }
+        connectionProfiles = values; connectionConfigurationError = nil
+        if migrationSources.count == 1 { try await importLegacyData(migrationSources[0]) }
+        activeRoute = nil; computersLoaded = false
+        // Saving is complete. Reconnecting must not keep the editor busy or
+        // prevent its close button while a network handshake is pending.
+        Task { await loadComputers() }
+    }
+    func removeConnection(_ id: String) async throws {
+        let values = connectionProfiles.filter { $0.id != id }
+        try HakoRouteTokens.shared.registerChild(owner: "code-workshop:" + id, applications: []) {
+            try connectionStorage.save(JSONEncoder().encode(values), account: "connections", accessibility: .afterFirstUnlock)
+        }
+        connectionProfiles = values; activeRoute = nil; computersLoaded = false
+        await loadComputers()
+    }
+    func importLegacyData(_ source: WorkshopLegacyMigration.Source) async throws {
+        await flushComposerDrafts()
+        let root = cacheFile.deletingLastPathComponent()
+        let issues = try await Task.detached(priority: .utility) { try WorkshopLegacyMigration.importData(source, root: root) }.value
+        if issues > 0 { throw HakoError(message: "有 \(issues) 份旧草稿与现有内容不同，已保留原数据。请处理现有草稿后重新导入。") }
+        migrationSources.removeAll { $0.id == source.id }
+        context = ""; prepareContext(); await prepareLocalState()
+    }
 
     func beginVisit() {
         computerDiscoveryID = UUID()
@@ -89,101 +168,77 @@ import CryptoKit
 
     func loadComputers() async {
         await prepareLocalState()
-        guard !computersLoaded, authentication.authenticated, !authentication.logoutPending else { return }
+        guard !computersLoaded else { return }
         computersLoaded = true
-        let ticket = scope
-        let visit = computerDiscoveryID
+        await prepareNetwork()
+        let selected = selectedAgentID
+        if let agent = agents.first(where: { $0.id == selected }) { await verifyComputer(agent) }
+        for agent in agents where agent.id != selected {
+            Task { @MainActor [weak self] in await self?.verifyComputer(agent) }
+        }
+    }
+
+    private func verifyComputer(_ agent: WorkshopAgent) async {
+        let revision = transportRevision
         do {
-            let computers = try await cloudComputers()
-            guard !Task.isCancelled, ticket == scope, visit == computerDiscoveryID else { return }
-            scheduleState(computers, to: computerCatalogFile)
-            agents = computers
-            if selectedAgent == nil {
-                selectedAgentID = ""
-                showCachedCatalog()
-            }
-            await prepareNetwork()
-        } catch is CancellationError {
-            if ticket == scope, visit == computerDiscoveryID { computersLoaded = false }
+            _ = try await requests(for: agent.id).send("computers.list")
+            guard revision == transportRevision, let index = agents.firstIndex(where: { $0.id == agent.id }) else { return }
+            let old = agents[index]
+            agents[index] = WorkshopAgent(id: old.id, name: old.name, online: true, protocolVersion: old.protocolVersion, lan: old.lan)
+            didConnectComputer?(agents[index])
         } catch {
-            if ticket == scope, visit == computerDiscoveryID {
-                self.error = "无法读取执行电脑列表：" + error.localizedDescription
-            }
+            guard revision == transportRevision, let index = agents.firstIndex(where: { $0.id == agent.id }) else { return }
+            let old = agents[index]
+            agents[index] = WorkshopAgent(id: old.id, name: old.name, online: false, protocolVersion: old.protocolVersion, lan: old.lan)
+            if agent.id == selectedAgentID { self.error = WorkshopNetworkConfiguration.connectionFailureMessage(error) }
         }
-    }
-
-    private func cloudComputers() async throws -> [WorkshopAgent] {
-        let ticket = scope
-        let catalog = try await HakoAgents.list(refresh: true)
-        let computers = catalog.filter(\.supportsWorkshop).map { agent in
-            let service = agent.modules?.workshop
-            return WorkshopAgent(id: agent.id, name: agent.name, online: agent.online, protocolVersion: service?.version ?? 0,
-                lan: .init(addresses: service?.lan?.addresses ?? [], port: service?.lan?.port ?? 0))
-        }
-        guard ticket == scope else { throw CancellationError() }
-        return computers
-    }
-
-    private func configuredLocalEndpoints() async -> [String: [LocalNetworkEndpoint]] {
-        let network = LocalNetworkService.shared
-        await network.refresh()
-        guard !Task.isCancelled, network.isLocal else { return [:] }
-        return Dictionary(uniqueKeysWithValues: agents.compactMap { agent in
-            let endpoints = WorkshopNetworkConfiguration.endpoints(addresses: agent.lan.addresses, port: agent.lan.port)
-            return endpoints.isEmpty ? nil : (agent.id, endpoints)
-        })
     }
 
     func prepareNetwork() async {
         await prepareLocalState()
         let check = UUID(); networkCheck = check
-        let ticket = scope
-        let candidates = await configuredLocalEndpoints()
-        guard !Task.isCancelled, ticket == scope, check == networkCheck, candidates != localCandidates else { return }
-        let endpoints = candidates.compactMapValues(\.first)
-        cloudSockets.values.forEach { $0.close() }; cloudSockets.removeAll()
+        let network = LocalNetworkService.shared
+        await network.refresh()
+        guard !Task.isCancelled, check == networkCheck else { return }
+        let trusted = network.isLocal
+        // Compare configuration values, since JSON object key order is not stable.
+        let usesPublic = connectionProfiles.contains { $0.publicEnabled && (!trusted || $0.localAddress.isEmpty) }
+        let route = WorkshopNetworkConfiguration.Route(profiles: connectionProfiles, trusted: trusted,
+            publicAddress: usesPublic ? (try? HakoRouteTokens.publicURL().absoluteString) : nil)
+        guard route != activeRoute else { return }
+        activeRoute = route
         directSockets.values.forEach { $0.close() }; directSockets.removeAll()
-        transportRevision = UUID()
-        connections.removeAll()
-        catalogRevision = UUID()
-        refreshing = false
-        loading = false
-        localEndpoints = endpoints
-        localCandidates = candidates
-        for (agentID, endpoint) in endpoints {
-            let addresses = candidates[agentID] ?? [endpoint]
-            let direct = WorkshopRequestSocket(context: { "local:" + agentID + ":" + endpoint.address }, open: {
-                try await WorkshopLocalSocket.open(addresses, computerID: agentID)
-            })
-            direct.onDisconnect = { [weak self] in self?.connections[agentID] = .reconnecting }
-            direct.onDiagnostic = { [weak self] in self?.recordDiagnostic($0, detail: $1) }
-            direct.onFailure = { HakoLog.record(.codeWorkshop, "工坊局域网共享连接中断", detail: WorkshopSocketDiagnostics.error($0)) }
-            direct.setPersistent(connectionPersistent)
-            directSockets[agentID] = direct
+        localEndpoints.removeAll(); activeRoutes.removeAll()
+        transportRevision = UUID(); connections.removeAll(); catalogRevision = UUID(); refreshing = false; loading = false
+        let previous = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, $0) })
+        agents = connectionProfiles.map { profile in
+            WorkshopAgent(id: profile.id, name: profile.name, online: previous[profile.id]?.online ?? false, protocolVersion: 1)
         }
-        prepareContext()
+        if !agents.contains(where: { $0.id == selectedAgentID }) { selectedAgentID = agents.first?.id ?? ""; showCachedCatalog() }
+        let routeContext = transportRevision.uuidString
+        for profile in connectionProfiles {
+            guard let local = try? profile.selectedLocal(trusted: trusted) else { continue }
+            activeRoutes[profile.id] = local
+            if local, let url = try? profile.baseURL(local: true), let host = url.host {
+                localEndpoints[profile.id] = LocalNetworkEndpoint(ip: host, port: url.port ?? (url.scheme == "https" ? 443 : 80))
+            }
+            let socket = WorkshopRequestSocket(context: { "direct:" + profile.id + ":" + routeContext }, open: {
+                try await WorkshopLocalSocket.open(profile, local: local)
+            }, computerIDOverride: profile.computerID)
+            socket.onDisconnect = { [weak self] in self?.connections[profile.id] = .reconnecting }
+            socket.onDiagnostic = { [weak self] in self?.recordDiagnostic($0, detail: $1) }
+            socket.onFailure = { HakoLog.record(.codeWorkshop, "工坊直连中断", detail: WorkshopSocketDiagnostics.error($0)) }
+            socket.setPersistent(connectionPersistent)
+            directSockets[profile.id] = socket
+        }
         routeChanges.send()
     }
 
     private func requests(for agentID: String) -> WorkshopRequestSocket {
         if let direct = directSockets[agentID] { return direct }
-        if let existing = cloudSockets[agentID] { return existing }
-        let authentication = self.authentication
-        let socket = WorkshopRequestSocket(context: { authentication.requestContext }, open: {
-            let ticket = authentication.requestContext
-            let ready = try await HakoAgents.open("workshop", agentID: agentID)
-            guard ticket == authentication.requestContext else { throw CancellationError() }
-            return try await authentication.openWebSocket(ready.path, logSource: .codeWorkshop)
-        }, diagnostic: { event, detail in
-            HakoLog.record(.codeWorkshop, event.contains("failed") || event == "disconnected" ? .warning : .info,
-                           "会话连接：\(event)", detail: detail)
+        return WorkshopRequestSocket(context: { "unconfigured" }, open: {
+            throw HakoError(message: "当前网络没有可用的工坊地址，请检查连接设置及可信 Wi-Fi。")
         })
-        socket.onDisconnect = { [weak self] in self?.connections[agentID] = .reconnecting }
-        socket.onDiagnostic = { [weak self] in self?.recordDiagnostic($0, detail: $1) }
-        socket.onFailure = { HakoLog.record(.codeWorkshop, "工坊共享连接中断", detail: WorkshopSocketDiagnostics.error($0)) }
-        socket.setPersistent(connectionPersistent)
-        cloudSockets[agentID] = socket
-        return socket
     }
 
     func recordDiagnostic(_ event: String, detail: String) {
@@ -218,7 +273,7 @@ import CryptoKit
 
     func setConnectionForeground(_ foreground: Bool) {
         connectionPersistent = foreground
-        cloudSockets.values.forEach { $0.setPersistent(foreground) }; directSockets.values.forEach { $0.setPersistent(foreground) }
+        directSockets.values.forEach { $0.setPersistent(foreground) }
     }
 
     private func connectionInterrupted() {
@@ -226,14 +281,12 @@ import CryptoKit
     }
 
     private func verifyNetworkRoute() async throws {
-        let expected = localCandidates
-        let current = await configuredLocalEndpoints()
+        let revision = transportRevision
+        await prepareNetwork()
         try Task.checkCancellation()
-        guard current == expected else {
-            await prepareNetwork()
-            throw CancellationError()
-        }
+        guard revision == transportRevision else { throw CancellationError() }
     }
+
     var selectedAgent: WorkshopAgent? { agents.first { $0.id == selectedAgentID } }
     var selectedApplication: WorkshopApplication? { applications.first { $0.id == selectedApplicationID } }
     var orderedApplications: [WorkshopApplication] {
@@ -260,6 +313,46 @@ import CryptoKit
             return WorkshopCatalog(applications: applications, sessions: sessions, nextCursor: cursor)
         }
         return cachedCatalogs[catalogKey(agent.id, archived: false)]?.catalog
+    }
+
+    func cachedSessionApplications(for agent: WorkshopAgent) -> [WorkshopApplication] {
+        guard context == scope else { return [] }
+        if selectedAgentID == agent.id, !applications.isEmpty { return applications }
+        return cachedCatalogs[catalogKey(agent.id, archived: false)]?.catalog.applications ?? []
+    }
+
+    func sessionApplications(for agent: WorkshopAgent, refresh: Bool = false) async throws -> [WorkshopApplication] {
+        let cached = cachedSessionApplications(for: agent)
+        if !refresh, !cached.isEmpty { return cached }
+        let revision = catalogRevision
+        let page: WorkshopCatalog = try await call(agent, "applications.list")
+        try Task.checkCancellation()
+        guard context == scope, catalogRevision == revision else { throw CancellationError() }
+        let key = catalogKey(agent.id, archived: false)
+        let previous = cachedCatalogs[key]?.catalog
+        cachedCatalogs[key] = WorkshopCachedCatalog(catalog: WorkshopCatalog(applications: page.applications,
+            sessions: previous?.sessions ?? [], nextCursor: previous?.nextCursor), savedAt: .now)
+        if selectedAgentID == agent.id { applications = page.applications }
+        try saveLists(background: true)
+        return page.applications
+    }
+
+    func cacheSessionWorktrees(_ values: [WorkshopWorktree], agent: WorkshopAgent, application: WorkshopApplication) {
+        func updated(_ applications: [WorkshopApplication]) -> [WorkshopApplication] {
+            applications.map { value in
+                guard value.id == application.id else { return value }
+                var value = value; value.worktrees = values; return value
+            }
+        }
+        if selectedAgentID == agent.id { applications = updated(applications) }
+        for archived in [false, true] {
+            let key = catalogKey(agent.id, archived: archived)
+            guard let saved = cachedCatalogs[key] else { continue }
+            cachedCatalogs[key] = WorkshopCachedCatalog(catalog: WorkshopCatalog(applications: updated(saved.catalog.applications),
+                sessions: saved.catalog.sessions, nextCursor: saved.catalog.nextCursor), savedAt: .now)
+        }
+        do { try saveLists(background: true) }
+        catch { self.error = error.localizedDescription }
     }
 
     func quickAccessItems(at date: Date) -> [WorkshopQuickAccessItem] {
@@ -356,8 +449,7 @@ import CryptoKit
     }
 
     private var cacheFile: URL {
-        let account = WorkshopCacheIdentity.account(serverURL: authentication.serverURL, username: authentication.username)
-        let digest = SHA256.hash(data: Data(account.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = "global"
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CodeWorkshop", isDirectory: true).appendingPathComponent(digest + ".json")
     }
@@ -400,7 +492,7 @@ import CryptoKit
     }
 
     var settingsAccount: String {
-        WorkshopCacheIdentity.account(serverURL: authentication.serverURL, username: authentication.username)
+        "workshop-global"
     }
     private var systemPromptFile: URL { cacheFile.deletingPathExtension().appendingPathExtension("instructions.txt") }
 
@@ -593,12 +685,12 @@ import CryptoKit
     private func prepareContext() {
         guard context != scope else { return }
         context = scope
+        activeRoute = nil
         restoringLocalState = true
         contextLoad?.cancel()
         contextLoadID = UUID()
         draftLoads.values.forEach { $0.cancel() }; draftLoads.removeAll()
         draftCache.removeAll(); draftFailures.removeAll()
-        usageSocket.resetIfContextChanged()
         refreshing = false
         savedPreferences = nil; savedListSnapshot = nil
         quotaCache.reset()
@@ -611,7 +703,6 @@ import CryptoKit
         connections.removeAll()
         localEndpoints = [:]; localCandidates = [:]
         directSockets.values.forEach { $0.close() }; directSockets.removeAll()
-        cloudSockets.values.forEach { $0.close() }; cloudSockets.removeAll()
         preferences = WorkshopPreferences()
         queuedSends = []
         localSessions = WorkshopLocalSessions()
@@ -759,12 +850,21 @@ import CryptoKit
                 error = "归档结果与请求不一致，请刷新列表核对。"
                 return false
             }
-            var cleanupIssue: String?
+            let directory = sessionImageDirectory(agentID: agent.id, threadID: threadId)
             if archived {
-                do { try await clearArchivedSessionCache(threadID: threadId, agentID: agent.id) }
-                catch { cleanupIssue = "会话已归档，但部分手机缓存清理失败：\(error.localizedDescription)" }
+                // Fence downloads and delayed transcript saves before releasing
+                // the UI. Disk scanning and deletion must not delay success.
+                prepareArchivedSessionCache(threadID: threadId, agentID: agent.id)
+                archiveCacheWork.schedule(for: directory) {
+                    do { try await self.clearArchivedSessionCache(threadID: threadId, agentID: agent.id) }
+                    catch {
+                        guard ticket == self.scope, self.archivedImageDirectories.contains(directory) else { return }
+                        self.error = "会话已归档，但部分手机缓存清理失败：\(error.localizedDescription)"
+                    }
+                }
             } else {
-                let directory = sessionImageDirectory(agentID: agent.id, threadID: threadId)
+                await archiveCacheWork.wait(for: directory)
+                guard ticket == scope else { return true }
                 archivedImageDirectories.remove(directory); imageCacheGenerations[directory] = UUID()
                 let key = WorkshopTranscriptKey(agentId: agent.id, applicationId: "", threadId: threadId)
                 transcriptDisk.allow(key, in: transcriptFile(key).deletingLastPathComponent())
@@ -772,14 +872,24 @@ import CryptoKit
             }
             guard ticket == scope else { return true }
             localSessions.remove(threadId: threadId, agentId: agent.id)
-            if selectedAgentID == agent.id {
-                sessions.removeAll { $0.id == threadId }
-                cachedCatalogs[catalogKey(agent.id, archived: archived)] = nil
-                try? saveLists(background: true)
-                archivingSessionID = nil
-                await refresh()
+            sessionUpdates.remove(threadId: threadId, agentId: agent.id)
+            for mode in [false, true] {
+                let key = catalogKey(agent.id, archived: mode)
+                if mode == archived { cachedCatalogs[key] = nil }
+                else if let saved = cachedCatalogs[key] {
+                    cachedCatalogs[key] = WorkshopCachedCatalog(catalog: WorkshopCatalog(applications: saved.catalog.applications,
+                        sessions: saved.catalog.sessions.filter { $0.id != threadId }, nextCursor: saved.catalog.nextCursor), savedAt: saved.savedAt)
+                }
             }
-            if let cleanupIssue { error = cleanupIssue }
+            if selectedAgentID == agent.id {
+                if showingArchived != archived { sessions.removeAll { $0.id == threadId } }
+                let revision = catalogRevision
+                Task {
+                    guard ticket == self.scope, revision == self.catalogRevision, self.selectedAgentID == agent.id else { return }
+                    await self.refresh()
+                }
+            }
+            try? saveLists(background: true)
             return true
         } catch is CancellationError { return false }
         catch let failure as WorkshopFailure {
@@ -802,6 +912,9 @@ import CryptoKit
         sessionUpdates.remove(threadId: threadID, agentId: agent.id)
         preferences.choices?[agent.id + ":" + threadID] = nil
         var failure: Error?
+        await archiveCacheWork.wait(for: sessionImageDirectory(agentID: agent.id, threadID: threadID))
+        guard ticket == scope else { return }
+        prepareArchivedSessionCache(threadID: threadID, agentID: agent.id)
         do { try await clearArchivedSessionCache(threadID: threadID, agentID: agent.id, deleting: true) }
         catch { failure = error }
         if ticket == scope {
@@ -814,6 +927,14 @@ import CryptoKit
         if let failure { throw failure }
     }
 
+    private func prepareArchivedSessionCache(threadID: String, agentID: String) {
+        let directory = sessionImageDirectory(agentID: agentID, threadID: threadID)
+        markSessionCacheArchived(agentID: agentID, threadID: threadID)
+        sessionArchived.send((scope: scope, agentID: agentID, threadID: threadID))
+        projectImageCache = projectImageCache.filter { !$0.key.hasPrefix(directory.path + "/") }
+        artifactCache = artifactCache.filter { !$0.key.hasPrefix(agentID + ":" + threadID + ":") }
+    }
+
     private func clearArchivedSessionCache(threadID: String, agentID: String, deleting: Bool = false) async throws {
         var failures: [Error] = []
         let directory = sessionImageDirectory(agentID: agentID, threadID: threadID)
@@ -822,14 +943,10 @@ import CryptoKit
         let oldProjectDirectory = sessionImageRoot.deletingLastPathComponent().appendingPathComponent("project-images", isDirectory: true)
         var appPaths: [String: String] = [:]
         for app in applications + cachedCatalogs.values.flatMap({ $0.catalog.applications }) { appPaths[app.id] = app.path }
-        markSessionCacheArchived(agentID: agentID, threadID: threadID)
-        sessionArchived.send((scope: scope, agentID: agentID, threadID: threadID))
-        projectImageCache = projectImageCache.filter { !$0.key.hasPrefix(directory.path + "/") }
-        artifactCache = artifactCache.filter { !$0.key.hasPrefix(agentID + ":" + threadID + ":") }
         let removedReceipts = preferences.receipts.filter { $0.agentId == agentID && $0.threadId == threadID && (deleting || !["pending", "unknown"].contains($0.state)) }
         let removedIDs = Set(removedReceipts.map(\.id))
         preferences.receipts.removeAll { removedIDs.contains($0.id) && $0.agentId == agentID }
-        do { try persist() } catch { failures.append(error) }
+        do { try persist(background: true) } catch { failures.append(error) }
         let uploads = removedReceipts.flatMap { $0.imageIds ?? [] }.compactMap { try? imageFile($0) }
         var protected = Set(preferences.receipts.flatMap { $0.imageIds ?? [] } + queuedSends.flatMap(\.imageIds))
         for draft in draftCache.values {
@@ -871,7 +988,6 @@ import CryptoKit
 
     func restore() async {
         await prepareNetwork()
-        if localEndpoint == nil { await authentication.restore() }
         prepareContext()
         await loadComputers()
         await refresh()
@@ -923,6 +1039,7 @@ import CryptoKit
         let ticket = scope
         let revision = catalogRevision
         let sessionCheckpoint = sessionUpdates.revision
+        let previousError = error
         let archived = showingArchived
         refreshing = true
         if more || reconcile { loading = true }
@@ -980,7 +1097,9 @@ import CryptoKit
             if !applications.contains(where: { $0.id == selectedApplicationID }) { selectedApplicationID = orderedApplications.first?.id ?? "" }
             try persist(background: true)
             try saveLists(background: true)
-            if error != nil { error = nil }
+            // A cleanup failure may arrive while this request is in flight.
+            // Successful list synchronization must not erase that new warning.
+            if error == previousError { error = nil }
             if !archived { await verifyLocalActivity(agent: agent, ticket: ticket, revision: revision) }
         } catch is CancellationError { }
         catch { if ticket == scope, revision == catalogRevision { self.error = error.localizedDescription } }
@@ -1327,7 +1446,7 @@ import CryptoKit
             }
         } catch {
             if ticket == scope, route == transportRevision {
-                if let failure = error as? WorkshopFailure, ["computer_offline", "workshop_disconnected"].contains(failure.code) { cloudSockets[agent.id]?.close() }
+                if let failure = error as? WorkshopFailure, ["computer_offline", "workshop_disconnected"].contains(failure.code) { directSockets[agent.id]?.close() }
                 connections[agent.id] = (connections[agent.id] ?? .disconnected).afterFailure(error)
             }
             throw error
@@ -1335,16 +1454,9 @@ import CryptoKit
     }
 
     func codexUsage(_ agent: WorkshopAgent) async throws -> WorkshopUsageSnapshot {
-        let ticket = scope
-        let data = try await usageSocket.send("request", agentID: agent.id,
-            body: ["method": "query.codex.usage", "version": 1, "params": [String: Any]()])
-        guard ticket == scope else { throw CancellationError() }
-        switch try JSONDecoder().decode(ConsoleAgentReply<WorkshopUsageSnapshot>.self, from: data) {
-        case .failure(let error): throw error
-        case .result(let usage):
-            guard usage.isValid else { throw HakoError(message: "电脑返回的用量统计格式无效。") }
-            return usage
-        }
+        let result: WorkshopUsageSnapshot = try await call(agent, "account.usage.read")
+        guard result.isValid else { throw HakoError(message: "电脑返回的用量统计格式无效。") }
+        return result
     }
 
     func call<Result: Decodable>(_ agent: WorkshopAgent, _ method: String, _ params: [String: Any] = [:]) async throws -> Result {
@@ -1352,7 +1464,7 @@ import CryptoKit
         try await verifyNetworkRoute()
         guard ticket == scope else { throw CancellationError() }
         let route = transportRevision
-        guard authenticated else { throw HakoError(message: "请先在 Hako 设置中登录服务器。") }
+        guard authenticated else { throw HakoError(message: "请先在工坊设置中添加执行电脑连接。") }
         let body: [String: Any] = ["method": method, "params": params]
         guard try JSONSerialization.data(withJSONObject: body).count <= 16 * 1024 else { throw HakoError(message: "消息过长，请分段发送。") }
         // Account metadata reads cannot verify the conversation's connection.
@@ -1373,7 +1485,7 @@ import CryptoKit
         } catch {
             if tracksConversation, ticket == scope, route == transportRevision,
                let failure = error as? WorkshopFailure, ["computer_offline", "workshop_disconnected"].contains(failure.code) {
-                cloudSockets[agent.id]?.close()
+                directSockets[agent.id]?.close()
             }
             if tracksConversation, ticket == scope, route == transportRevision {
                 setConnection((connections[agent.id] ?? .disconnected).afterFailure(error), for: agent.id)

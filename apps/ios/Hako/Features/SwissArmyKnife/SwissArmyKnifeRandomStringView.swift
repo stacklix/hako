@@ -153,7 +153,7 @@ struct SwissArmyKnifeRandomStringView: View {
                         .accessibilityLabel("生成结果")
                         .accessibilityValue(result)
                     Button {
-                        HakoClipboard.copy(result, source: "随机字符串", sensitive: true)
+                        HakoClipboard.copy(result)
                         copied = true
                     } label: {
                         Label(copied ? "已复制" : "复制字符串", systemImage: copied ? "checkmark" : "doc.on.doc")

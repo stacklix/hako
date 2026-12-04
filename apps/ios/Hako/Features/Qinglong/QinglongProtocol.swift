@@ -19,6 +19,13 @@ struct QinglongHeader: Codable, Equatable, Identifiable, Sendable {
 struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     var id = UUID().uuidString
     var name = "我的青龙"
+    var routeInstanceID: String?
+    var routeOwner: String { "qinglong:" + id }
+    var routeIdentity: HakoRouteIdentity {
+        HakoRouteIdentity(application: .init(id: "qinglong", name: "青龙面板"),
+            service: .init(id: "api", name: "面板 API"), instance: .init(id: routeInstanceID ?? "", name: name))
+    }
+    func routeDefinitions() throws -> [HakoRouteApplication] { [try routeIdentity.definition(iconAsset: "QinglongIcon")] }
     var address = ""
     var clientID = ""
     var clientSecret = ""
@@ -54,18 +61,21 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
     func normalized() throws -> Self {
         var result = self
         result.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.routeInstanceID = routeInstanceID?.trimmingCharacters(in: .whitespacesAndNewlines)
         result.clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         result.clientSecret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.name.isEmpty, !result.clientID.isEmpty, !result.clientSecret.isEmpty else {
             throw QinglongFailure(message: "请填写连接名称、Client ID 和 Client Secret。")
         }
-        if usesPublicConnection { result.address = try normalizeAddress(address) }
-        else if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.address = "" }
+        // Public routes resolve the host address; this field also carries a selected LAN address.
+        if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if usesPublicConnection { result.address = try normalizeAddress(address) }
+        } else { result.address = "" }
         if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.localAddress = try normalizeAddress(localAddress)
         } else { result.localAddress = nil }
         guard result.usesPublicConnection || result.localAddress != nil else {
-            throw QinglongFailure(message: "请至少启用公网连接并填写地址，或填写内网访问地址。")
+            throw QinglongFailure(message: "请至少启用公网连接，或填写内网访问地址。")
         }
         guard localUsesProxy != true || result.localAddress != nil else {
             throw QinglongFailure(message: "使用内网代理前，请填写内网访问地址。")
@@ -124,7 +134,7 @@ struct QinglongConnection: Codable, Equatable, Identifiable, Sendable {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for header in value.headers where !HakoRouteTokens.isRoutingHeader(header.name) { request.setValue(header.value, forHTTPHeaderField: header.name) }
-        try HakoRouteTokens.apply(to: &request, appID: "qinglong", enabled: value.routeAuthenticationEnabled == true)
+        try HakoRouteTokens.apply(to: &request, identity: value.routeIdentity, enabled: value.routeAuthenticationEnabled == true)
         return request
     }
 }

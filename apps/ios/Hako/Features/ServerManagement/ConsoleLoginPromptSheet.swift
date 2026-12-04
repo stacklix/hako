@@ -77,7 +77,7 @@ struct ConsoleLoginPromptSheet: View {
                             }
                             LabeledContent("Hako 服务器", value: prompt.origin).textSelection(.enabled)
                             LabeledContent("浏览器", value: prompt.browser)
-                            LabeledContent(prompt.isApplication && prompt.effectivePurpose != "oidc" ? "来源 IP（应用报告）" : "来源 IP", value: prompt.clientIP.isEmpty ? "未知" : prompt.clientIP).textSelection(.enabled)
+                            HakoAdaptiveValueRow(title: prompt.isApplication && prompt.effectivePurpose != "oidc" ? "来源 IP（应用报告）" : "来源 IP", value: prompt.clientIP.isEmpty ? "未知" : prompt.clientIP)
                         }
                         Section {
                             VStack(alignment: .leading, spacing: 8) {

@@ -42,8 +42,11 @@ struct InvestmentProfitCalendar: View {
                 if showsMonths { months(data.months) }
                 else { days(selected, data: data) }
                 Divider().padding(.top, 5)
-                if showsMonths { monthDetail(selected) }
-                else { dayDetail(data.displayedGain(on: selectedDay, todayEstimate: todayEstimate), provisional: data.isProvisional(selectedDay)) }
+                if showsMonths { monthDetail(selected, data: data) }
+                else {
+                    dayDetail(data.displayedGain(on: selectedDay, todayEstimate: todayEstimate),
+                              provisional: data.isProvisional(selectedDay), missing: data.missingSnapshots(on: [selectedDay]))
+                }
             } else {
                 InvestmentCalendarPlaceholder(animated: skeletonAnimated)
             }
@@ -110,10 +113,7 @@ struct InvestmentProfitCalendar: View {
                 Spacer(minLength: 4)
                 Text("单位：CNY").font(.caption2).foregroundStyle(.secondary)
             }
-            if summary.missingDays > 0 {
-                Text(missingDescription(summary) + "，暂不汇总。")
-                    .font(.caption2).foregroundStyle(.secondary)
-            } else if summary.expectedDays == 0 {
+            if summary.expectedDays == 0 {
                 Text("暂无已确认的日终记录，不含今日盘中暂估。")
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -135,8 +135,6 @@ struct InvestmentProfitCalendar: View {
                         if current {
                             Text(item.summary.last.map { "截至\(calendar.component(.day, from: $0))日" } ?? "暂无日终记录")
                                 .font(.caption2).foregroundStyle(.secondary)
-                        } else if item.summary.missingDays > 0 {
-                            Text("缺\(item.summary.missingDays)天").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                     .foregroundStyle(item.start > today ? Color.secondary : color)
@@ -188,7 +186,7 @@ struct InvestmentProfitCalendar: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func monthDetail(_ month: InvestmentProfitCalendarData.Month) -> some View {
+    private func monthDetail(_ month: InvestmentProfitCalendarData.Month, data: InvestmentProfitCalendarData) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text("\(month.number)月累计盈亏").font(.caption)
@@ -206,6 +204,7 @@ struct InvestmentProfitCalendar: View {
                 Text(missingDescription(month.summary) +
                      (month.summary.knownGain.map { "；已知日期盈亏 " + InvestmentText.money($0, .cny, signed: true) } ?? ""))
                     .font(.caption2).foregroundStyle(.secondary)
+                missingSnapshotDetails(data.missingSnapshots(on: month.summary.missingDates))
             }
             Button {
                 showsMonths = false
@@ -216,7 +215,8 @@ struct InvestmentProfitCalendar: View {
         }
     }
 
-    private func dayDetail(_ gain: Decimal?, provisional: Bool) -> some View {
+    private func dayDetail(_ gain: Decimal?, provisional: Bool,
+                           missing: [InvestmentProfitCalendarData.MissingSnapshot]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Text(InvestmentText.date(selectedDay) + (provisional ? " · 今日暂估盈亏" : " · 当日盈亏"))
@@ -224,10 +224,23 @@ struct InvestmentProfitCalendar: View {
                 Text(amount(gain)).foregroundStyle(InvestmentText.tint(gain)).monospacedDigit()
             }.font(.caption)
             if gain == nil {
-                Text(provisional ? "今日暂估暂不可用，等待最新报价或估值数据。" : "待补齐正式收盘价、汇率或快照")
-                    .font(.caption2).foregroundStyle(.secondary)
+                if provisional || missing.isEmpty {
+                    Text(provisional ? "今日暂估暂不可用，等待最新报价或估值数据。" : "待补齐正式收盘价、汇率或快照")
+                        .font(.caption2).foregroundStyle(.secondary)
+                } else { missingSnapshotDetails(missing) }
             } else if provisional {
                 Text("与总览今日暂估一致，正式日终快照生成后替换。")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func missingSnapshotDetails(_ missing: [InvestmentProfitCalendarData.MissingSnapshot]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(missing) { gap in
+                let dates = gap.dates.map { InvestmentText.date($0) }.joined(separator: "、")
+                Text(gap.accountID == nil ? "待补齐汇率或总账日终快照：" + dates :
+                     "缺少账户快照：" + gap.accountName + "（" + dates + "）")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }

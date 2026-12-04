@@ -138,7 +138,7 @@ func TestPublicVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if versions["serverVersion"] != releaseVersion || versions["minimumIosVersion"] != minimumIOSVersion ||
-		versions["minimumAgentVersion"] != minimumAgentVersion {
+		versions["minimumAgentVersion"] != minimumAgentVersion || versions["minimumAndroidVersion"] != minimumAndroidVersion {
 		t.Fatalf("unexpected version metadata: %v", versions)
 	}
 }

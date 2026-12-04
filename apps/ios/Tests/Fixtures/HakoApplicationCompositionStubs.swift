@@ -8,7 +8,6 @@ struct RouterView: View { var body: some View { EmptyView() } }
 struct QinglongView: View { var body: some View { EmptyView() } }
 struct MihomoView: View { var body: some View { EmptyView() } }
 struct VictoriaLogsView: View { var body: some View { EmptyView() } }
-struct HakoClipboardHistoryView: View { var body: some View { EmptyView() } }
 struct CloudServersView: View { var body: some View { EmptyView() } }
 struct ContainersView: View { var body: some View { EmptyView() } }
 struct DeviceManagementView: View { var body: some View { EmptyView() } }

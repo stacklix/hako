@@ -47,7 +47,7 @@ struct RouterView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { screen = .settings } label: { Image(systemName: "slider.horizontal.3") }
-                    .accessibilityLabel("路由器连接设置").disabled(store.busy)
+                    .accessibilityLabel("路由器连接设置").allowsHitTesting(!store.busy)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -58,7 +58,7 @@ struct RouterView: View {
                             Image(systemName: item.symbol).font(.system(size: 20, weight: page == item ? .semibold : .regular))
                             Text(item.rawValue).font(.caption2)
                         }.foregroundStyle(page == item ? RouterStyle.text : RouterStyle.muted).frame(maxWidth: .infinity).padding(.vertical, 12)
-                    }.buttonStyle(.plain).accessibilityAddTraits(page == item ? .isSelected : []).disabled(store.busy)
+                    }.buttonStyle(.plain).accessibilityAddTraits(page == item ? .isSelected : []).allowsHitTesting(!store.busy)
                 }
             }.background(RouterStyle.panel).overlay(alignment: .top) { Divider() }
         }
@@ -94,7 +94,7 @@ struct RouterView: View {
                 Text(store.value(.hardware)["device_info"]["info"]["device_model"].text.isEmpty ? "TP-LINK · \(store.accessAddress)" : store.value(.hardware)["device_info"]["info"]["device_model"].text)
                     .font(.caption).foregroundStyle(RouterStyle.muted)
                 if store.connection != nil {
-                    Text(store.connection?.hasEnabledEndpoint == false ? "连接已停用" : store.route?.title ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
+                    Text(store.connection?.hasEnabledEndpoint == false ? "连接已停用" : store.routeTitle ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
                 }
             }
             Spacer(minLength: 0)
@@ -150,13 +150,15 @@ struct RouterView: View {
             RouterSection(title: "活跃设备") {
                 RouterPanel {
                     ForEach(Array((store.snapshot?.onlineDevices ?? []).sorted { $0.download + $0.upload > $1.download + $1.upload }.prefix(3))) { device in
-                        RouterDeviceRow(device: device, bound: store.snapshot?.bindings.contains { $0.mac == device.mac } == true) { screen = .device(device.mac) }
+                        RouterDeviceRow(device: device,
+                            bindingStatus: .init(ip: device.ip, mac: device.mac, bindings: store.snapshot?.bindings ?? []),
+                            bindingVerified: store.fresh && !store.pending) { screen = .device(device.mac) }
                     }
                     if store.snapshot?.onlineDevices.isEmpty == true { Text("暂无在线设备").font(.subheadline).foregroundStyle(RouterStyle.muted).padding(24) }
                 }
                 Button("查看全部设备") { page = .devices }.font(.footnote)
             }
-        }.disabled(store.busy)
+        }.allowsHitTesting(!store.busy)
     }
     private var wan: RouterJSON { store.value(.wan)["network"]["wan_status"] }
     private func speedFact(_ title: String, speed: String) -> some View {
@@ -185,20 +187,30 @@ struct RouterView: View {
     }
     private var network: some View {
         VStack(alignment: .leading, spacing: 24) {
+            RouterSection(title: "互联网") {
+                RouterPanel {
+                    menu(RouterResource.internet.title, symbol: "network", subtitle: "WAN 连接、IPv6 与 DNS", resource: .internet)
+                    menu("双 WAN / IPTV / 聚合", symbol: "cable.connector", resource: .advanced, last: true)
+                }
+            }
             RouterSection(title: "无线网络") {
                 RouterPanel {
                     menu("主 Wi-Fi", symbol: "wifi", subtitle: "2.4 GHz / 5 GHz 与双频合一", resource: .wireless)
                     menu("访客网络", symbol: "person.2.wave.2", subtitle: "独立接入与开放时间", resource: .guest)
-                    menu("无线定时", symbol: "clock", resource: .wirelessSchedule)
-                    menu("无线接入控制", symbol: "checkmark.shield", resource: .access, last: true)
+                    menu("无线定时", symbol: "clock", resource: .wirelessSchedule, last: true)
                 }
             }
             RouterSection(title: "局域网") {
                 RouterPanel {
                     RouterMenuRow(title: "IP/MAC 绑定", symbol: "link", value: "\(store.snapshot?.bindings.count ?? 0) 条") { screen = .bindings }
-                    menu("DHCP 与 LAN", symbol: "list.bullet.rectangle", subtitle: store.accessAddress, resource: .dhcp)
-                    menu("IPv6 与互联网", symbol: "network", resource: .wan)
+                    menu("DHCP 与 LAN", symbol: "list.bullet.rectangle", subtitle: "IPv4 地址分配与局域网状态", resource: .dhcp)
                     menu("易展 Mesh", symbol: "point.3.connected.trianglepath.dotted", resource: .mesh, last: true)
+                }
+            }
+            RouterSection(title: "访问控制") {
+                RouterPanel {
+                    menu("无线接入控制", symbol: "checkmark.shield", resource: .access)
+                    menu("上网规则", symbol: "clock.badge.checkmark", resource: .behavior, last: true)
                 }
             }
             RouterSection(title: "物理连接") {
@@ -219,7 +231,7 @@ struct RouterView: View {
                 }
                 if let error = store.errors[.ports] { Text(error).font(.caption).foregroundStyle(.orange) }
             }
-        }.disabled(store.busy)
+        }.allowsHitTesting(!store.busy)
     }
     private var tools: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -232,12 +244,6 @@ struct RouterView: View {
                     menu("远程唤醒", symbol: "power", resource: .wake, last: true)
                 }
             }
-            RouterSection(title: "上网与组网") {
-                RouterPanel {
-                    menu("上网规则", symbol: "clock.badge.checkmark", resource: .behavior)
-                    menu("双 WAN / IPTV / 聚合", symbol: "cable.connector", resource: .advanced, last: true)
-                }
-            }
             RouterSection(title: "路由器管理") {
                 RouterPanel {
                     menu("自动清理", symbol: "clock.arrow.circlepath", resource: .maintenance)
@@ -246,6 +252,6 @@ struct RouterView: View {
                     menu("路由器能力", symbol: "checkmark.seal", resource: .capabilities, last: true)
                 }
             }
-        }.disabled(store.busy)
+        }.allowsHitTesting(!store.busy)
     }
 }

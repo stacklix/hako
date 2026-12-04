@@ -5,13 +5,27 @@ private func digest(_ bytes: Data) -> String {
     return String(repeating: String(format: "%016llx", value), count: 4)
 }
 
+private actor CleanupGate {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        opened = true
+        let current = waiters; waiters.removeAll()
+        for waiter in current { waiter.resume() }
+    }
+}
+
 @main struct WorkshopArchiveCacheTests {
     static func snapshot(_ thread: String, _ text: String = "message", agent: String = "pc") -> WorkshopTranscript {
         WorkshopTranscript(key: WorkshopTranscriptKey(agentId: agent, applicationId: "app", threadId: thread),
             entries: [WorkshopEntry(kind: "item", id: "reply", text: text, role: "assistant", state: "completed", truncated: false)],
             artifacts: [], followups: [], eventCursor: 0, streamText: [:], savedAt: .now)
     }
-    static func main() async throws {
+    @MainActor static func main() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("hako-archive-cache-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -39,6 +53,42 @@ private func digest(_ bytes: Data) -> String {
         disk.allow(a.key, in: root); disk.write(a, to: fileA); await disk.flush()
         let restored = await disk.read(fileA, key: a.key)
         precondition(restored == a, "Unarchiving must permit newly loaded history to cache again")
+
+        let background = WorkshopArchiveCacheWork()
+        let cleanupStarted = CleanupGate(), finishCleanup = CleanupGate()
+        let unrelated = root.appendingPathComponent("unrelated-session")
+        var cleanupFinished = false
+        background.schedule(for: root) {
+            await cleanupStarted.open()
+            await finishCleanup.wait()
+            _ = try! await disk.removeSession(agentID: "pc", threadID: "a", in: root)
+            cleanupFinished = true
+        }
+        // Scheduling must return even when the old cache is still on disk.
+        precondition(!cleanupFinished && FileManager.default.fileExists(atPath: fileA.path))
+        await cleanupStarted.wait()
+        var unrelatedFinished = false
+        background.schedule(for: unrelated) { unrelatedFinished = true }
+        await background.wait(for: unrelated)
+        precondition(unrelatedFinished && !cleanupFinished, "One slow purge must not block another conversation")
+        let restoreStarted = CleanupGate()
+        var cacheRestored = false
+        let restore = Task { @MainActor in
+            await restoreStarted.open()
+            await background.wait(for: root)
+            precondition(cleanupFinished, "Unarchiving must wait for the old purge before permitting cache writes")
+            disk.allow(a.key, in: root)
+            disk.write(a, to: fileA)
+            await disk.flush()
+            cacheRestored = true
+        }
+        await restoreStarted.wait()
+        precondition(!cacheRestored && !cleanupFinished)
+        await finishCleanup.open()
+        await restore.value
+        let restoredAfterCleanup = await disk.read(fileA, key: a.key)
+        precondition(cacheRestored && restoredAfterCleanup == a, "An old background purge deleted the restored transcript")
+        await background.wait(for: root) // Completed work must not retain a stale barrier.
 
         let started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
         let racing = WorkshopTranscriptDisk(delay: 60) { value, url in
@@ -88,6 +138,6 @@ private func digest(_ bytes: Data) -> String {
         try WorkshopArchivedImageCleanup.remove(attachments: [], uploads: [upload, orphan], protecting: [], draftDirectory: root)
         precondition(FileManager.default.fileExists(atPath: upload.path) && !FileManager.default.fileExists(atPath: orphan.path),
             "An unsent draft's photo must survive sent-attachment cache cleanup")
-        print("PASS: archive cache ownership, pending/running write fences, other conversation isolation, shared images, draft protection and unarchive")
+        print("PASS: nonblocking archive cleanup, restore barrier, independent sessions, cache ownership, write fences, shared images and draft protection")
     }
 }

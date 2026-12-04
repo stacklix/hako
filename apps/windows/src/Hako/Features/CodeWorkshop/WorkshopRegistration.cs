@@ -12,14 +12,31 @@ namespace Hako.Platform;
 
 internal sealed record WorkshopRegistration(int ProtocolVersion, string[] Addresses, int Port)
 {
+    internal static IPAddress BindAddress => ParseBindAddress(
+        Environment.GetEnvironmentVariable("KAGE_DIRECT_BIND_ADDRESS")
+        ?? (OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable("KAGE_DIRECT_BIND_ADDRESS", EnvironmentVariableTarget.User) : null));
+
+    internal static IPAddress ParseBindAddress(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return IPAddress.IPv6Any;
+        if (IPAddress.TryParse(value.Trim(), out var address)) return address;
+        throw new ArgumentException("KAGE_DIRECT_BIND_ADDRESS 必须为有效的监听 IP 地址。");
+    }
+
     internal static WorkshopRegistration Snapshot(int port) => new(1, port > 0 ? AddressesOnLAN() : [], port);
 
-    private static string[] AddressesOnLAN() => NetworkInterface.GetAllNetworkInterfaces()
+    private static string[] AddressesOnLAN()
+    {
+        var bind = BindAddress;
+        return NetworkInterface.GetAllNetworkInterfaces()
         .Where(value => value.OperationalStatus == OperationalStatus.Up && value.NetworkInterfaceType != NetworkInterfaceType.Loopback)
         .Where(value => !IsRemoteNdis(value.Description))
         .OrderByDescending(value => value.GetIPProperties().GatewayAddresses.Any(gateway => IsPrivateIPv4(gateway.Address)))
         .SelectMany(value => value.GetIPProperties().UnicastAddresses)
-        .Select(value => value.Address).Where(IsPrivateIPv4).Select(value => value.ToString()).Distinct().Take(16).ToArray();
+        .Select(value => value.Address).Where(IsPrivateIPv4)
+        .Where(address => bind.Equals(IPAddress.Any) || bind.Equals(IPAddress.IPv6Any) || address.Equals(bind))
+        .Select(value => value.ToString()).Distinct().Take(16).ToArray();
+    }
 
     internal static bool IsRemoteNdis(string description) =>
         description.Contains("Remote NDIS", StringComparison.OrdinalIgnoreCase)

@@ -11,12 +11,65 @@ struct InvestmentProfitCalendarTests {
         unfinishedTodayIsNotAHistoricalGap()
         calendarCellsKeepMonthStartVisible()
         todayEstimateIsDisplayOnly()
+        missingSnapshotsNameAccountsAndActualDates()
         try cashFlowsDoNotBecomeMonthlyProfit()
         print("Profit calendar: daily/monthly/yearly totals, partial periods, missing snapshots, zero gains, leap years, year boundaries and cash-flow exclusion passed")
     }
 
     static func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
         InvestmentBook.calendar.date(from: DateComponents(year: year, month: month, day: day))!
+    }
+
+    static func missingSnapshotsNameAccountsAndActualDates() {
+        let first = day(2026, 11, 30), one = day(2026, 12, 1), two = day(2026, 12, 2)
+        let three = day(2026, 12, 3), today = day(2026, 12, 4)
+        var book = fixture(from: first, through: three)
+        let owner = book.accounts[0].id
+        let healthy = InvestmentAccount(name: "完整账户", currency: .cny,
+            events: [.init(day: first, kind: .deposit, amount: 100)], type: .securities)
+        var archived = InvestmentAccount(name: "已归档", currency: .cny,
+            events: [.init(day: first, kind: .deposit, amount: 100)], type: .securities)
+        archived.archivedAt = three
+        let future = InvestmentAccount(name: "今天新建", currency: .cny,
+            events: [.init(day: today, kind: .deposit, amount: 100)], type: .securities)
+        book.accounts += [healthy, archived, future, InvestmentAccount(name: "空账户", currency: .cny, type: .securities)]
+        let complete = Dictionary(uniqueKeysWithValues: [first, one, two, three].map {
+            ($0, InvestmentAccountDay(cash: 100, holdings: 0, gain: 0))
+        })
+        book.dailySnapshots!.accountValues = [owner: complete, healthy.id: complete, archived.id: complete]
+        book.dailySnapshots!.accountValues![owner]![one] = .init(cash: 100, holdings: nil, gain: nil)
+        book.dailySnapshots!.accountValues![archived.id]!.removeValue(forKey: two)
+        book.dailySnapshots!.values.removeValue(forKey: one)
+        book.dailySnapshots!.values.removeValue(forKey: two)
+        let data = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        let firstGaps = data.missingSnapshots(on: [one])
+        precondition(firstGaps.count == 1 && firstGaps[0].accountID == owner && firstGaps[0].dates == [one])
+        let following = data.missingSnapshots(on: [two])
+        precondition(following.map(\.accountID) == [owner, archived.id])
+        precondition(following[0].dates == [one] && following[1].dates == [two],
+                     "Report the preceding baseline's actual date, not the selected day")
+        let third = data.missingSnapshots(on: [three])
+        precondition(third.count == 1 && third[0].accountID == archived.id && third[0].dates == [two],
+                     "A confirmed selected day may still lack its previous day's baseline")
+        let month = data.missingSnapshots(on: data.months[11].summary.missingDates)
+        precondition(month.count == 2 && month[0].dates == [one] && month[1].dates == [two],
+                     "Month details deduplicate the same account/date across consecutive daily gaps")
+        precondition(data.missingSnapshots(on: [first, today, InvestmentBook.addDays(1, to: today)]).isEmpty,
+                     "Do not flag empty/future accounts, complete dates, today estimates or future days")
+
+        book.dailySnapshots!.accountValues![owner]![one] = complete[one]
+        book.dailySnapshots!.accountValues![archived.id]![two] = complete[two]
+        let aggregate = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today).missingSnapshots(on: [one, two, three])
+        precondition(aggregate.count == 1 && aggregate[0].accountID == nil && aggregate[0].dates == [one, two],
+                     "Complete account snapshots must not be blamed for an FX/portfolio-only gap")
+        book.dailySnapshots!.values[one] = .init(value: 100, gain: 0, valueUSD: 100)
+        book.dailySnapshots!.values[two] = .init(value: 100, gain: 0, valueUSD: 100)
+        let repaired = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today)
+        precondition(repaired.missingSnapshots(on: [one, two, three]).isEmpty && repaired.months[11].summary.missingDays == 0)
+
+        book.dailySnapshots!.values[one]!.valueUSD = nil
+        let fxOnly = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today).missingSnapshots(on: [one])
+        precondition(fxOnly.count == 1 && fxOnly[0].accountID == nil && fxOnly[0].dates == [one])
     }
 
     static func todayEstimateIsDisplayOnly() {

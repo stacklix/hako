@@ -110,6 +110,10 @@ struct MihomoConnectionDetailView: View {
         }
     }
     private func row(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) { Text(title).font(.caption).foregroundStyle(.secondary); Text(value.isEmpty ? "未提供" : value).font(.subheadline).textSelection(.enabled) }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value.isEmpty ? "未提供" : value).font(.subheadline).textSelection(.enabled)
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

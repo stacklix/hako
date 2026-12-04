@@ -48,6 +48,7 @@ struct HakoPinGestureHost: UIViewControllerRepresentable {
     private enum Presentation {
         case pinned(HakoPinnedPage)
         case notification(WorkshopPushNotice)
+        case sheet(AnyView)
         case navigation(@MainActor () -> Void)
     }
     private lazy var presentations = HakoPresentationQueue<Presentation> { [weak self] request, isCurrent in
@@ -216,6 +217,11 @@ struct HakoPinGestureHost: UIViewControllerRepresentable {
         presentations.submit(.notification(notice))
     }
 
+    func presentAfterClosingDrawer<Content: View>(@ViewBuilder content: () -> Content) {
+        guard !presentations.isBusy else { return }
+        presentations.submit(.sheet(AnyView(content())))
+    }
+
     func navigateAfterDismissing(_ action: @escaping @MainActor () -> Void) {
         trace("收到完整页面跳转请求")
         presentations.submit(.navigation(action))
@@ -266,6 +272,8 @@ struct HakoPinGestureHost: UIViewControllerRepresentable {
             guard registry.contains(page) else { return }
             let content = HakoPinPreview(page: page, registry: registry, presenter: self) { [weak self] in self?.enter(page) }
             await present(UIHostingController(rootView: content), from: presenter)
+        case .sheet(let content):
+            await present(UIHostingController(rootView: HakoPresentedPreview(content: content, presenter: self)), from: presenter)
         case .notification(let notice):
             var targetPresenter = presenter
             if let previous = notificationHost, let owner = previous.presentingViewController {
@@ -279,7 +287,7 @@ struct HakoPinGestureHost: UIViewControllerRepresentable {
                 BuildPushSubscription.shared.openWorkshopNotice(notice)
             }) else { return }
             HakoLog.record(.codeWorkshop, "准备从当前弹层打开通知会话预览")
-            let host = UIHostingController(rootView: HakoWorkshopNotificationPreview(content: content, presenter: self))
+            let host = UIHostingController(rootView: HakoPresentedPreview(content: content, presenter: self))
             notificationHost = host
             if await present(host, from: targetPresenter) {
                 HakoLog.record(.codeWorkshop, "通知会话预览已呈现")
@@ -383,7 +391,7 @@ struct HakoPinGestureHost: UIViewControllerRepresentable {
     }
 }
 
-private struct HakoWorkshopNotificationPreview: View {
+private struct HakoPresentedPreview: View {
     let content: AnyView
     @ObservedObject var presenter: HakoPinPresenter
     var body: some View {
@@ -485,7 +493,7 @@ private struct HakoPinDrawer: View {
                     }
                     if let error = store.error { Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 20) }
                     HStack {
-                        Text(selectedCollection == "clipboard" ? "点击复制，左滑删除" : "点选页面，快速查看").font(.caption).foregroundStyle(.secondary)
+                        Text("点选页面，快速查看").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button { showingSettings = true } label: {
                             Image(systemName: "gearshape").frame(width: 44, height: 44)

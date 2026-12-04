@@ -58,6 +58,7 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
 
 @main struct QinglongTests {
     static func dualAddressAccess() async throws {
+        try RouteTokenFixture.usePublicAddress("https://panel.example.com/public")
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [QinglongMockProtocol.self]
         let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
         let network = QinglongTestNetwork()
@@ -229,6 +230,7 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         newConnection.release(); await current.value; await currentFollower.value
     }
     static func main() async throws {
+        try RouteTokenFixture.install(publicAddress: "https://panel.example.com/panel")
         await refreshHandoff()
         try await dualAddressAccess()
         try await localOnlyAccess()
@@ -238,6 +240,7 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         func reject(_ connection: QinglongConnection) {
             do { _ = try connection.normalized(); fatalError("Invalid connection accepted") } catch is QinglongFailure {} catch { fatalError("Unexpected error") }
         }
+        try RouteTokenFixture.usePublicAddress("https://panel.example.com/panel")
         var connection = QinglongConnection(name: "测试面板", address: "https://panel.example.com/panel/open/", clientID: "demo+id", clientSecret: "test?secret&=", headers: [QinglongHeader(name: "X-Service", value: "qinglong")])
         connection = try connection.normalized()
         precondition(connection.address == "https://panel.example.com/panel")

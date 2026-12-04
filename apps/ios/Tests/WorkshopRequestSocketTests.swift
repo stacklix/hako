@@ -63,6 +63,14 @@ import FoundationNetworking
         let transport = WorkshopTestSocket()
         var opens = 0
         let client = WorkshopRequestSocket(context: { "workshop-account" }, open: { opens += 1; return (transport, welcome) })
+        let mappedTransport = WorkshopTestSocket()
+        let mapped = WorkshopRequestSocket(context: { "global" }, open: { (mappedTransport, welcome) }, computerIDOverride: "stable-agent-instance")
+        let mappedRequest = Task { try await mapped.send("history.read", computerID: "old-cache-identity") }
+        while mappedTransport.sent.isEmpty { await Task.yield() }
+        precondition(mappedTransport.sent[0]["computerId"] as? String == "stable-agent-instance")
+        try mappedTransport.push(["kind": "result", "id": mappedTransport.sent[0]["id"]!, "result": [:] as [String: String]])
+        _ = try await mappedRequest.value
+        mapped.close()
         var disconnects = 0
         client.onDisconnect = { disconnects += 1 }
         let first = Task { try await client.send("history.read", computerID: "PC", params: ["threadId": "thread"]) }

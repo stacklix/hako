@@ -22,6 +22,7 @@ struct RouterSettingsView: View {
                       saveEnabled: connectionDraft != original && validation == nil && !store.pending && store.configurationError == nil,
                       onSave: save, saveAccessibilityLabel: "保存路由器连接") {
             Form {
+                Section { HakoRouteAppIDField(identity: draft.routeIdentity) }
                 Section {
                     RouterField(title: "管理员密码") {
                         HakoConnectionSecretInput(text: $draft.password, label: "路由器管理员密码")
@@ -41,10 +42,7 @@ struct RouterSettingsView: View {
                     Section {
                         Toggle("使用公网连接", isOn: Binding(get: { draft.usesPublicConnection }, set: { draft.publicEnabled = $0 }))
                         if draft.usesPublicConnection {
-                            RouterField(title: "访问地址") {
-                                TextField("https://router.example.com", text: $draft.address).keyboardType(.URL)
-                                    .accessibilityLabel("路由器公网访问地址")
-                            }
+                            HakoPublicConnectionFields()
                             HakoRouteAuthenticationFields(enabled: $draft.routeAuthenticationEnabled, appID: "router")
                             HakoConnectionHTTPFields(headers: headerBinding(local: false), scope: "公网") {
                                 editingHeader = HakoConnectionHeaderSelection(header: $0, local: false)
@@ -140,7 +138,7 @@ struct RouterSettingsView: View {
         defer { testing = false }
         do {
             let route = try await RouterStore.testConnection(connectionDraft.forConnectionTest(local: selectedLocal))
-            testResults[selectedLocal] = "\(selectedLocal ? "内网" : "公网")连接成功（\(route?.title ?? "当前地址")），已完成登录和状态读取。本次测试未保存配置。"
+            testResults[selectedLocal] = "\(route ?? "当前地址") · 连接成功，已完成登录和状态读取。本次测试未保存配置。"
             testFeedback[selectedLocal] = HakoConnectionTestFeedback(succeeded: true)
         } catch {
             testErrors[selectedLocal] = error.localizedDescription
@@ -157,6 +155,10 @@ struct RouterBindingEditor: View {
     @State private var draft = RouterBindingDraft()
     @State private var error: String?
     @State private var confirming = false
+    private var bindingStatus: RouterBindingStatus {
+        .init(ip: draft.ip, mac: draft.mac, bindings: store.snapshot?.bindings ?? [])
+    }
+    private var bindingVerified: Bool { store.fresh && !store.pending && !store.busy }
     private var validation: String? {
         guard let snapshot = store.snapshot else { return "请先刷新路由器状态。" }
         do { _ = try draft.validated(in: snapshot, replacing: original?.id); return nil }
@@ -168,16 +170,26 @@ struct RouterBindingEditor: View {
                       saveEnabled: store.bindingsWritable && validation == nil && (original == nil || draft != initial),
                       onSave: { confirming = true }, saveAccessibilityLabel: "确认 IP/MAC 绑定") {
             Form {
+                Section("路由器当前记录") {
+                    LabeledContent("绑定状态", value: store.busy ? "正在核对" : bindingVerified ? bindingStatus.title : "待核对")
+                    if bindingVerified {
+                        ForEach(bindingStatus.records) { record in
+                            LabeledContent("已绑定 IP", value: record.ip).textSelection(.enabled)
+                        }
+                    } else {
+                        Text("读取最新绑定表后确认当前状态。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if original == nil {
+                        Text("当前为新增配置，保存成功前不会新增绑定。").font(.footnote).foregroundStyle(.secondary)
+                    } else if draft != initial {
+                        Text("本次修改尚未保存；上方显示该 MAC 在路由器中的绑定记录。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Section {
-                    RouterField(title: "设备名称（可选）") {
-                        TextField("例如：客厅电视", text: $draft.name).accessibilityLabel("设备名称")
-                    }
-                    RouterField(title: "IP 地址") {
-                        TextField("192.168.0.100", text: $draft.ip).keyboardType(.decimalPad).accessibilityLabel("绑定 IP 地址")
-                    }
-                    RouterField(title: "MAC 地址") {
-                        TextField("02:11:22:33:44:55", text: $draft.mac).accessibilityLabel("绑定 MAC 地址")
-                    }
+                    HakoFormTextInput(title: "设备名称（可选）", placeholder: "例如：客厅电视", text: $draft.name)
+                    HakoFormTextInput(title: "IP 地址", placeholder: "192.168.0.100", text: $draft.ip, keyboard: .decimalPad)
+                    HakoFormTextInput(title: "MAC 地址", placeholder: "02:11:22:33:44:55", text: $draft.mac)
                 } footer: { Text("保存会修改路由器的 IP/MAC 绑定。使用随机 Wi-Fi 地址的设备需保持该网络的 MAC 地址稳定。") }
                 if let validation { Section { Text(validation).font(.footnote).foregroundStyle(.secondary) } }
                 if let error { Section { Text(error).foregroundStyle(.orange) } }
@@ -189,6 +201,7 @@ struct RouterBindingEditor: View {
             }.textInputAutocapitalization(.never).autocorrectionDisabled()
         }
         .onAppear { draft = initial }
+        .task { await store.refresh() }
         .alert("保存此 IP/MAC 绑定？", isPresented: $confirming) {
             Button("取消", role: .cancel) { }
             Button("确认保存") {

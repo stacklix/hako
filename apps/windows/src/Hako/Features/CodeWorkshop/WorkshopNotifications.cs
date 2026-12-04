@@ -41,6 +41,7 @@ internal sealed partial class CodeWorkshop
             session.Length > 0 ? session : "未命名会话", question?.Summary ?? NotificationText(job.ReplySummary, 240), questionId, job.ThreadId ?? "");
     }
     internal static bool TerminalState(string state) => state is "completed" or "failed" or "interrupted" or "unknown";
+    private static bool NotificationScopeMatches(WorkshopJob job, string scope) => scope.StartsWith("direct:", StringComparison.Ordinal) || job.NotificationScope == scope;
     internal void SetNotificationScope(string? scope) { lock (gate) notificationScope = scope; }
     internal void AcknowledgeTerminal(string scope, string id, string questionId = "")
     {
@@ -49,11 +50,11 @@ internal sealed partial class CodeWorkshop
             if (questionId.Length > 0)
             {
                 var owner = jobs.Values.FirstOrDefault(value => (value.RootId ?? value.Id) == id &&
-                    value.NotificationScope == scope && value.QuestionNotifications.ContainsKey(questionId));
+                    NotificationScopeMatches(value, scope) && value.QuestionNotifications.ContainsKey(questionId));
                 if (owner is not null) { owner.QuestionNotifications[questionId].Acknowledged = true; Persist(owner); }
                 return;
             }
-            if (jobs.TryGetValue(id, out var job) && job.NotificationScope == scope && TerminalState(job.State) && !job.NotificationAcknowledged)
+            if (jobs.TryGetValue(id, out var job) && NotificationScopeMatches(job, scope) && TerminalState(job.State) && !job.NotificationAcknowledged)
             { job.NotificationAcknowledged = true; Persist(job); }
         }
     }
@@ -71,8 +72,8 @@ internal sealed partial class CodeWorkshop
             {
                 RecoverJobs();
                 signal = changed.Task;
-                pending = jobs.Values.Where(job => job.NotificationScope == scope && TerminalState(job.State) && !job.NotificationAcknowledged && job.FinishedAt > 0)
-                    .Select(job => Terminal(job)).Concat(jobs.Values.Where(job => job.NotificationScope == scope)
+                pending = jobs.Values.Where(job => NotificationScopeMatches(job, scope) && TerminalState(job.State) && !job.NotificationAcknowledged && job.FinishedAt > 0)
+                    .Select(job => Terminal(job)).Concat(jobs.Values.Where(job => NotificationScopeMatches(job, scope))
                         .SelectMany(job => job.QuestionNotifications.Where(question => !question.Value.Acknowledged &&
                             !jobs.Values.Any(answer => answer.ThreadId == job.ThreadId && answer.QuestionId == question.Key && answer.State != "cancelled"))
                             .Select(question => Terminal(job, question.Key))))

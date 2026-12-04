@@ -447,6 +447,24 @@ import Foundation
         precondition(WorkshopConnectionState.connected.forConversation(verified: true, needsRecovery: false) == .connected,
             "Only this conversation's successful recovery may restore green")
         precondition(WorkshopConnectionState.connected.conversationAccessibilityDescription == "会话同步正常")
+        let rejectedResume = WorkshopOperation(id: "rejected", applicationId: "app", threadId: "thread", turnId: nil,
+            state: "failed", message: "Codex rejected resume", startedAt: 1)
+        precondition(rejectedResume.failedToStart)
+        for checking in [false, true] {
+            precondition(WorkshopConnectionState.connected.forConversation(verified: true, needsRecovery: false,
+                checking: checking, unavailable: rejectedResume.failedToStart) == .unavailable,
+                "Successful history reads must not make a rejected resume appear ready")
+        }
+        for transport in [WorkshopConnectionState.disconnected, .connecting, .reconnecting] {
+            precondition(transport.forConversation(verified: true, needsRecovery: false, unavailable: true) == transport,
+                "A rejected resume cannot hide a lost computer connection")
+        }
+        let failedTurn = WorkshopOperation(id: "turn-failed", applicationId: "app", threadId: "thread", turnId: "turn",
+            state: "failed", message: "Task failed", startedAt: 1)
+        precondition(!failedTurn.failedToStart, "A task failure after starting is distinct from a rejected session")
+        precondition(WorkshopConnectionState.connected.forConversation(verified: true, needsRecovery: false,
+            unavailable: failedTurn.failedToStart) == .connected)
+        precondition(WorkshopConnectionState.unavailable.conversationAccessibilityDescription == "电脑已连接，会话未就绪")
         precondition(WorkshopConnectionState.reconnecting.conversationAccessibilityDescription == "会话同步尚未恢复")
         for state in ["failed", "unknown", "interrupted", "cancelled", "starting", "running", "waiting", "finishing", "completed"] {
             let operation = WorkshopOperation(id: "operation", applicationId: "app", threadId: "thread", turnId: nil,
@@ -731,6 +749,26 @@ import Foundation
         activeList.confirm([acceptedSession], agentId: "Agent")
         activeList.record(continuing, isNew: false)
         precondition(activeListing([]).isEmpty, "After catalog acknowledgement, polling must not resurrect an archived thread")
+        for state in ["pending", "starting", "running", "waiting", "unknown", "paused", "completed", "failed", "interrupted", "cancelled"] {
+            var archivedSend = WorkshopLocalSessions()
+            var receipt = continuing; receipt.state = state
+            // Disk restoration rebuilds local activity from saved receipts.
+            let restored = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(receipt))
+            archivedSend.record(restored, isNew: true)
+            precondition(archivedSend.merging([], agentId: "Agent", applications: [application], archived: false).isEmpty,
+                "A saved send cannot recreate an existing thread absent from the active catalog: " + state)
+            precondition(archivedSend.merging([old], agentId: "Agent", applications: [application], archived: false).count == 1,
+                "Local activity must still update existing active rows: " + state)
+            precondition(archivedSend.merging([], agentId: "other", applications: [application], archived: false).isEmpty,
+                "Saved activity must stay scoped to its computer")
+            precondition(archivedSend.merging([old], agentId: "Agent", applications: [application], archived: true) == [old],
+                "Archived rows must remain available in the archived catalog")
+        }
+        var newBeforeCatalog = WorkshopLocalSessions()
+        var newFailed = resolved; newFailed.state = "failed"
+        newBeforeCatalog.record(newFailed, isNew: true)
+        precondition(newBeforeCatalog.merging([], agentId: "Agent", applications: [application], archived: false).count == 1,
+            "A newly created thread must remain visible until the catalog acknowledges it")
         var updates = WorkshopSessionUpdates()
         let inFlight = updates.revision
         let verifiedDone = WorkshopSession(id: acceptedSession.id, title: acceptedSession.title, applicationId: "app", cwd: "project",
@@ -871,8 +909,10 @@ import Foundation
         }
         let sameSecond = WorkshopReceipt(id: "same-second", agentId: "Agent", applicationId: "app", originalThreadId: "z",
             threadId: "z", title: "Same second", message: "Latest", createdAt: Date(timeIntervalSince1970: 200.75), state: "pending")
+        let sameSecondSession = WorkshopSession(id: "z", title: "Same second", applicationId: "app", cwd: "project",
+            preview: "Earlier", updatedAt: 200, state: "completed", operationId: nil, lastSentAt: 200)
         activeList.record(sameSecond, isNew: true)
-        precondition(activeListing([recent])[0].id == "z", "Subsecond local sends must win timestamp ties without depending on the session ID")
+        precondition(activeListing([recent, sameSecondSession])[0].id == "z", "Subsecond local sends must win timestamp ties without depending on the session ID")
         let operation = try JSONDecoder().decode(WorkshopOperation.self, from: Data("""
             {"id":"request","applicationId":"app","threadId":null,"turnId":null,"state":"finishing","message":null,"startedAt":1}
             """.utf8))

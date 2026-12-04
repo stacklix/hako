@@ -64,7 +64,7 @@ internal class AgentDispatcher(private val context: Context) : AgentCommands {
         return JSONObject().put("platform", "android").put("manufacturer", Build.MANUFACTURER)
             .put("model", Build.MODEL).put("androidVersion", Build.VERSION.RELEASE)
             .put("sdk", Build.VERSION.SDK_INT).put("appVersion", BuildConfig.VERSION_NAME)
-            .put("minimumServerVersion", AgentProtocol.MINIMUM_SERVER)
+            .put("minimumServerVersion", "0.0.0")
             .put("uptimeMs", SystemClock.elapsedRealtime()).put("network", transport)
             .put("memoryTotalBytes", memory.totalMem).put("memoryAvailableBytes", memory.availMem)
             .put("permissions", JSONObject()

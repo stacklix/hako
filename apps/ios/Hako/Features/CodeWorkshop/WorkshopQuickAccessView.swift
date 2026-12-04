@@ -18,6 +18,7 @@ struct WorkshopSessionStatusIcon: View {
 // This flow owns its selection so opening it never changes the main workshop's
 // current computer or project.
 private struct WorkshopQuickSessionView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = WorkshopRuntime.shared.store
     @StateObject private var worktrees = WorkshopWorktrees()
     @State private var agentID = ""
@@ -28,6 +29,7 @@ private struct WorkshopQuickSessionView: View {
     @State private var failure: String?
     @State private var name = ""
     @State private var conversation: WorkshopConversation?
+    @FocusState private var nameFocused: Bool
 
     private var agents: [WorkshopAgent] { store.agents.filter { $0.online && $0.supported } }
     private var agent: WorkshopAgent? { agents.first { $0.id == agentID } }
@@ -41,7 +43,7 @@ private struct WorkshopQuickSessionView: View {
         WorkshopWorktree.defaultWorkspace(selectedID: worktrees.selectedID, in: availableWorktrees)
     }
     private var ready: Bool {
-        guard !loading, failure == nil, !worktrees.busy, worktrees.error == nil,
+        guard !loading, !worktrees.busy,
               let agent, let application, worktrees.matches(store: store, agent: agent, application: application) else { return false }
         return tree != nil
     }
@@ -56,6 +58,7 @@ private struct WorkshopQuickSessionView: View {
                 selection
             }
         }
+        .onChange(of: store.scope) { _, _ in dismiss() }
     }
 
     private var selection: some View {
@@ -88,12 +91,16 @@ private struct WorkshopQuickSessionView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("会话名称").font(.subheadline).foregroundStyle(.secondary)
                         TextField("选填，根据对话内容自动命名", text: $name).accessibilityLabel("会话名称，选填")
+                            .focused($nameFocused)
                             .onChange(of: name) { _, value in
                                 var shortened = String(value.prefix(120))
                                 while shortened.utf16.count > 120 { shortened.removeLast() }
                                 if shortened != value { name = shortened }
                             }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { nameFocused = true })
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     if agents.isEmpty {
@@ -104,7 +111,7 @@ private struct WorkshopQuickSessionView: View {
                         ProgressView(loading ? "正在读取项目…" : "正在读取工作区…")
                     } else if let error = failure ?? worktrees.error {
                         Text(error).font(.footnote).foregroundStyle(.red)
-                        Button("重新读取") { Task { await loadApplications() } }
+                        Button("重新读取") { Task { await refreshSelection() } }
                     } else if agent != nil && applications.isEmpty {
                         Text("此电脑尚未发现项目。").font(.footnote).foregroundStyle(.secondary)
                     } else if application != nil && !ready {
@@ -114,6 +121,8 @@ private struct WorkshopQuickSessionView: View {
                         .buttonStyle(HakoActionButtonStyle()).disabled(!ready)
                     Text("默认使用主工作区。会话创建后固定绑定该目录。")
                         .font(.footnote).foregroundStyle(.secondary)
+                    Button("找不到项目或工作区？刷新列表") { Task { await refreshSelection() } }
+                        .font(.footnote).disabled(loading || worktrees.busy || agent == nil)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -128,29 +137,44 @@ private struct WorkshopQuickSessionView: View {
             }
         }
         .task(id: agentID) { await loadApplications() }
-        .task(id: agentID + "|" + applicationID) {
+        .task(id: agentID + "|" + applicationID + "|\(loading)") {
             guard !loading, let agent, let application else { return }
-            await worktrees.load(store: store, agent: agent, application: application)
+            await worktrees.load(store: store, agent: agent, application: application, preferCache: true)
         }
     }
 
-    private func loadApplications() async {
+    private func loadApplications(refresh: Bool = false) async {
         let request = UUID()
         catalogRequest = request
         let requestAgentID = agentID
-        applications = []; applicationID = ""; failure = nil
-        guard let agent else { loading = false; return }
+        let previousID = applicationID
+        failure = nil
+        guard let agent else { applications = []; applicationID = ""; loading = false; return }
+        applications = store.cachedSessionApplications(for: agent)
+        applicationID = applications.first { $0.id == previousID }?.id
+            ?? (agentID == store.selectedAgentID ? applications.first { $0.id == store.selectedApplicationID }?.id : nil)
+            ?? applications.first?.id ?? ""
+        if !refresh, !applications.isEmpty { loading = false; return }
         loading = true
         defer { if catalogRequest == request { loading = false } }
         do {
-            let catalog: WorkshopCatalog = try await store.call(agent, "applications.list")
+            let values = try await store.sessionApplications(for: agent, refresh: refresh)
             try Task.checkCancellation()
             guard catalogRequest == request, agentID == requestAgentID else { return }
-            applications = catalog.applications
-            applicationID = (agentID == store.selectedAgentID ? applications.first { $0.id == store.selectedApplicationID } : nil)?.id
+            applications = values
+            applicationID = applications.first { $0.id == previousID }?.id
+                ?? (agentID == store.selectedAgentID ? applications.first { $0.id == store.selectedApplicationID } : nil)?.id
                 ?? applications.first?.id ?? ""
         } catch is CancellationError { }
         catch { if catalogRequest == request, agentID == requestAgentID { failure = error.localizedDescription } }
+    }
+
+    private func refreshSelection() async {
+        guard !loading, !worktrees.busy else { return }
+        let requestAgentID = agentID
+        await loadApplications(refresh: true)
+        guard !Task.isCancelled, agentID == requestAgentID, failure == nil, let agent, let application else { return }
+        await worktrees.load(store: store, agent: agent, application: application)
     }
 
     private func create() {
@@ -184,13 +208,16 @@ struct WorkshopQuickAccessView: View {
     @State private var refreshing = false
     @State private var loadingMore = false
     @State private var failure: String?
-    @State private var creating = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button("新建会话", systemImage: "plus") { creating = true }
+                Button("新建会话", systemImage: "plus") {
+                    HakoPinPresenter.shared.presentAfterClosingDrawer {
+                        WorkshopQuickSessionView().id(store.scope)
+                    }
+                }
                     .font(.subheadline).frame(minHeight: 44)
                     .disabled(!store.authenticated)
                     .accessibilityLabel("新建工坊会话")
@@ -243,13 +270,9 @@ struct WorkshopQuickAccessView: View {
                 .refreshable { await refresh(discover: true) }
             }
         }
-        .sheet(isPresented: $creating) {
-            WorkshopQuickSessionView().id(store.scope)
-        }
-        .onChange(of: store.scope) { _, _ in creating = false }
-        .task(id: store.scope + "|\(scenePhase == .active)|\(creating)") {
+        .task(id: store.scope + "|\(scenePhase == .active)") {
             failure = nil; refreshing = false; loadingMore = false
-            guard scenePhase == .active, !creating else { return }
+            guard scenePhase == .active else { return }
             await store.prepareNetwork()
             store.beginVisit()
             if !store.authenticated { await store.restore() }

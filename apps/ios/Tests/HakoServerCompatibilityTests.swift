@@ -2,29 +2,24 @@ import Foundation
 
 @main struct HakoServerCompatibilityTests {
     static func main() {
-        for version in ["0.11.0", "0.11.1", "0.11.10", "0.11.110"] {
-            precondition(HakoServerCompatibility.serverWarning(for: version) == nil)
-        }
-        for version in ["0.9.6", "0.9.110", "0.12.0", "1.0.0", "0..10.0", "0.11.0.", "0.11.0-beta", "0.11.2147483648"] {
-            precondition(HakoServerCompatibility.serverWarning(for: version) != nil)
-        }
         func warning(_ server: String = "0.11.0", minimum: String = "0.11.0", client: String = "0.11.0") -> String? {
-            let data = Data("{\"serverVersion\":\"\(server)\",\"minimumIosVersion\":\"\(minimum)\"}".utf8)
+            let data = Data("{\"serverVersion\":\"\(server)\",\"minimumIosVersion\":\"\(minimum)\",\"minimumAgentVersion\":\"99.0.0\",\"minimumAndroidVersion\":\"99.0.0\"}".utf8)
             return HakoServerCompatibility.evaluate(data, iosVersion: client).warning
         }
-        precondition(warning() == nil)
-        precondition(warning("0.11.110", minimum: "0.11.9", client: "0.11.10") == nil)
-        precondition(warning("0.9.6")?.contains("请升级 服务端。") == true)
-        precondition(warning(client: "0.9.75")?.contains("请升级 Hako iOS。") == true)
-        precondition(warning(minimum: "0.11.2", client: "0.11.1")?.contains("请升级 Hako iOS。") == true)
-        precondition(warning(client: "0.12.0")?.contains("请升级 服务端。") == true)
-        precondition(warning("0.12.0")?.contains("请升级 Hako iOS。") == true)
-        let both = warning("0.9.6", client: "0.9.75")
-        precondition(both?.contains("请升级 服务端。") == true && both?.contains("请升级 Hako iOS。") == true)
-        for data in ["{}", "{\"serverVersion\":\"0.11.0\"}", "not-json"] {
+        for client in ["0.11.0", "0.11.10", "0.12.0", "1.0.0"] { precondition(warning(client: client) == nil) }
+        for server in ["0.1.0", "0.12.0", "1.0.0"] { precondition(warning(server) == nil) }
+        precondition(warning(minimum: "0.11.9", client: "0.11.10") == nil)
+        for client in ["0.10.99", "0.9.75", "0.11.1"] {
+            precondition(warning(minimum: "0.11.2", client: client)?.contains("请升级 Hako iOS") == true)
+        }
+        for version in ["", "0.11", "0.11.0.", "0.11.0-beta", "0.01.0", "0.11.2147483648", "-1.0.0"] {
+            precondition(warning(version) != nil)
+            precondition(warning(minimum: version) != nil)
+            precondition(warning(client: version) != nil)
+        }
+        for data in ["{}", "{\"serverVersion\":\"0.11.0\"}", "not-json", "{\"serverVersion\":\"0.11.0\",\"minimumIosVersion\":null}"] {
             precondition(HakoServerCompatibility.evaluate(Data(data.utf8), iosVersion: "0.11.0").warning != nil)
         }
-        precondition(warning(client: "0.11.invalid") != nil)
-        print("Server compatibility 0.11.x, coordinated proxy retirement, patch floors and invalid metadata passed")
+        print("PASS: server-owned iOS floor, equality, higher minor/major, numeric comparison and invalid metadata")
     }
 }

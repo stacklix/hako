@@ -109,7 +109,7 @@ struct WorkshopTranscriptPresentation {
         var history: [WorkshopEntry] = []
         var queued: [WorkshopEntry] = []
         var agentTurns: Set<String> = []
-        for entry in entries where entry.kind != "turn" && entry.kind != "subagentGroup" && !(entry.kind == "plan" && entry.plan?.isEmpty == true) {
+        for entry in WorkshopTranscriptOrder.ordered(entries) where entry.kind != "turn" && entry.kind != "subagentGroup" && !(entry.kind == "plan" && entry.plan?.isEmpty == true) {
             if entry.agents != nil {
                 guard let turn = entry.turnId, entry.agents?.isEmpty == false, agentTurns.insert(turn).inserted else { continue }
                 history.append(WorkshopEntry(kind: "subagentGroup", id: "agents-" + turn, text: "", role: "", state: "", truncated: false, turnId: turn))
@@ -191,12 +191,12 @@ enum WorkshopTranscriptMerge {
     static func apply(_ events: [WorkshopEntry], entries: inout [WorkshopEntry], streamText: inout [String: String]) {
         var pending: WorkshopEntry?
         for event in events {
-            if var delta = pending, delta.kind == "delta", event.kind == "delta", delta.id == event.id,
+            if let delta = pending, delta.kind == "delta", event.kind == "delta", delta.id == event.id,
                delta.role == event.role, delta.state == event.state, delta.truncated == event.truncated,
                event.replacesId == nil {
-                delta.text += event.text
-                delta = delta.preservingTiming(from: event)
-                pending = delta
+                var joined = event
+                joined.text = delta.text + event.text
+                pending = joined.preservingTiming(from: delta)
             } else {
                 if let pending { apply(pending, entries: &entries, streamText: &streamText) }
                 pending = event
@@ -229,7 +229,15 @@ enum WorkshopTranscriptMerge {
                 let old = result[index]
                 if !(entry.role == "assistant" && old.text.count > entry.text.count && old.text.hasPrefix(entry.text)) {
                     result[index] = entry.preservingTiming(from: old)
-                } else { result[index] = old.preservingTiming(from: entry) }
+                } else {
+                    let timing = entry.preservingTiming(from: old)
+                    var retained = old
+                    retained.turnId = timing.turnId
+                    retained.startedAtMs = timing.startedAtMs
+                    retained.completedAtMs = timing.completedAtMs
+                    retained.turn = timing.turn
+                    result[index] = retained
+                }
             } else if let nextID, let index = result.firstIndex(where: { $0.id == nextID }) {
                 result.insert(entry, at: index)
             } else if let precedingAnchor, let index = result.firstIndex(where: { $0.id == precedingAnchor }) {
@@ -238,9 +246,9 @@ enum WorkshopTranscriptMerge {
             else { result.append(entry) }
             nextID = entry.id
         }
-        // Canonical history defines turn order. An optimistic queued message
-        // may already exist earlier in the live array; move it forward instead
-        // of leaving the next request inside the preceding response.
+        // History defines turn/receipt relationships, but a late tool completion
+        // can change its native position. Reconcile IDs first, then restore
+        // start order within all loaded turns below.
         var previousID: String?
         for entry in page {
             if let previousID, let previousIndex = result.firstIndex(where: { $0.id == previousID }),
@@ -250,7 +258,7 @@ enum WorkshopTranscriptMerge {
             }
             previousID = entry.id
         }
-        return queueAtEnd(result)
+        return queueAtEnd(WorkshopTranscriptOrder.ordered(result))
     }
 
     static func apply(_ event: WorkshopEntry, entries: inout [WorkshopEntry], streamText: inout [String: String]) {
@@ -273,7 +281,13 @@ enum WorkshopTranscriptMerge {
             let text = (streamText[event.id] ?? "") + event.text
             streamText[event.id] = text
             if let index, entries[index].text.utf8.count > text.utf8.count && entries[index].text.hasPrefix(text) {
-                entries[index] = entries[index].preservingTiming(from: event)
+                let timing = event.preservingTiming(from: entries[index])
+                let gainedPosition = timing.turnId != entries[index].turnId || timing.startedAtMs != entries[index].startedAtMs
+                entries[index].turnId = timing.turnId
+                entries[index].startedAtMs = timing.startedAtMs
+                entries[index].completedAtMs = timing.completedAtMs
+                entries[index].turn = timing.turn
+                if gainedPosition { entries = WorkshopTranscriptOrder.ordered(entries) }
                 return // A fresh operation replay is catching up with canonical/cached history.
             }
             entry = WorkshopEntry(kind: "item", id: event.id, text: text, role: event.role, state: event.state, truncated: event.truncated,
@@ -282,8 +296,11 @@ enum WorkshopTranscriptMerge {
             if event.text.isEmpty, let index, !entries[index].text.isEmpty { entry.text = entries[index].text }
             streamText[event.id] = entry.text
         }
+        var needsOrdering = false
         if let index {
             entry = entry.preservingTiming(from: entries[index])
+            needsOrdering = entry.turnId != entries[index].turnId || entry.startedAtMs != entries[index].startedAtMs ||
+                (WorkshopTranscriptOrder.isTimedItem(entry) && !WorkshopTranscriptOrder.isTimedItem(entries[index]))
             if WorkshopTranscriptPresentation.isQueued(entries[index]), !WorkshopTranscriptPresentation.isQueued(entry) {
                 entries.remove(at: index)
                 entries = queueAtEnd(entries)
@@ -292,15 +309,21 @@ enum WorkshopTranscriptMerge {
             } else { entries[index] = entry }
         } else if let turnID = entry.turnId,
                   let last = entries.lastIndex(where: { $0.turnId == turnID }) {
+            needsOrdering = WorkshopTranscriptOrder.isTimedItem(entry)
             let boundary = entries[last].kind == "turn" ? last : last + 1
             entries.insert(entry, at: boundary)
         } else if !WorkshopTranscriptPresentation.isQueued(entry),
                   let tail = entries.firstIndex(where: { WorkshopTranscriptPresentation.isQueued($0) }) {
+            needsOrdering = WorkshopTranscriptOrder.isTimedItem(entry)
             entries.insert(entry, at: tail)
         } else {
+            needsOrdering = WorkshopTranscriptOrder.isTimedItem(entry)
             entries.append(entry)
         }
         if entry.kind == "followup" { entries = queueAtEnd(entries) }
+        // Token deltas and completion updates of existing items stay in place;
+        // only newly positioned/timed items require a timeline pass.
+        if needsOrdering { entries = WorkshopTranscriptOrder.ordered(entries) }
     }
 
     private static func queueAtEnd(_ entries: [WorkshopEntry]) -> [WorkshopEntry] {

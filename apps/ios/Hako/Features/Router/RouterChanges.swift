@@ -43,9 +43,41 @@ struct RouterConfigurationChange: Sendable {
     var original: RouterJSON? = nil
     var kind: Kind = .set
     var requiresRouterMode = false
+    var ipv6WAN: RouterIPv6WANDraft? = nil
 
     func payload(current: RouterJSON, snapshot: RouterSnapshot) throws -> [String: Any] {
         guard !requiresRouterMode || snapshot.routerMode else { throw RouterFailure(message: "此功能仅在路由模式下可修改。") }
+        if resource == .internet {
+            if let draft = ipv6WAN {
+                guard module == "protocol", section == draft.key("wanv6"), kind == .set, fields.isEmpty,
+                      requiresRouterMode, original == current["protocol"] else {
+                    throw RouterFailure(message: "IPv6 WAN 配置已改变，请刷新后重新打开设置。")
+                }
+                return ["method": "set", "protocol": try draft.sections(current: current)]
+            }
+            if module == "protocol", section == "switch_ipv6" {
+                let index = Int(fields["index"] ?? "1") ?? 0
+                guard kind == .set, requiresRouterMode, (1...2).contains(index),
+                      Set(fields.keys).isSubset(of: ["enable", "index"]),
+                      let enabled = fields["enable"], ["on", "off"].contains(enabled),
+                      original == current["protocol"][RouterIPv6WANDraft.key("ipv6_info", index: index)],
+                      RouterIPv6WANDraft.enabled(current, index: index) != nil,
+                      current["function"]["new_module_spec"]["ipv6"].enabled else { throw RouterFailure.incompatible }
+                return ["method": "do", "protocol": ["switch_ipv6": fields]]
+            }
+            if module == "protocol", section == "lanv6" {
+                guard kind == .set, requiresRouterMode, fields.count == 1,
+                      let mode = RouterIPv6LAN.Mode(rawValue: fields["proto"] ?? ""),
+                      let original, original == current["protocol"] else {
+                    throw RouterFailure(message: "LAN IPv6 配置已改变或尚未读取，请刷新后重试。")
+                }
+                return try RouterIPv6LAN(data: current).payload(mode: mode)
+            }
+            guard module == "firewall", section == "ipv6_firewall", kind == .set,
+                  fields.count == 1, ["on", "off"].contains(fields["enable"] ?? ""),
+                  RouterIPv6Firewall(data: current).supported == true,
+                  RouterIPv6Firewall(data: current).enabled != nil else { throw RouterFailure.incompatible }
+        }
         if resource == .wireless {
             let combined = current["wireless"]["wlan_bs"]["bs_enable"].enabled
             guard (section == "wlan_bs") == combined else { throw RouterFailure(message: "双频合一设置已改变，请重新打开当前 Wi-Fi 配置。") }
@@ -80,6 +112,32 @@ struct RouterConfigurationChange: Sendable {
         }
     }
     func confirmed(_ next: RouterJSON) -> Bool {
+        if let draft = ipv6WAN, resource == .internet {
+            guard let original else { return false }
+            // Build expected fields using the captured configuration, not a later draft.
+            var captured = next.object; captured["protocol"] = original
+            guard let sections = try? draft.sections(current: .object(captured)) else { return false }
+            return sections.allSatisfy { name, fields in fields.allSatisfy {
+                // Shared PPPoE uses the IPv4 credentials; firmware may leave the
+                // separate IPv6 account empty. Verify the actual credential source.
+                if draft.mode == .pppoe, draft.shareIPv4, name == draft.key("pppoev6"), ["username", "password"].contains($0.key) {
+                    return next["protocol"][draft.key("pppoe")][$0.key] == original[draft.key("pppoe")][$0.key]
+                }
+                return next["protocol"][name][$0.key].text == $0.value
+            } }
+        }
+        if resource == .internet, module == "protocol", section == "switch_ipv6" {
+            let index = Int(fields["index"] ?? "1") ?? 0
+            return next["protocol"][RouterIPv6WANDraft.key("ipv6_info", index: index)]["enable"].text == fields["enable"]
+        }
+        if resource == .internet, module == "protocol", section == "lanv6" {
+            guard let original, let current = RouterIPv6LAN.Mode(rawValue: original["lanv6"]["proto"].text),
+                  let mode = RouterIPv6LAN.Mode(rawValue: fields["proto"] ?? "") else { return false }
+            return next["protocol"]["lanv6"]["proto"].text == mode.rawValue &&
+                next["network"]["lanv6_status"]["proto"].text == mode.rawValue &&
+                next["protocol"][mode.rawValue]["prefix"].text == original[current.rawValue]["prefix"].text &&
+                next["protocol"][mode.rawValue]["prefixlen"].text == "64"
+        }
         let actual = next[module][section].exists ? next[module][section] : next[module][table ?? ""].rows.first(where: { $0.0 == section })?.1 ?? .null
         if kind == .delete { return !actual.exists }
         return actual.exists && fields.allSatisfy { actual[$0.key].text == $0.value }

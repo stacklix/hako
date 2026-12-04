@@ -66,11 +66,8 @@ struct HeadplaneFact: View {
     let value: String
     var body: some View {
         VStack(spacing: 12) {
-            HStack(alignment: .top, spacing: 16) {
-                Text(title).foregroundStyle(HeadplaneStyle.muted)
-                Spacer(minLength: 10)
-                Text(value.isEmpty ? "未提供" : value).multilineTextAlignment(.trailing).textSelection(.enabled)
-            }.font(.subheadline)
+            HakoAdaptiveValueRow(title: title, value: value.isEmpty ? "未提供" : value, titleColor: HeadplaneStyle.muted)
+                .font(.subheadline)
             Rectangle().fill(HeadplaneStyle.line).frame(height: 0.5)
         }
     }

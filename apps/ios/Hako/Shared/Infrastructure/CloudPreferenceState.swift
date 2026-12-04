@@ -17,9 +17,9 @@ struct CloudPreferenceRecord: Codable, Equatable {
 }
 
 struct CloudPreferenceState: Codable {
-    static let textKeys: Set<String> = ["hako.appearance", "console.serverURL", "console.username", "crypto.watchlist.customSymbols", "buildStatus.githubWorkflow"]
+    static let textKeys: Set<String> = ["hako.appearance", "console.serverURL", "console.username", "crypto.watchlist.customSymbols"]
     static let flagKeys: Set<String> = ["investment.showArchived", "investment.showZeroPositions"]
-    static let dataKeys: Set<String> = ["hako.applicationOrder", "github.settings", "github.private.settings", "hako.network.configuration", "hako.workshop.network.endpoints", "crypto.wallets"]
+    static let dataKeys: Set<String> = ["hako.applicationOrder", "github.settings", "github.private.settings", "hako.network.configuration", "hako.workshop.network.endpoints", "crypto.wallets", "hako.buildCenter.configuration"]
     static var allowedKeys: Set<String> { textKeys.union(flagKeys).union(dataKeys) }
     static let maximumRecordBytes = 64 * 1024
     static let maximumTotalBytes = 768 * 1024

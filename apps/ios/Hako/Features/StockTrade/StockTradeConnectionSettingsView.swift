@@ -91,7 +91,7 @@ struct StockTradeConnectionSettingsView: View {
     @ViewBuilder private var addressFields: some View {
         if local {
             StockTradeCard(padding: 0) {
-                HakoFormTextInput(title: "后端基础地址（可选）", placeholder: "http://192.168.0.10:8004/cerno/",
+                HakoFormTextInput(title: "后端基础地址（可选）", placeholder: "填写后端基础地址",
                     text: Binding(get: { draft.localAddress ?? "" }, set: { draft.localAddress = $0 }), keyboard: .URL)
                 if (draft.localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http:") {
                     Divider().padding(.horizontal, 16)

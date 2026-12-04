@@ -40,7 +40,7 @@ struct ConsoleApplicationSecretView: View {
                     Section {
                         Button {
                             guard valid else { return }
-                            HakoClipboard.copy(credential.application.configuration(issuer: credential.issuer, secret: credential.secret), source: "应用接入凭据", sensitive: true, localOnly: true)
+                            HakoClipboard.copy(credential.application.configuration(issuer: credential.issuer, secret: credential.secret), localOnly: true)
                             copied = true
                         } label: { Label(copied ? "已复制完整接入配置" : "复制完整接入配置", systemImage: copied ? "checkmark" : "doc.on.doc") }
                         Button { confirmingClose = true } label: { Label("已保存，完成", systemImage: "checkmark") }

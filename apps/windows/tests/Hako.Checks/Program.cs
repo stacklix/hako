@@ -12,67 +12,54 @@ internal static class Program
 {
     private static void CheckServerCompatibility()
     {
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0","minimumAgentVersion":"1.4.0"}"""u8, "1.4.0") is not null)
-            throw new Exception("Agent rejected the current compatibility line");
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.2.4","minimumAgentVersion":"1.4.0"}"""u8, "1.4.0")?.EndsWith("请升级 服务端。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent accepted the retired server compatibility line");
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0","minimumAgentVersion":"1.4.0"}"""u8, "1.1.3")?.EndsWith("请升级 Kage。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent accepted the retired Agent compatibility line");
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0","minimumAgentVersion":"1.0.0"}"""u8, "1.0.0") is not null)
-            throw new Exception("Agent rejected matching version floors");
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.11.110","minimumAgentVersion":"1.0.9"}"""u8, "1.0.10") is not null)
-            throw new Exception("Agent did not compare compatible patch versions numerically");
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0","minimumAgentVersion":"1.0.2"}"""u8, "1.0.1")?.EndsWith("请升级 Kage。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent accepted a patch version below the required floor");
-        var outdatedAgent = ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0","minimumAgentVersion":"1.1.0"}"""u8, "1.0.0");
-        if (outdatedAgent?.EndsWith("请升级 Kage。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent did not warn about its own version floor");
-        var outdatedServer = ServerCompatibility.WarningFor("""{"serverVersion":"0.0.9","minimumAgentVersion":"1.0.0"}"""u8, "1.0.0");
-        if (outdatedServer?.EndsWith("请升级 服务端。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent did not warn about the server version floor");
-        var newerAgent = ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0","minimumAgentVersion":"1.9.0"}"""u8, "1.10.0");
-        if (newerAgent?.EndsWith("请升级 服务端。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent accepted a newer minor version than the server supports");
-        var newerServer = ServerCompatibility.WarningFor("""{"serverVersion":"0.12.0","minimumAgentVersion":"1.0.0"}"""u8, "1.0.0");
-        if (newerServer?.EndsWith("请升级 Kage。", StringComparison.Ordinal) != true)
-            throw new Exception("Agent accepted a newer server minor version");
-        var both = ServerCompatibility.WarningFor("""{"serverVersion":"0.0.9","minimumAgentVersion":"1.1.0"}"""u8, "1.0.0");
-        if (both != outdatedAgent + "\n\n" + outdatedServer)
-            throw new Exception("Agent did not report both incompatible versions together");
-        if (ServerCompatibility.WarningFor("""{"serverVersion":"0.11.0"}"""u8, "1.0.0")?.Contains("版本信息无效") != true)
-            throw new Exception("Agent accepted incomplete version metadata");
+        string? Warning(string server, string minimum, string client) => ServerCompatibility.WarningFor(
+            JsonSerializer.SerializeToUtf8Bytes(new {serverVersion=server, minimumAgentVersion=minimum,
+                minimumAndroidVersion="99.0.0", minimumIosVersion="99.0.0"}), client);
+        foreach (var client in new[] {"1.6.10", "1.6.11", "1.7.0", "2.0.0"})
+            if (Warning("0.11.0", "1.6.10", client) is not null) throw new Exception("Rejected a client at or above the floor");
+        foreach (var server in new[] {"0.1.0", "0.12.0", "2.0.0"})
+            if (Warning(server, "1.6.10", "1.6.10") is not null) throw new Exception("Server version imposed a client-side compatibility line");
+        if (Warning("0.11.0", "1.0.9", "1.0.10") is not null) throw new Exception("Patch versions were not compared numerically");
+        foreach (var client in new[] {"1.6.9", "1.5.99", "0.99.99"})
+            if (Warning("0.11.0", "1.6.10", client)?.Contains("请升级 Kage。") != true) throw new Exception("Missing outdated-client warning");
+        foreach (var invalid in new[] {"", "1.0", "1.0.0-beta", "01.0.0", "1.0.2147483648", "1.-1.0"})
+        {
+            if (Warning(invalid, "1.6.10", "1.6.10") is null || Warning("0.11.0", invalid, "1.6.10") is null ||
+                Warning("0.11.0", "1.6.10", invalid) is null) throw new Exception("Accepted malformed version metadata");
+        }
+        foreach (var invalid in new[] {"{}", "null", "not-json", "{\"serverVersion\":\"0.11.0\"}"})
+            if (ServerCompatibility.WarningFor(System.Text.Encoding.UTF8.GetBytes(invalid), "1.6.10") is null)
+                throw new Exception("Missing incomplete-metadata warning");
     }
 
     private static async Task CheckServerVersionRecoveryAsync()
     {
         var checks = 0;
         var notices = new System.Collections.Generic.List<string?>();
-        await ServerCompatibility.WaitAsync(() => Task.FromResult<string?>(++checks < 3 ? "Upgrade server" : null),
-            notices.Add, TimeSpan.FromMilliseconds(5), CancellationToken.None);
-        if (checks != 3 || notices.Count != 3 || notices[0] is null || notices[^1] is not null)
-            throw new Exception("Compatibility polling did not wait for the upgrade and clear its warning.");
-        using var cancelled = new CancellationTokenSource();
-        var attempts = 0;
+        await ServerCompatibility.CheckAndNotifyAsync(() => { checks++; return Task.FromResult<string?>("Upgrade client"); },
+            notices.Add, CancellationToken.None);
+        if (checks != 1 || notices.Count != 1 || notices[0] != "Upgrade client")
+            throw new Exception("A version warning blocked startup or repeatedly polled");
+        await ServerCompatibility.CheckAndNotifyAsync(() => throw new System.Net.Http.HttpRequestException("Unavailable"),
+            notices.Add, CancellationToken.None);
+        if (notices.Count != 2 || notices[^1]?.Contains("继续连接") != true)
+            throw new Exception("An unavailable version endpoint interrupted startup");
+        using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
         try
         {
-            await ServerCompatibility.WaitAsync(() => { attempts++; return Task.FromResult<string?>("Upgrade server"); },
-                _ => cancelled.Cancel(), ServerCompatibility.PollInterval, cancelled.Token);
-            throw new Exception("Stopping during a version wait allowed connection startup.");
+            await ServerCompatibility.CheckAndNotifyAsync(() => { checks++; return Task.FromResult<string?>(null); },
+                notices.Add, cancelled.Token);
+            throw new Exception("Cancellation was ignored");
         }
         catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
-        if (attempts != 1) throw new Exception("A stopped Agent continued polling for a server upgrade.");
-        try
-        {
-            await ServerCompatibility.WaitAsync(() => throw new System.Net.Http.HttpRequestException("Unavailable"),
-                _ => throw new Exception("A failed probe cleared the compatibility warning."), TimeSpan.Zero, CancellationToken.None);
-            throw new Exception("A failed version probe allowed connection startup.");
-        }
-        catch (System.Net.Http.HttpRequestException) { }
-        Console.WriteLine("PASS: server upgrade polling, warning removal, cancellation while waiting and failed version probes.");
+        if (checks != 1) throw new Exception("Cancellation started a new version request");
+        Console.WriteLine("PASS: client minimum versions warn once and continue; probe failures do not block; cancellation remains effective.");
     }
 
     private static async Task<int> Main(string[] args)
     {
+        // Listener fixtures must not inherit this computer's persistent bind IP.
+        Environment.SetEnvironmentVariable("KAGE_DIRECT_BIND_ADDRESS", "::");
         try
         {
             if (args.Length == 1 && args[0] == "workshop-artifacts") { await CodeWorkshopChecks.RunArtifactPagingAsync(); return 0; }
@@ -126,6 +113,7 @@ internal static class Program
                 return 0;
             }
             if (args.Length == 1 && args[0] == "workshop-notifications") { await WorkshopNotificationChecks.RunAsync(); return 0; }
+            if (args.Length == 1 && args[0] == "workshop-direct-push") { await WorkshopPushChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "--codex-workshop-fixture") { await CodeWorkshopChecks.RunFixtureAsync(); return 0; }
             if (args.Length == 1 && args[0] == "--workshop-sidechat-fixture") { await WorkshopSidechatChecks.FixtureAsync(); return 0; }
             if (args.Length == 1 && args[0] == "workshop-sidechats") { await WorkshopSidechatChecks.RunAsync(); return 0; }

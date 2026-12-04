@@ -27,10 +27,13 @@ enum CaddyFileImporter {
         var removals: [Range<Int>] = []
         var sites: [CaddyProxySite] = [], retained: [String] = [], notices: [String] = []
         var globals = 0, accessLogs = 0
+        var trustedProxyServers: [CaddyTrustedProxyServer]?
         for node in nodes {
             if node.words.isEmpty {
                 globals += 1
-                guard globals == 1, isInfoGlobal(node) else { throw CaddyProxyError("全局配置包含 INFO 日志以外的设置或存在多个全局块，无法安全接管。请先核对全局配置。") }
+                guard globals == 1 else { throw CaddyProxyError("存在多个全局块，无法安全接管。") }
+                do { trustedProxyServers = try CaddyMapParser.trustedProxyServers(node) }
+                catch { throw CaddyProxyError("全局配置仅支持 INFO 日志及 servers 内的静态可信代理、严格解析和客户端 IP Header 设置，尚未修改文件。") }
                 removals.append(node.start..<node.end)
             } else if node.words == ["(access_log)"] {
                 accessLogs += 1
@@ -55,7 +58,7 @@ enum CaddyFileImporter {
             }
         }
         guard !sites.isEmpty else { throw CaddyProxyError((retained.first.map { $0 + "\n" } ?? "") + "没有可完整导入的反向代理站点。支持单个 reverse_proxy、route 中的有序 handle，以及字面路径和 Header 条件；文件未修改。") }
-        let config = try CaddyProxyConfiguration(sites: sites).validated()
+        let config = try CaddyProxyConfiguration(sites: sites, trustedProxyServers: trustedProxyServers).validated()
         let bytes = Array(input.utf8)
         var remainder: [UInt8] = [], offset = 0
         for range in removals.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -85,12 +88,6 @@ enum CaddyFileImporter {
             throw CaddyProxyError("已有管理区域非空、标记不完整或包含结构化配置。请使用现有反向代理入口，导入不会覆盖该区域。")
         }
         return lines.enumerated().filter { !indexes.contains($0.offset) }.map(\.element).joined(separator: "\n")
-    }
-
-    private static func isInfoGlobal(_ node: Node) -> Bool {
-        guard let children = node.children, children.count == 1, children[0].words == ["log"],
-              let log = children[0].children, log.count == 1 else { return false }
-        return log[0].words == ["level", "INFO"] && log[0].children == nil
     }
 
     private static func isAccessLog(_ node: Node) -> Bool {

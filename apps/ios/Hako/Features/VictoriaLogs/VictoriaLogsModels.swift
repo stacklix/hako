@@ -18,8 +18,9 @@ struct VLogsEndpoint: Codable, Equatable, Sendable {
     var routeAuthenticationEnabled: Bool?
     var configured: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     static let reservedHeaders: Set<String> = ["authorization", "host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "cookie"]
-    func normalized(allowHTTP: Bool) throws -> Self {
+    func normalized(allowHTTP: Bool, validateAddress: Bool = true) throws -> Self {
         var result = self
+        if validateAddress {
         guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
@@ -32,6 +33,7 @@ struct VLogsEndpoint: Codable, Equatable, Sendable {
         while url.path.hasSuffix("/") { url.path.removeLast() }
         guard let normalized = url.url else { throw VLogsFailure(message: "连接地址无效。") }
         result.address = normalized.absoluteString
+        }
         if headersEnabled {
             let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
             var names = Set<String>()
@@ -50,6 +52,10 @@ struct VLogsEndpoint: Codable, Equatable, Sendable {
 }
 
 struct VLogsConnection: Codable, Equatable, Sendable {
+    var routeIdentity: HakoRouteIdentity {
+        HakoRouteIdentity(application: .init(id: "victoria-logs", name: "日志"), service: .init(id: "api", name: "日志查询 API"))
+    }
+    func routeDefinitions() throws -> [HakoRouteApplication] { [try routeIdentity.definition(iconAsset: "VictoriaLogsIcon")] }
     var name = "日志平台"
     var publicEnabled = false
     var internet = VLogsEndpoint()
@@ -68,7 +74,7 @@ struct VLogsConnection: Codable, Equatable, Sendable {
               !username.contains(":") else { throw VLogsFailure(message: "认证方式或凭据格式无效。") }
         if authentication == "basic", username.isEmpty { throw VLogsFailure(message: "请填写 Basic Auth 用户名。") }
         if authentication == "bearer", token.isEmpty { throw VLogsFailure(message: "请填写 Bearer Token。") }
-        if publicEnabled { value.internet = try internet.normalized(allowHTTP: allowHTTP) }
+        if publicEnabled { value.internet = try internet.normalized(allowHTTP: allowHTTP, validateAddress: internet.configured) }
         if local.configured { value.local = try local.normalized(allowHTTP: allowHTTP) }
         guard publicEnabled || local.configured else { throw VLogsFailure(message: "请启用公网连接或填写内网地址。") }
         guard !localUsesProxy || local.configured else { throw VLogsFailure(message: "使用内网代理前，请填写内网地址。") }
@@ -147,7 +153,7 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
         let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !keyword.isEmpty {
             let pattern = Self.quote("(?i)" + NSRegularExpression.escapedPattern(for: keyword))
-            terms.append("(_msg:~\(pattern) OR \"request.uri\":~\(pattern))")
+            terms.append("(_msg:~\(pattern) OR \"request.uri\":~\(pattern) OR \"request.host\":~\(pattern))")
         }
         return terms.joined(separator: " ")
     }

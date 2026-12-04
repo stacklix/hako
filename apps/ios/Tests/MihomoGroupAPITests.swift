@@ -49,7 +49,7 @@ private final class GroupAPI: URLProtocol, @unchecked Sendable {
     static func main() async throws {
         let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [GroupAPI.self]
         let session = URLSession(configuration: configuration); defer { session.invalidateAndCancel() }
-        let operation = MihomoOperation(endpoint: .init(core:"https://core.invalid",control:"https://control.invalid"), secret:"clash-fixture",controlToken:"control-fixture",session:session,route:nil,routeTitle:"fixture",publicAuthentication:true)
+        let operation = MihomoOperation(endpoint: .init(core:"https://core.invalid",control:"https://control.invalid"), secret:"clash-fixture",controlToken:"control-fixture",session:session,route:nil,routeTitle:"fixture",publicAuthentication:true,routeIdentities:[.core:MihomoConnection(routeInstanceID:"home").routeIdentity("core"),.control:MihomoConnection(routeInstanceID:"home").routeIdentity("control")])
         let document = try MihomoGroupEngine.document(GroupAPI.after)
         let draft = MihomoGroupDraft(profileID:"p",profileName:"fixture",revision:"original",source:GroupAPI.before,document:document,changes:["rename"])
         let patch = MihomoJSON.object(["version":.number(1),"baseRevision":.string("original"),"operations":.array([.object(["op":.string("set"),"target":.object(["path":.array([.string("proxy-groups")])]),"value":document.data["proxy-groups"]])])])

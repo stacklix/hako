@@ -1,6 +1,7 @@
 param([Parameter(Mandatory = $true)][string]$Executable, [switch]$RestrictBackgroundLaunch)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'smoke-cleanup.ps1')
 $sourceExecutablePath = (Resolve-Path -LiteralPath $Executable).Path
 $appRoot = Split-Path -Parent $PSScriptRoot
 $workRoot = Join-Path $appRoot ('build/cli-smoke-' + [Guid]::NewGuid().ToString('N'))
@@ -235,26 +236,9 @@ try {
     Write-Output 'PASS: EXE help/aliases/JSON, exit codes, encrypted keys, safe export, metrics, background control and shared GUI/CLI runtime.'
 }
 finally {
-    if ($null -ne $backgroundId) {
-        try { $null = Invoke-HakoCheck -Arguments @('exit') } catch { }
-        $owned = Get-CimInstance Win32_Process -Filter "ProcessId=$backgroundId" -ErrorAction SilentlyContinue
-        if ($null -ne $owned -and $owned.CommandLine -and $owned.CommandLine.Contains($profileDirectory)) { Stop-Process -Id $backgroundId -Force -ErrorAction SilentlyContinue }
+    try {
+        Stop-KageSmokeFixture -WorkRoot $workRoot -ExitAgent { Invoke-HakoCheck -Arguments @('exit') }
+    } finally {
+        if ($null -ne $controlledHost) { $controlledHost.Dispose() }
     }
-    # A main-process exit intentionally leaves its guardian running. The smoke
-    # fixture owns an isolated profile, so stop its updater and guardian too.
-    $guardianRoot = Join-Path $profileDirectory 'guardian'
-    foreach ($stateFile in @('refresh.json','status.json')) {
-        $path = Join-Path $guardianRoot $stateFile
-        if (!(Test-Path -LiteralPath $path)) { continue }
-        $state = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-        $owned = Get-CimInstance Win32_Process -Filter "ProcessId=$($state.processId)" -ErrorAction SilentlyContinue
-        if (!$owned -or !$owned.CommandLine -or !$owned.CommandLine.Contains($profileDirectory)) { continue }
-        $process = Get-Process -Id $state.processId -ErrorAction Stop
-        try {
-            if ($stateFile -eq 'refresh.json') { $process.Kill() }
-            else { [IO.File]::WriteAllText((Join-Path $guardianRoot 'stop'), 'test cleanup') }
-            if (!$process.WaitForExit(20000)) { throw 'Isolated guardian did not stop during cleanup.' }
-        } finally { $process.Dispose() }
-    }
-    if ($null -ne $controlledHost) { $controlledHost.Dispose() }
 }

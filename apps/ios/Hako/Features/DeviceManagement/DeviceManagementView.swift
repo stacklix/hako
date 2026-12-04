@@ -517,6 +517,7 @@ struct DeviceMetricsView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("监听 IP").foregroundStyle(.secondary)
                                     Text(process.addresses.joined(separator: "\n")).font(.footnote.monospaced()).textSelection(.enabled)
+                                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                                 }
                             }.font(.footnote)
                             .frame(maxWidth: .infinity, alignment: .leading)

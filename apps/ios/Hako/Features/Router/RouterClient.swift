@@ -16,7 +16,9 @@ protocol RouterAccess: Sendable {
 }
 
 actor RouterClient: RouterAccess {
-    private let internet: RouterEndpointClient?
+    private var internet: (address: String, client: RouterEndpointClient)?
+    private let publicConnection: RouterConnection?
+    private let publicSession: URLSession?
     private let local: RouterEndpointClient?
     private let isLocal: @Sendable () async throws -> Bool
     private let frp: (any FRPHTTPAccess)?
@@ -24,6 +26,7 @@ actor RouterClient: RouterAccess {
     private let hasEnabledEndpoint: Bool
     private var proxyEndpoint: (UUID, RouterEndpointClient)?
     private var route: RouterRoute?
+    private var selectedRouteTitle: String?
 
     init(connection: RouterConnection, session: URLSession? = nil, frp: (any FRPHTTPAccess)? = nil,
          isLocal: @escaping @Sendable () async throws -> Bool = { false }) throws {
@@ -31,7 +34,8 @@ actor RouterClient: RouterAccess {
         hasEnabledEndpoint = value.hasEnabledEndpoint
         self.isLocal = isLocal
         self.frp = frp
-        internet = value.usesPublicConnection ? try RouterEndpointClient(connection: value, session: session, route: .internet) : nil
+        publicConnection = value.usesPublicConnection ? value : nil
+        publicSession = session
         if let address = value.localAddress {
             var localConnection = value; localConnection.address = address
             localConnection.headers = value.localHeaders
@@ -42,16 +46,26 @@ actor RouterClient: RouterAccess {
     }
 
     func currentRoute() -> RouterRoute? { route }
+    func currentRouteTitle() -> String? { selectedRouteTitle }
     private func endpoint() async throws -> RouterEndpointClient {
         try Task.checkCancellation()
         guard hasEnabledEndpoint else {
-            route = nil
+            route = nil; selectedRouteTitle = nil
             throw RouterFailure(message: "公网连接已关闭且未配置内网地址，请在连接设置中开启公网或填写内网地址。")
         }
         let trusted = try await isLocal()
         try Task.checkCancellation()
-        if trusted, let local { route = .local; return local }
-        if let internet { route = .internet; return internet }
+        if trusted, let local { route = .local; selectedRouteTitle = RouterRoute.local.title; return local }
+        if var value = publicConnection {
+            let selectedPublic = try HakoRouteTokens.publicConnection()
+            let address = selectedPublic.address
+            if internet?.address != address {
+                value.address = address
+                internet = (address, try RouterEndpointClient(connection: value, session: publicSession, route: .internet))
+            }
+            route = .internet; selectedRouteTitle = selectedPublic.name
+            return internet!.client
+        }
         if let proxyConnection {
             guard let frp else { throw RouterFailure(message: "内网代理不可用，请检查主应用的 FRP 配置。") }
             let id = try await frp.prepareConnection()
@@ -60,10 +74,10 @@ actor RouterClient: RouterAccess {
                 proxyEndpoint = (id, try RouterEndpointClient(connection: proxyConnection, session: nil, route: .frp,
                                                               proxy: FRPHTTPRoute(access: frp, id: id)))
             }
-            route = .frp
+            route = .frp; selectedRouteTitle = RouterRoute.frp.title
             return proxyEndpoint!.1
         }
-        route = nil
+        route = nil; selectedRouteTitle = nil
         throw RouterFailure(message: "仅配置了内网地址，请连接已登记的可信 Wi-Fi，或启用内网代理后重试。")
     }
     // Choose once for the whole operation, including prerequisite reads and writes.
@@ -161,8 +175,26 @@ private actor RouterEndpointClient {
         }
     }
     private func resourceData(_ resource: RouterResource, body: [String: Any]) async throws -> RouterJSON {
-        let data = try RouterJSON(await post(body, token: try await login(), interface: .read(resource)))
+        var data = try RouterJSON(await post(body, token: try await login(), interface: .read(resource)))
         try resource.validate(data)
+        if resource == .internet {
+            let names = RouterIPv6.additionalWANStatusNames(data)
+            if !names.isEmpty {
+                let protocolNames = names.flatMap { name -> [String] in
+                    let suffix = String(name.dropFirst("wanv6_status".count))
+                    return ["ipv6_info", "wanv6", "pppoev6", "dhcpcv6", "staticv6", "pppoe"].map { $0 + suffix }
+                }
+                let networkNames = names + names.map { $0.replacingOccurrences(of: "wanv6_status", with: "wan_status") }
+                let extra = try RouterJSON(await post(["method": "get", "network": ["name": networkNames], "protocol": ["name": protocolNames]],
+                    token: try await login(), interface: .read(resource)))
+                guard names.allSatisfy({ extra["network"][$0].exists }) else { throw RouterFailure.incompatible }
+                var fields = data.object, network = data["network"].object
+                for name in networkNames where extra["network"][name].exists { network[name] = extra["network"][name] }
+                fields["network"] = .object(network)
+                fields["protocol"] = .object(data["protocol"].object.merging(extra["protocol"].object) { _, new in new })
+                data = .object(fields)
+            }
+        }
         return data
     }
 
@@ -191,6 +223,14 @@ private actor RouterEndpointClient {
         let current = try await read(change.resource)
         let payload = try change.payload(current: current, snapshot: snapshot)
         _ = try await post(payload, token: try await login(), interface: .write(change), mutation: true)
+        if let draft = change.ipv6WAN, draft.needsConnect(current: current) {
+            do {
+                _ = try await post(["method": "do", "network": ["change_wanv6_status": ["proto": draft.key("pppoev6"), "operate": "connect"]]],
+                                   token: try await login(), interface: .write(change), mutation: true)
+            } catch {
+                throw RouterFailure(message: "IPv6 配置已提交，但拨号连接结果尚未确认。请刷新核对，勿重复保存。", outcomeUnknown: true)
+            }
+        }
     }
 
     func wake(mac: String) async throws {

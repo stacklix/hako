@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>Hako · 节点筛选</title></head><body style="margin:0;background:transparent">
+<div id="mihomo-filter-27c9e4" class="viz-dotted-background">
+<style>
+#mihomo-filter-27c9e4{color-scheme:light dark;--mf-bg:light-dark(#f2f2f7,#161618);--mf-card:light-dark(#fff,#252527);--mf-text:light-dark(#171719,#f4f4f6);--mf-sub:light-dark(#77777e,#a3a3ad);--mf-line:light-dark(#e5e5ea,#3b3b40);--mf-button:light-dark(#ededf1,#343438);--mf-green:light-dark(#32c759,#32d15c);--mf-error:light-dark(#b62d35,#ff9da8);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--mf-text);padding:12px 0 20px}
+#mihomo-filter-27c9e4 *{box-sizing:border-box}#mihomo-filter-27c9e4 [hidden]{display:none!important}
+#mihomo-filter-27c9e4 button,#mihomo-filter-27c9e4 input,#mihomo-filter-27c9e4 select{font:inherit;color:inherit}
+#mihomo-filter-27c9e4 button{cursor:var(--cursor-interactive,pointer);-webkit-tap-highlight-color:transparent}
+#mihomo-filter-27c9e4 button:disabled{opacity:.4;cursor:default}
+#mihomo-filter-27c9e4 .phone{width:100%;max-width:430px;height:860px;margin:0 auto;display:flex;flex-direction:column;background:var(--mf-bg);border:1px solid var(--mf-line);border-radius:34px;overflow:hidden;isolation:isolate}
+#mihomo-filter-27c9e4 .statusbar{height:48px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 27px;font-size:14px;font-weight:500}
+#mihomo-filter-27c9e4 .signals{font-size:12px;letter-spacing:2px}#mihomo-filter-27c9e4 .battery{display:inline-block;font-size:11px;letter-spacing:0;border:1px solid var(--mf-sub);border-radius:5px;padding:0 5px;margin-left:5px}
+#mihomo-filter-27c9e4 .handle{height:5px;width:62px;border-radius:6px;background:var(--mf-sub);opacity:.4;margin:7px auto 4px;flex:none}
+#mihomo-filter-27c9e4 header{height:73px;flex:none;display:grid;grid-template-columns:48px 1fr 48px;align-items:center;padding:0 17px;gap:8px;background:var(--mf-bg)}
+#mihomo-filter-27c9e4 h1{font-size:19px;font-weight:500;margin:0;text-align:center}
+#mihomo-filter-27c9e4 .nav-button{border:1px solid var(--mf-line);border-radius:50%;background:var(--mf-card);width:46px;height:46px;font-size:31px;display:grid;place-items:center;padding:0;line-height:1}
+#mihomo-filter-27c9e4 .save{font-size:25px}
+#mihomo-filter-27c9e4 .scroll{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;padding:9px 18px 26px;scroll-padding-block:12px}
+#mihomo-filter-27c9e4 section{margin:0 0 24px}#mihomo-filter-27c9e4 section:last-child{margin-bottom:0}
+#mihomo-filter-27c9e4 h2{font-size:14px;font-weight:400;color:var(--mf-sub);margin:0 18px 7px}
+#mihomo-filter-27c9e4 .group{background:var(--mf-card);border-radius:22px;padding:0 18px;overflow:hidden}
+#mihomo-filter-27c9e4 .row{min-height:56px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--mf-line);padding:13px 0}
+#mihomo-filter-27c9e4 .row:last-child{border-bottom:0}
+#mihomo-filter-27c9e4 .switch-row{min-height:57px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0}
+#mihomo-filter-27c9e4 .switch{appearance:none;-webkit-appearance:none;width:52px;height:32px;flex:none;border-radius:20px;background:var(--mf-button);margin:0;position:relative;border:1px solid var(--mf-line);cursor:var(--cursor-interactive,pointer)}
+#mihomo-filter-27c9e4 .switch:checked{background:var(--mf-green);border-color:var(--mf-green)}
+#mihomo-filter-27c9e4 .switch:after{content:"";position:absolute;width:26px;height:26px;top:2px;left:2px;border-radius:50%;background:light-dark(#fff,#fff);box-shadow:0 1px 3px #0002;transition:transform .16s}
+#mihomo-filter-27c9e4 .switch:checked:after{transform:translateX(20px)}
+#mihomo-filter-27c9e4 .note{font-size:13px;color:var(--mf-sub);margin:9px 17px 0;overflow-wrap:anywhere}
+#mihomo-filter-27c9e4 .input-row{display:block;padding:13px 0 15px;border-bottom:1px solid var(--mf-line);cursor:text}
+#mihomo-filter-27c9e4 .input-row:last-child{border-bottom:0}
+#mihomo-filter-27c9e4 .field-name{display:block;color:var(--mf-sub);font-size:14px;margin-bottom:5px}
+#mihomo-filter-27c9e4 .text-input{display:block;width:100%;background:transparent;border:0;padding:0;min-height:28px;font-size:17px;outline-offset:4px;overflow-wrap:anywhere}
+#mihomo-filter-27c9e4 .text-input::placeholder{color:var(--mf-sub);opacity:.5}
+#mihomo-filter-27c9e4 .fixed-help{padding:15px 0 17px}#mihomo-filter-27c9e4 .fixed-help p{font-size:13px;color:var(--mf-sub);margin:0 0 13px}
+#mihomo-filter-27c9e4 .action{width:100%;min-height:44px;border:0;border-radius:10px;background:var(--mf-button);padding:11px 15px;font-size:14px;font-weight:500}
+#mihomo-filter-27c9e4 .primary{background:var(--mf-text);color:var(--mf-card)}
+#mihomo-filter-27c9e4 .link{width:100%;background:transparent;border:0;padding:14px 0;min-height:57px;display:flex;align-items:center;justify-content:space-between;gap:13px;text-align:left}
+#mihomo-filter-27c9e4 .link+.link{border-top:1px solid var(--mf-line)}
+#mihomo-filter-27c9e4 .detail{color:var(--mf-sub);display:flex;gap:10px;align-items:center;font-size:16px;white-space:nowrap}
+#mihomo-filter-27c9e4 .chevron{font-size:27px;line-height:1;color:var(--mf-sub);opacity:.6}
+#mihomo-filter-27c9e4 .small{font-size:13px;color:var(--mf-sub);display:block;margin-top:3px}
+#mihomo-filter-27c9e4 .error{font-size:13px;color:var(--mf-error);margin:0 17px 18px}
+#mihomo-filter-27c9e4 .select{background:transparent;border:0;max-width:61%;min-height:32px;font-size:15px;text-align:right}
+#mihomo-filter-27c9e4 .member-name{min-width:0;overflow-wrap:anywhere}#mihomo-filter-27c9e4 .member-tag{font-size:12px;color:var(--mf-sub);flex:none}
+#mihomo-filter-27c9e4 .check{width:22px;height:22px;accent-color:var(--mf-text);flex:none}
+#mihomo-filter-27c9e4 .empty{padding:20px 0;color:var(--mf-sub);font-size:15px}
+#mihomo-filter-27c9e4 .home{height:5px;width:130px;background:var(--mf-text);border-radius:4px;margin:9px auto 8px;opacity:.8;flex:none}
+#mihomo-filter-27c9e4 .keyboard{background:light-dark(#d2d3d9,#343438);padding:8px 6px 5px;flex:none;user-select:none}
+#mihomo-filter-27c9e4 .suggestions{display:flex;justify-content:space-around;font-size:17px;padding:3px 20px 10px}
+#mihomo-filter-27c9e4 .keys{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;margin:0 0 6px}
+#mihomo-filter-27c9e4 .key{background:var(--mf-card);border-radius:5px;padding:9px 0;min-height:40px;font-size:14px;text-align:center;box-shadow:0 1px 0 #0002}
+#mihomo-filter-27c9e4 .keys.short{padding:0 16px;grid-template-columns:repeat(9,1fr)}
+#mihomo-filter-27c9e4 .key-bottom{display:grid;grid-template-columns:1fr 3fr 1fr;gap:6px}
+#mihomo-filter-27c9e4 .keyboard-hint{font-size:12px;color:var(--mf-sub);text-align:center;padding:8px 0 4px}
+@media(max-width:450px){#mihomo-filter-27c9e4{padding:0}#mihomo-filter-27c9e4 .phone{border-radius:0;border:0;max-width:100%;height:860px}#mihomo-filter-27c9e4 .scroll{padding-inline:15px}}
+@media(prefers-reduced-motion:reduce){#mihomo-filter-27c9e4 *{transition:none!important}}
+</style>
+<main class="phone" aria-label="Hako 节点筛选交互原型">
+  <div class="statusbar"><span>7:44</span><span class="signals">▂▄▆ ▰ <span class="battery">59</span></span></div>
+  <div class="handle" aria-hidden="true"></div>
+  <header><button class="nav-button" type="button" data-action="back" aria-label="返回编辑分组">‹</button><h1 data-title>节点筛选</h1><button class="nav-button save" type="button" data-action="save" aria-label="保存分组草稿" hidden>✓</button><span data-spacer></span></header>
+  <div class="scroll" data-scroll>
+    <div data-screen="filters">
+      <section>
+        <div class="group"><label class="switch-row"><span>使用关键词</span><input class="switch" type="checkbox" data-field="keyword" checked aria-label="使用关键词"></label></div>
+        <p class="note" data-mode-note>关键词用逗号分隔，匹配任一项；包含留空表示全部，排除优先。</p>
+      </section>
+      <section><h2>名称规则</h2><div class="group">
+        <label class="input-row"><span class="field-name" data-include-label>包含任一关键词</span><input class="text-input" data-field="include" aria-label="包含任一关键词" value="美国" placeholder="香港,新加坡" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <label class="input-row"><span class="field-name" data-exclude-label>排除任一关键词</span><input class="text-input" data-field="exclude" aria-label="排除任一关键词" placeholder="剩余流量,到期" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      </div></section>
+      <section data-fixed-warning><div class="group"><div class="fixed-help">
+        <p data-fixed-description>此分组有 4 个固定成员，包含规则不会自动移除它们。若只想保留名称匹配的成员，请执行下方操作。</p>
+        <button class="action" type="button" data-action="filter-fixed">按包含规则筛选固定成员</button>
+      </div></div></section>
+      <p class="error" role="alert" data-error hidden></p>
+      <section><h2>排除节点类型</h2><div class="group">
+        <label class="switch-row row"><span>Shadowsocks</span><input class="switch" type="checkbox" data-type="Shadowsocks" aria-label="排除 Shadowsocks"></label>
+        <label class="switch-row row"><span>Trojan</span><input class="switch" type="checkbox" data-type="Trojan" aria-label="排除 Trojan"></label>
+        <label class="switch-row row"><span>Vmess</span><input class="switch" type="checkbox" data-type="Vmess" aria-label="排除 Vmess"></label>
+        <label class="switch-row row"><span>Vless</span><input class="switch" type="checkbox" data-type="Vless" aria-label="排除 Vless"></label>
+        <label class="input-row"><span class="field-name">全部排除类型（可手填）</span><input class="text-input" data-field="excludeTypes" aria-label="全部排除类型（可手填）" placeholder="Shadowsocks|Trojan" autocomplete="off"></label>
+      </div></section>
+      <section><div class="group"><button type="button" class="link" data-action="preview"><span>查看匹配成员</span><span class="detail"><span data-preview-count>6 个</span><span class="chevron" aria-hidden="true">›</span></span></button></div><p class="note">包含规则只筛选动态节点，固定成员不会自动移除；排除规则对所有成员生效。</p></section>
+      <p class="note" aria-live="polite" data-feedback></p>
+    </div>
+    <div data-screen="editor" hidden>
+      <section><h2>基本信息</h2><div class="group"><label class="input-row"><span class="field-name">分组名称</span><input class="text-input" value="美国优选" data-field="name" aria-label="分组名称"></label><div class="row"><span>分组类型</span><span class="detail">自动测速</span></div></div><p class="note">定时检测延迟，自动选择可用的低延迟节点。</p></section>
+      <section><h2>节点来源</h2><div class="group"><label class="row"><span>动态节点</span><select class="select" data-field="source" aria-label="动态节点"><option value="existing">保留现有来源</option><option value="all" selected>全部配置节点</option><option value="manual">不使用动态节点</option></select></label><button class="link" type="button" data-action="fixed"><span>固定成员</span><span class="detail"><span data-fixed-count>4 个</span><span class="chevron" aria-hidden="true">›</span></span></button></div><p class="note" data-source-note>配置中新增的节点会自动参与筛选。固定成员排在动态节点之前。</p></section>
+      <section><h2>节点筛选</h2><div class="group"><button class="link" type="button" data-action="filters"><span>筛选规则<span class="small" data-filter-summary>包含 美国</span></span><span class="chevron" aria-hidden="true">›</span></button><button class="link" type="button" data-action="preview"><span>预览成员</span><span class="detail"><span data-preview-count>6 个</span><span class="chevron" aria-hidden="true">›</span></span></button></div></section>
+      <section><h2>健康检查</h2><div class="group"><label class="input-row"><span class="field-name">测试 URL</span><input class="text-input" value="https://www.gstatic.com/generate_204" aria-label="测试 URL"></label><label class="input-row"><span class="field-name">检测间隔（秒）</span><input class="text-input" value="300" inputmode="numeric" aria-label="检测间隔（秒）"></label><label class="input-row"><span class="field-name">超时（毫秒）</span><input class="text-input" value="5000" inputmode="numeric" aria-label="超时（毫秒）"></label></div></section>
+      <p class="note" aria-live="polite" data-editor-feedback></p>
+    </div>
+    <div data-screen="preview" hidden><section><h2 data-members-heading>最终配置成员 · 6</h2><div class="group" data-members></div><p class="note">固定成员排在动态节点之前。修改草稿后，仍需保存并应用才会影响运行配置。</p></section></div>
+    <div data-screen="fixed" hidden><section><h2 data-selected-heading>已选择 · 4</h2><div class="group" data-fixed-list></div><p class="note">手动选入的节点或分组属于固定成员，不受包含规则影响。</p></section></div>
+  </div>
+  <div class="keyboard" data-keyboard hidden aria-hidden="true"><div class="suggestions"><span>美国</span><span>US</span><span>🇺🇸</span></div><div class="keys"><span class="key">Q</span><span class="key">W</span><span class="key">E</span><span class="key">R</span><span class="key">T</span><span class="key">Y</span><span class="key">U</span><span class="key">I</span><span class="key">O</span><span class="key">P</span></div><div class="keys short"><span class="key">A</span><span class="key">S</span><span class="key">D</span><span class="key">F</span><span class="key">G</span><span class="key">H</span><span class="key">J</span><span class="key">K</span><span class="key">L</span></div><div class="key-bottom"><span class="key">123</span><span class="key">空格</span><span class="key">换行</span></div><div class="keyboard-hint">点击表单非输入区域收起键盘</div></div>
+  <div class="home" aria-hidden="true"></div>
+</main>
+<script>
+(()=>{
+const root=document.getElementById('mihomo-filter-27c9e4'),q=s=>root.querySelector(s),qa=s=>[...root.querySelectorAll(s)];
+const nodes=[{name:'美国01',type:'Shadowsocks'},{name:'美国02',type:'Trojan'},{name:'美国03',type:'Vless'},{name:'香港01',type:'Trojan'},{name:'日本01',type:'Vmess'},{name:'新加坡01',type:'Shadowsocks'}];
+const defaults={keyword:true,include:'美国',exclude:'',excludeTypes:'',source:'all',members:['美国01','香港01','日本01','DIRECT']};
+let state={...defaults,members:[...defaults.members]},screen='filters',returnScreen='filters';
+const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function pattern(text){return state.keyword?text.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean).map(esc).join('|'):text.replace(/`/g,'|');}
+function regex(text){const p=pattern(text);if(!p)return null;return new RegExp(p.replace(/^\(\?i\)/,''),state.keyword||p.startsWith('(?i)')?'i':'');}
+function error(message){q('[data-error]').textContent=message||'';q('[data-error]').hidden=!message;}
+function members(){const inc=regex(state.include),exc=regex(state.exclude),types=state.excludeTypes.toLowerCase().split('|').filter(Boolean);let names=[...state.members];if(state.source!=='manual')names.push(...nodes.filter(n=>!inc||inc.test(n.name)).map(n=>n.name).sort());return [...new Set(names)].filter(name=>{const node=nodes.find(n=>n.name===name);return (!exc||!exc.test(name))&&!types.includes((node?.type||name).toLowerCase());});}
+function keywords(text){if(!text)return '';const raw=text.replace(/^\(\?i\)/,'');let part='',parts=[];for(let i=0;i<raw.length;i++){const c=raw[i];if(c==='\\'){const next=raw[++i];if(!next||!'\\.*+?()[]{}^$|/-# '.includes(next))throw Error('当前正则无法转换为关键词，请继续使用正则，或先清空名称规则。');part+=next;}else if(c==='|'||c==='`'){if(!part)throw Error('当前正则无法转换为关键词。');parts.push(part);part='';}else{if('.*+?()[]{}^$'.includes(c))throw Error('当前正则无法转换为关键词，请继续使用正则，或先清空名称规则。');part+=c;}}parts.push(part);if(parts.some(p=>!p||p!==p.trim()||/[,，\n]/.test(p)))throw Error('当前正则无法转换为关键词。');return parts.join(',');}
+function sync(){q('[data-field="keyword"]').checked=state.keyword;for(const key of ['include','exclude','excludeTypes','source'])q('[data-field="'+key+'"]').value=state[key];render();}
+function render(){q('[data-include-label]').textContent=state.keyword?'包含任一关键词':'包含正则表达式';q('[data-exclude-label]').textContent=state.keyword?'排除任一关键词':'排除正则表达式';q('[data-mode-note]').textContent=state.keyword?'关键词用逗号分隔，匹配任一项；包含留空表示全部，排除优先。':'使用 Mihomo 正则表达式。服务端配置校验为最终依据。';for(const key of ['include','exclude']){q('[data-field="'+key+'"]').setAttribute('aria-label',q('[data-'+key+'-label]').textContent);}
+q('[data-fixed-warning]').hidden=!state.include||!state.members.length;q('[data-fixed-description]').textContent='此分组有 '+state.members.length+' 个固定成员，包含规则不会自动移除它们。若只想保留名称匹配的成员，请执行下方操作。';q('[data-fixed-count]').textContent=state.members.length+' 个';q('[data-selected-heading]').textContent='已选择 · '+state.members.length;q('[data-filter-summary]').textContent=state.include?'包含 '+state.include:'全部名称';q('[data-source-note]').textContent=state.source==='manual'?'仅使用固定成员；订阅新增节点不会自动加入。':state.source==='existing'?'保留现有节点来源。此示例原分组引用全部配置节点。':'配置中新增的节点会自动参与筛选。固定成员排在动态节点之前。';
+qa('[data-type]').forEach(input=>input.checked=state.excludeTypes.toLowerCase().split('|').includes(input.dataset.type.toLowerCase()));
+let names=[];try{names=members();error('');qa('[data-preview-count]').forEach(el=>el.textContent=names.length+' 个');}catch(e){error('筛选表达式无效，请检查。');qa('[data-preview-count]').forEach(el=>el.textContent='规则待检查');}
+q('[data-members-heading]').textContent='最终配置成员 · '+names.length;const list=q('[data-members]');list.replaceChildren();for(const name of names){const row=document.createElement('div');row.className='row';const label=document.createElement('span');label.className='member-name';label.textContent=name;const tag=document.createElement('span');tag.className='member-tag';tag.textContent=state.members.includes(name)?'固定成员':'动态筛选';row.append(label,tag);list.append(row);}if(!names.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='没有匹配节点';list.append(empty);}
+const fixedList=q('[data-fixed-list]');fixedList.replaceChildren();for(const name of ['DIRECT',...nodes.map(n=>n.name)]){const row=document.createElement('label');row.className='row';const text=document.createElement('span');text.className='member-name';text.textContent=name;const check=document.createElement('input');check.type='checkbox';check.className='check';check.dataset.member=name;check.checked=state.members.includes(name);check.setAttribute('aria-label','固定成员 '+name);row.append(text,check);fixedList.append(row);}}
+function dismissKeyboard(){const active=document.activeElement;if(root.contains(active)&&active.matches('.text-input'))active.blur();q('[data-keyboard]').hidden=true;}
+function navigate(next){dismissKeyboard();screen=next;qa('[data-screen]').forEach(el=>el.hidden=el.dataset.screen!==next);q('[data-title]').textContent={filters:'节点筛选',editor:'编辑分组',preview:'成员预览',fixed:'固定成员'}[next];q('[data-action="save"]').hidden=next!=='editor';q('[data-spacer]').hidden=next==='editor';q('[data-action="back"]').textContent=next==='editor'?'×':'‹';q('[data-action="back"]').setAttribute('aria-label',next==='editor'?'关闭编辑分组':'返回');q('[data-scroll]').scrollTop=0;render();}
+root.addEventListener('focusin',e=>{if(e.target.matches('.text-input')){if(matchMedia('(pointer:fine)').matches)q('[data-keyboard]').hidden=false;requestAnimationFrame(()=>e.target.scrollIntoView({block:'nearest',behavior:'auto'}));}});
+root.addEventListener('focusout',()=>{setTimeout(()=>{if(!document.activeElement?.matches('.text-input'))q('[data-keyboard]').hidden=true;},0);});
+root.addEventListener('click',e=>{if(!e.target.closest('.input-row,.keyboard'))dismissKeyboard();const action=e.target.closest('[data-action]')?.dataset.action;if(!action)return;if(action==='back'){navigate(screen==='filters'?'editor':screen==='editor'?'filters':returnScreen);return;}if(action==='save'){q('[data-editor-feedback]').textContent='草稿已保存。原型演示不会修改实际配置。';return;}if(['filters','fixed','preview'].includes(action)){if(action!=='filters')returnScreen=screen;navigate(action);return;}if(action==='filter-fixed'){try{const inc=regex(state.include),before=state.members.length;if(inc)state.members=state.members.filter(name=>inc.test(name));render();q('[data-feedback]').textContent='已保留 '+state.members.length+' 个固定成员，移除 '+(before-state.members.length)+' 个；尚未保存。';}catch(e){error('筛选表达式无效，固定成员未改动。');}}});
+root.addEventListener('input',e=>{const key=e.target.dataset.field;if(['include','exclude','excludeTypes'].includes(key)){state[key]=e.target.value;q('[data-feedback]').textContent='';render();}});
+root.addEventListener('change',e=>{const field=e.target.dataset.field;if(field==='keyword'){const enabled=e.target.checked;try{const inc=enabled?keywords(state.include):(state.include?'(?i)'+pattern(state.include):'');const exc=enabled?keywords(state.exclude):(state.exclude?'(?i)'+pattern(state.exclude):'');state.include=inc;state.exclude=exc;state.keyword=enabled;sync();}catch(err){e.target.checked=state.keyword;error(err.message);}return;}if(field==='source'){state.source=e.target.value;render();}if(e.target.dataset.type){const type=e.target.dataset.type;let types=state.excludeTypes.split('|').filter(t=>t&&t.toLowerCase()!==type.toLowerCase());if(e.target.checked)types.push(type);state.excludeTypes=types.join('|');q('[data-field="excludeTypes"]').value=state.excludeTypes;render();}if(e.target.dataset.member){const name=e.target.dataset.member;state.members=e.target.checked?[...state.members,name]:state.members.filter(n=>n!==name);render();}});
+q('[data-scroll]').addEventListener('wheel',dismissKeyboard,{passive:true});let touchY=0;q('[data-scroll]').addEventListener('touchstart',e=>touchY=e.touches[0]?.clientY||0,{passive:true});q('[data-scroll]').addEventListener('touchmove',e=>{if(Math.abs((e.touches[0]?.clientY||0)-touchY)>15)dismissKeyboard();},{passive:true});
+sync();
+})();
+</script>
+</div>
+</body></html>

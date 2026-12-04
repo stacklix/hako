@@ -6,7 +6,7 @@ import Foundation
         var originalRule = CaddyProxyRule(id: "api", name: "API")
         originalRule.service = "api"; originalRule.match.pathMode = .any; originalRule.match.path = ""; originalRule.requiresToken = true; originalRule.token = "test-original"
         originalRule.upstream = .init(scheme: "http", host: "127.0.0.1", port: 8080)
-        let fixture = CaddyProxyConfiguration(sites: [.init(id: "site", name: "入口", listen: ":8000", rules: [originalRule])])
+        let fixture = CaddyProxyConfiguration(sites: [.init(id: "site", name: "入口", listen: ":8000", rules: [originalRule])], trustedProxyServers: [.init(listen: ":8000", ranges: ["192.0.2.3/32"], strict: true, clientIPHeaders: ["X-Forwarded-For"])])
         let source = try CaddyProxyDocument(source: skeleton).generated(fixture)
         let original = try CaddyProxyDocument(source: source).configuration
         originalRule = original.sites[0].rules[0]
@@ -22,6 +22,10 @@ import Foundation
         precondition(restored.conflicts(with: source + "# changed elsewhere\n"), "External edits must not be silently overwritten")
         let restoredOriginal = try CaddyProxyDocument(source: restored.baseline).configuration
         precondition(restoredOriginal == original)
+        precondition(restored.configuration.trustedProxyServers == original.trustedProxyServers)
+        let restoredFile = try CaddyProxyDocument(source: source).generated(restored.configuration)
+        let checkedTrust26 = try CaddyProxyDocument(source: restoredFile).configuration.trustedProxyServers
+        precondition(checkedTrust26 == original.trustedProxyServers, "Applying a restored rule draft retains trusted proxy settings")
         precondition(CaddyProxySavedDraft.ruleHasChanges(changed.sites[0].rules[0], siteID: siteID, baseline: original, current: changed))
         precondition(!CaddyProxySavedDraft.ruleHasChanges(originalRule, siteID: siteID, baseline: original, current: original))
         var added = original

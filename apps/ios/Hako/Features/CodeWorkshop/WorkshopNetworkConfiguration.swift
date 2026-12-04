@@ -1,6 +1,86 @@
 import Foundation
 
+struct WorkshopConnectionProfile: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID().uuidString.lowercased()
+    var name = ""
+    var routeInstanceID: String?
+    // Local registration ownership is stable across public application-ID changes.
+    var routeOwner: String { "code-workshop:" + id }
+    var routeIdentity: HakoRouteIdentity {
+        HakoRouteIdentity(application: .init(id: "code", name: "代码工坊"),
+            service: .init(id: "api", name: "工坊 API"), instance: .init(id: routeInstanceID ?? "", name: name.isEmpty ? "执行电脑" : name))
+    }
+    func routeDefinitions() throws -> [HakoRouteApplication] { [try routeIdentity.definition(iconAsset: "CodeWorkshopIcon")] }
+    var localAddress = ""
+    var publicEnabled = false
+    var computerID = ""
+    var legacyComputerID: String?
+
+    func baseURL(local: Bool) throws -> URL {
+        if !local { return try HakoRouteTokens.publicURL() }
+        let text = localAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var value = URLComponents(string: text), let scheme = value.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = value.host, !host.isEmpty,
+              value.user == nil, value.password == nil, value.query == nil, value.fragment == nil,
+              !value.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              local || scheme == "https" else { throw URLError(.badURL) }
+        value.scheme = scheme
+        while value.path.hasSuffix("/") { value.path.removeLast() }
+        guard let url = value.url else { throw URLError(.badURL) }
+        return url
+    }
+    func selectedLocal(trusted: Bool) throws -> Bool {
+        if trusted, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { _ = try baseURL(local: true); return true }
+        if publicEnabled { _ = try baseURL(local: false); return false }
+        throw URLError(.notConnectedToInternet)
+    }
+    func normalized() throws -> Self {
+        var value = self
+        value.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.routeInstanceID = routeInstanceID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.localAddress = localAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, id.count <= 128,
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { throw URLError(.badURL) }
+        if !value.localAddress.isEmpty { value.localAddress = try baseURL(local: true).absoluteString }
+        guard !value.localAddress.isEmpty || publicEnabled else { throw URLError(.badURL) }
+        if value.name.isEmpty {
+            value.name = (try? baseURL(local: !value.localAddress.isEmpty))?.host ?? "执行电脑"
+        }
+        return value
+    }
+}
+
 enum WorkshopNetworkConfiguration {
+    static func transportLabel(profile: WorkshopConnectionProfile, local: Bool, publicConnection: HakoPublicConnection?) throws -> String {
+        let url: URL
+        let title: String
+        if local {
+            url = try profile.baseURL(local: true); title = "内网直连"
+        } else {
+            guard let publicConnection, let selectedURL = URL(string: publicConnection.address) else { throw HakoPublicConnectionError.missing }
+            url = selectedURL; title = publicConnection.name
+        }
+        return title + " · " + (url.host ?? "") + (url.port.map { ":\($0)" } ?? "")
+    }
+    static func routeTokenMaterial(profiles: [WorkshopConnectionProfile], readToken: (String) throws -> String) -> Data {
+        let ids = Set(profiles.filter(\.publicEnabled).compactMap { (try? $0.routeIdentity.validated())?.appID }).sorted()
+        let values = ids.map { $0 + "\u{0}" + ((try? readToken($0)) ?? "") }
+        return Data(values.joined(separator: "\u{0}").utf8)
+    }
+    struct Route: Equatable {
+        let profiles: [WorkshopConnectionProfile]
+        let trusted: Bool
+        var publicAddress: String? = nil
+    }
+
+    static func handshakeFailureMessage(status: Int?, local: Bool) -> String? {
+        guard let status, status == 401 || status == 403 else { return nil }
+        if local {
+            return "内网地址返回 HTTP \(status)，拒绝了工坊连接。内网无需 App ID 或 Token，请确认地址指向电脑的工坊服务（默认端口 8005），而不是其他服务或认证网关。"
+        }
+        return "工坊外网认证未通过，请核对连接设置显示的 App ID 和 Caddy 路由 Token。"
+    }
+
     static func connectionFailureMessage(_ error: Error) -> String {
         let failure = error as NSError
         guard failure.domain == NSURLErrorDomain else { return error.localizedDescription }

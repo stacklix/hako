@@ -6,7 +6,7 @@ iOS 首次从缓存进入设备详情时，设备在线状态显示「待确认�
 
 iOS 设备管理不再提供 URL 连通性检测页面及其调用；标签栏、“更多”和页面排序均不显示该项。设备能力清单及已保存的排序包含该名称时也不会重新显示检测入口。
 
-当前兼容版本线为服务端 / iOS 0.8.x、Windows Agent 1.4.x。连接使用 v4 认证信封；服务端只处理认证、路由和资源限制，不按业务版本或能力清单过滤消息。应用级认证与扫码登录见 [Hako 服务器认证协议](server-authentication.md)。局域网地址发现和加密数据查询见 [Agent 局域网数据查询](agent-lan.md)。
+iOS、Windows Kage 和 Android Nami 的最低版本统一由服务端 `/api/v1/version` 声明；按三段版本数值比较，达到下限即兼容，更高主次版本可用。低于要求只提示，不阻止连接或执行。连接使用 v4 认证信封；服务端只处理认证、路由和资源限制，不按业务版本或能力清单过滤消息。应用级认证与扫码登录见 [Hako 服务器认证协议](server-authentication.md)。局域网地址发现和加密数据查询见 [Agent 局域网数据查询](agent-lan.md)。
 
 Windows 常驻进程为主 Agent 和守护进程。守护进程持有设备、代码工坊及快捷命令到服务端的连接；主进程通过当前用户专用命名管道收发数据。`query`、`action` 由主进程处理，`admin` 由守护进程处理。主进程退出或更新不会断开守护连接、终止快捷命令或影响服务管理；普通请求明确返回 `process_unavailable` / `process_disconnected`，不自动重放操作。
 
@@ -120,7 +120,7 @@ Windows Agent 在约 1 秒采样窗口前后读取 `GetIfTable2` 的 64 位收�
 
 ### Agent 版本信息
 
-设备管理配置页按所选设备调用 `admin.agent.versions` v1，参数为 `{}`。守护进程返回 `currentVersion`、`currentBuild`、`minimumServerVersion`、`latestVersion`、`latestBuildId`、`latestCheckedAt` 和 `latestCheckState`，无需主进程运行。`minimumServerVersion` 的前两段指定兼容版本线，补丁版本为下限。
+设备管理配置页按所选设备调用 `admin.agent.versions` v1，参数为 `{}`。守护进程返回 `currentVersion`、`currentBuild`、`latestVersion`、`latestBuildId`、`latestCheckedAt` 和 `latestCheckState`，无需主进程运行。客户端最低版本统一由 `/api/v1/version` 的对应字段提供，Agent 版本信息不再声明固定服务端版本线。
 
 最新版本来自守护进程配置的发布源，只查询发布元数据，不下载或安装产物。`latestCheckState` 为 `available`、`no_release` 或 `unavailable`；后两种情况下最新版本和构建号为空，不使用当前版本代替。成功检查缓存 5 分钟，查询失败缓存 30 秒。此信息属于设备管理，不加入主应用设置或服务端业务协议。
 
@@ -239,3 +239,5 @@ iOS 设备列表右上角的滑杆打开「服务器与登录」，设备详情�
 ## 验证边界
 
 Go 测试覆盖认证、重放、持久登录、轮换恢复、撤销、任意动作与嵌套 JSON 转发、大整数与 null 保真、能力清单、业务错误、旧接口移除及迟到响应隔离。Windows 检查覆盖真实指标和 DPAPI；可与 Go 服务端进行真实 C# Agent 联调。iOS 的 Secure Enclave、公钥导出、Keychain 和实际 UI 需要在 iPhone 上验收；Windows 环境跳过 iOS 编译、签名和安装。
+
+`admin.agent.versions` v1 及 Android 状态中的 `minimumServerVersion` 信息字段保留为 `0.0.0`，表示客户端未声明固定服务端版本下限，不参与兼容性判断；客户端要求以 `/api/v1/version` 为准。

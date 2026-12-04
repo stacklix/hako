@@ -46,6 +46,10 @@ struct RouterHeader: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct RouterConnection: Codable, Equatable, Sendable {
+    var routeIdentity: HakoRouteIdentity {
+        HakoRouteIdentity(application: .init(id: "router", name: "路由器"), service: .init(id: "api", name: "路由器 API"))
+    }
+    func routeDefinitions() throws -> [HakoRouteApplication] { [try routeIdentity.definition(iconAsset: "RouterIcon")] }
     var address = ""
     var password = ""
     var localAddress: String?
@@ -85,13 +89,15 @@ struct RouterConnection: Codable, Equatable, Sendable {
             throw RouterFailure(message: "请填写有效的路由器管理员密码。")
         }
         var result = self
-        if usesPublicConnection { result.address = try Self.normalizeAddress(address) }
-        else if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.address = "" }
+        // The public address is supplied by the host when an operation selects it.
+        if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if usesPublicConnection { result.address = try Self.normalizeAddress(address) }
+        } else { result.address = "" }
         if let localAddress, !localAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.localAddress = try Self.normalizeAddress(localAddress)
         } else { result.localAddress = nil }
         guard result.hasEnabledEndpoint || publicEnabled == false else {
-            throw RouterFailure(message: "请至少启用公网连接并填写地址，或填写内网访问地址。")
+            throw RouterFailure(message: "请至少启用公网连接，或填写内网访问地址。")
         }
         guard localUsesProxy != true || result.localAddress != nil else {
             throw RouterFailure(message: "使用内网代理前，请填写内网访问地址。")
@@ -141,6 +147,9 @@ enum RouterRoute: String, Codable, CaseIterable, Sendable {
         case .frp: "FRP / SOCKS5"
         case .sora: "Sora（历史）"
         }
+    }
+    func displayTitle(publicName: String?) -> String {
+        self == .internet ? (publicName ?? title) : title
     }
 }
 
@@ -198,6 +207,34 @@ struct RouterBinding: Identifiable, Equatable, Sendable {
     let ip: String
     let mac: String
     let name: String
+}
+
+struct RouterBindingStatus: Equatable, Sendable {
+    enum State: Equatable, Sendable { case bound, otherIP, unbound, invalidMAC }
+    let records: [RouterBinding]
+    let state: State
+    let currentIP: String
+
+    init(ip: String, mac: String, bindings: [RouterBinding]) {
+        let requestedIP = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentIP = requestedIP
+        guard let normalized = try? RouterAddress.mac(mac) else {
+            records = []; state = .invalidMAC; return
+        }
+        records = bindings.filter { $0.mac == normalized }
+        if records.isEmpty { state = .unbound }
+        else if requestedIP.isEmpty || records.contains(where: { $0.ip == requestedIP }) { state = .bound }
+        else { state = .otherIP }
+    }
+    var title: String {
+        switch state {
+        case .bound, .otherIP: "已绑定"
+        case .unbound: "未绑定"
+        case .invalidMAC: "待填写有效 MAC"
+        }
+    }
+    var preferredRecord: RouterBinding? { records.first { $0.ip == currentIP } ?? records.first }
+    var ips: String { records.map(\.ip).joined(separator: "、") }
 }
 
 struct RouterBindingDraft: Equatable, Sendable {

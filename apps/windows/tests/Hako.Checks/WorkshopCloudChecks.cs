@@ -48,7 +48,23 @@ internal static class WorkshopCloudChecks
         using var lifetime=new CancellationTokenSource(TimeSpan.FromSeconds(50));
         try
         {
-            await using var main=new AgentRuntime(new AgentSettingsStore(directory),true);
+            // This fixture owns cloud delivery. A full AgentRuntime also starts
+            // the independent direct-push collector, which can acknowledge the
+            // same seeded terminal before this socket has authenticated.
+            await using var main=new WorkshopDispatcher(directory);
+            var mainRegistration=WorkshopRegistration.Snapshot(0);
+            await using var mainPipe=new LocalRpcServer(LocalRpc.MainPipe(directory),async (request,publish,token)=> {
+                switch(request.Kind) {
+                    case "workshop.registration": await publish(mainRegistration); break;
+                    case "workshop": await publish(await main.CallAsync(request.Method,request.Parameters,token)); break;
+                    case "workshop.terminals":
+                        await main.WatchTerminalsAsync(request.Scope!,value=>publish(new LocalWorkshopTerminal(value.OperationId,value)),token); break;
+                    case "workshop.ack":
+                        await main.AcknowledgeTerminalAsync(request.Scope!,request.Parameters.GetProperty("id").GetString()!,request.Parameters.GetProperty("questionId").GetString()!,token);
+                        await publish(new {acknowledged=true}); break;
+                    default: throw new Exception("Unexpected main-process fixture request");
+                }
+            });
             var dispatcher=new GuardianWorkshopDispatcher(directory);
             string? identity=null;
             await using var connection=new WorkshopConnection(dispatcher,id=>identity=id,profileDirectory:directory);
@@ -56,24 +72,14 @@ internal static class WorkshopCloudChecks
             var version=await listener.GetContextAsync().WaitAsync(lifetime.Token);
             if (version.Request.Url?.AbsolutePath!="/api/v1/version") throw new Exception("Workshop skipped the server compatibility check");
             var agentVersion=typeof(AgentConnection).Assembly.GetName().Version!.ToString(3);
-            var versionBody=JsonSerializer.SerializeToUtf8Bytes(new {serverVersion="0.3.1",minimumAgentVersion=agentVersion});
-            version.Response.ContentType="application/json";
-            version.Response.ContentLength64=versionBody.Length;
-            await version.Response.OutputStream.WriteAsync(versionBody,lifetime.Token);
-            version.Response.Close();
-            while (connection.State!="version_mismatch") await Task.Delay(10,lifetime.Token);
-            var pendingVersion=listener.GetContextAsync();
-            await Task.Delay(100,lifetime.Token);
-            if (pendingVersion.IsCompleted || identity is not null) throw new Exception("Workshop connected before the server was upgraded");
-            version=await pendingVersion.WaitAsync(lifetime.Token);
-            if (version.Request.Url?.AbsolutePath!="/api/v1/version") throw new Exception("Workshop did not poll the version endpoint while waiting");
-            versionBody=JsonSerializer.SerializeToUtf8Bytes(new {serverVersion=ServerCompatibility.MinimumServerVersion,minimumAgentVersion=agentVersion});
+            var versionBody=JsonSerializer.SerializeToUtf8Bytes(new {serverVersion="0.11.0",minimumAgentVersion="99.0.0"});
             version.Response.ContentType="application/json";
             version.Response.ContentLength64=versionBody.Length;
             await version.Response.OutputStream.WriteAsync(versionBody,lifetime.Token);
             version.Response.Close();
             var context=await listener.GetContextAsync().WaitAsync(lifetime.Token);
             if (context.Request.Url?.AbsolutePath!="/ws/workshop/agent") throw new Exception("Workshop used the device endpoint");
+            if (connection.CompatibilityWarning is null) throw new Exception("Missing advisory version warning");
             var accepted=await context.AcceptWebSocketAsync(null);using var socket=accepted.WebSocket;
             var hello=await Read(socket,lifetime.Token);
             if (CodexJson.Text(hello,"kind")!="hello" || CodexJson.Text(hello,"protocol")!=WorkshopProtocol.Name || hello.TryGetProperty("type",out _)) throw new Exception("Workshop reused the device hello");
@@ -104,7 +110,8 @@ internal static class WorkshopCloudChecks
             await Send(socket,new{kind="terminal_ack",operationId=operation},lifetime.Token);
             var lanProbe = new TcpListener(IPAddress.Loopback, 0); lanProbe.Start();
             var lanPort = ((IPEndPoint)lanProbe.LocalEndpoint).Port; lanProbe.Stop();
-            await main.Workshop.ConfigureLocalAsync(lanPort);
+            await using var lanServer=new WorkshopLocalServer(main,lanPort,()=>null,directory);
+            mainRegistration=WorkshopRegistration.Snapshot(lanPort);
             await Send(socket,new{kind="keepalive"},lifetime.Token);
             if (CodexJson.Text(await Read(socket,lifetime.Token),"kind")!="alive") throw new Exception("Workshop heartbeat failed");
             var registration = await Read(socket, lifetime.Token);

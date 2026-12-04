@@ -32,6 +32,8 @@ jobs:
           bash scripts/test-frp.sh
           python3 -m unittest discover -s Tests -p 'test_*.py'
           bash scripts/test-swift.sh core
+      - name: Test multi-app build center and typecheck its iOS views
+        run: bash scripts/test-swift.sh build-center
       - name: Test global proxy routing and traffic accounting
         run: bash scripts/test-swift.sh global-proxy
       - name: Test shared assistant reply formatting
@@ -40,6 +42,8 @@ jobs:
         run: bash scripts/test-swift.sh credentials
       - name: Test local hang monitoring and independent diagnostic storage
         run: bash scripts/test-swift.sh diagnostics
+      - name: Test read-only storage inspection and typecheck the storage settings
+        run: bash scripts/test-swift.sh storage
       - name: Test random string generation
         run: bash scripts/test-swift.sh random-string
       - name: Test notification management models and validation

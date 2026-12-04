@@ -10,6 +10,7 @@ import Combine
     @Published var selectedID: String?
     @Published var error: String?
     private(set) var context = ""
+    private var loadRequest = UUID()
     private var pendingCreate: (id: String, branch: String, base: String)?
 
     static func key(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) -> String {
@@ -18,24 +19,30 @@ import Combine
     func matches(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) -> Bool {
         context == Self.key(store: store, agent: agent, application: application)
     }
-    func load(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async {
+    func load(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, preferCache: Bool = false) async {
         let key = Self.key(store: store, agent: agent, application: application)
         if context != key {
-            context = key; selectedID = nil; values = application.worktrees ?? []; branches = []
+            loadRequest = UUID()
+            let cached = store.cachedSessionApplications(for: agent).first { $0.id == application.id }
+            context = key; selectedID = nil; values = cached?.worktrees ?? application.worktrees ?? []; branches = []
             error = nil; pendingCreate = nil; loading = false; mutating = false
         }
         guard !busy else { return }
+        if preferCache, error == nil, WorkshopWorktree.defaultWorkspace(selectedID: selectedID, in: values) != nil { return }
+        let request = UUID()
+        loadRequest = request
         loading = true
-        defer { if context == key { loading = false } }
+        defer { if context == key, loadRequest == request { loading = false } }
         do {
             struct Listing: Decodable { let worktrees: [WorkshopWorktree]; let branches: [String] }
             let reply: Listing = try await store.call(agent, "worktrees.list", ["applicationId": application.id])
             try Task.checkCancellation()
-            guard context == key else { return }
+            guard context == key, loadRequest == request else { return }
             values = reply.worktrees; branches = reply.branches; error = nil
+            store.cacheSessionWorktrees(values, agent: agent, application: application)
             if let selectedID, !values.contains(where: { $0.id == selectedID && !$0.missing }) { self.selectedID = nil }
         } catch is CancellationError { }
-        catch { if context == key { self.error = error.localizedDescription } }
+        catch { if context == key, loadRequest == request { self.error = error.localizedDescription } }
     }
     func create(branch: String, base: String, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async -> Bool {
         guard !busy, matches(store: store, agent: agent, application: application) else { return false }

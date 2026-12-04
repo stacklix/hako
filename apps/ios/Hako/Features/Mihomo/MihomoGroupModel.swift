@@ -28,6 +28,7 @@ struct MihomoGroupForm: Equatable, Sendable {
     var exclude = ""
     var excludeTypes = ""
     var members: [String] = []
+    var filtersFixedMembers = false
     var url = "https://www.gstatic.com/generate_204"
     var interval = "300"
     var timeout = "5000"
@@ -56,8 +57,58 @@ struct MihomoGroupForm: Equatable, Sendable {
         guard keywordMode, !value.isEmpty else { return value }
         let parts = value.components(separatedBy: CharacterSet(charactersIn: ",，\n"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            .map(NSRegularExpression.escapedPattern(for:))
+            .map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: "`", with: "\\x60") }
         return parts.isEmpty ? "" : "(?i)" + parts.joined(separator: "|")
+    }
+    // Change the representation together with the mode, so a saved regex never becomes
+    // literal keyword text (for example, matching the characters "(?i)美国").
+    mutating func setKeywordMode(_ enabled: Bool) throws {
+        guard enabled != keywordMode else { return }
+        let nextInclude = try enabled ? Self.keywords(from: include) : pattern(include)
+        let nextExclude = try enabled ? Self.keywords(from: exclude) : pattern(exclude)
+        include = nextInclude; exclude = nextExclude; keywordMode = enabled
+    }
+    private static func keywords(from pattern: String) throws -> String {
+        guard !pattern.isEmpty else { return "" }
+        let text = pattern.hasPrefix("(?i)") ? String(pattern.dropFirst(4)) : pattern
+        var parts: [String] = [], current = ""
+        var index = text.startIndex
+        func unsupported() -> MihomoFailure {
+            MihomoFailure(message: "当前正则无法转换为关键词。请继续使用正则，或先清空名称规则再切换；原规则已保留。")
+        }
+        func appendPart() throws {
+            guard !current.isEmpty, current == current.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !current.contains(","), !current.contains("，"), !current.contains("\n") else { throw unsupported() }
+            parts.append(current); current = ""
+        }
+        while index < text.endIndex {
+            let char = text[index]; index = text.index(after: index)
+            if char == "\\" {
+                guard index < text.endIndex else { throw unsupported() }
+                if text[index...].hasPrefix("x60") {
+                    current.append("`"); index = text.index(index, offsetBy: 3)
+                } else {
+                    let escaped = text[index]
+                    guard "\\.*+?()[]{}^$|/-# ".contains(escaped) else { throw unsupported() }
+                    current.append(escaped); index = text.index(after: index)
+                }
+            } else if char == "|" || char == "`" {
+                try appendPart()
+            } else {
+                guard !".*+?()[]{}^$".contains(char) else { throw unsupported() }
+                current.append(char)
+            }
+        }
+        try appendPart()
+        return parts.joined(separator: ",")
+    }
+    func selectedFixedMembers() throws -> [String] {
+        guard filtersFixedMembers else { return members }
+        let include = try Self.regex(pattern(include))
+        guard let include else { return members }
+        return members.filter { name in
+            include.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+        }
     }
     func value() throws -> MihomoJSON {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -66,7 +117,7 @@ struct MihomoGroupForm: Equatable, Sendable {
         }
         var fields = original.object
         fields["name"] = .string(cleanName); fields["type"] = .string(type.rawValue)
-        fields["proxies"] = .array(members.map(MihomoJSON.string))
+        fields["proxies"] = .array(try selectedFixedMembers().map(MihomoJSON.string))
         if source != "existing" {
             for key in ["include-all", "include-all-proxies", "include-all-providers", "use"] { fields[key] = nil }
             if source == "all" { fields["include-all-proxies"] = .bool(true) }

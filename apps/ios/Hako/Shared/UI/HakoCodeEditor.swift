@@ -224,7 +224,7 @@ private struct HakoCodeEditorTextView: UIViewRepresentable {
             guard let text = view.text, !text.isEmpty else {
                 return .init(title: "无内容", succeeded: false, announcement: "文件为空，没有可复制的内容")
             }
-            HakoClipboard.copy(text, source: "文件编辑器")
+            HakoClipboard.copy(text)
             return .init(title: "已复制", succeeded: true, announcement: "已复制全部内容")
         }
         if action == "收起键盘" {

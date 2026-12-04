@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor final class HakoPushDeviceRegistration {
-    enum Destination: String { case hako, chore }
+    enum Destination: String { case hako, buildService }
     private struct Receipt: Codable {
         let key: String
         let registeredAt: Date

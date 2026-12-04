@@ -40,7 +40,7 @@ internal class AgentVersions(
         catch (_: Exception) { state = "unavailable"; null }
         val checkedAt = clock()
         val result = JSONObject().put("currentVersion", currentVersion).put("currentBuild", currentBuild)
-            .put("minimumServerVersion", AgentProtocol.MINIMUM_SERVER)
+            .put("minimumServerVersion", "0.0.0")
             .put("latestVersion", latest?.version ?: JSONObject.NULL)
             .put("latestBuildId", latest?.buildId ?: JSONObject.NULL)
             .put("latestCheckedAt", checkedAt.toString()).put("latestCheckState", state)

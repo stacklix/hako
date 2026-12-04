@@ -18,7 +18,12 @@ struct VLogsClient: Sendable {
     func operation() async throws -> VLogsOperation {
         let trusted = try await isLocal(); try Task.checkCancellation()
         if trusted && connection.local.configured { return selected(connection.local, route: nil, title: "可信内网直连", directLAN: true) }
-        if connection.publicEnabled { return selected(connection.internet, route: nil, title: "公网直连", publicAuthentication: true) }
+        if connection.publicEnabled {
+            var endpoint = connection.internet
+            let selectedPublic = try HakoRouteTokens.publicConnection()
+            endpoint.address = selectedPublic.address
+            return selected(endpoint, route: nil, title: selectedPublic.name, publicAuthentication: true)
+        }
         if connection.localUsesProxy && connection.local.configured {
             guard let frp else { throw VLogsFailure(message: "内网代理不可用，请检查主应用 FRP 设置。") }
             let id = try await frp.prepareConnection(); try Task.checkCancellation()

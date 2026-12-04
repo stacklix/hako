@@ -3,7 +3,7 @@ import Foundation
 @main struct DeviceAndroidTests {
     static func main() throws {
         let decoder = JSONDecoder()
-        let payload = #"{"platform":"android","manufacturer":"Xiaomi","model":"2109119DG","androidVersion":"14","sdk":34,"appVersion":"1.1.0","minimumServerVersion":"0.8.0","uptimeMs":29157274,"network":"wifi","memoryTotalBytes":7563886592,"memoryAvailableBytes":2520469504,"permissions":{"readSms":true,"sendSms":true,"readCalls":true,"callPhone":true,"readPhoneState":true},"allowSms":true,"allowCalls":true,"sampledAt":"2026-11-19T14:51:05.575192Z"}"#
+        let payload = #"{"platform":"android","manufacturer":"Xiaomi","model":"2109119DG","androidVersion":"14","sdk":34,"appVersion":"1.1.0","uptimeMs":29157274,"network":"wifi","memoryTotalBytes":7563886592,"memoryAvailableBytes":2520469504,"permissions":{"readSms":true,"sendSms":true,"readCalls":true,"callPhone":true,"readPhoneState":true},"allowSms":true,"allowCalls":true,"sampledAt":"2026-11-19T14:51:05.575192Z"}"#
         let status = try decoder.decode(AndroidDeviceStatus.self, from: Data(payload.utf8))
         precondition(status.isValid && status.networkLabel == "Wi-Fi" && status.uptimeLabel == "8 小时 5 分钟")
         let invalid = payload.replacingOccurrences(of: "2520469504", with: "9999999999")

@@ -61,6 +61,27 @@ import Foundation
         }
 
         """.replacingOccurrences(of: "\n", with: "\r\n")
+        let trustedBlock = """
+            servers :6000 {
+                trusted_proxies static 192.0.2.3/32
+                trusted_proxies_strict
+                client_ip_headers X-Forwarded-For
+            }
+        """
+        let trustLogs = logs.replacingOccurrences(of: "    log {\n        level INFO\n    }", with: "    log {\n        level INFO\n    }\n" + trustedBlock)
+        let trustPlan = try CaddyFileImporter.plan(source: trustLogs + site + retained)
+        let importedTrustFile = try trustPlan.proposed
+        let trustDoc = try CaddyProxyDocument(source: importedTrustFile)
+        let expectedTrust = [CaddyTrustedProxyServer(listen: ":6000", ranges: ["192.0.2.3/32"], strict: true, clientIPHeaders: ["X-Forwarded-For"])]
+        precondition(trustDoc.configuration.trustedProxyServers == expectedTrust)
+        var trustEdit = trustDoc.configuration
+        trustEdit.sites[0].rules[0].token = "changed-token"
+        let checkedTrust78 = try CaddyProxyDocument(source: trustDoc.generated(trustEdit)).configuration.trustedProxyServers
+        precondition(checkedTrust78 == expectedTrust)
+        let mapTrustImport = try CaddyFileImporter.plan(source: CaddyProxyDocument.managed(trustEdit))
+        precondition(mapTrustImport.configuration.trustedProxyServers == expectedTrust, "Both direct reverse_proxy and map imports retain server overrides")
+        rejects(trustLogs.replacingOccurrences(of: "trusted_proxies_strict", with: "unknown_setting") + site)
+        rejects(trustLogs.replacingOccurrences(of: trustedBlock, with: trustedBlock + "\n" + trustedBlock) + site)
         let source = logs + site + retained
         let plan = try CaddyFileImporter.plan(source: source)
         precondition(plan.configuration.sites.count == 1 && plan.ruleCount == 2)

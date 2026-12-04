@@ -21,7 +21,12 @@ struct MihomoClient: Sendable {
         let trusted = try await isLocal()
         try Task.checkCancellation()
         if trusted && connection.local.configured { return selected(connection.local, route: nil, title: "可信内网直连", directLAN: true) }
-        if connection.publicEnabled { return selected(connection.internet, route: nil, title: "公网直连", publicAuthentication: true) }
+        if connection.publicEnabled {
+            var endpoint = connection.internet
+            let selectedPublic = try HakoRouteTokens.publicConnection()
+            endpoint.core = selectedPublic.address; endpoint.control = selectedPublic.address
+            return selected(endpoint, route: nil, title: selectedPublic.name, publicAuthentication: true)
+        }
         if connection.localUsesProxy && connection.local.configured {
             guard let frp else { throw MihomoFailure(message: "内网代理不可用，请检查主应用 FRP 设置。") }
             let id = try await frp.prepareConnection()
@@ -32,7 +37,8 @@ struct MihomoClient: Sendable {
     }
     private func selected(_ endpoint: MihomoEndpoint, route: FRPHTTPRoute?, title: String, directLAN: Bool = false, publicAuthentication: Bool = false) -> MihomoOperation {
         MihomoOperation(endpoint: endpoint, secret: connection.secret, controlToken: connection.controlToken,
-                        session: directLAN ? localSession : session, route: route, routeTitle: title, publicAuthentication: publicAuthentication)
+                        session: directLAN ? localSession : session, route: route, routeTitle: title, publicAuthentication: publicAuthentication,
+                        routeIdentities: [.core: connection.routeIdentity("core"), .control: connection.routeIdentity("control")])
     }
 }
 
@@ -49,6 +55,7 @@ struct MihomoOperation: Sendable {
     let route: FRPHTTPRoute?
     let routeTitle: String
     let publicAuthentication: Bool
+    let routeIdentities: [API: HakoRouteIdentity]
     private var secrets: [String] { [secret, controlToken] + endpoint.headerSecrets }
     private func diagnosticContext(_ api: API, request: URLRequest) -> String {
         let policy = route != nil ? "主应用 FRP / SOCKS5" : "遵循系统代理设置"
@@ -61,7 +68,8 @@ struct MihomoOperation: Sendable {
         guard path.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
             throw MihomoFailure(message: "接口路径无效。")
         }
-        guard var url = URL(string: api == .core ? endpoint.core : endpoint.control) else { throw MihomoFailure(message: "API 地址无效。") }
+        let address = api == .core ? endpoint.core : endpoint.control
+        guard var url = URL(string: address) else { throw MihomoFailure(message: "API 地址无效。") }
         let components = (api == .control ? ["api", "control"] : []) + path
         // Encode names as single path components, including names containing '?' or '#'.
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))
@@ -78,7 +86,8 @@ struct MihomoOperation: Sendable {
                 request.setValue(header.value, forHTTPHeaderField: header.name)
             }
         }
-        try HakoRouteTokens.apply(to: &request, appID: api == .core ? "mihomo-core" : "mihomo-control",
+        guard let identity = routeIdentities[api] else { throw HakoRouteTokenError.declaration }
+        try HakoRouteTokens.apply(to: &request, identity: identity,
                                   enabled: publicAuthentication && http.routeAuthenticationEnabled == true)
         let credential = api == .core ? secret : controlToken
         if !credential.isEmpty { request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization") }

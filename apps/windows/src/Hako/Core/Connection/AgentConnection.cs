@@ -78,11 +78,11 @@ public sealed class AgentConnection : IAsyncDisposable
             try
             {
                 SetStatus("connecting", "正在连接…");
-                await ServerCompatibility.WaitAsync(origin, warning =>
+                await ServerCompatibility.CheckAndNotifyAsync(origin, warning =>
                 {
                     CompatibilityWarning = warning;
-                    SetStatus(warning is null ? "connecting" : "version_mismatch",
-                        warning is null ? "版本检查通过，正在连接…" : warning + "\n每 30 秒自动检查，版本兼容后自动连接。");
+                    SetStatus("connecting",
+                        warning is null ? "版本检查通过，正在连接…" : warning + "\n仅提示，正在继续连接…");
                 }, token);
                 using var socket = new ClientWebSocket();
                 using (var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))

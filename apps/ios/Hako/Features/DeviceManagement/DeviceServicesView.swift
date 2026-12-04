@@ -130,6 +130,7 @@ struct DeviceServicesView: View {
                                 Text(process.displayName).fontWeight(.medium)
                                 Text("PID \(process.processId.formatted(.number.grouping(.never))) · 运行 \(process.formattedUptime)")
                                 Text("监听 IP：" + process.addresses.joined(separator: "、"))
+                                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Text("按端口匹配当前进程，运行时长为采集时的进程存活时间。")

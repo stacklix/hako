@@ -6,8 +6,9 @@
    <TextBlock Text="服务器设置" FontSize="26" FontWeight="Bold" Margin="0,12,0,24"/>
    <TextBlock Text="服务器 URL"/><TextBox x:Name="ServerUrl" ToolTip="https://monitor.example.com"/>
    <TextBlock Text="账号"/><TextBox x:Name="Username"/>
-   <TextBlock Text="局域网直连端口"/><TextBox x:Name="DirectPort"/>
-   <TextBlock Text="0 表示关闭。同一端口提供代码工坊直连及 Hako iOS 加密数据查询。数据查询凭据通过服务器连接提供。" TextWrapping="Wrap" Foreground="#526175" Margin="0,8"/>
+   <TextBlock Text="工坊端口"/><TextBox x:Name="DirectPort"/>
+   <TextBlock Text="设备查询与投屏端口"/><TextBox x:Name="DevicePort"/>
+   <TextBlock Text="两个端口独立运行，0 表示关闭。工坊默认使用 8005，设备与投屏使用独立端口。设备查询继续使用加密认证。" TextWrapping="Wrap" Foreground="#526175" Margin="0,8"/>
    <Button Content="保存局域网配置" Click="SaveDirectClick"/>
    <TextBlock Text="RSA 设备公私钥对" FontWeight="SemiBold"/>
    <TextBlock x:Name="KeyStatus" Text="尚未配置" TextWrapping="Wrap" Margin="0,8"/>

@@ -16,7 +16,7 @@ Android Agent 位于 `apps/android`，基于 Nami 的 Flutter UI 和 Kotlin 短�
 
 使用 Hako v4 `/ws/agent`，RSA 3072 位设备密钥保存在 Android Keystore，私钥不可导出。公钥指纹为 SPKI DER 的 SHA-256 / base64url；挑战签名为 RSA-PSS、SHA-256、MGF1/SHA-256、32 字节 salt。校验挑战绑定的服务器、账号和公钥指纹，不接受 HTTP、跳转登录和未经验证的 TLS。
 
-连接前检查 `/api/v1/version` 的 `serverVersion`，当前需要 `0.8.x`。Android 应用独立使用 `pubspec.yaml` 的版本，不套用 Windows 的 `minimumAgentVersion`。服务端没有增加任何短信、电话专用路由、参数校验或能力白名单。Android 不声明 SSH 或代码工坊能力。
+连接前读取 `/api/v1/version` 的 `minimumAndroidVersion`，与 `pubspec.yaml` 的应用版本逐段数值比较；等于或高于下限即兼容，允许更高次版本和主版本。不读取 Windows 的 `minimumAgentVersion` 作为 Android 要求。低于下限、缺失或无效的版本信息及版本接口请求失败均只记录提示，继续 WebSocket 认证和命令处理，不等待 30 秒重检。服务端没有增加任何短信、电话专用路由、参数校验或能力白名单。Android 不声明 SSH 或代码工坊能力。
 
 ## 命令
 
@@ -26,7 +26,7 @@ Android Agent 位于 `apps/android`，基于 Nami 的 Flutter UI 和 Kotlin 短�
 
 所有命令版本为 1，参数为 JSON 对象；未知字段、无效版本和错误参数由设备拒绝。
 
-`admin.agent.versions` 由 Android 守护进程直接处理，不依赖主进程，且不参与 `query.all` 或实时状态聚合。返回字段与 Windows 相同：`currentVersion`、`currentBuild`、`minimumServerVersion`、`latestVersion`、`latestBuildId`、`latestCheckedAt`、`latestCheckState`。iOS「关于」页可直接读取。当前版本来自 APK 的版本名，构建标识为 `版本名+versionCode`。
+`admin.agent.versions` 由 Android 守护进程直接处理，不依赖主进程，且不参与 `query.all` 或实时状态聚合。返回字段与 Windows 相同：`currentVersion`、`currentBuild`、`latestVersion`、`latestBuildId`、`latestCheckedAt`、`latestCheckState`。iOS「关于」页可直接读取。当前版本来自 APK 的版本名，构建标识为 `版本名+versionCode`。
 
 最新版本只检查同仓库的正式 GitHub Release：标签为 `android-agent-<三段版本>-<versionCode>`，且包含同标签目录下的 `Nami.apk` 发布附件；Actions 临时构建产物不算正式发布。没有符合条件的发布时返回 `no_release`，查询失败返回 `unavailable`，不影响当前版本信息。成功结果缓存 5 分钟，失败后 30 秒可重试。
 
@@ -88,3 +88,5 @@ cd android
 Windows 使用 `gradlew.bat`。若克隆后没有 Gradle wrapper，先执行 `flutter build apk --debug` 让 Flutter 生成本机包装器。APK 不自动安装。正式分发前需要配置独立的 release 签名，现有 debug 签名不作为正式发布凭据。
 
 真机验收需要覆盖 Android Keystore 挑战签名、双 SIM 发送回执、来电与短信查询权限、熄屏 Doze、重启首次解锁、Wi-Fi / 蜂窝网络切换，以及持续 24–72 小时在线与恢复行为。
+
+`admin.agent.versions` v1 及 Android 状态中的 `minimumServerVersion` 信息字段保留为 `0.0.0`，表示客户端未声明固定服务端版本下限，不参与兼容性判断；客户端要求以 `/api/v1/version` 为准。

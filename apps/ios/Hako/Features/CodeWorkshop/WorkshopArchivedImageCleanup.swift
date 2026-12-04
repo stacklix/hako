@@ -1,5 +1,30 @@
 import Foundation
 
+// Enqueuing cleanup never waits for disk IO. Restoring the same conversation
+// waits for its purge, so an old purge cannot delete newly restored caches.
+@MainActor final class WorkshopArchiveCacheWork {
+    private struct Pending {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+    private var pending: [URL: Pending] = [:]
+
+    func schedule(for directory: URL, work: @escaping @MainActor () async -> Void) {
+        let previous = pending[directory]?.task
+        let id = UUID()
+        let task = Task(priority: .utility) {
+            await previous?.value
+            await work()
+            if pending[directory]?.id == id { pending[directory] = nil }
+        }
+        pending[directory] = Pending(id: id, task: task)
+    }
+
+    func wait(for directory: URL) async {
+        await pending[directory]?.task.value
+    }
+}
+
 enum WorkshopArchivedImageCleanup {
     static func previousFiles(_ snapshots: [WorkshopTranscript], accountFile: URL, projectDirectory: URL,
                               applications: [String: String], hash: (Data) -> String) -> Set<URL> {

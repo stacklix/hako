@@ -2,6 +2,27 @@
 // The route vault, clients, connection editors and Caddy implementation stay real.
 import SwiftUI
 
+struct WorkshopAgent { let id: String; let name: String; let online: Bool }
+enum WorkshopLegacyMigration {
+    struct Source: Identifiable { let id: String; let title: String }
+}
+struct WorkshopUIConnection { func closeWorkshop() {} }
+@MainActor enum WorkshopLocalSocket {
+    static func open(_ profile: WorkshopConnectionProfile, local: Bool) async throws -> (WorkshopUIConnection, Data) { fatalError() }
+}
+@MainActor final class WorkshopStore: ObservableObject {
+    var connectionProfiles: [WorkshopConnectionProfile] = []
+    var selectedAgentID = ""
+    var loading = false
+    var connectionConfigurationError: String?
+    var migrationSources: [WorkshopLegacyMigration.Source] = []
+    func selectAgent(_ id: String) async {}
+    func removeConnection(_ id: String) async throws {}
+    func importLegacyData(_ source: WorkshopLegacyMigration.Source) async throws {}
+    func saveConnection(_ profile: WorkshopConnectionProfile) async throws {}
+    func localEndpoint(for id: String) -> LocalNetworkEndpoint? { nil }
+}
+
 struct SettingsSheet<Content: View>: View {
     let content: Content
     init(title: String, hasChanges: Bool = false, isBusy: Bool = false, saveEnabled: Bool = true,
@@ -12,10 +33,6 @@ struct SettingsSheet<Content: View>: View {
 struct HakoActionButtonStyle: ButtonStyle {
     var primary = true; var destructive = false; var outlined = false
     func makeBody(configuration: Configuration) -> some View { configuration.label }
-}
-struct HakoClipboardCopyButton: View {
-    let text: String; let source: String; var sensitive = false
-    var body: some View { Text("Copy") }
 }
 extension View {
     func arcaneRowSeparators() -> some View { self }
@@ -61,7 +78,7 @@ struct QinglongMenuRow: View {
     func configure(_ value: RouterConnection) throws { }
     func refresh() async { }
     func save(_ value: RouterBindingDraft, replacing: RouterBinding?) async throws { }
-    static func testConnection(_ value: RouterConnection) async throws -> RouterRoute? { nil }
+    static func testConnection(_ value: RouterConnection) async throws -> String? { nil }
 }
 struct MihomoConfiguration { var connections: [MihomoConnection] = []; var appearance = "system" }
 @MainActor final class MihomoStore: ObservableObject {

@@ -35,10 +35,15 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
 {
     private readonly CodeWorkshop workshop;
     private readonly string directory;
+    private readonly CodexUsage usage;
+    private readonly bool ownsUsage;
+    internal Func<string, JsonElement, CancellationToken, Task<object?>>? DirectCall { get; set; }
     internal CommandTasks? Commands { get; }
-    internal WorkshopDispatcher(string dataDirectory, bool commandsOnly = false, bool prewarmWorkers = false)
+    internal WorkshopDispatcher(string dataDirectory, bool commandsOnly = false, bool prewarmWorkers = false, CodexUsage? usage = null)
     {
         directory = dataDirectory;
+        ownsUsage = usage is null;
+        this.usage = usage ?? new CodexUsage(cachePath: System.IO.Path.Combine(directory, "codex-usage.json"));
         workshop = new CodeWorkshop(System.IO.Path.Combine(dataDirectory, "code-workshop"),
             workerWarmCount: prewarmWorkers && !commandsOnly ? WorkshopWorkers.DefaultWarmCount : 0);
         if (commandsOnly) Commands = new CommandTasks(dataDirectory, workshop);
@@ -46,6 +51,7 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     public async ValueTask DisposeAsync()
     {
         if (Commands is not null) await Commands.DisposeAsync();
+        if (ownsUsage) await usage.DisposeAsync();
         await workshop.DisposeAsync();
     }
     public void SetNotificationScope(string? scope) => workshop.SetNotificationScope(scope);
@@ -60,6 +66,13 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     public async Task<object?> CallAsync(string method, JsonElement parameters, CancellationToken token)
     {
         if (parameters.ValueKind != JsonValueKind.Object) throw CodexJson.Invalid();
+        if (method.StartsWith("notifications.", StringComparison.Ordinal) && DirectCall is not null)
+            return await DirectCall(method, parameters, token);
+        if (method == "account.usage.read")
+        {
+            CodexJson.Keys(parameters);
+            return await usage.ReadAsync(token);
+        }
         if (method == "diagnostics.append") return WorkshopDiagnosticReports.ForProfile(directory).AppendIOS(parameters);
         if (Commands is not null) return await Commands.CallAsync(method, parameters, token);
         if (method is "commands.list" or "commands.start" or "commands.read" or "commands.stop")

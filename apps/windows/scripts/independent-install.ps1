@@ -4,8 +4,26 @@ function Write-KageInstallState([string]$Path, $Value) {
     $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllText($temporary, ($Value | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
-        [IO.File]::Move($temporary, $Path, $true)
+        $deadline = [DateTime]::UtcNow.AddSeconds(2)
+        while ($true) {
+            try { [IO.File]::Move($temporary, $Path, $true); break }
+            catch {
+                if (($_.Exception.InnerException -isnot [IO.IOException] -and
+                     $_.Exception.InnerException -isnot [UnauthorizedAccessException]) -or
+                    [DateTime]::UtcNow -ge $deadline) { throw }
+                Start-Sleep -Milliseconds 50
+            }
+        }
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
+}
+
+function Read-KageInstallState([string]$Path) {
+    # Polling must allow the worker to atomically replace the status file.
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader = [IO.StreamReader]::new($stream)
+    try { $json = $reader.ReadToEnd() }
+    finally { $reader.Dispose() }
+    return $json | ConvertFrom-Json
 }
 
 function Invoke-KageInstallTask([string]$RequestPath) {
@@ -97,7 +115,7 @@ function Start-KageInstallTask {
         # A scheduler receipt alone is not proof that PowerShell could start.
         $deadline = [DateTime]::UtcNow.AddSeconds(20)
         do {
-            $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+            $state = Read-KageInstallState $statePath
             if ($state.status -ne 'submitted') { break }
             if ([DateTime]::UtcNow -ge $deadline) {
                 throw "Installer startup is unconfirmed. Inspect $statePath and task $taskName before retrying."

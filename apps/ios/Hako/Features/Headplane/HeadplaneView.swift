@@ -196,6 +196,7 @@ struct HeadplaneView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(node.name).font(.subheadline.weight(.semibold))
                     Text(node.addresses.joined(separator: " · ")).font(.caption).foregroundStyle(HeadplaneStyle.muted)
+                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     ForEach(node.subnetRoutes, id: \.self) { route in routeRow(node, routes: [route], approved: node.approvedRoutes.contains(route)) }
                 }.headplaneCard()
             }
@@ -219,6 +220,7 @@ struct HeadplaneView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(routes.joined(separator: " · ")).font(.system(.caption, design: .monospaced))
+                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     Text(approved ? "已批准" : "待批准").font(.caption2).foregroundStyle(approved ? HeadplaneStyle.green : HeadplaneStyle.orange)
                 }
                 Spacer(minLength: 5)
@@ -324,7 +326,10 @@ struct HeadplaneDeviceRow: View {
             }.frame(maxWidth: 80, alignment: .trailing)
         }.padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
-    private var ip: some View { Text(node.addresses.first ?? "未分配 IP").font(.caption2).foregroundStyle(HeadplaneStyle.muted).monospacedDigit() }
+    private var ip: some View {
+        Text(node.addresses.first ?? "未分配 IP").font(.caption2).foregroundStyle(HeadplaneStyle.muted).monospacedDigit()
+            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+    }
     private var tag: some View {
         Group {
             if let text = node.tags.first ?? (node.userName.isEmpty ? nil : node.userName) {

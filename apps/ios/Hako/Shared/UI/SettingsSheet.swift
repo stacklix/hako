@@ -14,6 +14,7 @@ struct SettingsSheet<Content: View>: View {
     private let cancelTitle: String?
     private let saveTitle: String?
     private let closePlacement: ToolbarItemPlacement
+    private let closeSystemImage: String
     private let content: Content
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDiscard = false
@@ -25,6 +26,7 @@ struct SettingsSheet<Content: View>: View {
          detents: Set<PresentationDetent> = [.large], saveAccessibilityLabel: String = "保存配置",
          cancelTitle: String? = nil, saveTitle: String? = nil,
          closePlacement: ToolbarItemPlacement = .topBarLeading,
+         closeSystemImage: String = "xmark",
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.hasChanges = hasChanges
@@ -38,6 +40,7 @@ struct SettingsSheet<Content: View>: View {
         self.cancelTitle = cancelTitle
         self.saveTitle = saveTitle
         self.closePlacement = closePlacement
+        self.closeSystemImage = closeSystemImage
         self.content = content()
     }
 
@@ -50,7 +53,7 @@ struct SettingsSheet<Content: View>: View {
                     ToolbarItem(placement: closePlacement) {
                         Button(action: requestDismiss) {
                             if let cancelTitle { Text(cancelTitle) }
-                            else { Image(systemName: "xmark") }
+                            else { Image(systemName: closeSystemImage) }
                         }
                             .accessibilityLabel(Text(cancelTitle ?? "关闭"))
                             .disabled(isBusy)

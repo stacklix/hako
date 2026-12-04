@@ -112,11 +112,13 @@ internal static class ServiceMonitorChecks
             var repeated = await monitor.StartAsync(JsonSerializer.SerializeToElement(new { name = "launch", requestId = Guid.NewGuid().ToString("D") }), default);
             if (repeated.State != "starting") throw new Exception("Concurrent start was not deduplicated");
             await File.WriteAllTextAsync(release, "release");
-            var deadline = DateTime.UtcNow.AddSeconds(10);
+            // This checks completion and deduplication, not cold PowerShell
+            // startup speed on a busy Windows build host.
+            var deadline = DateTime.UtcNow.AddSeconds(30);
             while (DateTime.UtcNow < deadline && (await monitor.ReadAsync(default)).Services[0].Startup?.State == "starting") await Task.Delay(100);
             var complete = (await monitor.ReadAsync(default)).Services[0];
             if (complete.Startup?.State != "exited" || !complete.CanStart || !File.Exists(marker) || File.ReadAllLines(marker).Length != 1)
-                throw new Exception("Real detached startup or completion tracking failed");
+                throw new Exception($"Real detached startup or completion tracking failed: state={complete.Startup?.State}, canStart={complete.CanStart}, marker={File.Exists(marker)}");
             using var reopened = new RegisteredServices(registry, _ => Task.FromResult(listeners), startupDirectory: startup);
             if ((await reopened.StartAsync(parameters, default)).State != "exited" || File.ReadAllLines(marker).Length != 1)
                 throw new Exception("A replay after Agent restart executed the command twice");

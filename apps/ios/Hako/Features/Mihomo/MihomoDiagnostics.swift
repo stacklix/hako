@@ -84,6 +84,7 @@ struct MihomoDNSView: View {
                     ForEach(Array((result["Answer"].array ?? []).enumerated()), id: \.offset) { _, answer in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(answer["data"].text).textSelection(.enabled)
+                                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                             Text("\(answer["name"].text) · TYPE \(answer["type"].int ?? 0) · TTL \(answer["TTL"].int ?? 0)s").font(.caption).foregroundStyle(.secondary)
                         }.mihomoCard()
                     }

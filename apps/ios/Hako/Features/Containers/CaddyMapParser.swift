@@ -22,11 +22,48 @@ enum CaddyMapParser {
             let nodes = try tree(source)
             guard nodes.count >= 2, nodes[0].words.isEmpty, nodes[1].words == ["(access_log)"] else { throw unsupported }
             let sites = try nodes.dropFirst(2).map { try site($0, source: source) }
-            let config = try CaddyProxyConfiguration(sites: sites).validated()
+            let config = try CaddyProxyConfiguration(sites: sites, trustedProxyServers: trustedProxyServers(nodes[0])).validated()
             let expected = try tree(CaddyProxyDocument.managed(config))
-            guard same(nodes, expected) else { throw unsupported }
+            guard same(Array(nodes.dropFirst()), Array(expected.dropFirst())) else { throw unsupported }
             return config
         } catch { throw unsupported }
+    }
+
+    static func trustedProxyServers(_ global: CaddyFileSyntax.Node) throws -> [CaddyTrustedProxyServer]? {
+        guard global.words.isEmpty, let entries = global.children,
+              entries.filter({ $0.words == ["log"] }).count == 1 else { throw unsupported }
+        var servers: [CaddyTrustedProxyServer] = []
+        for entry in entries {
+            if entry.words == ["log"] {
+                guard let log = entry.children, log.count == 1,
+                      log[0].words == ["level", "INFO"], log[0].children == nil else { throw unsupported }
+                continue
+            }
+            guard entry.words.first == "servers", (1...2).contains(entry.words.count),
+                  let directives = entry.children else { throw unsupported }
+            var server = CaddyTrustedProxyServer(listen: entry.words.count == 2 ? entry.words[1] : "")
+            var seen: Set<String> = []
+            for directive in directives {
+                guard directive.children == nil, let name = directive.words.first,
+                      seen.insert(name).inserted else { throw unsupported }
+                switch name {
+                case "trusted_proxies":
+                    guard directive.words.count >= 3, directive.words[1] == "static" else { throw unsupported }
+                    server.ranges = Array(directive.words.dropFirst(2))
+                case "trusted_proxies_strict":
+                    guard directive.words.count == 1 else { throw unsupported }
+                    server.strict = true
+                case "client_ip_headers":
+                    guard directive.words.count >= 2 else { throw unsupported }
+                    server.clientIPHeaders = Array(directive.words.dropFirst())
+                default: throw unsupported
+                }
+            }
+            try server.validate()
+            servers.append(server)
+        }
+        guard Set(servers.map(\.listen)).count == servers.count else { throw unsupported }
+        return servers.isEmpty ? nil : servers
     }
 
     private static func tree(_ source: String) throws -> [Node] {

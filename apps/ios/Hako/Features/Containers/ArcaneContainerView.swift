@@ -35,6 +35,7 @@ struct ArcaneContainerView: View {
     @State private var caddySiteDraft: CaddyProxySite?
     @State private var selectedCaddySite = ""
     @State private var showingCaddyPrivacy = false
+    @State private var showingCaddyTrustedProxies = false
     @State private var confirmingCaddyReload = false
     @State private var caddyMatchTest: CaddyProxyMatchTestSession?
     @State private var caddyPreviewing = false
@@ -129,6 +130,7 @@ struct ArcaneContainerView: View {
                     selectedSite: $selectedCaddySite,
                     openRule: { caddyRuleDraft = $0 }, openPreview: { caddyPreviewing = true }, openMatchTest: { caddyMatchTest = $0 },
                     openSite: { caddySiteDraft = $0 }, openPrivacy: { showingCaddyPrivacy = true },
+                    openTrustedProxies: { showingCaddyTrustedProxies = true },
                     openReload: { confirmingCaddyReload = true })
             } else if tab == "commands", let details {
                 if details.labels?["com.docker.compose.service"] == "caddy", details.project != nil {
@@ -276,6 +278,16 @@ struct ArcaneContainerView: View {
                 try await caddy.saveConfiguration(next); caddySiteDraft = nil
             }
         }
+        .sheet(isPresented: $showingCaddyTrustedProxies) {
+            CaddyProxyTrustedProxiesSheet(initial: caddy.configuration.trustedProxyServers,
+                suggestedListen: caddy.configuration.sites.first { $0.id == selectedCaddySite }?.listen ?? "") { values in
+                var next = caddy.configuration
+                next.trustedProxyServers = values.isEmpty ? nil : values
+                _ = try next.validated()
+                try await caddy.saveConfiguration(next)
+                showingCaddyTrustedProxies = false
+            }
+        }
         .sheet(isPresented: $showingCaddyPrivacy) {
             CaddyProxyPrivacySheet(protectedRequestHeaders: caddy.configuration.protectedRequestHeaders)
         }
@@ -419,11 +431,7 @@ struct ArcaneContainerView: View {
                 if let started = details.state?.startedAt, !started.hasPrefix("0001") { LabeledContent("启动时间", value: started).arcaneRowSeparators() }
                 if let exit = details.state?.exitCode, !isRunning { LabeledContent("退出码", value: String(exit)).arcaneRowSeparators() }
                 if let ports = details.portsText {
-                    LabeledContent("端口") {
-                        Text(verbatim: ports)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }.arcaneRowSeparators()
+                    HakoAdaptiveValueRow(title: "端口", value: ports).arcaneRowSeparators()
                 }
             }.font(.subheadline).textSelection(.enabled)
             Section("配置") {
@@ -439,7 +447,7 @@ struct ArcaneContainerView: View {
                 DisclosureGroup("网络") {
                     ForEach(Array((details.networkSettings?.networks ?? [:]).keys).sorted(), id: \.self) { name in
                         let network = details.networkSettings?.networks?[name]
-                        LabeledContent(name, value: [network?.ipAddress, network?.globalIPv6Address].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")).arcaneRowSeparators()
+                        HakoAdaptiveValueRow(title: name, value: [network?.ipAddress, network?.globalIPv6Address].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")).arcaneRowSeparators()
                     }
                 }.arcaneRowSeparators()
                 DisclosureGroup("环境变量（\(details.config?.env?.count ?? 0)）") {

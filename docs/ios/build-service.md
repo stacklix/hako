@@ -1,0 +1,66 @@
+# iOS 构建与更新服务协议
+
+Hako 的「构建与更新」中心使用通用 HTTP 协议。服务显示名称、公网地址及可选局域网地址由用户配置，客户端不识别具体服务实现。公网地址须为 HTTPS，且不包含凭据、查询参数或片段；地址可包含部署路径前缀。
+
+首次使用时服务名称和地址均为空，不请求构建服务，也不登记其通知订阅；GitHub 来源仍独立查询。可清空全部服务字段以移除连接。未配置服务不影响其他应用的添加与管理。
+
+Hako 为内置应用，应用标识为 `hako`，Bundle ID 为 `me.stackli.hako`。其他 iOS 应用由用户填写名称、Bundle ID、服务应用标识和可选 GitHub 仓库、分支、工作流。配置及排序纳入现有 iCloud 偏好同步，构建缓存不参与同步。
+
+其他应用可从系统相册选择图标，保存后用于概览、详情和管理列表。图标在本机居中裁为方形并生成小尺寸缩略图（最多 4 KB），随应用配置同步；可更换或移除。原始照片不发送给构建服务。
+
+## 发布版本
+
+`GET <服务地址>/<应用标识>/latest.json` 返回：
+
+```json
+{
+  "version": "1.2.3",
+  "build": "2185.24.19",
+  "builtAt": "2026-12-04T05:00:00Z",
+  "manifest": "manifest-0123456789abcdef.plist",
+  "summary": "本次变更摘要"
+}
+```
+
+`summary`、`manifest` 可省略。没有 manifest 时仅提供下载页，不提供 OTA 安装。manifest 文件名限定为 `manifest-<16 位小写十六进制>.plist`，相对于发布页地址解析。系统安装始终使用公网 HTTPS 地址。版本和构建号按数值分段比较；只对当前 Hako 安装版本判断是否可更新，不读取其他应用的安装状态。
+
+GitHub 来源可填写独立发布页地址，并使用同一 `latest.json` 约定。构建记录通过 GitHub Actions API 按用户配置的仓库、分支和工作流读取；阶段使用实际 job 名称，详情固定到具体运行及 attempt。
+
+## 构建快照
+
+`GET <服务地址>/<应用标识>/build-status.json` 返回该应用的活动任务和最近 10 条已结束任务；必须先按应用过滤，再限制历史数量。
+
+```json
+{
+  "appId": "reader",
+  "bundleId": "me.example.reader",
+  "updatedAt": "2026-12-04T05:00:00Z",
+  "stale": false,
+  "active": [],
+  "history": [{
+    "id": "0123456789abcdef0123456789abcdef",
+    "target": "Reader",
+    "createdAt": "2026-12-04T04:00:00Z",
+    "build": "2185.24.19",
+    "summary": "改进阅读体验",
+    "state": "succeeded",
+    "elapsedSeconds": 235,
+    "stages": {"prepare": "succeeded", "build": "succeeded", "publish": "succeeded"},
+    "stageDurations": {"prepare": 12, "build": 205, "publish": 18}
+  }]
+}
+```
+
+快照中的 `appId` 必须与请求应用一致。`hostUsage` 可选，含 `cpuPercent`、`memoryPercent`。任务的 `project`、`build`、`summary`、`currentStage`、`failedStage`、`replacedBy`、`cancellationRequested`、`elapsedSeconds`、`stageDurations` 可省略；工程只返回适合公开展示的名称。
+
+任务状态为 `queued`、`running`、`stalled`、`succeeded`、`failed`、`cancelled`、`interrupted`。阶段状态为 `pending`、`running`、`succeeded`、`failed`、`cancelled`、`skipped`。客户端支持准备、预检、编译、签名、打包、安装、启动和发布阶段，额外阶段按接口原名展示。
+
+`stale=true` 或快照超过 90 秒未更新时，客户端显示上次状态与更新时间。首次请求失败不能返回虚构的空队列。客户端仅在中心、应用详情或任务详情可见且处于前台时轮询，活动构建每 5 秒检查，其余每 30 秒检查；请求失败保留最近成功结果。
+
+## 通知
+
+Hako 的推送设备登记使用 `POST <服务地址>/hako/push/subscription`，JSON 为 `{"id":"<32 位小写十六进制设备登记标识>","token":"<APNs token>"}`。`token=null` 表示撤销该登记。接收者固定为 Hako，通知内容可以来自服务管理的任意已登记 iOS 应用；无需在 Hako 中添加应用才接收通知。
+
+结果推送使用 `type=build_result`，附带 `appId`、`appName`、`bundleId`、`taskId`、`sourceURL`、`result`、`published` 及标准 APNs `aps`。`sourceURL` 为公网服务根地址；客户端只针对与配置连接匹配的服务查询任务。未关注应用可临时查看并手动添加，通知不会自动修改配置。
+
+服务负责成功、失败、取消和中断通知及去重。成功构建等待发布流程结束，区分已发布、仅构建完成及发布失败；无须发布页也可发送失败结果。GitHub 在此功能中仅用于查询，不由客户端发送构建通知。服务升级前已结束的历史构建不补发。

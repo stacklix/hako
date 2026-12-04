@@ -8,9 +8,9 @@ import SwiftUI
     init() {
         HakoHangDiagnostics.shared.start()
         HakoTokens.configure(declarations: HakoApplications.credentialDeclarations)
-        HakoRouteTokens.configure(HakoApplications.routeApplications)
         LocalNetworkService.shared = AppNetworkService.shared
         RemoteNotificationRegistration.prepare = { try await BuildPushSubscription.shared.prepareHakoRegistration() }
+        RemoteNotificationRegistration.acquireDeviceToken = { try await BuildPushSubscription.shared.prepareDeviceRegistration() }
     }
 
     var body: some Scene {
@@ -42,11 +42,12 @@ struct HomeView: View {
     private typealias Application = HakoApplications.Application
 
     private enum Destination: Hashable {
-        case application(Application), notifications, settings, pinned(HakoPinnedPage)
+        case application(Application), notifications, settings, builds, pinned(HakoPinnedPage)
     }
 
     @ObservedObject private var console = ConsoleClient.shared
     @ObservedObject private var buildPush = BuildPushSubscription.shared
+    @ObservedObject private var buildCenter = BuildCenterStore.shared
     @StateObject private var notifications = HakoNotificationsStore()
     @State private var path: [Destination] = []
     @State private var loginLink: HakoLoginLink?
@@ -81,6 +82,7 @@ struct HomeView: View {
                 case .application(let app): app.destination
                 case .notifications: NotificationsView(store: notifications)
                 case .settings: SettingsView()
+                case .builds: BuildCenterView(notice: buildPush.buildNotice).id(buildPush.buildsRequestID)
                 case .pinned(let page): HakoApplications.pins.content(for: page)
                 }
             }
@@ -95,17 +97,30 @@ struct HomeView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .principal) { Text("").accessibilityHidden(true) }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    NavigationLink(value: Destination.notifications) {
-                        if notifications.unreadCount == 0 {
-                            Image(systemName: "bell")
-                        } else {
-                            Image(systemName: "bell.badge")
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.red, .primary)
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(value: Destination.builds) {
+                        Image(systemName: "arrow.down.circle")
+                    }.accessibilityLabel("构建与更新")
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 0) {
+                        NavigationLink(value: Destination.notifications) {
+                            if notifications.unreadCount == 0 {
+                                Image(systemName: "bell")
+                            } else {
+                                Image(systemName: "bell.badge")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.red, .primary)
+                            }
                         }
-                    }.accessibilityLabel("通知，\(notifications.unreadCount) 条未读")
-                    NavigationLink(value: Destination.settings) { Image(systemName: "gearshape") }.accessibilityLabel("设置")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        .accessibilityLabel("通知，\(notifications.unreadCount) 条未读")
+                        NavigationLink(value: Destination.settings) { Image(systemName: "gearshape") }
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                            .accessibilityLabel("设置")
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -143,12 +158,16 @@ struct HomeView: View {
                 path = [.application(.codeWorkshop)]
                 buildPush.workshopHostReady(requestID)
             }
-            .task(id: scenePhase == .active && buildPush.settingsRequested) {
-                guard !Task.isCancelled, scenePhase == .active, buildPush.settingsRequested else { return }
+            .task(id: scenePhase == .active && buildPush.buildsRequested ? buildPush.buildsRequestID : nil) {
+                guard !Task.isCancelled, scenePhase == .active, buildPush.buildsRequested else { return }
                 loginLink = nil
-                path = [.settings]
-                buildPush.settingsRequested = false
-                HakoLog.record(.hako, "从构建通知打开设置")
+                path = [.builds]
+                buildPush.buildsRequested = false
+                HakoLog.record(.hako, "从构建通知打开构建与更新")
+            }
+            .task(id: scenePhase == .active ? buildCenter.configuration.connection.publicURL : nil) {
+                guard scenePhase == .active else { return }
+                await BuildPushSubscription.shared.syncBuildService()
             }
             .onOpenURL { url in
                 // Accept only the existing exact Hako login structure and configured HTTPS server.

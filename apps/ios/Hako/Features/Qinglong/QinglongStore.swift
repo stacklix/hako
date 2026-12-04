@@ -35,6 +35,12 @@ enum QinglongCredentials {
     private var api: QinglongClient?
     private let refreshes = QinglongRefreshCoordinator()
     private var loaded = false
+    private var publicConnectionChanges: AnyCancellable?
+    init() {
+        publicConnectionChanges = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.revision = UUID() }
+        }
+    }
     var connection: QinglongConnection? { configuration.connections.first { $0.id == configuration.selectedID } }
 
     static func makeClient(_ connection: QinglongConnection) throws -> QinglongClient {
@@ -79,7 +85,9 @@ enum QinglongCredentials {
         if let index = next.connections.firstIndex(where: { $0.id == value.id }) { next.connections[index] = value }
         else { next.connections.append(value) }
         next.selectedID = value.id
-        try apply(next)
+        try HakoRouteTokens.shared.registerChild(owner: value.routeOwner, applications: value.routeDefinitions()) {
+            try apply(next)
+        }
     }
     func select(_ id: String) throws {
         guard id != configuration.selectedID else { return }
@@ -88,7 +96,9 @@ enum QinglongCredentials {
     func remove(_ id: String) throws {
         var next = configuration; next.connections.removeAll { $0.id == id }
         if next.selectedID == id { next.selectedID = next.connections.first?.id }
-        try apply(next)
+        try HakoRouteTokens.shared.registerChild(owner: "qinglong:" + id, applications: []) {
+            try apply(next)
+        }
     }
     func client() throws -> QinglongClient {
         guard let api else { throw QinglongFailure(message: "请先配置青龙连接。") }

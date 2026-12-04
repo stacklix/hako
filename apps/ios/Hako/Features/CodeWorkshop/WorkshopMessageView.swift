@@ -192,7 +192,7 @@ private struct WorkshopMessageCopy: ViewModifier {
 
     private func copy() {
         guard !text.isEmpty else { return }
-        HakoClipboard.copy(text, source: "工坊消息")
+        HakoClipboard.copy(text)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         UIAccessibility.post(notification: .announcement, argument: "已复制整条消息")
     }
@@ -216,7 +216,7 @@ private struct WorkshopInlineProse: View {
                     openURL(url)
                     return .handled
                 }
-                HakoClipboard.copy(code, source: "工坊消息")
+                HakoClipboard.copy(code)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 UIAccessibility.post(notification: .announcement, argument: "已复制")
                 return .handled
@@ -343,7 +343,7 @@ private struct WorkshopCodeSnippet: View {
     }
 
     private func copy() {
-        HakoClipboard.copy(code, source: "工坊消息")
+        HakoClipboard.copy(code)
         copied = true
     }
 }

@@ -15,8 +15,8 @@ import SwiftUI
             Form {
                 Section {
                     LabeledContent("应用", value: consent.application)
-                    LabeledContent("应用地址", value: consent.request.applicationOrigin)
-                    LabeledContent("Hako 服务器", value: consent.request.issuer)
+                    HakoAdaptiveValueRow(title: "应用地址", value: consent.request.applicationOrigin)
+                    HakoAdaptiveValueRow(title: "Hako 服务器", value: consent.request.issuer)
                     LabeledContent("当前账号", value: consent.username)
                 } footer: {
                     Text("应用将获得你的账号标识与账号名称。确认后，此设备可以自动登录该应用；你可在 Hako 已登录设备中移除应用授权。")

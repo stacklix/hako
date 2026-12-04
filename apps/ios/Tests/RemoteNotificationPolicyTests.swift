@@ -59,7 +59,8 @@ import Foundation
         precondition(!notice.belongsToConversation(computerId: "PC", threadId: nil, operationId: nil))
         let build: [AnyHashable: Any] = ["type": "build_completed"]
         precondition(RemoteNotificationPolicy.presentsInForeground(build))
-        precondition(RemoteNotificationPolicy.destination(build, defaultAction: true) == .settings)
+        precondition(RemoteNotificationPolicy.destination(build, defaultAction: true) == .builds)
+        precondition(RemoteNotificationPolicy.destination(["type": "build_result"], defaultAction: true) == .builds)
         precondition(RemoteNotificationPolicy.destination(["type": "ilinker_notification"], defaultAction: true) == nil)
         precondition(RemoteNotificationPolicy.destination([:], defaultAction: true) == nil)
         print("PASS: workshop foreground suppression, deferred destination acknowledgement, stale list isolation, repeat taps and notification routing")

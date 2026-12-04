@@ -34,6 +34,7 @@ struct CloudServersView: View {
                         }
                         Text([connection.region, store.instance?.address ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     }.padding(.horizontal, 18).padding(.top, 12)
                     HakoUnderlineTabs(title: "云服务器功能", options: ECSPage.allCases, selection: $page, label: { $0.rawValue })
                         .padding(.horizontal, 18)

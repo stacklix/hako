@@ -43,7 +43,7 @@ internal static class AgentVersionChecks
         if (calls != 1 || handler.Downloads != 0 || Directory.Exists(cache))
             throw new Exception("Version queries downloaded an update or bypassed the shared cache");
         var snapshot = responses[0];
-        if (snapshot.CurrentVersion != ServerCompatibility.AgentVersion || snapshot.MinimumServerVersion != ServerCompatibility.MinimumServerVersion
+        if (snapshot.CurrentVersion != ServerCompatibility.AgentVersion || snapshot.MinimumServerVersion != "0.0.0"
             || snapshot.LatestVersion != "1.3.9" || snapshot.LatestBuildId != 123 || snapshot.LatestCheckState != "available")
             throw new Exception("Version metadata did not identify the running guardian, release and compatibility floor");
         var candidate = await source.LatestAsync(token);

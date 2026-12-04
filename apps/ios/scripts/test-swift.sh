@@ -5,10 +5,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 groups=(
   core
+  build-center
   global-proxy
   assistant-format
   credentials
   diagnostics
+  storage
   random-string
   notifications
   market-usage
@@ -77,6 +79,7 @@ trap 'rm -rf "$test_output"' EXIT
 # Shared route credential dependencies; Linux runs use the in-memory storage fixture.
 route_sources=(
   Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift
+  Hako/Shared/Infrastructure/Tokens/HakoPublicConnections.swift
   Hako/Shared/Infrastructure/Tokens/HakoRouteTokens.swift
   Tests/Fixtures/HakoRouteTokenFixture.swift
 )
@@ -102,6 +105,15 @@ run_group() {
       "$test_output/hako-server-compatibility-tests"
       swiftc Hako/Shared/HakoServer/InvestmentDatabaseVersion.swift Tests/InvestmentDatabaseVersionTests.swift -o "$test_output/hako-database-version-tests"
       "$test_output/hako-database-version-tests"
+      ;;
+    build-center)
+      build_center_sources=(Hako/Shared/Infrastructure/HakoError.swift Hako/App/Updates/AppUpdateRelease.swift Hako/App/Updates/BuildCenterModels.swift Hako/App/Updates/LocalBuildStatus.swift Hako/App/Updates/BuildStatus.swift Hako/App/Updates/BuildCenterClient.swift)
+      swiftc "${build_center_sources[@]}" Tests/Fixtures/BuildCenterTransportFixture.swift Tests/BuildCenterTests.swift -o "$test_output/hako-build-center-tests"
+      "$test_output/hako-build-center-tests"
+      ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+      ios_resource_flags=()
+      if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+      swiftc -Xfrontend -enable-cross-import-overlays -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" "${build_center_sources[@]}" Hako/Shared/Infrastructure/CloudPreferenceState.swift Hako/App/Updates/BuildCenterStore.swift Hako/Shared/UI/HakoStyle.swift Hako/App/Settings/SettingsView.swift Hako/Shared/UI/SettingsSheet.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/HakoDeleteConfirmation.swift Hako/Shared/UI/HakoFormTextInput.swift Hako/Shared/UI/HakoReorderRow.swift Hako/App/Updates/BuildCenterView.swift Hako/App/Updates/BuildCenterApplicationView.swift Hako/App/Updates/BuildCenterManagementView.swift Tests/Fixtures/BuildCenterTransportFixture.swift Tests/Fixtures/BuildCenterHostContracts.swift Tests/Fixtures/BuildCenterSettingsContracts.swift
       ;;
     global-proxy)
       # Test global proxy routing and traffic accounting
@@ -129,6 +141,14 @@ run_group() {
       swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/Logging/HakoDiagnosticStore.swift Tests/HakoDiagnosticStoreTests.swift -o "$test_output/hako-diagnostic-store-tests"
       "$test_output/hako-diagnostic-store-tests"
       ;;
+    storage)
+      swiftc Hako/Shared/Infrastructure/HakoStorageInspection.swift Tests/HakoStorageInspectionTests.swift -o "$test_output/hako-storage-tests"
+      "$test_output/hako-storage-tests"
+      ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+      ios_resource_flags=()
+      if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+      swiftc -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" Hako/Shared/Infrastructure/HakoStorageInspection.swift Hako/App/Settings/HakoStorageView.swift Tests/Fixtures/HakoStorageUIContracts.swift
+      ;;
     random-string)
       # Test random string generation
       swiftc Hako/Features/SwissArmyKnife/RandomStringGenerator.swift Hako/Features/SwissArmyKnife/RandomStringPunctuationLibrary.swift Tests/RandomStringGeneratorTests.swift -o "$test_output/hako-random-string-tests"
@@ -140,6 +160,8 @@ run_group() {
       "$test_output/hako-notification-management-tests"
       swiftc Hako/App/Updates/HakoPushDeviceRegistration.swift Tests/HakoPushDeviceRegistrationTests.swift -o "$test_output/hako-push-registration-tests"
       "$test_output/hako-push-registration-tests"
+      swiftc Hako/Shared/HakoServer/RemoteNotificationPolicy.swift Tests/RemoteNotificationPolicyTests.swift -o "$test_output/hako-remote-notification-policy-tests"
+      "$test_output/hako-remote-notification-policy-tests"
       ;;
     market-usage)
       # Test persisted market API request usage
@@ -219,11 +241,9 @@ run_group() {
       "$test_output/hako-workshop-performance-tests"
       swiftc Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopPersistence.swift Hako/Features/CodeWorkshop/WorkshopRestoration.swift Tests/WorkshopRestorationTests.swift -o "$test_output/hako-workshop-restoration-tests"
       "$test_output/hako-workshop-restoration-tests"
-      swiftc Hako/Shared/Infrastructure/HakoClipboardHistory.swift Tests/HakoClipboardHistoryTests.swift -o "$test_output/hako-clipboard-tests"
-      "$test_output/hako-clipboard-tests"
       swiftc Hako/Features/CodeWorkshop/WorkshopSynchronization.swift Tests/WorkshopSynchronizationTests.swift -o "$test_output/hako-workshop-sync-tests"
       "$test_output/hako-workshop-sync-tests"
-      swiftc Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Shared/Network/AppNetworkConfigurationStore.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Tests/LocalNetworkTests.swift -o "$test_output/hako-local-network-tests"
+      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Shared/Network/AppNetworkConfigurationStore.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Hako/Features/CodeWorkshop/WorkshopLegacyMigration.swift Tests/LocalNetworkTests.swift -o "$test_output/hako-local-network-tests"
       "$test_output/hako-local-network-tests"
       swiftc Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/CodeWorkshop/WorkshopRequestSocket.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopEventStream.swift Tests/WorkshopEventStreamTests.swift -o "$test_output/hako-workshop-push-tests"
       "$test_output/hako-workshop-push-tests"
@@ -262,7 +282,7 @@ run_group() {
       "$test_output/hako-device-files-tests"
       "$test_output/hako-kage-android-tests"
       swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift
-      swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Shared/Infrastructure/HakoError.swift Hako/Features/CloudServers/ECSModels.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/DeviceManagement/ConsoleAgentRegistration.swift Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/AgentRequestSocket.swift Hako/Features/CodeWorkshop/WorkshopRequestSocket.swift Hako/Features/DeviceManagement/DeviceManagementInventory.swift Hako/Features/DeviceManagement/AgentLanTransport.swift Hako/Features/DeviceManagement/DeviceProcessProtocol.swift Hako/Features/DeviceManagement/DeviceServiceProtocol.swift Hako/Features/DeviceManagement/DeviceKageAndroidProtocol.swift Hako/App/HakoAgents.swift Hako/Features/DeviceManagement/DeviceManagementClient.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopCollaborationModels.swift Hako/Features/CodeWorkshop/WorkshopTranscript.swift Hako/Features/CodeWorkshop/WorkshopEventStream.swift Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/CodeWorkshop/WorkshopLocalSocket.swift Hako/Features/CodeWorkshop/WorkshopDraft.swift Hako/Features/CodeWorkshop/WorkshopMessage.swift Hako/Features/CodeWorkshop/WorkshopTranscriptRenderer.swift Hako/Features/CodeWorkshop/WorkshopPersistence.swift Hako/Features/CodeWorkshop/WorkshopDiagnosticOutbox.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Hako/Features/CodeWorkshop/WorkshopQuota.swift Hako/Features/CodeWorkshop/WorkshopFileModels.swift Hako/Features/CodeWorkshop/WorkshopProjectImageDisk.swift Hako/Features/CodeWorkshop/WorkshopRestoration.swift Hako/Features/CodeWorkshop/WorkshopArchivedImageCleanup.swift Hako/Features/CodeWorkshop/WorkshopStore.swift Hako/Features/CodeWorkshop/WorkshopTakeoverModels.swift Hako/Features/CodeWorkshop/WorkshopConversation.swift Hako/Features/CodeWorkshop/WorkshopQuickPrompts.swift Hako/Features/CodeWorkshop/WorkshopPromptLibrary.swift
+      swiftc Hako/Shared/Infrastructure/ExecutionDiagnostics.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/HakoServer/AuthenticatedServerAccess.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift -target arm64-apple-macos14.0 -typecheck Hako/Shared/Infrastructure/HakoError.swift Hako/Features/CloudServers/ECSModels.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/DeviceManagement/ConsoleAgentRegistration.swift Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Hako/Shared/HakoServer/HakoServerCompatibility.swift Hako/Shared/HakoServer/ConsoleClient.swift Hako/Shared/HakoServer/AgentRequestSocket.swift Hako/Features/CodeWorkshop/WorkshopRequestSocket.swift Hako/Features/DeviceManagement/DeviceManagementInventory.swift Hako/Features/DeviceManagement/AgentLanTransport.swift Hako/Features/DeviceManagement/DeviceProcessProtocol.swift Hako/Features/DeviceManagement/DeviceServiceProtocol.swift Hako/Features/DeviceManagement/DeviceKageAndroidProtocol.swift Hako/App/HakoAgents.swift Hako/Features/DeviceManagement/DeviceManagementClient.swift Hako/Features/CodeWorkshop/WorkshopModels.swift Hako/Features/CodeWorkshop/WorkshopCollaborationModels.swift Hako/Features/CodeWorkshop/WorkshopTranscript.swift Hako/Features/CodeWorkshop/WorkshopEventStream.swift Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/CodeWorkshop/WorkshopLocalSocket.swift Hako/Features/CodeWorkshop/WorkshopDraft.swift Hako/Features/CodeWorkshop/WorkshopMessage.swift Hako/Features/CodeWorkshop/WorkshopTranscriptRenderer.swift Hako/Features/CodeWorkshop/WorkshopPersistence.swift Hako/Features/CodeWorkshop/WorkshopDiagnosticOutbox.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Hako/Features/CodeWorkshop/WorkshopQuota.swift Hako/Features/CodeWorkshop/WorkshopFileModels.swift Hako/Features/CodeWorkshop/WorkshopProjectImageDisk.swift Hako/Features/CodeWorkshop/WorkshopRestoration.swift Hako/Features/CodeWorkshop/WorkshopArchivedImageCleanup.swift Hako/Features/CodeWorkshop/WorkshopLegacyMigration.swift Hako/Shared/Infrastructure/Tokens/HakoPublicConnections.swift Hako/Shared/Infrastructure/Tokens/HakoRouteTokens.swift Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Features/CodeWorkshop/WorkshopStore.swift Hako/Features/CodeWorkshop/WorkshopTakeoverModels.swift Hako/Features/CodeWorkshop/WorkshopConversation.swift Hako/Features/CodeWorkshop/WorkshopQuickPrompts.swift Hako/Features/CodeWorkshop/WorkshopPromptLibrary.swift
       swiftc Hako/Shared/HakoServer/ConsoleSessionRestoration.swift Tests/ConsoleSessionRestorationTests.swift -o "$test_output/hako-session-restoration-tests"
       "$test_output/hako-session-restoration-tests"
       swiftc Hako/Shared/HakoServer/ServerJSON.swift Hako/Shared/HakoServer/ConsoleAgent.swift Hako/Features/DeviceManagement/ConsoleAgentProtocol.swift Tests/ConsoleAgentProtocolTests.swift -o "$test_output/hako-agent-protocol-tests"
@@ -303,8 +323,14 @@ run_group() {
       ;;
     router)
       # Test TP-LINK router protocol and transport
-      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift Tests/RouterConnectionRoutingTests.swift Tests/Fixtures/ConnectionFRPStub.swift -o "$test_output/hako-router-tests"
+      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterIPv6.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/RouterTests.swift Tests/RouterIPv6Tests.swift Tests/RouterConnectionRoutingTests.swift Tests/Fixtures/ConnectionFRPStub.swift -o "$test_output/hako-router-tests"
       "$test_output/hako-router-tests"
+      if [[ "$(uname -s)" == "Darwin" || -n "${HAKO_IOS_SDK:-}" ]]; then
+        ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+        ios_resource_flags=()
+        if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+        swiftc -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/router-ios-modules" "${route_sources[@]}" Hako/Shared/Infrastructure/SecureStorage.swift Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterIPv6.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterStyle.swift Hako/Features/Router/RouterConfigurationEditor.swift Hako/Features/Router/RouterIPv6ConfigurationView.swift Hako/Features/Router/RouterResourceView.swift Hako/Shared/UI/HakoLabeledValue.swift Hako/Shared/UI/HakoFormTextInput.swift Tests/Fixtures/RouterIPv6UIContracts.swift
+      fi
       ;;
     cloud-recovery)
       # Test iCloud recovery policies
@@ -330,9 +356,11 @@ run_group() {
       "$test_output/hako-token-metadata-tests"
       ;;
     route-tokens)
+      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Tests/HakoPublicConnectionTests.swift -o "$test_output/hako-public-connection-tests"
+      "$test_output/hako-public-connection-tests"
       swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyRouteTokenPlan.swift Tests/HakoRouteTokenTests.swift -o "$test_output/hako-route-token-tests"
       "$test_output/hako-route-token-tests"
-      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/VictoriaLogs/VictoriaLogsModels.swift Hako/Features/VictoriaLogs/VictoriaLogsFilters.swift Hako/Features/VictoriaLogs/VictoriaLogsClient.swift Tests/HakoRouteRequestTests.swift -o "$test_output/hako-route-request-tests"
+      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterIPv6.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/VictoriaLogs/VictoriaLogsModels.swift Hako/Features/VictoriaLogs/VictoriaLogsFilters.swift Hako/Features/VictoriaLogs/VictoriaLogsClient.swift Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Tests/HakoRouteRequestTests.swift -o "$test_output/hako-route-request-tests"
       "$test_output/hako-route-request-tests"
       swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneCommandProtocol.swift Hako/Features/Containers/ArcaneTerminalTransport.swift Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyProxyDocument.swift Hako/Features/Containers/CaddyFileSyntax.swift Hako/Features/Containers/CaddyMapParser.swift Hako/Features/Containers/CaddyProxyApply.swift Tests/CaddyProxyTests.swift -o "$test_output/hako-caddy-proxy-tests"
       "$test_output/hako-caddy-proxy-tests"
@@ -346,7 +374,7 @@ run_group() {
       ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
       ios_resource_flags=()
       if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
-      swiftc -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoRouteTokens.swift Hako/Shared/Infrastructure/HakoConnectionHeader.swift Hako/Shared/UI/HakoSecureTextBuffer.swift Hako/Shared/UI/HakoSecureTextEditor.swift Hako/Shared/UI/HakoConnectionHTTPFields.swift Hako/Shared/UI/HakoRouteAuthenticationFields.swift Hako/Shared/UI/HakoFormTextInput.swift Hako/Shared/UI/HakoUnderlineTabs.swift Hako/App/Settings/HakoRouteTokensView.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Features/Qinglong/QinglongSettingsView.swift Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Features/Router/RouterConnectionViews.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoStyle.swift Hako/Features/Mihomo/MihomoSettingsView.swift Hako/Features/VictoriaLogs/VictoriaLogsModels.swift Hako/Features/VictoriaLogs/VictoriaLogsFilters.swift Hako/Features/VictoriaLogs/VictoriaLogsClient.swift Hako/Features/VictoriaLogs/VictoriaLogsCredentials.swift Hako/Features/VictoriaLogs/VictoriaLogsDropdown.swift Hako/Features/VictoriaLogs/VictoriaLogsSettingsView.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneCommandProtocol.swift Hako/Features/Containers/ArcaneTerminalTransport.swift Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyProxyDocument.swift Hako/Features/Containers/CaddyFileSyntax.swift Hako/Features/Containers/CaddyMapParser.swift Hako/Features/Containers/CaddyFileImporter.swift Hako/Features/Containers/CaddyProxyApply.swift Hako/Features/Containers/CaddyProxySavedDraft.swift Hako/Features/Containers/CaddyProxyDraftPersistence.swift Hako/Features/Containers/CaddyRouteTokenPlan.swift Hako/Features/Containers/CaddyProxyData.swift Hako/Features/Containers/CaddyProxyView.swift Tests/Fixtures/HakoRouteUIContracts.swift
+      swiftc -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" Hako/Shared/Infrastructure/HakoClipboard.swift Hako/Shared/UI/HakoClipboardCopyButton.swift Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoPublicConnections.swift Hako/Shared/Infrastructure/Tokens/HakoRouteTokens.swift Hako/Shared/Infrastructure/HakoConnectionHeader.swift Hako/Shared/UI/HakoSecureTextBuffer.swift Hako/Shared/UI/HakoSecureTextEditor.swift Hako/Shared/UI/HakoConnectionHTTPFields.swift Hako/Shared/UI/HakoRouteAuthenticationFields.swift Hako/Shared/UI/HakoFormTextInput.swift Hako/Shared/UI/HakoUnderlineTabs.swift Hako/App/Settings/HakoRouteTokensView.swift Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Features/Qinglong/QinglongSettingsView.swift Hako/Features/Router/RouterProtocol.swift Hako/Features/Router/RouterResources.swift Hako/Features/Router/RouterIPv6.swift Hako/Features/Router/RouterChanges.swift Hako/Features/Router/RouterRequestInterface.swift Hako/Features/Router/RouterClient.swift Hako/Features/Router/RouterConnectionViews.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoStyle.swift Hako/Features/Mihomo/MihomoSettingsView.swift Hako/Features/VictoriaLogs/VictoriaLogsModels.swift Hako/Features/VictoriaLogs/VictoriaLogsFilters.swift Hako/Features/VictoriaLogs/VictoriaLogsClient.swift Hako/Features/VictoriaLogs/VictoriaLogsCredentials.swift Hako/Features/VictoriaLogs/VictoriaLogsDropdown.swift Hako/Features/VictoriaLogs/VictoriaLogsSettingsView.swift Hako/Features/Containers/ArcaneProtocol.swift Hako/Features/Containers/ArcaneWorkspaceProtocol.swift Hako/Features/Containers/ArcaneHostProtocol.swift Hako/Features/Containers/ArcaneClient.swift Hako/Features/Containers/ArcaneCommandProtocol.swift Hako/Features/Containers/ArcaneTerminalTransport.swift Hako/Features/Containers/CaddyProxyProtocol.swift Hako/Features/Containers/CaddyProxyDocument.swift Hako/Features/Containers/CaddyFileSyntax.swift Hako/Features/Containers/CaddyMapParser.swift Hako/Features/Containers/CaddyFileImporter.swift Hako/Features/Containers/CaddyProxyApply.swift Hako/Features/Containers/CaddyProxySavedDraft.swift Hako/Features/Containers/CaddyProxyDraftPersistence.swift Hako/Features/Containers/CaddyRouteTokenPlan.swift Hako/Features/Containers/CaddyProxyData.swift Hako/Features/Containers/CaddyProxyView.swift Hako/Shared/Network/LocalNetworkEndpoint.swift Hako/Features/CodeWorkshop/WorkshopNetworkConfiguration.swift Hako/Features/CodeWorkshop/WorkshopNetworkSettings.swift Tests/Fixtures/HakoRouteUIContracts.swift
       swiftc Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" Hako/Shared/Infrastructure/SecureStorage.swift Hako/Shared/Infrastructure/Tokens/HakoTokenVault.swift Hako/Shared/Infrastructure/Tokens/HakoTokenMetadata.swift Hako/Shared/Infrastructure/Tokens/HakoCredentialValidator.swift Hako/Shared/Infrastructure/Tokens/HakoCredentialValidationHTTP.swift Hako/Shared/Infrastructure/HakoApplicationIconSource.swift Hako/App/HakoApplicationModule.swift Hako/App/HakoApplications.swift Hako/Features/*/*ApplicationModule.swift Hako/Features/Investment/InvestmentCredentialValidators.swift Hako/Features/Crypto/CryptoCredentialValidators.swift Tests/Fixtures/HakoApplicationCompositionStubs.swift Tests/HakoApplicationRegistrationTests.swift
       ;;
     registration)
@@ -380,7 +408,7 @@ run_group() {
       "$test_output/hako-usage-presentation-tests"
       swiftc -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Usage/UsageCSV.swift Tests/CoreTests.swift -o "$test_output/hako-core-tests"
       "$test_output/hako-core-tests"
-      swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/SecureStorage.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Usage/UsageCSV.swift Hako/Shared/GitHub/GitHubSettings.swift Hako/Shared/GitHub/GitHubTokenStore.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Shared/GitHub/GitHubService.swift Hako/Features/Usage/UsageGitHub.swift Hako/Features/Usage/UsageSync.swift Hako/App/Updates/BuildStatus.swift Tests/GitHubTests.swift -o "$test_output/hako-github-tests"
+      swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/SecureStorage.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Features/Usage/UsageModels.swift Hako/Shared/Infrastructure/CSV.swift Hako/Features/Usage/UsageCSV.swift Hako/Shared/GitHub/GitHubSettings.swift Hako/Shared/GitHub/GitHubTokenStore.swift Hako/Shared/GitHub/GitHubRepository.swift Hako/Shared/GitHub/GitHubService.swift Hako/Features/Usage/UsageGitHub.swift Hako/Features/Usage/UsageSync.swift Tests/GitHubTests.swift -o "$test_output/hako-github-tests"
       "$test_output/hako-github-tests"
       ;;
     proxy-removal)
@@ -433,8 +461,6 @@ run_group() {
       # Test local application logs and credential redaction
       swiftc Hako/Shared/HakoServer/RemoteNotificationPolicy.swift Hako/Shared/HakoServer/ApplicationNotificationRegistry.swift Tests/ApplicationNotificationRegistryTests.swift -o "$test_output/hako-notification-registry-tests"
       "$test_output/hako-notification-registry-tests"
-      swiftc Hako/Shared/HakoServer/RemoteNotificationPolicy.swift Tests/RemoteNotificationPolicyTests.swift -o "$test_output/hako-remote-notification-policy-tests"
-      "$test_output/hako-remote-notification-policy-tests"
       swiftc Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/HakoLogTests.swift -o "$test_output/hako-log-tests"
       "$test_output/hako-log-tests"
       ;;
@@ -445,12 +471,12 @@ run_group() {
       ;;
     mihomo-groups)
       # Test Mihomo group editing
-      swiftc Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Tests/MihomoGroupTests.swift -o "$test_output/hako-mihomo-group-tests"
+      swiftc Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Tests/MihomoGroupTests.swift -o "$test_output/hako-mihomo-group-tests"
       "$test_output/hako-mihomo-group-tests"
       ;;
     mihomo-rules)
       # Test Mihomo rule editing and verification
-      swiftc Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Tests/MihomoRuleTests.swift -o "$test_output/hako-mihomo-rule-tests"
+      swiftc Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Tests/MihomoRuleTests.swift -o "$test_output/hako-mihomo-rule-tests"
       "$test_output/hako-mihomo-rule-tests"
       ;;
     mihomo-rule-api)
@@ -470,7 +496,7 @@ run_group() {
       ;;
     mihomo-trends)
       # Test Mihomo foreground traffic trends
-      swiftc Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoTrendHistory.swift Tests/MihomoTrendTests.swift -o "$test_output/hako-mihomo-trend-tests"
+      swiftc Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoTrendHistory.swift Tests/MihomoTrendTests.swift -o "$test_output/hako-mihomo-trend-tests"
       "$test_output/hako-mihomo-trend-tests"
       ;;
     qinglong)
@@ -479,7 +505,14 @@ run_group() {
       "$test_output/hako-qinglong-agent-tests"
       swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Tests/QinglongTests.swift Tests/QinglongConnectionRoutingTests.swift Tests/Fixtures/ConnectionFRPStub.swift -o "$test_output/hako-qinglong-tests"
       "$test_output/hako-qinglong-tests"
-      swiftc "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/AssistantToolCall.swift Hako/Shared/Infrastructure/AssistantStream.swift Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/LanguageModel.swift Hako/Shared/Infrastructure/LanguageModelStreaming.swift Hako/Shared/Infrastructure/LanguageModelPresets.swift Hako/Shared/Infrastructure/LanguageModelAPIErrors.swift Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Shared/UI/AssistantPhotoImporter.swift Hako/Features/Qinglong/QinglongAgentToolCall.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/AssistantConversationHistory.swift Hako/Shared/Infrastructure/AssistantHistoryMessage.swift -typecheck Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/Qinglong/QinglongStore.swift Hako/Features/Qinglong/QinglongAgentTools.swift Hako/Features/Qinglong/QinglongAgentProposal.swift Hako/Features/Qinglong/QinglongAgentConversation.swift Hako/Features/Qinglong/QinglongAgentSession.swift Tests/Fixtures/HakoFRPServiceStub.swift
+      qinglong_typecheck_flags=(-target arm64-apple-macos14.0)
+      qinglong_typecheck_sources=()
+      if [[ -n "${HAKO_IOS_SDK:-}" ]]; then
+        qinglong_typecheck_flags=(-target arm64-apple-ios27.0 -sdk "$HAKO_IOS_SDK" -Xfrontend -enable-cross-import-overlays)
+        if [[ "${#route_storage_sources[@]}" -eq 0 ]]; then qinglong_typecheck_sources=(Hako/Shared/Infrastructure/SecureStorage.swift); fi
+        if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then qinglong_typecheck_flags+=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+      fi
+      swiftc "${qinglong_typecheck_sources[@]}" "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/AssistantToolCall.swift Hako/Shared/Infrastructure/AssistantStream.swift Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/LanguageModel.swift Hako/Shared/Infrastructure/LanguageModelStreaming.swift Hako/Shared/Infrastructure/LanguageModelPresets.swift Hako/Shared/Infrastructure/LanguageModelAPIErrors.swift Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Shared/UI/AssistantPhotoImporter.swift Hako/Features/Qinglong/QinglongAgentToolCall.swift "${qinglong_typecheck_flags[@]}" Hako/Shared/Infrastructure/AssistantConversationHistory.swift Hako/Shared/Infrastructure/AssistantHistoryMessage.swift -typecheck Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/Qinglong/QinglongStore.swift Hako/Features/Qinglong/QinglongAgentTools.swift Hako/Features/Qinglong/QinglongAgentProposal.swift Hako/Features/Qinglong/QinglongAgentConversation.swift Hako/Features/Qinglong/QinglongAgentSession.swift Tests/Fixtures/HakoFRPServiceStub.swift
       ;;
     ecs)
       # Test ECS API signing, snapshots and terminal protocol

@@ -47,7 +47,7 @@ import Combine
     func rotateRouteTokenDraft() async -> Bool {
         guard editable else { return false }
         do {
-            let next = try CaddyRouteTokenPlan.rotated(configuration, registered: routeTokens.definitions())
+            let next = try CaddyRouteTokenPlan.rotated(configuration)
             try await saveConfiguration(next)
             message = "已为当前配置的各 App ID 生成候选 Token。核对预览并应用后，才会更新主应用。"
             error = nil
@@ -96,6 +96,7 @@ import Combine
     func saveConfiguration(_ next: CaddyProxyConfiguration) async throws {
         guard editable else { throw CaddyProxyError("当前配置不可编辑，请重新读取后重试。") }
         let previous = configuration
+        _ = try next.validated()
         configuration = try CaddyRouteTokenPlan.mergingEdit(previous: previous, next: next)
         do { try await flushDraft() }
         catch { configuration = previous; throw error }
@@ -208,14 +209,14 @@ import Combine
                 proposed = pending.proposed
                 expected = try CaddyProxyDocument(source: proposed).configuration
                 guard try CaddyRouteTokenPlan.tokens(expected) == pending.tokens else { throw HakoRouteTokenError.record }
+                guard try CaddyRouteTokenPlan.definitions(expected) == pending.applications else { throw HakoRouteTokenError.record }
             } else {
                 proposed = try document.generated(configuration)
                 expected = configuration
                 let tokens = try CaddyRouteTokenPlan.prepared(configuration: configuration, vault: routeTokens)
-                if !tokens.isEmpty {
-                    operation = try routeTokens.prepare(scope: context, baseline: document.source, proposed: proposed, tokens: tokens)
-                    refreshRouteState()
-                }
+                operation = try routeTokens.prepare(scope: context, baseline: document.source, proposed: proposed, tokens: tokens,
+                    applications: CaddyRouteTokenPlan.definitions(configuration))
+                refreshRouteState()
             }
             let client = try store.client()
             guard let workingDirectory else { throw CaddyProxyError("容器未提供 Compose 工作目录，无法可靠核对 Caddyfile 挂载。") }

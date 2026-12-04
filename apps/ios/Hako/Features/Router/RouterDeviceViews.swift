@@ -2,7 +2,8 @@ import SwiftUI
 
 struct RouterDeviceRow: View {
     let device: RouterDevice
-    var bound = false
+    let bindingStatus: RouterBindingStatus
+    let bindingVerified: Bool
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -15,8 +16,12 @@ struct RouterDeviceRow: View {
                     Text(device.ip.isEmpty ? device.mac : device.ip).font(.caption.monospaced()).foregroundStyle(RouterStyle.muted)
                     HStack(spacing: 5) {
                         Text(device.connection).font(.caption2).foregroundStyle(RouterStyle.muted)
-                        if bound { RouterBadge(text: "已绑定") }
+                        RouterBadge(text: bindingVerified ? bindingStatus.title : "待核对绑定")
                         if device.isCurrent { RouterBadge(text: "本机", tint: .blue) }
+                    }
+                    if bindingVerified && bindingStatus.state == .otherIP {
+                        Text("绑定 IP：" + bindingStatus.ips).font(.caption2).foregroundStyle(RouterStyle.muted)
+                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if device.online && !device.blocked {
@@ -59,14 +64,16 @@ struct RouterDevicesContent: View {
             }
             RouterPanel {
                 ForEach(devices) { device in
-                    RouterDeviceRow(device: device, bound: store.snapshot?.bindings.contains { $0.mac == device.mac } == true) { open(.device(device.mac)) }
+                    RouterDeviceRow(device: device,
+                        bindingStatus: .init(ip: device.ip, mac: device.mac, bindings: store.snapshot?.bindings ?? []),
+                        bindingVerified: store.fresh && !store.pending) { open(.device(device.mac)) }
                 }
                 if devices.isEmpty {
                     Text(search.isEmpty ? "暂无设备" : "没有匹配的设备").font(.subheadline).foregroundStyle(RouterStyle.muted).padding(30)
                 }
             }
             Text("速率是设备当前上下行速度，不表示历史流量。").font(.caption).foregroundStyle(RouterStyle.muted)
-        }.disabled(store.busy)
+        }.allowsHitTesting(!store.busy)
     }
 }
 
@@ -77,56 +84,96 @@ struct RouterBindingsView: View {
     @State private var deleting: RouterBinding?
     @State private var choosing = false
     @State private var chosen: RouterBindingSelection?
+    @FocusState private var searchFocused: Bool
+    private var query: String {
+        search.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ":", with: "-")
+    }
     private var bindings: [RouterBinding] {
-        let query = search.replacingOccurrences(of: ":", with: "-")
         return (store.snapshot?.bindings ?? []).filter { query.isEmpty || [$0.name, $0.ip, $0.mac].contains { $0.localizedCaseInsensitiveContains(query) } }
     }
     var body: some View {
         SettingsSheet(title: "IP/MAC 绑定", isBusy: store.busy) {
-            List {
-                Section {
-                    if store.snapshot?.routerMode == false { Text("AP 或无线中继模式下，固件禁用 IP/MAC 绑定。").font(.footnote).foregroundStyle(.orange) }
-                    Button("从接入设备创建绑定") { choosing = true }.disabled(!store.bindingsWritable)
-                    Button("手动新增绑定") { editor = .init(draft: .init()) }.disabled(!store.bindingsWritable)
-                }
-                Section("绑定记录 · \(store.snapshot?.bindings.count ?? 0)") {
-                    ForEach(bindings) { binding in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(binding.name.isEmpty ? binding.ip : binding.name).font(.headline)
-                            Text(binding.ip).font(.subheadline.monospaced()).textSelection(.enabled)
-                            Text(binding.mac).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                            HStack(spacing: 24) {
-                                Button("编辑") { editor = .init(original: binding, draft: .init(ip: binding.ip, mac: binding.mac, name: binding.name)) }
-                                Button("删除", role: .destructive) { deleting = binding }
-                            }.buttonStyle(.borderless).disabled(!store.bindingsWritable)
-                        }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    searchField
+                    RouterPanel {
+                        RouterMenuRow(title: "从接入设备添加", symbol: "desktopcomputer") { choosing = true }
+                        RouterMenuRow(title: "手动新增绑定", symbol: "plus", separator: false) { editor = .init(draft: .init()) }
+                    }.disabled(!store.bindingsWritable)
+                    if store.snapshot?.routerMode == false {
+                        Text("AP 或无线中继模式下，固件禁用 IP/MAC 绑定。")
+                            .font(.footnote).foregroundStyle(.orange)
                     }
-                    if bindings.isEmpty { Text("暂无匹配的绑定").foregroundStyle(.secondary) }
-                }
-                Section {
-                    Text("绑定固定 IP 与 MAC 的对应关系；分配地址与租约生效方式以固件为准。使用随机 Wi-Fi 地址的设备需保持此网络下的 MAC 稳定。").font(.footnote).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("绑定记录").font(.headline)
+                            Spacer()
+                            let total = store.snapshot?.bindings.count ?? 0
+                            Text(store.snapshot == nil ? "未读取" : query.isEmpty ? "\(total) 条" : "\(bindings.count) / \(total) 条")
+                                .font(.caption).foregroundStyle(RouterStyle.muted)
+                        }
+                        RouterPanel {
+                            ForEach(bindings) { binding in bindingRow(binding, separator: binding.id != bindings.last?.id) }
+                            if bindings.isEmpty {
+                                VStack(spacing: 8) {
+                                    Text(store.snapshot == nil ? "尚未读取绑定记录" : query.isEmpty ? "还没有绑定记录" : "没有匹配的绑定").font(.subheadline)
+                                    Text(store.snapshot == nil ? "请刷新并核对路由器状态" : query.isEmpty ? "从接入设备添加，或手动新增绑定" : "试试设备名称、IP 或 MAC 地址").font(.caption)
+                                }
+                                .foregroundStyle(RouterStyle.muted).frame(maxWidth: .infinity).padding(.vertical, 32)
+                            }
+                        }
+                    }
+                    Text("固定 IP 与 MAC 的对应关系。使用随机 Wi-Fi 地址的设备，请保持此网络下的 MAC 地址不变。分配地址与租约生效方式以固件为准。")
+                        .font(.caption).foregroundStyle(RouterStyle.muted)
                     if let message = store.message { Text(message).font(.footnote).foregroundStyle(.orange) }
-                    Button("刷新并核对绑定") { Task { await store.refresh() } }.disabled(store.busy)
+                    if let updated = store.updated {
+                        Text("\(store.fresh && !store.pending ? "已核对" : "上次读取") · \(updated.formatted(date: .omitted, time: .standard))")
+                            .font(.caption2).foregroundStyle(RouterStyle.muted).frame(maxWidth: .infinity)
+                    }
                 }
-            }.searchable(text: $search, prompt: "名称、IP 或 MAC")
+                .padding(16).allowsHitTesting(!store.busy)
+            }
+            .background(RouterStyle.background)
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await store.refresh() }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                        .accessibilityLabel("刷新并核对绑定").disabled(store.busy)
+                }
+            }
         }
+        .onChange(of: store.busy) { _, busy in if busy { searchFocused = false } }
         .task { await store.refresh() }
         .sheet(item: $editor) { value in RouterBindingEditor(store: store, original: value.original, initial: value.draft) }
         .sheet(isPresented: $choosing, onDismiss: {
             if let chosen { editor = chosen; self.chosen = nil }
         }) {
             SettingsSheet(title: "选择接入设备", isBusy: store.busy) {
-                List {
-                    ForEach(store.snapshot?.onlineDevices ?? []) { device in
-                        Button {
-                            choosing = false
-                            let binding = store.snapshot?.bindings.first { $0.mac == device.mac }
-                            chosen = .init(original: binding, draft: .init(ip: binding?.ip ?? device.ip, mac: device.mac, name: binding?.name ?? device.name))
-                        } label: { RouterFact(title: device.name, value: device.ip) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("选择设备，自动填入 IP 与 MAC 地址。").font(.caption).foregroundStyle(RouterStyle.muted)
+                        RouterPanel {
+                            ForEach(store.snapshot?.onlineDevices ?? []) { device in
+                                let status = RouterBindingStatus(ip: device.ip, mac: device.mac, bindings: store.snapshot?.bindings ?? [])
+                                RouterMenuRow(title: device.name,
+                                    symbol: device.connection == "有线" ? "desktopcomputer" : "wifi", subtitle: device.ip,
+                                    value: store.fresh && !store.pending ? status.title : "待核对",
+                                    separator: device.id != store.snapshot?.onlineDevices.last?.id) {
+                                    choosing = false
+                                    let binding = status.preferredRecord
+                                    chosen = .init(original: binding, draft: .init(ip: binding?.ip ?? device.ip, mac: device.mac, name: binding?.name ?? device.name))
+                                }
+                            }
+                            if store.snapshot?.onlineDevices.isEmpty != false {
+                                Text("暂无在线设备").font(.subheadline).foregroundStyle(RouterStyle.muted)
+                                    .frame(maxWidth: .infinity).padding(30)
+                            }
+                        }
+                        Text("已绑定的设备将打开已有记录，供你核对和修改。").font(.caption).foregroundStyle(RouterStyle.muted)
                     }
-                }
+                    .padding(16).allowsHitTesting(!store.busy)
+                }.background(RouterStyle.background)
             }
         }
         .alert("删除此绑定？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { binding in
@@ -135,6 +182,58 @@ struct RouterBindingsView: View {
                 Task { do { try await store.remove(binding) } catch { store.message = error.localizedDescription }; deleting = nil }
             }
         } message: { binding in Text("\(binding.ip)\n\(binding.mac)\n删除后会回查路由器上的实际状态。") }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("搜索绑定").font(.caption).foregroundStyle(RouterStyle.muted)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(RouterStyle.muted).accessibilityHidden(true)
+                    TextField("名称、IP 或 MAC", text: $search).focused($searchFocused)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("搜索绑定名称、IP 或 MAC")
+                }.font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { if !store.busy { searchFocused = true } })
+            if !search.isEmpty {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(RouterStyle.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("清空绑定搜索")
+            }
+        }
+        .background(RouterStyle.panel, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func bindingRow(_ binding: RouterBinding, separator: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            let device = store.snapshot?.devices.first { $0.mac == binding.mac }
+            Image(systemName: device.map { $0.connection == "有线" ? "desktopcomputer" : "wifi" } ?? "link")
+                .font(.title3).foregroundStyle(RouterStyle.muted).frame(width: 36, height: 38)
+                .background(RouterStyle.fill, in: RoundedRectangle(cornerRadius: 11)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(binding.name.isEmpty ? "未命名设备" : binding.name).font(.subheadline.weight(.medium))
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                Text(binding.ip).font(.caption.monospaced()).textSelection(.enabled)
+                Text(binding.mac).font(.caption2.monospaced()).foregroundStyle(RouterStyle.muted).textSelection(.enabled)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                Button("编辑绑定", systemImage: "square.and.pencil") {
+                    editor = .init(original: binding, draft: .init(ip: binding.ip, mac: binding.mac, name: binding.name))
+                }.disabled(!store.bindingsWritable)
+                Button("复制 IP", systemImage: "doc.on.doc") { HakoClipboard.copy(binding.ip) }
+                Button("复制 MAC", systemImage: "doc.on.doc") { HakoClipboard.copy(binding.mac) }
+                Button("删除绑定", systemImage: "trash", role: .destructive) { deleting = binding }
+                    .disabled(!store.bindingsWritable)
+            } label: {
+                Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .tint(RouterStyle.text).accessibilityLabel("\(binding.name.isEmpty ? binding.ip : binding.name) \(binding.ip) 的绑定操作")
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { if separator { Divider().padding(.horizontal, 14) } }
     }
 }
 
@@ -156,12 +255,19 @@ struct RouterDeviceView: View {
         SettingsSheet(title: "设备详情", isBusy: store.busy) {
             Form {
                 if let device {
+                    let status = RouterBindingStatus(ip: device.ip, mac: device.mac, bindings: store.snapshot?.bindings ?? [])
                     Section {
                         Label(device.name, systemImage: device.connection == "有线" ? "desktopcomputer" : "wifi").font(.headline)
                         RouterFact(title: "状态", value: device.blocked ? "禁止上网" : device.online ? "在线" : "离线")
                         RouterFact(title: "IP 地址", value: device.ip)
                         RouterFact(title: "MAC 地址", value: device.mac)
-                        RouterFact(title: "IPv6", value: device.ipv6)
+                        RouterFact(title: "IP/MAC 绑定", value: store.fresh && !store.pending ? status.title : "待核对")
+                        if store.fresh && !store.pending && !status.records.isEmpty {
+                            RouterFact(title: "已绑定 IP", value: status.ips)
+                        }
+                        RouterFact(title: "IPv6（路由器上报）", value: device.ipv6)
+                        Text("此处为路由器上报的地址，设备可能还有其他 IPv6 地址。")
+                            .font(.footnote).foregroundStyle(.secondary)
                         RouterFact(title: "接入方式", value: device.connection)
                         if !device.ssid.isEmpty { RouterFact(title: "Wi-Fi 名称", value: device.ssid) }
                         if !device.rssi.isEmpty && device.connection != "有线" { RouterFact(title: "信号", value: "\(device.rssi) dBm") }
@@ -175,8 +281,8 @@ struct RouterDeviceView: View {
                     }
                     Section("管理") {
                         Button("修改名称") { editor = .rename }.disabled(!store.writable)
-                        Button("IP/MAC 绑定") {
-                            let existing = store.snapshot?.bindings.first { $0.mac == mac }
+                        Button(status.records.isEmpty ? "创建 IP/MAC 绑定" : "编辑 IP/MAC 绑定") {
+                            let existing = status.preferredRecord
                             binding = .init(original: existing, draft: .init(ip: existing?.ip ?? device.ip, mac: mac, name: existing?.name ?? device.name))
                         }.disabled(!store.bindingsWritable)
                         Button("设备限速") { editor = .limit }.disabled(!store.writable || !device.online)

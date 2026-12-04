@@ -5,14 +5,13 @@ struct DeviceAgentVersions: Decodable {
     enum LatestCheckState: String, Decodable { case available, noRelease = "no_release", unavailable }
     let currentVersion: String
     let currentBuild: String
-    let minimumServerVersion: String
     let latestVersion: String?
     let latestBuildId: Int64?
     let latestCheckedAt: String
     let latestCheckState: LatestCheckState
 
     var isValid: Bool {
-        guard Self.versionParts(currentVersion) != nil, Self.versionParts(minimumServerVersion) != nil,
+        guard Self.versionParts(currentVersion) != nil,
               !currentBuild.isEmpty, !latestCheckedAt.isEmpty else { return false }
         switch latestCheckState {
         case .available:
@@ -20,10 +19,6 @@ struct DeviceAgentVersions: Decodable {
         case .noRelease, .unavailable:
             return latestVersion == nil && latestBuildId == nil
         }
-    }
-    var expectedServerVersion: String {
-        guard let parts = Self.versionParts(minimumServerVersion) else { return "版本信息无效" }
-        return "\(parts[0]).\(parts[1]).x（最低 \(minimumServerVersion)）"
     }
     var latestVersionLabel: String {
         switch latestCheckState {

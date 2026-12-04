@@ -5,18 +5,15 @@ import UserNotifications
 @MainActor
 final class BuildPushSubscription: ObservableObject {
     static let shared = BuildPushSubscription()
-    static let installPage = URL(string: "https://nux.luckyqiao.com/chore/ios/hako/")!
-    private static let subscriptionURL = installPage
-        .appendingPathComponent("push")
-        .appendingPathComponent("subscription")
     private let defaults = UserDefaults.standard
     private let idKey = "hako.buildPush.id"
     private var busy = false
     private var deviceToken: Data?
     private let registration = HakoPushDeviceRegistration(defaults: .standard)
 
-    @Published var settingsRequested = false
-    @Published private(set) var settingsRequestID = 0
+    @Published var buildsRequested = false
+    @Published private(set) var buildsRequestID = UUID()
+    @Published private(set) var buildNotice: BuildCenterNotice?
     @Published private(set) var workshopNavigation = WorkshopNotificationNavigation()
     var workshopRequested: Bool { workshopNavigation.awaitingHost }
     var workshopNavigationID: UUID { workshopNavigation.id }
@@ -55,6 +52,22 @@ final class BuildPushSubscription: ObservableObject {
 
     private init() { }
 
+    // Acquiring a system token must not require a Hako/Sora login.
+    func prepareDeviceRegistration() async throws -> Data {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            guard try await center.requestAuthorization(options: [.alert, .sound]) else { throw URLError(.userAuthenticationRequired) }
+        } else if ![UNAuthorizationStatus.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) {
+            throw URLError(.userAuthenticationRequired)
+        }
+        UIApplication.shared.registerForRemoteNotifications()
+        let deadline = Date().addingTimeInterval(10)
+        while deviceToken == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        guard let deviceToken else { throw URLError(.timedOut) }
+        return deviceToken
+    }
+
     // Called only after the user explicitly enables a sub-app's notifications.
     func prepareHakoRegistration() async throws {
         let context = ConsoleClient.shared.requestContext
@@ -75,9 +88,21 @@ final class BuildPushSubscription: ObservableObject {
         try await registerHakoDevice(token, force: true)
     }
 
-    func requestSettings() {
-        settingsRequested = true
-        settingsRequestID += 1
+    func requestBuilds(_ info: [AnyHashable: Any]) {
+        let notice = BuildCenterNotice(info)
+        HakoPinPresenter.shared.navigateAfterDismissing { [weak self] in
+            self?.buildNotice = notice
+            self?.buildsRequestID = UUID()
+            self?.buildsRequested = true
+        }
+    }
+
+    func consumeBuildNotice(_ id: String) {
+        if buildNotice?.id == id { buildNotice = nil }
+    }
+
+    func syncBuildService() async {
+        if let token = deviceToken { await register(token) }
     }
 
     func refresh() async {
@@ -106,6 +131,7 @@ final class BuildPushSubscription: ObservableObject {
 
     func registerWithHako(_ token: Data) async {
         deviceToken = token
+        RemoteNotificationRegistration.receivedDeviceToken(token)
         await syncHako()
     }
 
@@ -138,16 +164,19 @@ final class BuildPushSubscription: ObservableObject {
 
     func register(_ token: Data) async {
         deviceToken = token
+        guard let subscriptionURL = BuildCenterStore.shared.configuration.connection.appURL(BuildCenterApplication.hako.serviceAppID)?
+            .appendingPathComponent("push/subscription") else { return }
         let hexToken = token.map { String(format: "%02x", $0) }.joined()
         let id = defaults.string(forKey: idKey)
             ?? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         defaults.set(id, forKey: idKey)
-        let key = (Self.subscriptionURL.absoluteString + "\n" + id + "\n" + hexToken).consoleDigest
+        let key = (subscriptionURL.absoluteString + "\n" + id + "\n" + hexToken).consoleDigest
         do {
-            try await registration.register(destination: .chore, key: key, isCurrent: {
+            try await registration.register(destination: .buildService, key: key, isCurrent: {
                 self.deviceToken == token && self.defaults.string(forKey: self.idKey) == id
+                    && BuildCenterStore.shared.configuration.connection.appURL(BuildCenterApplication.hako.serviceAppID)?.appendingPathComponent("push/subscription") == subscriptionURL
             }) {
-                var request = URLRequest(url: Self.subscriptionURL, timeoutInterval: 15)
+                var request = URLRequest(url: subscriptionURL, timeoutInterval: 15)
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "token": hexToken])
@@ -203,9 +232,9 @@ final class BuildPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
                 BuildPushSubscription.shared.openWorkshopNotice(WorkshopPushNotice(response.notification.request.content.userInfo))
                 return
             }
-            guard destination == .settings else { return }
+            guard destination == .builds else { return }
             HakoLog.record(.hako, "收到构建通知点按")
-            BuildPushSubscription.shared.requestSettings()
+            BuildPushSubscription.shared.requestBuilds(response.notification.request.content.userInfo)
         }
     }
 }

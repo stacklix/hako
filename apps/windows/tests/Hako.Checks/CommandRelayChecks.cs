@@ -37,13 +37,13 @@ internal static class CommandRelayChecks
         {
             var executor = new Executor();
             var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            await using var host = new WorkshopLocalServer(executor, 0, () => "relay-fixture", directory, secret);
+            await using var host = new WorkshopLocalServer(executor, 0, () => "relay-fixture", directory, secret, bindAddress: System.Net.IPAddress.Loopback);
             using var self = System.Diagnostics.Process.GetCurrentProcess();
             CommandHost.Save(Path.Combine(directory, "command-host.dat"), DataProtection.Protect(JsonSerializer.SerializeToUtf8Bytes(
                 new CommandHostEndpoint(host.Port, secret, self.Id, self.StartTime.ToUniversalTime().Ticks,
                     CommandHost.Scope(new AgentSettingsStore(directory))), WorkshopProtocol.Json)));
             await using var dispatcher = new WorkshopDispatcher(directory);
-            await using var front = new WorkshopLocalServer(dispatcher, 0, () => "relay-fixture", directory);
+            await using var front = new WorkshopLocalServer(dispatcher, 0, () => "relay-fixture", directory, bindAddress: System.Net.IPAddress.Loopback);
             using var client = new ClientWebSocket();
             client.Options.Proxy = null;
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));

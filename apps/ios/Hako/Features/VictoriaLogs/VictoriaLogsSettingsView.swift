@@ -54,7 +54,10 @@ private struct VLogsConnectionEditor: View {
         SettingsSheet(title: "连接设置", hasChanges: draft != initial, isBusy: testing,
                       saveEnabled: (try? draft.normalized()) != nil, onSave: save) {
             Form {
-                Section { VLogsField(title: "连接名称", text: $draft.name) }
+                Section {
+                    VLogsField(title: "连接名称", text: $draft.name)
+                    HakoRouteAppIDField(identity: draft.routeIdentity)
+                }
                 Section("认证") {
                     VLogsDropdown(title: "认证方式", valueText: draft.authentication == "basic" ? "Basic Auth" : draft.authentication == "bearer" ? "Bearer Token" : "无认证",
                                    options: [.init(value: "none", title: "无认证"), .init(value: "basic", title: "Basic Auth"), .init(value: "bearer", title: "Bearer Token")],
@@ -95,7 +98,8 @@ private struct VLogsConnectionEditor: View {
     }
     private func endpoint(local: Bool) -> some View {
         Group {
-            VLogsField(title: "VictoriaLogs 根地址", text: Binding(get: { local ? draft.local.address : draft.internet.address }, set: { if local { draft.local.address = $0 } else { draft.internet.address = $0 } }))
+            if local { VLogsField(title: "VictoriaLogs 根地址", text: $draft.local.address) }
+            else { HakoPublicConnectionFields() }
             if !local { HakoRouteAuthenticationFields(enabled: $draft.internet.routeAuthenticationEnabled, appID: "victoria-logs") }
             Toggle("启用此地址的 Header", isOn: Binding(get: { local ? draft.local.headersEnabled : draft.internet.headersEnabled }, set: { if local { draft.local.headersEnabled = $0 } else { draft.internet.headersEnabled = $0 } })).vlogsSeparator()
             HakoConnectionHTTPFields(headers: headers(local: local), scope: local ? "内网" : "公网") { header = .init(header: $0, local: local) }

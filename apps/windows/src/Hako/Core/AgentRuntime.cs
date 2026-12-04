@@ -27,6 +27,8 @@ public sealed class AgentRuntime : IAsyncDisposable
     private readonly ResourceHistorySampler resourceHistorySampler;
     internal AndroidManager Android => dispatcher.Android;
     private readonly LocalRpcServer? rpc;
+    private readonly AgentLanEndpoint lan;
+    private WorkshopLocalServer? devices;
 
     public AgentRuntime(AgentSettingsStore store, bool running)
     {
@@ -36,16 +38,27 @@ public sealed class AgentRuntime : IAsyncDisposable
         resourceHistorySampler = new ResourceHistorySampler(history, Metrics);
         dispatcher = new AgentDispatcher(Metrics, codexUsage: codexUsage, dataDirectory: store.DirectoryPath, resourceHistory: history);
         Connection = new GuardianConnection(store.DirectoryPath);
-        var lan = new AgentLanEndpoint(dispatcher);
+        lan = new AgentLanEndpoint(dispatcher);
         dispatcher.StreamOrigin = () => Store.Load().Origin();
         dispatcher.StreamPort = () => lan.Port;
         lan.OpenStream = (id, socket, token) => Android.Video.AcceptAsync(id, socket, token);
         dispatcher.LanSnapshot = lan.Snapshot;
-        Workshop = new WorkshopService(store.DirectoryPath, Connection, lan, prewarmWorkers: running);
+        Workshop = new WorkshopService(store.DirectoryPath, codexUsage, prewarmWorkers: running);
         Connection.StatusChanged += text => StatusChanged?.Invoke(text);
         dispatcher.MetricsReceived += value => MetricsReceived?.Invoke(value);
         if (running) rpc = new LocalRpcServer(LocalRpc.MainPipe(store.DirectoryPath), HandleLocalAsync,
             LocalRpcLog.ForProfile(store.DirectoryPath, "main"));
+    }
+    private async Task ConfigureListenersAsync(AgentSettings settings)
+    {
+        settings.ValidateDirectPort();
+        await Workshop.ConfigureLocalAsync(settings.DirectPort);
+        if ((devices?.Port ?? 0) == settings.DevicePort) return;
+        lan.Port = 0;
+        if (devices != null) { await devices.DisposeAsync(); devices = null; }
+        if (settings.DevicePort != 0)
+            devices = new WorkshopLocalServer(Workshop.Dispatcher, settings.DevicePort, () => null, Store.DirectoryPath, lan: lan, deviceOnly: true, profileDirectory: Store.DirectoryPath);
+        lan.Port = devices?.Port ?? 0;
     }
     public async Task InitializeAsync(bool autoConnect)
     {
@@ -56,7 +69,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             saved.ValidateDirectPort();
             if (running)
             {
-                try { await Workshop.ConfigureLocalAsync(saved.DirectPort); Workshop.ConfigurationError = null; }
+                try { await ConfigureListenersAsync(saved); Workshop.ConfigurationError = null; }
                 catch (Exception) { Workshop.ConfigurationError = "代码工坊局域网端口启动失败，请检查端口配置。"; }
             }
             if (autoConnect && saved.Url.Length > 0) { saved.Validate(); await Connection.StartAsync(saved); }
@@ -68,28 +81,28 @@ public sealed class AgentRuntime : IAsyncDisposable
         var value = Store.Load();
         string? keyId = null;
         if (value.PrivateKey.Length > 0) { using var rsa = RSA.Create(); rsa.ImportFromPem(value.PrivateKey); keyId = AgentSettings.KeyId(rsa); }
-        return new { url = value.Url, account = value.Username, directPort = value.DirectPort, hasPrivateKey = value.PrivateKey.Length > 0, keyId };
+        return new { url = value.Url, account = value.Username, directPort = value.DirectPort, devicePort = value.DevicePort, hasPrivateKey = value.PrivateKey.Length > 0, keyId };
     }
     public object Status()
     {
         var connection = Connection.Status;
         return new { running, processId = running ? Environment.ProcessId : (int?)null,
             connectionState = !running ? "stopped" : configurationError is not null ? "configuration_error" : connection.State,
-            message = configurationError ?? (!running ? "后台实例未运行。" : connection.Message), agentId = connection.AgentId, direct = Workshop.DirectStatus, workshop = Workshop.Status, configuration = PublicSettings() };
+            message = configurationError ?? (!running ? "后台实例未运行。" : connection.Message), agentId = connection.AgentId, direct = Workshop.DirectStatus, devices = new { listening = devices != null, port = devices?.Port ?? 0 }, workshop = Workshop.Status, configuration = PublicSettings() };
     }
-    public async Task UpdateConfigurationAsync(string? url, string? account, bool connect, bool reloadForm = true, CancellationToken token = default, int? directPort = null)
+    public async Task UpdateConfigurationAsync(string? url, string? account, bool connect, bool reloadForm = true, CancellationToken token = default, int? directPort = null, int? devicePort = null)
     {
         await operations.WaitAsync(token);
         try
         {
             var current = Store.Load();
-            var next = current with { Url = url is null ? current.Url : url.Trim().TrimEnd('/'), Username = account?.Trim() ?? current.Username, DirectPort = directPort ?? current.DirectPort };
+            var next = current with { Url = url is null ? current.Url : url.Trim().TrimEnd('/'), Username = account?.Trim() ?? current.Username, DirectPort = directPort ?? current.DirectPort, DevicePort = devicePort ?? current.DevicePort };
             if (url != null || account != null || connect) next.ValidateConnectionSettings();
             else next.ValidateDirectPort();
             if (connect) next.Validate();
             if (url != null || account != null || connect) await Connection.StopAsync(token);
             token.ThrowIfCancellationRequested();
-            if (running) await Workshop.ConfigureLocalAsync(next.DirectPort);
+            if (running) await ConfigureListenersAsync(next);
             Store.Save(next); configurationError = null;
             SettingsChanged?.Invoke(next, reloadForm);
             if (connect) await Connection.StartAsync(next);
@@ -117,8 +130,10 @@ public sealed class AgentRuntime : IAsyncDisposable
         await operations.WaitAsync();
         try
         {
-            await Connection.StopAsync(); await Workshop.ConfigureLocalAsync(0); Store.Save(new()); configurationError = null;
-            SettingsChanged?.Invoke(new(), true);
+            await Connection.StopAsync();
+            var next = Store.Load() with { Url = "", Username = "", PrivateKey = "" };
+            Store.Save(next); configurationError = null;
+            SettingsChanged?.Invoke(next, true);
         }
         finally { operations.Release(); }
     }
@@ -130,6 +145,11 @@ public sealed class AgentRuntime : IAsyncDisposable
             if (request.Command == "help") return CliHelp.Reply(request.Options.GetValueOrDefault("topic", ""));
             if (request.Command.StartsWith("server ", StringComparison.Ordinal))
                 return await AgentDataQuery.ExecuteAsync(Store.Load(), request, token);
+            if (request.Command == "notifications import")
+            {
+                WorkshopPushService.Import(Store.DirectoryPath, request.Options["config"]);
+                return CommandReply.Success(new { configured = true }, "工坊推送凭据已导入并加密保存。");
+            }
             if (request.Command == "metrics")
             {
                 var result = await Metrics.SampleAsync(token); MetricsReceived?.Invoke(result);
@@ -142,7 +162,8 @@ public sealed class AgentRuntime : IAsyncDisposable
             if (request.Command == "config set")
             {
                 int? directPort = request.Options.TryGetValue("direct-port", out var portText) ? int.Parse(portText) : null;
-                await UpdateConfigurationAsync(request.Options.GetValueOrDefault("url"), request.Options.GetValueOrDefault("account"), false, token: token, directPort: directPort);
+                await UpdateConfigurationAsync(request.Options.GetValueOrDefault("url"), request.Options.GetValueOrDefault("account"), false, token: token, directPort: directPort,
+                    devicePort: request.Options.TryGetValue("device-port", out var deviceText) ? int.Parse(deviceText) : null);
                 return CommandReply.Success(PublicSettings(), "配置已加密保存。请使用 connect 连接服务器。");
             }
             await operations.WaitAsync(token);
@@ -209,12 +230,10 @@ public sealed class AgentRuntime : IAsyncDisposable
             case "workshop.registration":
                 await publish(Workshop.Registration); break;
             case "workshop":
-                workshop.SetNotificationScope(request.Scope);
                 await publish(await workshop.CallAsync(request.Method, request.Parameters, token)); break;
             case "workshop.watch": await workshop.WatchAsync(request.Parameters, value => publish(value), token); break;
             case "workshop.terminals":
                 if (string.IsNullOrEmpty(request.Scope)) throw new AgentActionException("invalid_params", "通知上下文为空。");
-                workshop.SetNotificationScope(request.Scope);
                 await workshop.WatchTerminalsAsync(request.Scope,
                     value => publish(new LocalWorkshopTerminal(value.OperationId, value)), token); break;
             case "workshop.ack":
@@ -229,6 +248,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         await resourceHistorySampler.DisposeAsync();
         if (rpc is not null) await rpc.DisposeAsync();
         await Connection.DisposeAsync();
+        if (devices != null) await devices.DisposeAsync();
         await Workshop.DisposeAsync();
         await dispatcher.DisposeAsync();
         await codexUsage.DisposeAsync();

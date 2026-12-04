@@ -23,6 +23,7 @@ struct GlobalProxyView: View {
                                     Text(store.selectedScope.title + " Mihomo").font(.headline)
                                     Text(store.configuration[store.selectedScope].host.isEmpty ? "尚未配置" : store.actualAddress)
                                         .font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                                 }
                                 Spacer(minLength: 5)
                                 Text(store.selectedScope.title).font(.caption).padding(.horizontal, 9).padding(.vertical, 4)

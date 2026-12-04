@@ -1,51 +1,16 @@
 import Foundation
-import SwiftUI
-
-enum BuildStatusWorkflow: String, CaseIterable, Identifiable {
-    case ios = "ios.yml"
-    case server = "server.yml"
-    case windows = "windows.yml"
-    case android = "android.yml"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .ios: "Hako"
-        case .server: "Sora"
-        case .windows: "Kage"
-        case .android: "Nami"
-        }
-    }
-
-    private var stages: [(name: String, title: String)] {
-        switch self {
-        case .ios: [("snapshot", "Linux 测试"), ("test", "macOS 测试"), ("build", "打包 IPA"), ("deploy", "发布下载页面")]
-        case .server: [("test", "服务端测试"), ("changes", "检查发布条件"), ("build", "构建并发布镜像")]
-        case .windows: [("build", "构建和打包"), ("release", "发布 Agent")]
-        case .android: [("build", "构建、测试和打包 APK")]
-        }
-    }
-
-    var pageURL: URL { URL(string: "https://github.com/stacklix/hako/actions/workflows/\(rawValue)")! }
-
-    func jobTitle(_ name: String) -> String {
-        stages.first { $0.name == name }?.title ?? name
-    }
-
-    func orderedJobs(_ jobs: [BuildStatusClient.Job]) -> [BuildStatusClient.Job] {
-        let stages = self.stages.map { $0.name }
-        return jobs.sorted {
-            (stages.firstIndex(of: $0.name) ?? stages.count) < (stages.firstIndex(of: $1.name) ?? stages.count)
-        }
-    }
-}
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct BuildStatusClient {
+    let repository: String
+    let branch: String
+    let workflow: String
     var session: URLSession = HTTPTransport.shared
     let token: String
 
-    struct Run: Decodable {
+    struct Run: Decodable, Identifiable, Sendable {
         let id: Int
         let runNumber: Int
         let runAttempt: Int
@@ -57,8 +22,8 @@ struct BuildStatusClient {
             conclusion == nil && ["queued", "in_progress", "waiting", "pending", "requested"].contains(status)
         }
     }
-    struct Job: Decodable, Identifiable {
-        struct Step: Decodable {
+    struct Job: Decodable, Identifiable, Sendable {
+        struct Step: Decodable, Sendable {
             let name: String
             let status: String
         }
@@ -79,7 +44,7 @@ struct BuildStatusClient {
 
     private func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
         try Task.checkCancellation()
-        let url = URL(string: "https://api.github.com/repos/stacklix/hako/" + path)!
+        let url = URL(string: "https://api.github.com/repos/\(repository)/" + path)!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -92,7 +57,7 @@ struct BuildStatusClient {
             case 401:
                 throw HakoError(message: "GitHub Token 无效或已过期，请在设置中更新并保存。")
             case 403, 404:
-                throw HakoError(message: "无法读取构建状态（HTTP \(status)）。私有仓库需要 Token 可访问 stacklix/hako，并具有 Actions 读取权限；也可能遇到 API 限流，请稍后刷新。")
+                throw HakoError(message: "无法读取构建状态（HTTP \(status)）。私有仓库需要 Token 可访问配置的仓库，并具有 Actions 读取权限；也可能遇到 API 限流，请稍后刷新。")
             case 429:
                 throw HakoError(message: "GitHub 请求频率受限，请稍后刷新。")
             default:
@@ -105,14 +70,18 @@ struct BuildStatusClient {
         return try decoder.decode(type, from: data)
     }
 
-    func latest(workflow: BuildStatusWorkflow) async throws -> Snapshot? {
+    func runs() async throws -> [Run] {
         struct Runs: Decodable { let workflowRuns: [Run] }
+        var query = URLComponents()
+        query.queryItems = [URLQueryItem(name: "branch", value: branch), URLQueryItem(name: "per_page", value: "10")]
+        let result = try await get("actions/workflows/\(workflow)/runs?" + query.percentEncodedQuery!, as: Runs.self)
+        return result.workflowRuns
+    }
+
+    func jobs(for run: Run) async throws -> [Job] {
         struct Jobs: Decodable { let jobs: [Job] }
-        let result = try await get("actions/workflows/\(workflow.rawValue)/runs?branch=master&per_page=1", as: Runs.self)
-        guard let run = result.workflowRuns.first else { return nil }
-        // Pin jobs to this attempt so a rerun never mixes old and new steps.
-        let jobs = try await get("actions/runs/\(run.id)/attempts/\(run.runAttempt)/jobs?per_page=100", as: Jobs.self)
-        return Snapshot(run: run, jobs: workflow.orderedJobs(jobs.jobs))
+        let result = try await get("actions/runs/\(run.id)/attempts/\(run.runAttempt)/jobs?per_page=100", as: Jobs.self)
+        return result.jobs
     }
 
     static func statusText(_ status: String, conclusion: String?) -> String {
@@ -134,88 +103,6 @@ struct BuildStatusClient {
         case "waiting", "pending", "requested": return "等待中"
         case "completed": return "已结束"
         default: return status
-        }
-    }
-}
-
-struct GitHubBuildStatusRows<SourceRow: View>: View {
-    let isSettingsVisible: Bool
-    @Binding var workflow: BuildStatusWorkflow
-    let refreshID: Int
-    let onRefreshFinished: (Int, Bool) -> Void
-    @ViewBuilder let sourceRow: () -> SourceRow
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var snapshot: BuildStatusClient.Snapshot?
-    @State private var errorMessage: String?
-    @State private var loadingRequest: UUID?
-    @State private var loaded = false
-
-    var body: some View {
-        Group {
-            sourceRow()
-                .task(id: "\(isSettingsVisible)-\(scenePhase)-\(refreshID)") {
-                    guard isSettingsVisible, scenePhase == .active else { return }
-                    let selected = workflow
-                    await refresh(workflow: selected)
-                    guard !Task.isCancelled, workflow == selected else { return }
-                    onRefreshFinished(refreshID, errorMessage == nil)
-                    while !Task.isCancelled, workflow == selected, snapshot?.run.isActive == true {
-                        do { try await Task.sleep(for: .seconds(errorMessage == nil ? 5 : 120)) }
-                        catch { return }
-                        await refresh(workflow: selected)
-                    }
-                }
-            Picker("工作流", selection: $workflow) {
-                ForEach(BuildStatusWorkflow.allCases) { option in
-                    Text(option.title).tag(option)
-                }
-            }
-            .pickerStyle(.menu)
-            if let snapshot {
-                LabeledContent("\(workflow.title) #\(snapshot.run.runNumber)", value: BuildStatusClient.statusText(snapshot.run.status, conclusion: snapshot.run.conclusion))
-                LabeledContent("触发时间", value: snapshot.run.createdAt.formatted(date: .abbreviated, time: .standard))
-                ForEach(snapshot.jobs) { job in
-                    VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent(workflow.jobTitle(job.name),
-                                       value: BuildStatusClient.statusText(job.status, conclusion: job.conclusion))
-                        if let step = job.activeStep {
-                            Text(step).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } else if !loaded {
-                Text("正在读取\(workflow.title)构建记录…").foregroundStyle(.secondary)
-            } else if errorMessage == nil {
-                Text("暂无\(workflow.title)构建记录").foregroundStyle(.secondary)
-            }
-            if let errorMessage {
-                Text(errorMessage).font(.footnote).foregroundStyle(.secondary)
-            }
-            Link("在 GitHub 查看", destination: snapshot.map {
-                URL(string: "https://github.com/stacklix/hako/actions/runs/\($0.run.id)")!
-            } ?? workflow.pageURL)
-        }
-    }
-
-    @MainActor private func refresh(workflow selected: BuildStatusWorkflow) async {
-        guard !Task.isCancelled else { return }
-        let request = UUID()
-        loadingRequest = request
-        defer {
-            if loadingRequest == request { loadingRequest = nil }
-        }
-        do {
-            let token = try TokenStore.read()
-            let latest = try await BuildStatusClient(token: token).latest(workflow: selected)
-            try Task.checkCancellation()
-            guard loadingRequest == request, workflow == selected else { return }
-            snapshot = latest
-            errorMessage = nil
-            loaded = true
-        } catch {
-            guard !Task.isCancelled, loadingRequest == request, workflow == selected else { return }
-            errorMessage = error.localizedDescription
-            loaded = true
         }
     }
 }

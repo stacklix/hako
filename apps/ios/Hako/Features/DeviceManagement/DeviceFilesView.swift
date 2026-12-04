@@ -49,7 +49,7 @@ struct DeviceFilesView: View {
                                 .buttonStyle(.plain).disabled(entry.link)
                             Menu {
                                 Button("复制路径", systemImage: "doc.on.doc") {
-                                    HakoClipboard.copy(DeviceFilePath.fullPath(root: store.root, path: entry.path), source: "设备文件路径")
+                                    HakoClipboard.copy(DeviceFilePath.fullPath(root: store.root, path: entry.path))
                                     store.notice = "路径已复制"
                                 }
                                 Button("重命名", systemImage: "pencil") { sheet = .mutation("rename", entry) }

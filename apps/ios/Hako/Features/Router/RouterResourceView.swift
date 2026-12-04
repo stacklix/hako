@@ -10,33 +10,37 @@ struct RouterResourceView: View {
     @State private var waking: String?
     @State private var wakeEditor = false
     @State private var error: String?
+    @State private var forwardSearch = ""
+    @FocusState private var forwardSearchFocused: Bool
+    @State private var requestedIPv6Firewall: Bool?
+    @State private var requestedIPv6LAN: RouterIPv6LAN.Mode?
+    @State private var ipv6WANEditor: RouterIPv6WANSelection?
+    @State private var requestedIPv6Switch: [Int: Bool] = [:]
     private var data: RouterJSON { store.value(resource) }
-    private var ready: Bool { store.canEdit(resource) }
+    private var ready: Bool {
+        store.canEdit(resource) && requestedIPv6Firewall == nil && requestedIPv6LAN == nil && requestedIPv6Switch.isEmpty
+    }
     var body: some View {
-        SettingsSheet(title: resource.title, isBusy: store.busy) {
-            Form {
-                if let error = error ?? store.errors[resource] { Section { Text(error).font(.footnote).foregroundStyle(.orange) } }
-                if store.resources[resource] != nil {
-                    if !store.freshResources.contains(resource) { Section { Text("以下为上次读取的信息，请刷新后再修改。").font(.footnote).foregroundStyle(.secondary) } }
-                    content
-                } else if store.busy { Section { ProgressView("正在读取\(resource.title)…") } }
-                else { Section { Text("尚未读取此功能，请刷新。").foregroundStyle(.secondary) } }
-                Section {
-                    if let message = store.message { Text(message).font(.footnote).foregroundStyle(.orange) }
-                    if let date = store.resourceDates[resource] { Text("更新于 \(date.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary) }
-                    Button("刷新并核对状态") { Task { await store.refresh([resource]) } }.disabled(store.busy)
-                }
-            }.refreshable { await store.refresh([resource]) }
+        SettingsSheet(title: resource.title, isBusy: store.busy || requestedIPv6Firewall != nil || requestedIPv6LAN != nil || !requestedIPv6Switch.isEmpty) {
+            if resource == .forward { forward }
+            else { resourceForm }
         }
+        .onChange(of: store.busy) { _, busy in if busy { forwardSearchFocused = false } }
         .task { await store.refresh([resource]) }
         .sheet(item: $editor) { selection in RouterConfigurationEditor(store: store, resource: resource, selection: selection) }
         .sheet(isPresented: $wakeEditor) { RouterWakeView(store: store) }
-        .alert(confirming?.kind == .delete ? "删除此配置？" : "保存此配置？", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { change in
+        .sheet(item: $ipv6WANEditor) { RouterIPv6ConfigurationView(store: store, selection: $0) }
+        .alert(confirming?.kind == .delete ? resource == .forward ? "删除端口映射？" : "删除此配置？" : "保存此配置？", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { change in
             Button("取消", role: .cancel) { confirming = nil }
             Button(change.kind == .delete ? "删除" : "保存", role: change.kind == .delete ? .destructive : nil) {
                 Task { do { try await store.apply(change); error = nil } catch { self.error = error.localizedDescription }; confirming = nil }
             }
-        } message: { _ in Text("操作会修改路由器配置，并重新读取确认结果。") }
+        } message: { change in
+            if resource == .forward, let original = change.original {
+                let mapping = RouterForwardMapping(id: change.section, original: original)
+                Text("\(mapping.protocolTitle) · \(mapping.externalPorts)\n→ \(mapping.targetAddress)\n\(mapping.wanTitle)\n删除后，外部网络将无法通过此规则访问目标服务。")
+            } else { Text("操作会修改路由器配置，并重新读取确认结果。") }
+        }
         .alert("重启路由器？", isPresented: $rebooting) {
             Button("取消", role: .cancel) { }
             Button("重启", role: .destructive) { Task { do { try await store.reboot() } catch { self.error = error.localizedDescription } } }
@@ -46,10 +50,25 @@ struct RouterResourceView: View {
             Button("发送") { if let mac = waking { Task { do { try await store.wake(mac: mac) } catch { self.error = error.localizedDescription }; waking = nil } } }
         } message: { Text("\(waking ?? "")\n目标设备及网卡须支持网络唤醒；发送后需回查在线状态。") }
     }
+    private var resourceForm: some View {
+        Form {
+            if let error = error ?? store.errors[resource] { Section { Text(error).font(.footnote).foregroundStyle(.orange) } }
+            if store.resources[resource] != nil {
+                if !store.freshResources.contains(resource) { Section { Text("以下为上次读取的信息，请刷新后再修改。").font(.footnote).foregroundStyle(.secondary) } }
+                content
+            } else if store.busy { Section { ProgressView("正在读取\(resource.title)…") } }
+            else { Section { Text("尚未读取此功能，请刷新。").foregroundStyle(.secondary) } }
+            Section {
+                if let message = store.message { Text(message).font(.footnote).foregroundStyle(.orange) }
+                if let date = store.resourceDates[resource] { Text("更新于 \(date.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary) }
+                Button("刷新并核对状态") { Task { await store.refresh([resource]) } }.disabled(store.busy)
+            }
+        }.refreshable { await store.refresh([resource]) }
+    }
 
     @ViewBuilder private var content: some View {
         switch resource {
-        case .wan: wan
+        case .wan, .internet: wan
         case .hardware: hardware
         case .capabilities: capabilities
         case .ports: ports
@@ -58,7 +77,7 @@ struct RouterResourceView: View {
         case .wireless: wireless
         case .guest: guest
         case .upnp: upnp
-        case .forward: forward
+        case .forward: EmptyView()
         case .wirelessSchedule, .maintenance: schedules
         case .behavior: behavior
         case .advanced: advanced
@@ -71,6 +90,7 @@ struct RouterResourceView: View {
     }
     private var wan: some View {
         Group {
+            if resource == .internet { ipv6Settings }
             Section("IPv4") {
                 RouterFact(title: "连接状态", value: data["network"]["wan_status"]["link_status"].enabled ? "已连接" : "未连接")
                 RouterFact(title: "连接方式", value: data["network"]["wan_status"]["proto"].text.uppercased())
@@ -80,15 +100,129 @@ struct RouterResourceView: View {
                 RouterFact(title: "备用 DNS", value: data["network"]["wan_status"]["snd_dns"].text)
                 RouterFact(title: "连接时长", value: RouterDisplay.duration(data["network"]["wan_status"]["up_time"].text))
             }
-            Section("IPv6") {
-                RouterFact(title: "连接状态", value: data["network"]["wanv6_status"]["link_status"].enabled ? "已连接" : "未连接")
-                RouterFact(title: "连接方式", value: data["network"]["wanv6_status"]["proto"].text.uppercased())
-                RouterFact(title: "IPv6 地址", value: data["network"]["wanv6_status"]["ip6addr"].text)
-                RouterFact(title: "前缀", value: data["network"]["wanv6_status"]["prefix"].text)
-                RouterFact(title: "主 DNS", value: data["network"]["wanv6_status"]["pri_dns"].text)
-                RouterFact(title: "备用 DNS", value: data["network"]["wanv6_status"]["snd_dns"].text)
+            ForEach(RouterIPv6.interfaces(data)) { interface in
+                Section {
+                    if interface.isWAN {
+                        RouterFact(title: "连接状态", value: interface.status["link_status"].enabled ? "已连接" : "未连接")
+                    }
+                    RouterFact(title: interface.isWAN ? "连接方式" : "地址分配", value: interface.protocolTitle)
+                    ForEach(interface.addresses) { address in
+                        ipv6Address(address, title: "自身地址 · " + address.kind.rawValue)
+                    }
+                    if interface.addresses.isEmpty {
+                        Text("状态接口未返回已分配的自身 IPv6 地址。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if !interface.localAddressProvided {
+                        Text("状态接口未返回 \(interface.title) 链路本地地址。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !interface.prefix.isEmpty { RouterFact(title: "地址前缀", value: interface.prefix) }
+                    if let gateway = RouterIPv6Address(interface.status["ip6gw"].text) {
+                        ipv6Address(gateway, title: "上游网关 · " + gateway.kind.rawValue)
+                    }
+                    RouterFact(title: "主 DNS", value: interface.status["pri_dns"].text)
+                    RouterFact(title: "备用 DNS", value: interface.status["snd_dns"].text)
+                } header: { Text("IPv6 · " + interface.title) }
+            }
+            Section {
+                Text("列出状态接口返回的路由器自身地址；网关、DNS 与前缀单独展示。地址类型按地址范围判断，不代表公网可达性；临时或稳定地址属性未由接口提供。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if resource == .internet { ipv6LAN; ipv6Firewall }
+        }
+    }
+
+    private var ipv6Settings: some View {
+        Section("IPv6 设置") {
+            ForEach(RouterIPv6.interfaces(data).filter(\.isWAN)) { interface in
+                let index = interface.id == "wanv6_status" ? 1 : Int(interface.id.dropFirst("wanv6_status_".count)) ?? 0
+                if let enabled = RouterIPv6WANDraft.enabled(data, index: index) {
+                    Toggle("启用 \(interface.title) IPv6", isOn: Binding(get: { requestedIPv6Switch[index] ?? enabled }, set: { value in
+                        guard ready, requestedIPv6Switch.isEmpty, value != enabled else { return }
+                        requestedIPv6Switch[index] = value
+                        Task {
+                            defer { requestedIPv6Switch[index] = nil }
+                            do { try await store.apply(RouterIPv6WANDraft.switchChange(data: data, index: index, enabled: value)); error = nil }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    }))
+                    .disabled(!ready || store.snapshot?.routerMode != true || !requestedIPv6Switch.isEmpty)
+                    Button {
+                        ipv6WANEditor = .init(id: index, original: data)
+                    } label: {
+                        HStack {
+                            Text("\(interface.title) 上网、前缀与 DNS")
+                            Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .disabled(!ready || store.snapshot?.routerMode != true || !enabled)
+                } else { RouterFact(title: "\(interface.title) IPv6", value: "状态未知，请刷新核对") }
+            }
+            if !requestedIPv6Switch.isEmpty { ProgressView("正在切换并核对状态…") }
+        }
+    }
+
+    private var ipv6LAN: some View {
+        let lan = RouterIPv6LAN(data: data)
+        return Section {
+            if let mode = lan.mode {
+                Picker("地址分配方式", selection: Binding(get: { requestedIPv6LAN ?? mode }, set: { value in
+                    guard ready, requestedIPv6LAN == nil, value != mode else { return }
+                    requestedIPv6LAN = value
+                    Task {
+                        defer { requestedIPv6LAN = nil }
+                        do { try await store.apply(lan.change(mode: value)); error = nil }
+                        catch { self.error = error.localizedDescription }
+                    }
+                })) {
+                    ForEach(RouterIPv6LAN.Mode.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!ready || store.snapshot?.routerMode != true || lan.unavailableReason != nil || requestedIPv6LAN != nil)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+            } else { RouterFact(title: "地址分配方式", value: "未读取") }
+            if let reason = lan.unavailableReason { Text(reason).font(.footnote).foregroundStyle(.secondary) }
+            if requestedIPv6LAN != nil { ProgressView("正在切换并核对状态…") }
+        } header: { Text("LAN IPv6 地址分配") } footer: {
+            Text("DHCPv6 分配地址和 DNS；SLAAC 由设备自动生成地址，DNS 可通过 DHCPv6 或 RDNSS 提供。选择后立即生效，设备可能需要重新连接网络。")
+        }
+    }
+
+    private var ipv6Firewall: some View {
+        let firewall = RouterIPv6Firewall(data: data)
+        return Section("IPv6 防火墙") {
+            if firewall.supported == true, let enabled = firewall.enabled {
+                Toggle("启用 IPv6 防火墙", isOn: Binding(get: { requestedIPv6Firewall ?? enabled }, set: { value in
+                    guard ready, requestedIPv6Firewall == nil, value != enabled else { return }
+                    requestedIPv6Firewall = value
+                    Task {
+                        defer { requestedIPv6Firewall = nil }
+                        do { try await store.apply(firewall.change(enabled: value)); error = nil }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }))
+                .disabled(!ready || requestedIPv6Firewall != nil)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                if requestedIPv6Firewall != nil { ProgressView("正在修改并核对状态…") }
+                Text("关闭后，公网可能直接访问局域网设备的 IPv6 服务，请核对设备自身的访问保护。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                RouterFact(title: "状态", value: firewall.supported == false ? "当前模式不支持切换" : "未取得可修改状态")
             }
         }
+    }
+
+    private func ipv6Address(_ address: RouterIPv6Address, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(address.value).font(.subheadline.monospaced()).textSelection(.enabled)
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
     }
     private var hardware: some View {
         Section("路由器") {
@@ -122,7 +256,7 @@ struct RouterResourceView: View {
     }
     private var mesh: some View {
         Group {
-            Section("主路由") { RouterFact(title: "管理地址", value: store.accessAddress); RouterFact(title: "状态", value: store.fresh ? "已连接" : "待刷新") }
+            Section("主路由") { RouterFact(title: "状态", value: store.fresh ? "已连接" : "待刷新") }
             Section("子路由") {
                 ForEach(data["hyfi"]["connected_ext"].rows, id: \.0) { key, node in
                     VStack(alignment: .leading, spacing: 6) {
@@ -138,7 +272,6 @@ struct RouterResourceView: View {
     private var dhcp: some View {
         Group {
             Section("LAN 与地址分配") {
-                RouterFact(title: "管理地址", value: store.accessAddress)
                 RouterFact(title: "DHCP", value: data["dhcpd"]["udhcpd"]["enable"].enabled ? "已开启" : "已关闭")
                 RouterFact(title: "地址池起点", value: data["dhcpd"]["udhcpd"]["pool_start"].text)
                 RouterFact(title: "地址池终点", value: data["dhcpd"]["udhcpd"]["pool_end"].text)
@@ -200,29 +333,130 @@ struct RouterResourceView: View {
             }
         }
     }
+    private var forwardMappings: [RouterForwardMapping] { RouterForwardMapping.all(data) }
+    private var forwardQuery: String { forwardSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var filteredForwardMappings: [RouterForwardMapping] { forwardMappings.filter { $0.matches(forwardQuery) } }
+    private var forwardWritable: Bool { ready && store.snapshot?.routerMode == true }
     private var forward: some View {
-        Group {
-            Section {
-                if store.snapshot?.routerMode == false { Text("虚拟服务器仅在路由模式可用。").foregroundStyle(.orange) }
-                Button("新增端口映射") { editor = .init(kind: .forward(nil), original: .null) }.disabled(!ready || store.snapshot?.routerMode != true)
-            }
-            Section("手动映射 · \(data["firewall"]["redirect"].array.count)") {
-                ForEach(data["firewall"]["redirect"].rows, id: \.0) { id, row in
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("\(row["proto"].text.uppercased()) · \(row["src_dport_start"].text)–\(row["src_dport_end"].text)").font(.headline)
-                        Text("→ \(row["dest_ip"].text):\(row["dest_port"].text)").font(.caption.monospaced()).textSelection(.enabled)
-                        HStack(spacing: 24) {
-                            Button("编辑") { editor = .init(kind: .forward(id), original: row) }
-                            Button("删除", role: .destructive) {
-                                confirming = .init(resource: .forward, module: "firewall", section: id, table: "redirect", fields: [:], original: row, kind: .delete, requiresRouterMode: true)
-                            }
-                        }.buttonStyle(.borderless).disabled(!ready || store.snapshot?.routerMode != true)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }.alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                forwardSearchField
+                RouterPanel {
+                    RouterMenuRow(title: "新增端口映射", symbol: "plus", separator: false) {
+                        editor = .init(kind: .forward(nil), original: .null)
+                    }
+                }.disabled(!forwardWritable)
+                if let error = error ?? store.errors[resource] { Text(error).font(.footnote).foregroundStyle(.orange) }
+                if store.snapshot?.routerMode == false { Text("虚拟服务器仅在路由模式可用。").font(.footnote).foregroundStyle(.orange) }
+                if store.resources[resource] != nil && !store.freshResources.contains(resource) {
+                    Text("以下为上次读取的信息，请刷新后再修改。").font(.footnote).foregroundStyle(.orange)
                 }
-                if data["firewall"]["redirect"].array.isEmpty { Text("暂无手动映射").foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("手动映射").font(.headline)
+                        Spacer()
+                        Text(store.resources[resource] == nil ? "未读取" : forwardQuery.isEmpty ? "\(forwardMappings.count) 条" : "\(filteredForwardMappings.count) / \(forwardMappings.count) 条")
+                            .font(.caption).foregroundStyle(RouterStyle.muted)
+                    }
+                    RouterPanel {
+                        ForEach(filteredForwardMappings) { mapping in
+                            forwardRow(mapping, separator: mapping.id != filteredForwardMappings.last?.id)
+                        }
+                        if filteredForwardMappings.isEmpty {
+                            VStack(spacing: 8) {
+                                if store.busy && store.resources[resource] == nil { ProgressView("正在读取端口映射…") }
+                                else {
+                                    Text(store.resources[resource] == nil ? "尚未读取端口映射" : forwardQuery.isEmpty ? "还没有端口映射" : "没有匹配的映射").font(.subheadline)
+                                    Text(store.resources[resource] == nil ? "请刷新并核对路由器状态" : forwardQuery.isEmpty ? "点击上方新增端口映射" : "试试端口、IP 地址或协议").font(.caption)
+                                }
+                            }
+                            .foregroundStyle(RouterStyle.muted).frame(maxWidth: .infinity).padding(.vertical, 32)
+                        }
+                    }
+                }
+                Text("外部端口 → 局域网目标地址。\n仅展示手动映射，自动创建的规则请查看 UPnP 映射。")
+                    .font(.caption).foregroundStyle(RouterStyle.muted)
+                if let message = store.message { Text(message).font(.footnote).foregroundStyle(.orange) }
+                if let date = store.resourceDates[resource] {
+                    Text("\(store.freshResources.contains(resource) ? "已核对" : "上次读取") · \(date.formatted(date: .omitted, time: .standard))")
+                        .font(.caption2).foregroundStyle(RouterStyle.muted).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(16).allowsHitTesting(!store.busy)
+        }
+        .background(RouterStyle.background)
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await store.refresh([resource]) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await store.refresh([resource]) } } label: { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("刷新并核对端口映射").disabled(store.busy)
             }
         }
+    }
+    private var forwardSearchField: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("搜索映射").font(.caption).foregroundStyle(RouterStyle.muted)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(RouterStyle.muted).accessibilityHidden(true)
+                    TextField("端口、IP 或协议", text: $forwardSearch).focused($forwardSearchFocused)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("搜索端口、IP 或协议")
+                }.font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { if !store.busy { forwardSearchFocused = true } })
+            if !forwardSearch.isEmpty {
+                Button { forwardSearch = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(RouterStyle.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("清空映射搜索")
+            }
+        }
+        .background(RouterStyle.panel, in: RoundedRectangle(cornerRadius: 12))
+    }
+    private func forwardRow(_ mapping: RouterForwardMapping, separator: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.left.arrow.right").font(.title3).foregroundStyle(RouterStyle.muted)
+                .frame(width: 36, height: 38).background(RouterStyle.fill, in: RoundedRectangle(cornerRadius: 11))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(mapping.externalPorts).font(.subheadline.weight(.medium))
+                        forwardProtocol(mapping.protocolTitle)
+                    }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(mapping.externalPorts).font(.subheadline.weight(.medium))
+                        forwardProtocol(mapping.protocolTitle)
+                    }
+                }
+                Text("→ \(mapping.targetAddress)").font(.caption.monospaced()).textSelection(.enabled)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                Text(mapping.wanTitle).font(.caption).foregroundStyle(RouterStyle.muted)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                Button("编辑映射", systemImage: "square.and.pencil") {
+                    editor = .init(kind: .forward(mapping.id), original: mapping.original)
+                }.disabled(!forwardWritable)
+                Button("复制目标地址", systemImage: "doc.on.doc") { HakoClipboard.copy(mapping.targetAddress) }
+                    .disabled(!mapping.hasTarget)
+                Button("删除映射", systemImage: "trash", role: .destructive) {
+                    confirming = .init(resource: .forward, module: "firewall", section: mapping.id, table: "redirect", fields: [:], original: mapping.original, kind: .delete, requiresRouterMode: true)
+                }.disabled(!forwardWritable)
+            } label: {
+                Image(systemName: "ellipsis").font(.body).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .tint(RouterStyle.text).accessibilityLabel("\(mapping.protocolTitle) 端口 \(mapping.externalPorts) 的映射操作")
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { if separator { Divider().padding(.horizontal, 14) } }
+    }
+    private func forwardProtocol(_ title: String) -> some View {
+        Text(title).font(.caption2).foregroundStyle(RouterStyle.muted)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(RouterStyle.fill, in: RoundedRectangle(cornerRadius: 5))
     }
     private var schedules: some View {
         let reboot = resource == .maintenance, module = reboot ? "reboot_timer" : "time_switch"
@@ -257,12 +491,21 @@ struct RouterResourceView: View {
     }
     private var behavior: some View {
         Group {
-            if let deviceMAC { Section("当前设备") { RouterFact(title: "MAC 地址", value: deviceMAC) } }
+            if let deviceMAC {
+                Section("当前设备") {
+                    RouterFact(title: "MAC 地址", value: deviceMAC)
+                    if data["behave_manage"]["host_rule"] == .array([]) {
+                        RouterFact(title: "规则分配", value: "未分配")
+                        Text("当前设备未应用儿童模式等规则模板。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
             Section("规则模板") {
                 ForEach(data["behave_manage"]["template_rule"].rows, id: \.0) { _, row in
                     VStack(alignment: .leading, spacing: 7) {
                         Text(row["name"].text.isEmpty ? "规则模板" : row["name"].text).font(.headline)
-                        RouterFact(title: "状态", value: row["enable"].enabled ? "已开启" : "已关闭")
+                        RouterFact(title: "模板状态", value: row["enable"].enabled ? "已开启" : "已关闭")
                         RouterFact(title: "网站访问管理", value: row["web_filter_enable"].enabled ? "已开启" : "已关闭")
                         RouterFact(title: "应用访问管理", value: row["appdist_enable"].enabled ? "已开启" : "已关闭")
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -273,7 +516,7 @@ struct RouterResourceView: View {
                 ForEach(data["behave_manage"]["host_rule"].rows, id: \.0) { _, row in RouterFact(title: row["name"].text, value: row["addr"].text) }
                 if data["behave_manage"]["host_rule"].array.isEmpty { Text("暂无设备分配规则").foregroundStyle(.secondary) }
             }
-            Section { Text("此处查看固件规则模板及设备分配。复杂上网时段与应用分类规则请在原厂页面管理。").font(.footnote).foregroundStyle(.secondary) }
+            Section { Text("模板开启后需分配给设备才会应用。此处查看固件规则模板及设备分配；复杂上网时段与应用分类规则请在原厂页面管理。").font(.footnote).foregroundStyle(.secondary) }
         }
     }
     private var advanced: some View {

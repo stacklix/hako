@@ -37,12 +37,13 @@ struct WorkshopConversationVisibility {
 }
 
 enum WorkshopConnectionState: Equatable {
-    case disconnected, connecting, reconnecting, connected
+    case disconnected, connecting, reconnecting, connected, unavailable
 
     var beginningRequest: Self { self == .connected ? .connected : (self == .reconnecting ? .reconnecting : .connecting) }
-    func forConversation(verified: Bool, needsRecovery: Bool, checking: Bool = false) -> Self {
+    func forConversation(verified: Bool, needsRecovery: Bool, checking: Bool = false, unavailable: Bool = false) -> Self {
         if checking, !needsRecovery, self == .reconnecting || self == .disconnected { return .connecting }
         guard self == .connected else { return self }
+        if unavailable { return .unavailable }
         if needsRecovery { return .reconnecting }
         return verified ? .connected : .connecting
     }
@@ -53,6 +54,7 @@ enum WorkshopConnectionState: Equatable {
         case .connecting: "正在确认会话同步状态"
         case .reconnecting: "会话同步尚未恢复"
         case .connected: "会话同步正常"
+        case .unavailable: "电脑已连接，会话未就绪"
         }
     }
 
@@ -62,6 +64,7 @@ enum WorkshopConnectionState: Equatable {
         case .connecting: "正在连接电脑"
         case .reconnecting: "正在恢复连接"
         case .connected: "电脑已连接"
+        case .unavailable: "电脑已连接，会话未就绪"
         }
     }
 
@@ -411,6 +414,39 @@ struct WorkshopListSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+enum WorkshopTranscriptOrder {
+    static func isTimedItem(_ entry: WorkshopEntry) -> Bool {
+        guard let turn = entry.turnId, !turn.isEmpty,
+              let started = entry.startedAtMs, (1...253_402_300_799_999).contains(started),
+              entry.plan == nil, entry.agents == nil else { return false }
+        return !["turn", "followup", "notice", "plan", "subagents", "subagentGroup"].contains(entry.kind)
+    }
+
+    static func ordered(_ entries: [WorkshopEntry]) -> [WorkshopEntry] {
+        // Native history can move an item to its completion position. Restore
+        // start order across the entire loaded turn, not individual pages.
+        // Untimed/structural rows keep their slots, as do all other turns.
+        var slots: [String: [Int]] = [:]
+        for index in entries.indices where isTimedItem(entries[index]) {
+            slots[entries[index].turnId!, default: []].append(index)
+        }
+        var result = entries
+        for indices in slots.values where indices.count > 1 {
+            guard zip(indices, indices.dropFirst()).contains(where: {
+                entries[$0.0].startedAtMs! > entries[$0.1].startedAtMs!
+            }) else { continue }
+            let sorted = indices.sorted {
+                let left = entries[$0].startedAtMs!, right = entries[$1].startedAtMs!
+                return left == right ? $0 < $1 : left < right
+            }
+            for (destination, source) in zip(indices, sorted) where destination != source {
+                result[destination] = entries[source]
+            }
+        }
+        return result
+    }
+}
+
 struct WorkshopTurn: Codable, Equatable, Sendable {
     let id: String
     let state: String
@@ -434,7 +470,7 @@ struct WorkshopTurn: Codable, Equatable, Sendable {
     static func footers(in entries: [WorkshopEntry]) -> [String: Self] {
         var turns: [String: Self] = [:]
         var replies: [String: String] = [:]
-        for entry in entries {
+        for entry in WorkshopTranscriptOrder.ordered(entries) {
             if let turn = entry.turn, turn.id == entry.turnId,
                turns[turn.id]?.state != "completed" || turn.state == "completed" { turns[turn.id] = turn }
             if entry.role == "assistant", entry.kind != "imageGeneration", let id = entry.turnId,
@@ -611,7 +647,9 @@ struct WorkshopEntry: Codable, Identifiable, Equatable, Sendable {
         guard id == previous.id, turnId == nil || previous.turnId == nil || turnId == previous.turnId else { return self }
         var result = self
         result.turnId = turnId ?? previous.turnId
-        result.startedAtMs = startedAtMs ?? previous.startedAtMs
+        // Completion/history updates may report a different start. A known
+        // item keeps its first observed start and therefore its timeline slot.
+        result.startedAtMs = previous.startedAtMs ?? startedAtMs
         result.completedAtMs = completedAtMs ?? previous.completedAtMs
         result.turn = previous.turn?.state == "completed" && turn?.state != "completed" ? previous.turn : (turn ?? previous.turn)
         if let agents, let old = previous.agents {
@@ -816,6 +854,7 @@ struct WorkshopOperation: Codable, Equatable, Sendable {
     var generation: WorkshopGenerationSettings { .init(model: model, reasoningEffort: reasoningEffort) }
     var active: Bool { ["starting", "running", "waiting", "stopping", "finishing"].contains(state) }
     var resultUnconfirmed: Bool { state == "unknown" }
+    var failedToStart: Bool { state == "failed" && turnId == nil }
     var unconfirmedNoticeID: String? { resultUnconfirmed ? "error-" + id : nil }
 
     func errorCardMessage(_ error: String?) -> String? {
@@ -1223,6 +1262,11 @@ struct WorkshopLocalSessions: Equatable {
             guard receipt.agentId == agentId,
                   let application = applications.first(where: { $0.id == receipt.applicationId }) else { continue }
             let index = result.firstIndex { $0.id == receipt.threadId || $0.operationId == receipt.id }
+            // Only the catalog decides membership for existing threads. Local
+            // receipts may update a row, but even an outstanding send cannot
+            // recreate a thread archived on the computer. New threads retain
+            // their placeholder until the catalog acknowledges creation.
+            if index == nil, receipt.originalThreadId != nil { continue }
             let remote = index.map { result[$0] }
             if let remote, acknowledges(remote, activity: activity) { continue }
             let local = WorkshopSession(id: receipt.threadId ?? remote?.id ?? "pending-" + receipt.id, title: remote?.title ?? receipt.displayTitle,

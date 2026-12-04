@@ -1,7 +1,7 @@
 import Foundation
 
 enum RemoteNotificationDestination: Hashable {
-    case settings, codeWorkshop
+    case builds, codeWorkshop
 }
 
 enum RemoteNotificationPolicy {
@@ -15,7 +15,7 @@ enum RemoteNotificationPolicy {
         guard defaultAction else { return nil }
         switch info["type"] as? String {
         case "workshop_terminal", "workshop_question": return .codeWorkshop
-        case "build_completed": return .settings
+        case "build_completed", "build_result": return .builds
         default: return nil
         }
     }

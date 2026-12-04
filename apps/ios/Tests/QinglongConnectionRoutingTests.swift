@@ -17,7 +17,7 @@ extension QinglongTests {
                                 localAddress: hasLocal ? "http://192.168.0.2:5700" : nil,
                                 localHeaders: [.init(name: "X-Service", value: "local-only")], localUsesProxy: useProxy, publicEnabled: enabled)
                             let effectivePublic = enabled ?? hasPublic
-                            if effectivePublic && !hasPublic || !effectivePublic && !hasLocal || useProxy && !hasLocal {
+                            if !effectivePublic && !hasLocal || useProxy && !hasLocal {
                                 do { _ = try connection.normalized(); fatalError("Invalid route configuration accepted") } catch is QinglongFailure { }
                                 continue
                             }

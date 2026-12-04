@@ -59,6 +59,44 @@ private final class Counter: @unchecked Sendable {
                      "A turn event reveals exactly one footer without becoming a visible tool record")
         let cachedTurn = WorkshopTranscriptLayout.initial(entries: [progressReply, finalReply, turnEvent], followups: [], revision: 3)
         precondition(cachedTurn.turnFooters == finishedTurn.turnFooters)
+        do {
+            // Both the final tool and an earlier assistant item may be emitted
+            // after the final reply in native completion-ordered history.
+            let timelineTurn = WorkshopTurn(id: "timeline-round", state: "completed", startedAt: 1,
+                completedAt: 6, durationMs: 5000)
+            let prompt = WorkshopEntry(kind: "item", id: "timeline-user", text: "start", role: "user", state: "",
+                truncated: false, turnId: timelineTurn.id, startedAtMs: 1000)
+            let final = WorkshopEntry(kind: "item", id: "timeline-final", text: "Done", role: "assistant", state: "",
+                truncated: false, turnId: timelineTurn.id, startedAtMs: 4000, completedAtMs: 4500, turn: timelineTurn)
+            let progress = WorkshopEntry(kind: "item", id: "timeline-progress", text: "Checking", role: "assistant", state: "",
+                truncated: false, turnId: timelineTurn.id, startedAtMs: 2000, completedAtMs: 4800, turn: timelineTurn)
+            let command = WorkshopEntry(kind: "commandExecution", id: "timeline-command", text: "build", role: "",
+                state: "completed", truncated: false, turnId: timelineTurn.id, startedAtMs: 3000, completedAtMs: 5000,
+                turn: timelineTurn)
+            let child = WorkshopEntry(kind: "subagents", id: "timeline-child", text: "", role: "", state: "",
+                truncated: false, turnId: timelineTurn.id, agents: [activity])
+            let boundary = WorkshopEntry(kind: "turn", id: "timeline-boundary", text: "", role: "", state: "completed",
+                truncated: false, turnId: timelineTurn.id, turn: timelineTurn)
+            let queued = WorkshopEntry(kind: "followup", id: "timeline-queued", text: "next", role: "user", state: "queued",
+                truncated: false, turnId: timelineTurn.id, startedAtMs: 500)
+            let source = [prompt, final, child, progress, command, boundary, queued]
+            let expectedIDs = [prompt.id, progress.id, "agents-" + timelineTurn.id, command.id, final.id]
+            let initial = WorkshopTranscriptLayout.initial(entries: source, followups: [], revision: 1)
+            let renderer = WorkshopTranscriptRenderer()
+            let rendered = await renderer.render(entries: source, followups: [], artifacts: [], projectPath: "/project", revision: 1)
+            precondition(initial.groups.flatMap(\.entries).map(\.id) == expectedIDs &&
+                rendered.groups.flatMap(\.entries).map(\.id) == expectedIDs,
+                "Cached first frame and full rendering must put the long command before the final reply and preserve the child anchor")
+            precondition(initial.turnFooters == [final.id: timelineTurn] && rendered.turnFooters == initial.turnFooters,
+                "The completion footer must belong to the last assistant in start order, never a late-completed earlier reply")
+            precondition(initial.queued == [queued] && rendered.queued == initial.queued)
+            precondition(initial.agentGroups == rendered.agentGroups && rendered.agentGroups.count == 1)
+            precondition(rendered.groups.first(where: { $0.isRecords })?.entries.map(\.id) == [command.id],
+                "Tool grouping must consume the normalized timeline instead of leaving a trailing group after completion")
+            let replayed = await renderer.render(entries: source, followups: [], artifacts: [], projectPath: "/project", revision: 2)
+            precondition(replayed.groups == rendered.groups && replayed.turnFooters == rendered.turnFooters,
+                "Metadata replay must not revert normalized message order or footer ownership")
+        }
         let question = WorkshopAsyncQuestion(title: "如何更新？", options: ["立即更新"])
         let questionEntry = WorkshopEntry(kind: "item", id: "question", text: "请选择", role: "assistant", state: "",
             truncated: false, questions: [question])

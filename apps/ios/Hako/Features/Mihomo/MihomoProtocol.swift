@@ -90,6 +90,17 @@ struct MihomoEndpoint: Codable, Equatable, Sendable {
 struct MihomoConnection: Codable, Equatable, Identifiable, Sendable {
     var id = UUID().uuidString
     var name = "我的 Mihomo"
+    var routeInstanceID: String?
+    var routeOwner: String { "mihomo:" + id }
+    func routeIdentity(_ service: String) -> HakoRouteIdentity {
+        HakoRouteIdentity(application: .init(id: "mihomo", name: "Mihomo 管理"),
+            service: .init(id: service, name: service == "core" ? "内核 API" : "配置管理 API"),
+            instance: .init(id: routeInstanceID ?? "", name: name), includesServiceID: true,
+            serviceOrder: service == "core" ? 0 : 1)
+    }
+    func routeDefinitions() throws -> [HakoRouteApplication] {
+        try ["core", "control"].map { try routeIdentity($0).definition(iconAsset: "MihomoIcon") }
+    }
     var secret = ""
     var controlToken = ""
     var publicEnabled = false
@@ -100,13 +111,20 @@ struct MihomoConnection: Codable, Equatable, Identifiable, Sendable {
     func normalized() throws -> Self {
         var value = self
         value.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.routeInstanceID = routeInstanceID?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.name.isEmpty else { throw MihomoFailure(message: "请填写实例名称。") }
         for token in [secret, controlToken] {
             guard !token.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
                 throw MihomoFailure(message: "凭据不能包含换行或控制字符。")
             }
         }
-        if publicEnabled { value.internet = try internet.normalized(allowHTTP: allowHTTP) }
+        if publicEnabled {
+            if internet.configured { value.internet = try internet.normalized(allowHTTP: allowHTTP) }
+            else {
+                value.internet.coreHTTP = try internet.coreHTTP.normalized()
+                value.internet.controlHTTP = try internet.controlHTTP.normalized()
+            }
+        }
         if local.configured { value.local = try local.normalized(allowHTTP: allowHTTP) }
         guard publicEnabled || local.configured else { throw MihomoFailure(message: "请配置公网或内网的两组 API 地址。") }
         guard !localUsesProxy || local.configured else { throw MihomoFailure(message: "使用代理前请填写内网地址。") }

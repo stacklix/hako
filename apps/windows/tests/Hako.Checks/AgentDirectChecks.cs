@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +14,7 @@ using Hako.Platform;
 internal static class AgentDirectChecks
 {
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
-    private static async Task<JsonElement> Receive(ClientWebSocket socket)
+    private static async Task<JsonElement> Receive(WebSocket socket)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         using var bytes = new MemoryStream();
@@ -26,7 +27,7 @@ internal static class AgentDirectChecks
             if (frame.EndOfMessage) return JsonDocument.Parse(bytes.ToArray()).RootElement.Clone();
         }
     }
-    private static async Task Send(ClientWebSocket socket, object value)
+    private static async Task Send(WebSocket socket, object value)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, WorkshopProtocol.Json);
         await socket.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
@@ -35,7 +36,8 @@ internal static class AgentDirectChecks
     {
         var socket = new ClientWebSocket();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}{path}"), timeout.Token);
+        try { await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}{path}"), timeout.Token); }
+        catch { socket.Dispose(); throw; }
         Check((await Receive(socket)).GetProperty("kind").GetString() == "welcome", "Direct handshake did not become ready");
         return socket;
     }
@@ -56,8 +58,150 @@ internal static class AgentDirectChecks
             catch (HttpRequestException) { }
         }
     }
+    private static async Task CheckHandshakeLogs(int port, string directory)
+    {
+        const string secret = "direct-log-sensitive-value";
+        var cases = new (string Reason, string Request)[] {
+            ("origin_not_allowed", $"GET /health HTTP/1.1\r\nHost: localhost\r\nOrigin: https://example.org\r\nAuthorization: Bearer {secret}\r\nX-App-Token: {secret}\r\nCookie: session={secret}\r\nX-Api-Key: {secret}\r\nX-Hako-Command: {secret}\r\n\r\n"),
+            ("duplicate_header", $"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Custom-Diagnostic: {secret}\r\nX-Custom-Diagnostic: {secret}\r\n\r\n"),
+            ("duplicate_header", $"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: {secret}\r\nx-forwarded-for: {secret}\r\n\r\n"),
+            ("duplicate_header", "GET /health HTTP/1.1\r\nHost: localhost\r\nhost: localhost\r\n\r\n"),
+            ("duplicate_header", "GET /health HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\ncontent-length: 0\r\n\r\n"),
+            ("duplicate_header", $"GET /health HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {secret}\r\nauthorization: Bearer {secret}\r\n\r\n"),
+            ("duplicate_header", $"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Hako-Command: {secret}\r\nx-hako-command: {secret}\r\n\r\n"),
+            ("duplicate_header", $"GET /workshop/v1 HTTP/1.1\r\nHost: localhost\r\nSec-WebSocket-Key: {secret}\r\nsec-websocket-key: {secret}\r\n\r\n"),
+            ("unsupported_http_version", $"GET /health {secret}\r\nHost: localhost\r\n\r\n"),
+            ("unsupported_http_method", $"{secret} /health HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            ("host_missing", "GET /health HTTP/1.1\r\nAccept: */*\r\n\r\n"),
+            ("malformed_header", $"GET /health HTTP/1.1\r\nHost: localhost\r\n{secret}\r\n\r\n"),
+            ("websocket_upgrade_missing", $"GET /{secret}?token={secret} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            ("connection_upgrade_missing", "GET /workshop/v1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\r\n"),
+            ("websocket_version_invalid", "GET /workshop/v1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 12\r\n\r\n"),
+            ("websocket_key_invalid", $"GET /workshop/v1 HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {secret}\r\n\r\n")
+        };
+        foreach (var test in cases)
+        {
+            using var client = new TcpClient();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+            var stream = client.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(test.Request), timeout.Token);
+            try { Check(await stream.ReadAsync(new byte[1], timeout.Token) == 0, "Rejected handshake returned application data"); }
+            catch (IOException) { }
+        }
+        var path = Path.Combine(directory, "logs", "workshop-local-connection.jsonl");
+        // The connection's final log write can follow the socket close.
+        string text = "";
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            text = File.ReadAllText(path);
+            if (text.Contains("\"reason\":\"websocket_key_invalid\"")) break;
+            await Task.Delay(10);
+        }
+        Check(!text.Contains(secret), "Local connection logs leaked a credential, arbitrary header name, URL, method or version");
+        var reasons = new System.Collections.Generic.HashSet<string>();
+        var duplicateHeaders = new System.Collections.Generic.HashSet<string>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using var document = JsonDocument.Parse(line);
+            var row = document.RootElement;
+            if (row.GetProperty("event").GetString() != "rejected") continue;
+            if (row.GetProperty("reason").GetString() is not { } reason) continue;
+            reasons.Add(reason);
+            Check(row.GetProperty("peerAddress").GetString() == "127.0.0.1" && row.GetProperty("localPort").GetInt32() == port
+                && row.GetProperty("connectionId").GetString()?.Length == 32 && row.GetProperty("stage").GetString() == "http",
+                "Handshake rejection lost connection identity, peer or failure stage");
+            if (reason == "duplicate_header")
+            {
+                var header = row.GetProperty("header").GetString()!;
+                Check(header is "x-custom-diagnostic" or "x-forwarded-for" or "host" or "content-length"
+                    or "authorization" or "x-hako-command" or "sec-websocket-key", "Duplicate header name was not retained");
+                duplicateHeaders.Add(header);
+                var entries = row.GetProperty("requestHeaders");
+                var count = 0;
+                foreach (var entry in entries.EnumerateArray())
+                    if (entry.GetProperty("Name").GetString() == header) count++;
+                Check(count == 2, "Duplicate header snapshot was collapsed");
+            }
+            if (reason == "origin_not_allowed")
+            {
+                var credentials = 0;
+                foreach (var entry in row.GetProperty("requestHeaders").EnumerateArray())
+                {
+                    var name = entry.GetProperty("Name").GetString();
+                    if (name is "authorization" or "x-app-token" or "cookie" or "x-api-key" or "x-hako-command")
+                    {
+                        credentials++;
+                        Check(entry.GetProperty("Value").GetString() == "[REDACTED]", "Credential header value was logged");
+                    }
+                }
+                Check(credentials == 5, "Header snapshot lost credential field names");
+            }
+        }
+        foreach (var test in cases) Check(reasons.Contains(test.Reason), "Missing handshake rejection reason: " + test.Reason);
+        Check(duplicateHeaders.SetEquals(["x-custom-diagnostic", "x-forwarded-for", "host", "content-length",
+            "authorization", "x-hako-command", "sec-websocket-key"]), "Duplicate singleton/credential headers were accepted or lost their diagnostic identity");
+    }
+    private static async Task CheckRepeatedVia(int port, string directory)
+    {
+        const string headers = "Host: localhost\r\nVia: 1.1 Caddy\r\nvia: 1.1 Caddy\r\n";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using (var client = new TcpClient())
+        {
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+            var stream = client.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /health HTTP/1.1\r\n" + headers + "\r\n"), timeout.Token);
+            using var response = new MemoryStream();
+            await stream.CopyToAsync(response, timeout.Token);
+            var text = Encoding.ASCII.GetString(response.ToArray());
+            Check(text.StartsWith("HTTP/1.1 200 OK\r\n", StringComparison.Ordinal) && text.EndsWith("{\"status\":\"ok\"}", StringComparison.Ordinal),
+                "Proxy chain with repeated Via headers broke HTTP health");
+        }
+        using (var client = new TcpClient())
+        {
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+            var stream = client.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /workshop/v1 HTTP/1.1\r\n" + headers
+                + "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), timeout.Token);
+            using var response = new MemoryStream();
+            var one = new byte[1];
+            while (response.Length < 8192)
+            {
+                Check(await stream.ReadAsync(one, timeout.Token) == 1, "Proxy-chain WebSocket handshake closed without upgrading");
+                response.WriteByte(one[0]);
+                var bytes = response.GetBuffer(); var length = (int)response.Length;
+                if (length >= 4 && bytes[length - 4] == 13 && bytes[length - 3] == 10 && bytes[length - 2] == 13 && bytes[length - 1] == 10) break;
+            }
+            Check(Encoding.ASCII.GetString(response.ToArray()).StartsWith("HTTP/1.1 101 Switching Protocols\r\n", StringComparison.Ordinal),
+                "Repeated Via headers broke WebSocket upgrade");
+            using var socket = WebSocket.CreateFromStream(stream, false, null, TimeSpan.FromSeconds(15));
+            Check((await Receive(socket)).GetProperty("kind").GetString() == "welcome", "Proxy-chain socket did not receive welcome");
+            await Send(socket, new { kind = "call", id = "proxy-chain", method = "computers.list", @params = new { } });
+            var result = await Receive(socket);
+            Check(result.GetProperty("id").GetString() == "proxy-chain" && result.GetProperty("kind").GetString() == "result",
+                "Proxy-chain WebSocket did not exchange requests and results");
+        }
+        var log = File.ReadAllText(Path.Combine(directory, "logs", "workshop-local-connection.jsonl"));
+        var snapshots = 0;
+        foreach (var line in log.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using var document = JsonDocument.Parse(line);
+            var row = document.RootElement;
+            if (row.GetProperty("event").GetString() is not ("http_completed" or "upgraded")) continue;
+            var viaCount = 0;
+            foreach (var header in row.GetProperty("requestHeaders").EnumerateArray())
+                if (header.GetProperty("Name").GetString() == "via") viaCount++;
+            if (viaCount == 2) snapshots++;
+        }
+        Check(snapshots == 2, "Successful proxy-chain logs lost repeated Via entries");
+    }
     public static async Task RunAsync()
     {
+        Check(WorkshopRegistration.ParseBindAddress(null).Equals(IPAddress.IPv6Any)
+            && WorkshopRegistration.ParseBindAddress(" 127.0.0.1 ").Equals(IPAddress.Loopback)
+            && WorkshopRegistration.ParseBindAddress("192.168.0.10").Equals(IPAddress.Parse("192.168.0.10")), "Direct bind addresses were not parsed correctly");
+        try { WorkshopRegistration.ParseBindAddress("invalid-host"); throw new Exception("Invalid bind address was accepted"); }
+        catch (ArgumentException) { }
         Check(WorkshopRegistration.IsRemoteNdis("Remote NDIS based Internet Sharing Device")
             && WorkshopRegistration.IsRemoteNdis("remote ndis compatible device")
             && WorkshopRegistration.IsRemoteNdis("USB RNDIS Adapter"), "Remote NDIS sharing adapters must be excluded from Workshop discovery");
@@ -75,9 +219,29 @@ internal static class AgentDirectChecks
         try
         {
             await using var dispatcher = new WorkshopDispatcher(directory);
-            await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory);
+            await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, bindAddress: IPAddress.IPv6Any, profileDirectory: directory);
             using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
+            await using var deviceDispatcher = new AgentDispatcher(new SystemMetrics());
+            var endpoint = new AgentLanEndpoint(deviceDispatcher);
+            await using (var devices = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, lan: endpoint, deviceOnly: true, bindAddress: IPAddress.IPv6Any))
+            {
+                try { using var denied = await Open(devices.Port, "/workshop/v1"); throw new Exception("Device port accepted a Workshop socket"); }
+                catch (WebSocketException) { }
+                using (var rejected = await http.PostAsync($"http://127.0.0.1:{server.Port}/agent/v1/query", new StringContent("{}")))
+                    Check(rejected.StatusCode == HttpStatusCode.NotFound, "Workshop port exposed the device query endpoint");
+                await CheckHealth(http, $"http://127.0.0.1:{devices.Port}");
+            }
+            try { new AgentSettings(DirectPort: 8005, DevicePort: 8005).ValidateDirectPort(); throw new Exception("Shared device/workshop port accepted"); }
+            catch (ArgumentException) { }
+            await using (var ipv4 = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, bindAddress: IPAddress.Loopback))
+            {
+                await CheckHealth(http, $"http://127.0.0.1:{ipv4.Port}");
+                try { using var response = await http.GetAsync($"http://[::1]:{ipv4.Port}/health"); throw new Exception("IPv4-only listener accepted IPv6"); }
+                catch (HttpRequestException) { }
+            }
             var origin = $"http://127.0.0.1:{server.Port}";
+            await CheckHandshakeLogs(server.Port, directory);
+            await CheckRepeatedVia(server.Port, directory);
             await CheckHealth(http, origin);
             await CheckHealth(http, $"http://[::1]:{server.Port}");
             await CheckRejected(http, new HttpRequestMessage(HttpMethod.Get, origin + "/"));
@@ -152,7 +316,7 @@ internal static class AgentDirectChecks
             try { await browser.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/workshop/v1"), CancellationToken.None); throw new Exception("Browser origin accepted"); }
             catch (WebSocketException) { }
             Check(!WorkshopLocalServer.IsLANPeer(IPAddress.Parse("8.8.8.8")) && !WorkshopLocalServer.IsLANPeer(IPAddress.Parse("2001:4860:4860::8888")), "Non-LAN peers allowed");
-            await using var protectedServer = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, "fixture-credential");
+            await using var protectedServer = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, "fixture-credential", bindAddress: IPAddress.IPv6Any);
             var protectedOrigin = $"http://127.0.0.1:{protectedServer.Port}";
             await CheckRejected(http, new HttpRequestMessage(HttpMethod.Get, protectedOrigin + "/health"));
             var incorrect = new HttpRequestMessage(HttpMethod.Get, protectedOrigin + "/health");
@@ -164,6 +328,10 @@ internal static class AgentDirectChecks
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await protectedSocket.ConnectAsync(new Uri($"ws://127.0.0.1:{protectedServer.Port}/workshop/v1"), timeout.Token);
             Check((await Receive(protectedSocket)).GetProperty("kind").GetString() == "welcome", "Credentialed WebSocket upgrade failed after health routing");
+            var localLog = File.ReadAllText(Path.Combine(directory, "logs", "workshop-local-connection.jsonl"));
+            Check(localLog.Contains("\"event\":\"http_completed\"") && localLog.Contains("\"httpStatus\":200")
+                && localLog.Contains("\"event\":\"upgraded\"") && localLog.Contains("\"httpStatus\":101")
+                && localLog.Contains("\"event\":\"ready\""), "Successful HTTP and WebSocket handshakes were not logged");
         }
         finally { Directory.Delete(directory, true); }
         foreach (var value in new[] { "-1", "65536", "abc" })

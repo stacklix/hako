@@ -51,7 +51,7 @@ internal sealed class AgentVersions(string profile, Func<CancellationToken, Task
             var assembly = typeof(AgentConnection).Assembly;
             snapshot = new(ServerCompatibility.AgentVersion,
                 assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? ServerCompatibility.AgentVersion,
-                ServerCompatibility.MinimumServerVersion, release?.Version, release?.BuildId, DateTimeOffset.UtcNow, state);
+                "0.0.0", release?.Version, release?.BuildId, DateTimeOffset.UtcNow, state);
             expires = snapshot.LatestCheckedAt.AddSeconds(state == "unavailable" ? 30 : 300);
             return snapshot;
         }

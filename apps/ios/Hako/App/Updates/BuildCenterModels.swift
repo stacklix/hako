@@ -1,0 +1,142 @@
+import Foundation
+
+enum BuildCenterSource: String, Codable, CaseIterable, Identifiable, Sendable {
+    case service, github
+    var id: String { rawValue }
+}
+
+struct BuildCenterGitHubWorkflow: Identifiable, Sendable {
+    let name: String
+    let file: String
+    var id: String { file }
+}
+
+struct BuildServiceConnection: Codable, Hashable, Sendable {
+    var name = ""
+    var publicURL = ""
+    var localURL = ""
+
+    var isEmpty: Bool { [name, publicURL, localURL].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    var isConfigured: Bool { !isEmpty && validationMessage == nil }
+    var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "构建服务" : name }
+
+    var validationMessage: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写服务显示名称。" }
+        if Self.webURL(publicURL) == nil { return "公网服务地址须为不含凭据、参数或片段的 HTTPS 地址。" }
+        if !localURL.isEmpty && Self.webURL(localURL, allowHTTP: true) == nil { return "局域网服务地址须为有效的 HTTP 或 HTTPS 地址。" }
+        return nil
+    }
+
+    static func webURL(_ text: String, allowHTTP: Bool = false) -> URL? {
+        guard let parts = URLComponents(string: text), let host = parts.host, !host.isEmpty,
+              parts.scheme == "https" || (allowHTTP && parts.scheme == "http"),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
+        return parts.url
+    }
+
+    func appURL(_ identifier: String, local: Bool = false) -> URL? {
+        guard BuildCenterApplication.matches(identifier, "[a-z0-9]+(?:-[a-z0-9]+)*"),
+              let base = Self.webURL(local ? localURL : publicURL, allowHTTP: local) else { return nil }
+        return base.appendingPathComponent(identifier, isDirectory: true)
+    }
+
+    func matches(_ url: String) -> Bool {
+        guard let lhs = Self.webURL(publicURL), let rhs = Self.webURL(url) else { return false }
+        return lhs.appendingPathComponent("").absoluteString == rhs.appendingPathComponent("").absoluteString
+    }
+}
+
+struct BuildCenterApplication: Codable, Hashable, Identifiable, Sendable {
+    static let maximumIconBytes = 4096
+    var id = UUID().uuidString
+    var name = ""
+    var bundleID = ""
+    var iconData: Data?
+    var serviceEnabled = true
+    var serviceAppID = ""
+    var githubEnabled = false
+    var githubRepository = ""
+    var githubBranch = "master"
+    var githubWorkflow = "ios.yml"
+    var githubReleaseURL = ""
+
+    static let builtinID = "hako"
+    static var hako: Self {
+        var app = Self()
+        app.id = builtinID; app.name = "Hako"; app.bundleID = "me.stackli.hako"; app.serviceAppID = "hako"
+        app.githubEnabled = true; app.githubRepository = "stacklix/hako"
+        app.githubReleaseURL = "https://stacklix.github.io/hako/"
+        return app
+    }
+    var isBuiltin: Bool { id == Self.builtinID }
+    var githubWorkflows: [BuildCenterGitHubWorkflow] {
+        if isBuiltin {
+            return [.init(name: "Hako", file: "ios.yml"), .init(name: "Sora", file: "server.yml"),
+                    .init(name: "Kage", file: "windows.yml"), .init(name: "Nami", file: "android.yml")]
+        }
+        return [.init(name: name, file: githubWorkflow)]
+    }
+    var sources: [BuildCenterSource] { BuildCenterSource.allCases.filter { $0 == .service ? serviceEnabled : githubEnabled } }
+    func releaseURL(_ source: BuildCenterSource, connection: BuildServiceConnection) -> URL? {
+        source == .service ? connection.appURL(serviceAppID) : BuildServiceConnection.webURL(githubReleaseURL)
+    }
+    var workflowURL: URL? {
+        URL(string: "https://github.com/\(githubRepository)/actions/workflows/\(githubWorkflow)")
+    }
+    static func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+    }
+    var validationMessage: String? {
+        if let iconData, iconData.count > Self.maximumIconBytes { return "应用图标过大，请重新选择图片。" }
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写应用名称。" }
+        if !Self.matches(bundleID, #"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"#) { return "请填写有效的 Bundle ID。" }
+        if sources.isEmpty { return "请至少启用一种构建来源。" }
+        if serviceEnabled && !Self.matches(serviceAppID, "[a-z0-9]+(?:-[a-z0-9]+)*") { return "应用标识只能包含小写字母、数字和连字符。" }
+        if githubEnabled {
+            if !Self.matches(githubRepository, "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+") { return "GitHub 仓库格式为 owner/repository。" }
+            if githubBranch.isEmpty || githubBranch.contains(where: { $0.isWhitespace || $0.isNewline }) { return "请填写有效分支。" }
+            if !Self.matches(githubWorkflow, "[A-Za-z0-9_.-]+\\.ya?ml") { return "请填写工作流文件名，例如 ios.yml。" }
+            if !githubReleaseURL.isEmpty && BuildServiceConnection.webURL(githubReleaseURL) == nil { return "发布页须为有效的 HTTPS 地址。" }
+        }
+        return nil
+    }
+}
+
+struct BuildCenterConfiguration: Codable, Hashable, Sendable {
+    static let storageKey = "hako.buildCenter.configuration"
+    var connection = BuildServiceConnection()
+    var applications: [BuildCenterApplication] = []
+    var validationMessage: String? {
+        if !connection.isEmpty, let message = connection.validationMessage { return message }
+        if applications.contains(where: { $0.isBuiltin || UUID(uuidString: $0.id) == nil }) { return "Hako 为内置应用，无需添加或编辑。" }
+        if Set(applications.map(\.id)).count != applications.count { return "应用标识重复。" }
+        let bundles = applications.map(\.bundleID) + [BuildCenterApplication.hako.bundleID]
+        if Set(bundles).count != bundles.count { return "已添加相同 Bundle ID 的应用。" }
+        let serviceIDs = applications.filter(\.serviceEnabled).map(\.serviceAppID) + [BuildCenterApplication.hako.serviceAppID]
+        if Set(serviceIDs).count != serviceIDs.count { return "已添加相同构建服务应用标识的应用。" }
+        return applications.compactMap(\.validationMessage).first
+    }
+}
+
+struct BuildCenterNotice: Hashable, Identifiable, Sendable {
+    let appID: String
+    let taskID: String
+    let name: String
+    let bundleID: String
+    let sourceURL: String
+    var id: String { sourceURL + "/" + appID + "/" + taskID }
+
+    init?(_ info: [AnyHashable: Any]) {
+        guard let app = info["appId"] as? String, BuildCenterApplication.matches(app, "[a-z0-9]+(?:-[a-z0-9]+)*"),
+              let task = info["taskId"] as? String, BuildCenterApplication.matches(task, "[0-9a-f]{32}"),
+              let source = info["sourceURL"] as? String, BuildServiceConnection.webURL(source) != nil else { return nil }
+        appID = app; taskID = task; sourceURL = source
+        name = info["appName"] as? String ?? app
+        bundleID = info["bundleId"] as? String ?? ""
+    }
+    var application: BuildCenterApplication {
+        var app = BuildCenterApplication()
+        app.name = name; app.bundleID = bundleID; app.serviceAppID = appID
+        return app
+    }
+}

@@ -222,14 +222,8 @@ private struct ConsoleWebLoginConfirmation: View {
                 Text(request.origin).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Divider()
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(ipLabel).font(.caption).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Text(request.clientIP ?? "未知（请更新服务器）").font(.subheadline).textSelection(.enabled)
-                }
-                detail(ipLabel, value: request.clientIP ?? "未知（请更新服务器）")
-            }
+            HakoAdaptiveValueRow(title: ipLabel, value: request.clientIP ?? "未知（请更新服务器）")
+                .font(.subheadline)
             if request.isApplication {
                 Divider()
                 detail("应用", value: request.application ?? "")

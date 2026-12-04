@@ -78,6 +78,81 @@ import Foundation
         precondition(generated.contains(#"`literal\slash"quote`"#), "Token characters must remain literal")
         precondition(generated.hasPrefix(empty.prefix) && generated.hasSuffix(empty.suffix), "Keep unmanaged bytes including CRLF")
         let document = try CaddyProxyDocument(source: generated)
+        let trustedBlock = """
+            servers :6000 {
+                trusted_proxies static 192.0.2.3/32
+                trusted_proxies_strict
+                client_ip_headers X-Forwarded-For
+            }
+        """
+        // Read a hand-edited file, rather than only testing generated fixtures.
+        let generatedTrustedBlock = "\tservers \":6000\" {\n\t\ttrusted_proxies static 192.0.2.3/32\n\t\ttrusted_proxies_strict\n\t\tclient_ip_headers X-Forwarded-For\n\t}"
+        precondition(!generated.contains("trusted_proxies"), "Unconfigured files must not gain trusted proxy settings")
+        precondition(document.configuration.effectiveTrustedProxyServers.isEmpty)
+        let expectedTrust = [CaddyTrustedProxyServer(listen: ":6000", ranges: ["192.0.2.3/32"], strict: true, clientIPHeaders: ["X-Forwarded-For"])]
+        var configured = config; configured.trustedProxyServers = expectedTrust
+        let explicitlyConfigured = try empty.generated(configured)
+        precondition(explicitlyConfigured.contains(generatedTrustedBlock))
+        let withTrusted = explicitlyConfigured.replacingOccurrences(of: generatedTrustedBlock, with: trustedBlock)
+        let trustedDocument = try CaddyProxyDocument(source: withTrusted)
+        precondition(trustedDocument.configuration.trustedProxyServers == expectedTrust)
+        var manualTrust = CaddyTrustedProxyDraft(expectedTrust[0])
+        manualTrust.listen = " :6000 "
+        manualTrust.ranges = "192.0.2.3/32, 10.0.0.0/8\n2001:db8::/32"
+        manualTrust.clientIPHeaders = "X-Forwarded-For，X-Real-IP"
+        let manualValue = try manualTrust.value()
+        precondition(manualValue.listen == ":6000" && manualValue.ranges == ["192.0.2.3/32", "10.0.0.0/8", "2001:db8::/32"] && manualValue.clientIPHeaders == ["X-Forwarded-For", "X-Real-IP"])
+        for invalidRange in ["", "192.168.0.300/32", "192.0.2.3/33", "2001:db8::/129", "10.0.0.1/", "proxy.example.com", "10.0.0.1/8/9"] {
+            manualTrust.ranges = invalidRange
+            rejects { _ = try manualTrust.value() }
+        }
+        manualTrust.ranges = "192.0.2.3/32"; manualTrust.clientIPHeaders = "X-Forwarded-For, x-forwarded-for"
+        rejects { _ = try manualTrust.value() }
+        let checkedTrust92 = try trustedDocument.preview(trustedDocument.configuration, scope: .full)
+        precondition(checkedTrust92 == withTrusted)
+        var editedTrust = trustedDocument.configuration
+        editedTrust.sites[0].rules[0].name = "Renamed behind trusted proxy"
+        editedTrust.sites[0].rules.removeLast()
+        editedTrust.sites[1].rules.append(.init(id: "path-1", name: "Added", match: .init(pathMode: .exact, path: "/new")))
+        let editedText = try trustedDocument.generated(editedTrust)
+        let editedDocument = try CaddyProxyDocument(source: editedText)
+        precondition(editedDocument.configuration == editedTrust)
+        precondition(editedDocument.configuration.trustedProxyServers == expectedTrust, "Rule add/edit/delete must preserve listener, trust range, strict parsing and client IP headers")
+        let checkedTrust101 = try trustedDocument.preview(editedTrust, scope: .full)
+        precondition(checkedTrust101 == editedText)
+        let encodedTrust = try JSONEncoder().encode(editedTrust)
+        let checkedTrust103 = try JSONDecoder().decode(CaddyProxyConfiguration.self, from: encodedTrust)
+        precondition(checkedTrust103 == editedTrust)
+        // Ordering and caddy fmt whitespace are not configuration ownership.
+        let reorderedTrust = withTrusted.replacingOccurrences(of: "trusted_proxies static 192.0.2.3/32\n        trusted_proxies_strict\n        client_ip_headers X-Forwarded-For", with: "client_ip_headers X-Forwarded-For\n        trusted_proxies_strict\n        trusted_proxies static 192.0.2.3/32")
+        let checkedTrust106 = try CaddyProxyDocument(source: reorderedTrust).configuration
+        precondition(checkedTrust106 == trustedDocument.configuration)
+        var overridden = editedTrust
+        overridden.trustedProxyServers = [.init(listen: ":6007", ranges: ["192.168.0.9/32"], clientIPHeaders: ["X-Real-IP"])]
+        let overrideFile = try trustedDocument.generated(overridden)
+        let overrideDocument = try CaddyProxyDocument(source: overrideFile)
+        var overrideRuleEdit = overrideDocument.configuration
+        overrideRuleEdit.sites[0].rules[0].name = "Edited with manual override"
+        let overrideAfterRuleEdit = try CaddyProxyDocument(source: overrideDocument.generated(overrideRuleEdit))
+        precondition(overrideAfterRuleEdit.configuration.trustedProxyServers == overridden.trustedProxyServers, "Rule edits preserve explicitly configured trusted proxies")
+        var resetDefaults = overridden; resetDefaults.trustedProxyServers = []
+        let resetFile = try trustedDocument.generated(resetDefaults)
+        let resetDocument = try CaddyProxyDocument(source: resetFile)
+        precondition(resetDocument.configuration.effectiveTrustedProxyServers.isEmpty && !resetFile.contains("trusted_proxies"))
+        let absentDocument = try CaddyProxyDocument(source: generated)
+        let withDefaults = try absentDocument.generated(absentDocument.configuration)
+        precondition(!withDefaults.contains("trusted_proxies"), "Saving a file without trusted proxies must leave them unconfigured")
+        var multiTrust = editedTrust
+        multiTrust.sites[0].listen = ":6000"; multiTrust.sites[1].listen = ":6001"
+        multiTrust.trustedProxyServers! += [.init(listen: ":6001", ranges: ["2001:db8::/32", "10.0.0.0/8"], clientIPHeaders: ["X-Real-IP", "X-Forwarded-For"]), .init(ranges: ["private_ranges"])]
+        let multiText = try trustedDocument.generated(multiTrust)
+        let checkedTrust110 = try CaddyProxyDocument(source: multiText).configuration
+        precondition(checkedTrust110 == multiTrust, "Multiple listener overrides, IPv6, default scope and omitted optional directives round trip")
+        for replacement in ["unknown_option value", "trusted_proxies_strict unexpected", "trusted_proxies static", "trusted_proxies dynamic", "client_ip_headers", "trusted_proxies static 192.0.2.3/32\n        trusted_proxies static 10.0.0.0/8"] {
+            rejects { _ = try CaddyProxyDocument(source: withTrusted.replacingOccurrences(of: "trusted_proxies static 192.0.2.3/32", with: replacement)) }
+        }
+        rejects { _ = try CaddyProxyDocument(source: withTrusted.replacingOccurrences(of: trustedBlock, with: trustedBlock + "\n" + trustedBlock)) }
+        rejects { _ = try CaddyProxyDocument(source: withTrusted.replacingOccurrences(of: "\tlog {", with: "\tdebug\n\tlog {")) }
         let rereadGenerated = try document.generated(document.configuration)
         precondition(rereadGenerated == generated, "Directly parsed tables must regenerate without losing names, disabled rows or options")
         let regenerated = try document.generated(config)
@@ -222,7 +297,7 @@ import Foundation
             precondition(repeated.configuration == formatted.configuration, "Native caddy fmt output remains directly editable")
             print("PASS: Native formatted Caddyfile readback")
         }
-        if CommandLine.arguments.count > 1 { try Data(ordered.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1])) }
+        if CommandLine.arguments.count > 1 { try Data(multiText.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1])) }
         print("PASS: Service-first map selection, auth, public paths, ordering, boundaries, Token privacy, markers, external content, conflict and apply phases")
     }
 }

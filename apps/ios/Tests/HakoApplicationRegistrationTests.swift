@@ -15,8 +15,6 @@ import CryptoKit
             }
         }
         let visible = HakoApplications.modules.compactMap(\.application)
-        let routes = try HakoRouteTokenVault.validate(HakoApplications.routeApplications)
-        precondition(routes.map(\.id) == ["mihomo-control", "mihomo-core", "qinglong", "router", "victoria-logs"])
         precondition(visible.count == 16 && Set(visible).count == 16)
         precondition(HakoApplications.Application.qinglong.icon == .asset("QinglongIcon"))
         let shortcuts = HakoShortcutRegistry()
@@ -24,7 +22,7 @@ import CryptoKit
         precondition(shortcuts.calls == ["investment", "crypto", "usage"])
         precondition(HakoApplications.pins.calls == ["workshop", "arcane"])
         precondition(HakoApplications.pins.calls.count == 2, "Cached registrations must not run twice")
-        precondition(HakoApplications.pins.collectionIDs == ["clipboard"], "Clipboard collection must be registered exactly once")
+        precondition(!HakoApplications.pins.collectionIDs.contains("clipboard"), "Clipboard history must not appear in quick access")
         precondition(HakoApplications.notifications.calls == ["workshop"])
         let cloud = HakoCloudSettings()
         HakoApplications.registerBackupScopes(in: cloud)
@@ -36,7 +34,7 @@ import CryptoKit
         for definition in definitions { precondition(HakoApplications.credentialValidators.supports(definition), definition.id) }
         precondition(HakoApplications.credentialValidators.identifiers.count == 6)
         try await providers()
-        print("Application composition: 16 pages, order/icons, clipboard collection, all capabilities and module credential declarations and existing v1 records passed")
+        print("Application composition: 16 pages, order/icons, no clipboard history collection, all capabilities and module credential declarations and existing v1 records passed")
     }
 
     private static func verifyExistingRecords(_ definitions: [HakoTokenDefinition]) throws {

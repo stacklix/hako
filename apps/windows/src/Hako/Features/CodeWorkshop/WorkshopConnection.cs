@@ -22,6 +22,7 @@ internal sealed class WorkshopConnection(IWorkshopDispatcher dispatcher, Action<
     private Task? running;
     internal string State { get; private set; } = "disconnected";
     internal string? ComputerId { get; private set; }
+    internal string? CompatibilityWarning { get; private set; }
 
     internal async Task StartAsync(AgentSettings settings)
     {
@@ -40,6 +41,7 @@ internal sealed class WorkshopConnection(IWorkshopDispatcher dispatcher, Action<
             lifetime.Dispose(); lifetime = null;
         }
         State = "disconnected";
+        CompatibilityWarning = null;
         dispatcher.SetNotificationScope(null);
     }
     public async ValueTask DisposeAsync() => await StopAsync();
@@ -62,8 +64,8 @@ internal sealed class WorkshopConnection(IWorkshopDispatcher dispatcher, Action<
             try
             {
                 State = "connecting";
-                await ServerCompatibility.WaitAsync(origin,
-                    warning => State = warning is null ? "connecting" : "version_mismatch", token);
+                await ServerCompatibility.CheckAndNotifyAsync(origin,
+                    warning => CompatibilityWarning = warning, token);
                 stage = "connect";
                 using (var authentication = CancellationTokenSource.CreateLinkedTokenSource(token))
                 {

@@ -23,10 +23,7 @@ internal sealed class AgentLanEndpoint(IAgentDispatcher dispatcher)
     internal Func<string, WebSocket, CancellationToken, Task>? OpenStream { get; set; }
     internal object Snapshot() => new { enabled = Port > 0, protocol = "hako-agent-lan-v1", port = Port,
         addresses = Addresses(), token = Port > 0 ? Convert.ToBase64String(key) : null };
-    internal static string[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
-        .Where(value => value.OperationalStatus == OperationalStatus.Up && value.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-        .SelectMany(value => value.GetIPProperties().UnicastAddresses)
-        .Select(value => value.Address).Where(IsPrivateIPv4).Select(value => value.ToString()).Distinct().Order().ToArray();
+    internal static string[] Addresses() => Hako.Platform.WorkshopRegistration.Snapshot(1).Addresses.Order().ToArray();
     internal static bool IsPrivateIPv4(IPAddress address)
     {
         if (address.AddressFamily != AddressFamily.InterNetwork) return false;

@@ -15,7 +15,8 @@ internal static class GuardianRefreshChecks
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stopping = new();
         private readonly Task work;
-        internal volatile string Version = "0.5.0";
+        internal volatile string Version = "0.11.0";
+        internal volatile string MinimumAgentVersion = "99.0.0";
         internal string Url { get; }
         internal VersionServer()
         {
@@ -29,7 +30,7 @@ internal static class GuardianRefreshChecks
                     using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                     string? line;
                     do { line = await reader.ReadLineAsync(stopping.Token); } while (!string.IsNullOrEmpty(line));
-                    var body = "{\"serverVersion\":\"" + Version + "\",\"minimumAgentVersion\":\"1.6.0\"}";
+                    var body = "{\"serverVersion\":\"" + Version + "\",\"minimumAgentVersion\":\"" + MinimumAgentVersion + "\"}";
                     var response = Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + Encoding.UTF8.GetByteCount(body) + "\r\nConnection: close\r\n\r\n" + body);
                     await stream.WriteAsync(response, stopping.Token);
                 }
@@ -91,7 +92,7 @@ internal static class GuardianRefreshChecks
             await Task.Delay(500, token);
             if (old.HasExited || AgentGuardian.Hash(guardian) != oldHash || File.Exists(AgentGuardianControl.FileFor(profile, "stop")))
                 throw new Exception("Incompatible refresh touched the running guardian");
-            server.Version = "0.11.0";
+            server.MinimumAgentVersion = "1.6.0";
             var compatibility = await ServerCompatibility.CheckAsync(new Uri(server.Url), token);
             if (compatibility is not null) throw new Exception("Refresh fixture compatibility: " + compatibility);
             await WaitFor(() => {

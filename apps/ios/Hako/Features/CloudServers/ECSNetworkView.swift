@@ -236,8 +236,8 @@ private struct ECSListeningPortDetails: View {
                 ForEach(port.sockets) { socket in
                     VStack(alignment: .leading, spacing: 6) {
                         if let endpoint = ECSSocketEndpoint(socket.local) {
-                            LabeledContent(endpoint.family, value: endpoint.address)
-                        } else { Text(socket.local).font(.body.monospaced()) }
+                            HakoAdaptiveValueRow(title: endpoint.family, value: endpoint.address)
+                        } else { Text(socket.local).font(.body.monospaced()).lineLimit(nil).fixedSize(horizontal: false, vertical: true) }
                         if let namespace = socket.namespace { Text(namespace == "host" ? "主机网络" : "容器 / 独立网络 · " + namespace).font(.caption).foregroundStyle(.secondary) }
                         if let name = socket.process { Text(name).font(.subheadline) }
                         if let pid = socket.pid { Text("PID \(pid)").font(.caption).foregroundStyle(.secondary) }
@@ -274,10 +274,11 @@ struct ECSNetworkConnectionsView: View {
                 ForEach(rows) { socket in
                     NavigationLink { ECSNetworkSocketDetails(socket: socket) } label: {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(socket.peer).font(.subheadline.monospaced())
+                            Text(socket.peer).font(.subheadline.monospaced()).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                             Text([socket.process, socket.pid.map { "PID \($0)" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                             Text("本机 \(socket.local)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -298,8 +299,8 @@ private struct ECSNetworkSocketDetails: View {
             Section("连接信息") {
                 LabeledContent("协议", value: socket.protocolName.uppercased())
                 LabeledContent("状态", value: socket.state)
-                LabeledContent("本机", value: socket.local)
-                LabeledContent("对端", value: socket.peer)
+                HakoAdaptiveValueRow(title: "本机", value: socket.local)
+                HakoAdaptiveValueRow(title: "对端", value: socket.peer)
                 if let namespace = socket.namespace { LabeledContent("网络命名空间", value: namespace == "host" ? "主机" : namespace) }
                 if let name = socket.process { LabeledContent("进程", value: name) }
                 if let pid = socket.pid { LabeledContent("PID", value: String(pid)) }

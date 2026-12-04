@@ -60,7 +60,7 @@ internal static class AgentLanChecks
         try
         {
             await using var workshop = new WorkshopDispatcher(directory);
-            await using var server = new WorkshopLocalServer(workshop, 0, () => "fixture", directory, lan: lan);
+            await using var server = new WorkshopLocalServer(workshop, 0, () => "fixture", directory, lan: lan, deviceOnly: true, bindAddress: System.Net.IPAddress.IPv6Any);
             lan.Port = server.Port;
             var key = Convert.FromBase64String(JsonSerializer.SerializeToElement(lan.Snapshot()).GetProperty("token").GetString()!);
             using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(4) };

@@ -30,8 +30,6 @@ enum HakoApplications {
         return modules
     }()
 
-    static var routeApplications: [HakoRouteApplication] { modules.flatMap(\.routeApplications) }
-
     static var credentialDeclarations: [HakoCredentialDeclaration] {
         modules.compactMap { module in
             guard !module.credentials.isEmpty else { return nil }
@@ -99,7 +97,6 @@ enum HakoApplications {
     @MainActor static let pins: HakoPinRegistry = {
         let registry = HakoPinRegistry()
         for contribute in registration.pins { contribute(registry) }
-        registry.registerCollection(id: "clipboard", title: "剪贴板") { _ in AnyView(HakoClipboardHistoryView()) }
         return registry
     }()
 

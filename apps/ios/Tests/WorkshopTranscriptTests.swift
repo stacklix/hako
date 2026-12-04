@@ -7,6 +7,89 @@ import Foundation
 
     static func main() async throws {
         do {
+            // Native history can place a long command at its completion point,
+            // after the final reply emitted while that command was still open.
+            func timed(_ id: String, _ start: Int64, kind: String = "item", role: String = "assistant",
+                       turn: String = "started-order", end: Int64? = nil) -> WorkshopEntry {
+                WorkshopEntry(kind: kind, id: id, text: id, role: role, state: "completed", truncated: false,
+                    turnId: turn, startedAtMs: start, completedAtMs: end)
+            }
+            let prompt = timed("order-prompt", 100, role: "user")
+            let progress = timed("order-progress", 110)
+            let command = timed("order-command", 120, kind: "commandExecution", role: "", end: 180)
+            let final = timed("order-final", 150, end: 160)
+            let boundary = WorkshopEntry(kind: "turn", id: "order-boundary", text: "", role: "", state: "completed",
+                truncated: false, turnId: "started-order")
+            let next = timed("order-next", 50, role: "user", turn: "next-order")
+            let completionOrder = [prompt, progress, final, command, boundary, next]
+            let expected = [prompt, progress, command, final, boundary, next]
+            precondition(WorkshopTranscriptOrder.ordered(completionOrder) == expected,
+                "A command started before the final reply must remain before it even when it completes later")
+            precondition(WorkshopTranscriptOrder.ordered(expected) == expected,
+                "Normalizing a transcript twice must be stable and must never sort across turns")
+
+            let live = [prompt, progress, command, final, boundary, next]
+            let reconciled = WorkshopTranscriptMerge.history(live, page: [progress, final, command])
+            precondition(reconciled == expected,
+                "Completion-ordered history must not corrupt the correct start order already received live")
+            precondition(WorkshopTranscriptMerge.history(reconciled, page: [progress, final, command]) == expected,
+                "Replaying the same completion-ordered page must not move or duplicate the command")
+            let cachedGap = WorkshopTranscriptMerge.history([prompt, progress, final, boundary, next], page: [final, command])
+            precondition(cachedGap == expected,
+                "A page overlapping the final reply must place the recovered command by its start time")
+
+            let newestPage = WorkshopTranscriptMerge.history([], page: [final, command])
+            precondition(newestPage == [command, final], "A cold latest page must not first display completion order")
+            let olderPage = WorkshopTranscriptMerge.history(newestPage, page: [prompt, progress], older: true)
+            precondition(olderPage == Array(expected.prefix(4)),
+                "An older disjoint page and a later completion-ordered page must form the same start timeline")
+            let paged = WorkshopTranscriptMerge.history(olderPage, page: completionOrder)
+            precondition(paged == expected, "Receiving all pages later must preserve the recovered timeline")
+
+            var late = [prompt, progress, final, boundary, next]
+            var text: [String: String] = [:]
+            WorkshopTranscriptMerge.apply(command, entries: &late, streamText: &text)
+            precondition(late == expected,
+                "A late completed tool event must precede the later-started final reply without crossing the next turn")
+            WorkshopTranscriptMerge.apply(command, entries: &late, streamText: &text)
+            precondition(late == expected, "A repeated tool completion must update its existing position")
+            let presentation = WorkshopTranscriptPresentation(entries: completionOrder, followups: [])
+            precondition(presentation.history.map(\.id) == expected.filter { $0.kind != "turn" }.map(\.id),
+                "Direct cached presentation must use the same timeline as live and history reconciliation")
+        }
+        do {
+            func timed(_ id: String, _ start: Int64, kind: String = "item", role: String = "assistant",
+                       turn: String? = "anchored-order") -> WorkshopEntry {
+                WorkshopEntry(kind: kind, id: id, text: id, role: role, state: "", truncated: false,
+                    turnId: turn, startedAtMs: start)
+            }
+            let late = timed("anchor-late", 300)
+            let equalFirst = timed("anchor-equal-first", 200)
+            let early = timed("anchor-early", 100, kind: "commandExecution", role: "")
+            let equalSecond = timed("anchor-equal-second", 200)
+            let file = timed("anchor-file", 250, kind: "fileChange", role: "")
+            let notice = timed("anchor-notice", 1, kind: "notice", role: "")
+            let noTime = WorkshopEntry(kind: "item", id: "anchor-no-time", text: "without timing", role: "assistant",
+                state: "", truncated: false, turnId: "anchored-order")
+            let otherTurn = timed("anchor-other-turn", 1, turn: "another-turn")
+            let queued = WorkshopEntry(kind: "followup", id: "anchor-queued", text: "next question", role: "user",
+                state: "queued", truncated: false, turnId: "anchored-order", startedAtMs: 1)
+            let noTurn = timed("anchor-no-turn", 1, turn: nil)
+            let plan = timed("anchor-plan", 1, kind: "plan", role: "")
+            let subagents = timed("anchor-subagents", 1, kind: "subagents", role: "")
+            let boundary = timed("anchor-turn", 1, kind: "turn", role: "")
+            let raw = [late, notice, noTime, equalFirst, otherTurn, queued, early, plan, equalSecond, subagents, file, noTurn, boundary]
+            let expected = [early, notice, noTime, equalFirst, otherTurn, queued, equalSecond, plan, file, subagents, late, noTurn, boundary]
+            let ordered = WorkshopTranscriptOrder.ordered(raw)
+            precondition(ordered == expected,
+                "Only timed timeline slots within the same turn may move; equal times retain their original order")
+            precondition(WorkshopTranscriptOrder.ordered(ordered) == ordered,
+                "Unknown timestamps and non-timeline anchors must not make repeated normalization oscillate")
+            let presentation = WorkshopTranscriptPresentation(entries: raw, followups: [])
+            precondition(presentation.queued == [queued], "Timestamp normalization must not consume a real queued request")
+            precondition(presentation.history.first?.id == early.id && !presentation.history.contains { $0.id == queued.id })
+        }
+        do {
             let question = entry("question", "请选择 App Group")
             var queued = entry("answer-request", "group.me.stackli.hako 可以吗", kind: "followup", role: "user", state: "queued")
             queued.questionId = question.id
@@ -135,6 +218,36 @@ import Foundation
             eventCursor: 3, streamText: timedStream, savedAt: .now)
         let restoredTiming = try JSONDecoder().decode(WorkshopTranscript.self, from: timedCache.encodedForCache()!)
         precondition(restoredTiming.entries == timedEntries, "Returning to a cached conversation must preserve timing")
+        }
+        do {
+            let questions = [WorkshopAsyncQuestion(title: "保留原有配置？", options: ["保留", "重置"])]
+            let cached = WorkshopEntry(kind: "item", id: "first-observed-start", text: "Hello cached reply", role: "assistant",
+                state: "", truncated: false, questions: questions, questionId: "first-observed-question",
+                turnId: "first-observed-round", startedAtMs: 100)
+            let historical = WorkshopEntry(kind: "item", id: cached.id, text: "Hello", role: "assistant", state: "",
+                truncated: false, turnId: cached.turnId, startedAtMs: 130)
+            let history = WorkshopTranscriptMerge.history([cached], page: [historical])
+            precondition(history.count == 1 && history[0].text == cached.text && history[0].startedAtMs == 100,
+                "A shorter history snapshot must preserve both the longer cached reply and its first observed start")
+            precondition(history[0].questions == questions && history[0].questionId == cached.questionId,
+                "Protecting a longer cached reply must also retain its existing question metadata when short history omits it")
+
+            let replay = WorkshopEntry(kind: "delta", id: cached.id, text: "Hello", role: "assistant", state: "",
+                truncated: false, turnId: cached.turnId, startedAtMs: 130)
+            var entries = [cached], stream: [String: String] = [:]
+            WorkshopTranscriptMerge.apply(replay, entries: &entries, streamText: &stream)
+            precondition(entries.count == 1 && entries[0].text == cached.text && entries[0].startedAtMs == 100,
+                "A short delta replay catching up to cached text must not replace the first observed start with a later one")
+
+            let first = WorkshopEntry(kind: "delta", id: "batched-start", text: "Hel", role: "assistant", state: "",
+                truncated: false, turnId: "batched-round", startedAtMs: 100)
+            let second = WorkshopEntry(kind: "delta", id: first.id, text: "lo", role: "assistant", state: "",
+                truncated: false, turnId: first.turnId, startedAtMs: 130)
+            var batched: [WorkshopEntry] = [], batchedStream: [String: String] = [:]
+            WorkshopTranscriptMerge.apply([first, second], entries: &batched, streamText: &batchedStream)
+            precondition(batched.count == 1 && batched[0].text == "Hello" && batched[0].startedAtMs == 100 &&
+                batchedStream[first.id] == "Hello",
+                "Combining adjacent deltas must concatenate text while retaining the first fragment's observed start")
         }
         let context = WorkshopContextUsage(usedTokens: 67200, modelContextWindow: 160000, updatedAt: 1800000000000)
         var contextSnapshot = WorkshopTranscript(key: WorkshopTranscriptKey(agentId: "agent", applicationId: "app", threadId: "thread"),

@@ -213,7 +213,7 @@ struct HeadplaneCreateKeyView: View {
                 Text("请妥善保存。复制后可在快捷访问的剪贴板历史中再次复制。").font(.footnote).foregroundStyle(HeadplaneStyle.muted)
                 Text(result).font(.system(.caption, design: .monospaced)).textSelection(.enabled).headplaneCard()
                 Button(copied ? "已复制" : "复制密钥") {
-                    HakoClipboard.copy(result, source: "组网接入密钥", sensitive: true, localOnly: true, expirationDate: Date().addingTimeInterval(120))
+                    HakoClipboard.copy(result, localOnly: true, expirationDate: Date().addingTimeInterval(120))
                     copied = true
                 }.buttonStyle(HeadplaneButtonStyle(primary: true))
             } else {

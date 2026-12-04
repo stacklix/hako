@@ -59,14 +59,12 @@ private struct WorkshopPinnedConversation: View {
         }
         .task(id: store.scope + "|\(attempt)") {
             conversation = nil; failure = nil
-            guard page.parameters["namespace"] == store.networkNamespace.consoleDigest,
-                  let computerID = page.parameters["computerID"], let threadID = page.parameters["threadID"] else {
-                failure = "服务器或账号已变更，请切换回固定此会话时的账号。"; return
+            guard let computerID = page.parameters["computerID"], let threadID = page.parameters["threadID"] else {
+                failure = "此固定入口缺少电脑或会话标识。"; return
             }
             do {
                 let value = try await WorkshopRuntime.shared.pageConversation(computerID: computerID, threadID: threadID, title: page.title)
                 try Task.checkCancellation()
-                guard page.parameters["namespace"] == store.networkNamespace.consoleDigest else { throw CancellationError() }
                 conversation = value
             } catch is CancellationError { }
             catch { failure = error.localizedDescription }

@@ -58,6 +58,7 @@ private final class MihomoTestStorage: SecretStorage {
 
 @main struct MihomoTests {
     static func main() async throws {
+        try RouteTokenFixture.install(publicAddress: "https://core.example")
         readErrors()
         try MihomoTrafficChecks.run()
         MihomoNodePresentationChecks.run()
@@ -341,7 +342,7 @@ private final class MihomoTestStorage: SecretStorage {
             precondition(requests.count == 2)
             let isLAN = trusted || !internet
             precondition(requests[0].url!.host == (isLAN ? "192.0.2.1" : "core.example"))
-            precondition(requests[1].url!.host == (isLAN ? "192.0.2.1" : "control.example"))
+            precondition(requests[1].url!.host == (isLAN ? "192.0.2.1" : "core.example"))
             precondition(requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer core-credential")
             precondition(requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer control-credential")
             for request in requests {
@@ -507,11 +508,11 @@ private final class MihomoTestStorage: SecretStorage {
         do { _ = try await operation.call(.core, ["version"], query: [.init(name: "token", value: "private-query")]); fatalError("503 accepted") }
         catch is MihomoFailure { }
         guard let version = HakoLogStore.shared.snapshot().entries.first(where: { $0.source == .mihomo && $0.detail.contains("https://core.example/version") }) else { fatalError("Mihomo failure log omitted URL") }
-        precondition(version.detail.contains("方法：GET") && version.detail.contains("访问链路：公网直连") && version.detail.contains("503"))
+        precondition(version.detail.contains("方法：GET") && version.detail.contains("访问链路：Test gateway") && version.detail.contains("503"))
         do { _ = try await operation.call(.control, ["profiles", "import"], method: "POST", body: .fields(["url": "https://subscription.private/token-value"])); fatalError("503 accepted") }
         catch is MihomoFailure { }
         let logs = HakoLogStore.shared.snapshot().entries.filter { $0.source == .mihomo }
-        guard let imported = logs.first(where: { $0.detail.contains("https://control.example/api/control/profiles/import") }) else { fatalError("Control URL missing") }
+        guard let imported = logs.first(where: { $0.detail.contains("https://core.example/api/control/profiles/import") }) else { fatalError("Control URL missing") }
         precondition(imported.detail.contains("方法：POST") && imported.detail.contains("Control API"))
         for entry in [version, imported] {
             for value in ["core-credential", "control-credential", "public-only", "public-core-app", "public-core-token", "public-control-app", "public-control-token", "private-query", "subscription.private", "token-value"] {

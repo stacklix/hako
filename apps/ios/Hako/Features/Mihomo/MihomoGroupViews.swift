@@ -173,15 +173,29 @@ private struct MihomoGroupEditor: View {
 private struct MihomoGroupFilters: View {
     @Binding var form: MihomoGroupForm
     let document: MihomoGroupDocument
+    @State private var error: String?
     var body: some View {
         Form {
             Section {
-                Toggle("使用关键词", isOn: $form.keywordMode).mihomoSeparator()
+                Toggle("使用关键词", isOn: Binding(get: { form.keywordMode }, set: { enabled in
+                    do { try form.setKeywordMode(enabled); error = nil }
+                    catch { self.error = error.localizedDescription }
+                })).mihomoSeparator()
             } footer: { Text(form.keywordMode ? "关键词用逗号分隔，匹配任一项；包含留空表示全部，排除优先。" : "使用 Mihomo 正则表达式。预览为本机匹配，服务端配置校验为最终依据。") }
             Section("名称规则") {
                 HakoFormTextInput(title: form.keywordMode ? "包含任一关键词" : "包含正则表达式", placeholder: form.keywordMode ? "香港,新加坡" : "(?i)香港|HK|新加坡|SG", text: $form.include)
                 HakoFormTextInput(title: form.keywordMode ? "排除任一关键词" : "排除正则表达式", placeholder: form.keywordMode ? "剩余流量,到期" : "剩余流量|到期", text: $form.exclude)
             }
+            if !form.members.isEmpty {
+                Section {
+                    Toggle("包含规则也筛选固定成员", isOn: $form.filtersFixedMembers).mihomoSeparator()
+                } footer: {
+                    Text(form.filtersFixedMembers
+                         ? "开启后，固定成员也按包含规则筛选；保存时仅保留匹配成员。保存前关闭可恢复当前选择；已保存移出的成员需重新选择。"
+                         : "此分组有 \(form.members.count) 个固定成员，包含规则不会移除它们；排除规则仍然生效。")
+                }
+            }
+            if let error { Section { MihomoNotice(text: error, error: true) } }
             Section("排除节点类型") {
                 ForEach(["Shadowsocks", "Trojan", "Vmess", "Vless"], id: \.self) { type in
                     Toggle(type, isOn: Binding(get: {
@@ -194,10 +208,11 @@ private struct MihomoGroupFilters: View {
                 }
                 HakoFormTextInput(title: "全部排除类型（可手填）", placeholder: "Shadowsocks|Trojan", text: $form.excludeTypes)
             }
-            Section {
-                NavigationLink("查看匹配成员") { MihomoGroupMemberPreview(form: form, document: document) }.mihomoSeparator()
-            } footer: { Text("包含规则只作用于代理集合与 include-all-proxies 引入的节点。固定成员不受包含规则影响；排除规则按内核语义执行。") }
-        }.navigationTitle("节点筛选").navigationBarTitleDisplayMode(.inline)
+            MihomoGroupMemberSections(form: form, document: document, title: "匹配成员")
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background { HakoFormKeyboardDismissal() }
+        .navigationTitle("节点筛选").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -232,8 +247,19 @@ private struct MihomoGroupMemberPreview: View {
     let document: MihomoGroupDocument
     var body: some View {
         List {
+            MihomoGroupMemberSections(form: form, document: document, title: "最终配置成员")
+        }.navigationTitle("成员预览").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct MihomoGroupMemberSections: View {
+    let form: MihomoGroupForm
+    let document: MihomoGroupDocument
+    let title: String
+    var body: some View {
+        Group {
             if let value = try? form.value(), let members = try? document.preview(value) {
-                Section("最终配置成员 · \(members.count)") {
+                Section("\(title) · \(members.count)") {
                     ForEach(Array(members.enumerated()), id: \.element) { index, name in
                         HStack {
                             Text("\(index + 1)").font(.caption).foregroundStyle(.secondary)
@@ -244,7 +270,7 @@ private struct MihomoGroupMemberPreview: View {
                 }
                 if document.hasProviders(value) { Section { Text("此分组还包含代理集合成员，本页仅预览配置内的节点；应用前由服务端检查完整合成结果。").font(.footnote).foregroundStyle(.secondary) } }
             } else { Section { MihomoNotice(text: "分组字段或筛选表达式无效，请返回检查。", error: true) } }
-        }.navigationTitle("成员预览").navigationBarTitleDisplayMode(.inline)
+        }
     }
 }
 

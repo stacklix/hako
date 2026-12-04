@@ -20,7 +20,7 @@ class AgentVersionsTest {
         val data = commands.invoke(AgentVersions.COMMAND, 1, JSONObject())
         assertEquals("1.0.13", data.getString("currentVersion"))
         assertEquals("1.0.13+14", data.getString("currentBuild"))
-        assertEquals(AgentProtocol.MINIMUM_SERVER, data.getString("minimumServerVersion"))
+        assertEquals("0.0.0", data.getString("minimumServerVersion"))
         assertEquals("no_release", data.getString("latestCheckState"))
         assertTrue(data.isNull("latestVersion"))
         assertTrue(data.isNull("latestBuildId"))

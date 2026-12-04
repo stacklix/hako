@@ -7,59 +7,42 @@ struct WorkshopPushStatus: Decodable, Equatable {
 }
 
 struct WorkshopPushSettings: View {
-    let authentication: any AuthenticatedServerAccess
+    @ObservedObject var store: WorkshopStore
     @State private var status: WorkshopPushStatus?
     @State private var busy = false
     @State private var error: String?
-
     var body: some View {
         Section {
             Toggle("后台任务通知", isOn: Binding(get: { status?.enabled == true }, set: { enabled in
                 Task { await update(enabled) }
-            }))
-            .disabled(busy || status == nil || !authentication.authenticated || authentication.logoutPending)
+            })).disabled(busy || status == nil || status?.configured != true)
             if busy { ProgressView("正在同步通知设置") }
-            if let status, !status.configured {
-                Text("服务器尚未配置 APNs，暂时无法推送。").foregroundStyle(.secondary)
-            } else if let status, status.enabled && !status.registered {
-                Text("此 iPhone 尚未完成推送登记，请关闭后重新开启通知。").foregroundStyle(.secondary)
-            }
+            if let status, !status.configured { Text("此电脑尚未配置工坊 APNs 推送凭据。").foregroundStyle(.secondary) }
             if let error { Text(error).foregroundStyle(.red) }
-            if status == nil && !busy {
-                Button("重新读取通知设置") { Task { await load() } }
-                    .disabled(!authentication.authenticated || authentication.logoutPending)
-            }
-        } header: { Text("通知") } footer: {
-            Text("默认关闭。开启后提醒需要回答的提问，以及完成、失败、中断或结果未知的任务。通知显示项目名、会话名及问题或本轮最后回复的简短摘要，锁屏上也可能显示这些内容。App 在前台时显示仅含项目名和会话名的横幅，向上滑动关闭；点按打开可回复的会话预览，预览左上角可切换到完整会话。后台显示含摘要的系统推送。局域网任务由电脑经 Hako 服务器上报，电脑需配置云端连接并联网；纯离线局域网无法推送。")
-        }
-        .task(id: authentication.requestContext) { await load() }
+            if status == nil && !busy { Button("重新读取通知设置") { Task { await load() } }.disabled(store.selectedAgent == nil) }
+        } header: { Text("当前电脑通知") } footer: {
+            Text("由电脑直接发送任务完成、失败及需要回答的通知，无需 Sora。每台手机独立设置；手机断开工坊后仍可接收，电脑需要能够访问 Apple 推送服务。通知包含会话名和简短摘要。")
+        }.task(id: store.selectedAgentID) { await load() }
     }
-
     private func load() async {
         status = nil; error = nil
-        guard authentication.authenticated, !authentication.logoutPending else {
-            error = "请先登录 Hako 服务器，再配置后台通知。"; return
-        }
+        guard let agent = store.selectedAgent else { return }
         busy = true
         defer { busy = false }
         do {
-            let data = try await authentication.send("/api/v1/notifications/workshop", method: "GET", body: nil, logSource: .codeWorkshop)
-            status = try JSONDecoder().decode(WorkshopPushStatus.self, from: data)
+            let result = try await WorkshopPushRegistration.status(store: store, agent: agent)
+            if store.selectedAgentID == agent.id { status = result }
         } catch is CancellationError { }
-        catch { self.error = "无法读取通知设置，请检查服务器连接及版本。" }
+        catch { self.error = "无法读取电脑的通知设置，请检查工坊连接。" }
     }
-
     private func update(_ enabled: Bool) async {
-        guard !busy else { return }
-        let context = authentication.requestContext
+        guard !busy, let agent = store.selectedAgent else { return }
         busy = true; error = nil
         defer { busy = false }
         do {
-            if enabled { try await RemoteNotificationRegistration.prepare() }
-            guard context == authentication.requestContext else { throw CancellationError() }
-            let data = try await authentication.send("/api/v1/notifications/workshop", method: "PUT", body: ["enabled": enabled], logSource: .codeWorkshop)
-            status = try JSONDecoder().decode(WorkshopPushStatus.self, from: data)
+            let result = try await WorkshopPushRegistration.update(store: store, agent: agent, enabled: enabled)
+            if store.selectedAgentID == agent.id { status = result }
         } catch is CancellationError { }
-        catch { self.error = "通知设置未保存，请确认系统通知权限、设备登记及服务器连接后重试。" }
+        catch { self.error = "通知设置未保存，请检查系统通知权限与电脑连接。" }
     }
 }

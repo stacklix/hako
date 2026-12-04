@@ -6,6 +6,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import me.stackli.doppel.BuildConfig
 import java.io.Closeable
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -69,18 +70,17 @@ internal class AgentConnection(
         if (closed) return
         status("connecting", "正在检查 Sora 服务端版本")
         try {
-            client.newCall(Request.Builder().url(settings.server + "/api/v1/version").build()).execute().use { response ->
-                val body = response.body ?: throw IllegalStateException()
-                val source = body.source()
-                source.request(8193)
-                if (!response.isSuccessful || source.buffer.size > 8192) throw IllegalStateException()
-                val metadata = JSONObject(source.readUtf8())
-                if (!AgentProtocol.compatibleServer(metadata.optString("serverVersion"))) {
-                    status("version_mismatch", "需要 Sora 服务端 ${AgentProtocol.MINIMUM_SERVER.substringBeforeLast('.')}.x；30 秒后自动检查")
-                    reconnect = control.schedule({ if (!closed) connect() }, 30, TimeUnit.SECONDS)
-                    return
+            try {
+                client.newCall(Request.Builder().url(settings.server + "/api/v1/version").build()).execute().use { response ->
+                    val body = response.body ?: throw IllegalStateException()
+                    val source = body.source()
+                    source.request(8193)
+                    if (!response.isSuccessful || source.buffer.size > 8192) throw IllegalStateException()
+                    val metadata = JSONObject(source.readUtf8())
+                    val warning = AgentProtocol.compatibilityWarning(metadata, BuildConfig.VERSION_NAME)
+                    if (!closed && warning != null) status("version_warning", "$warning；仅提示，继续连接")
                 }
-            }
+            } catch (_: Exception) { if (!closed) status("version_warning", "暂时无法检查客户端最低版本，继续连接") }
             if (closed) return
             status("connecting", "正在连接 Sora")
             val currentEpoch = ++epoch

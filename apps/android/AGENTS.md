@@ -18,17 +18,16 @@ Nami 是一个个人 Android/Flutter 应用，用于接收短信和来电事件�
 
 ## 工作方式
 
-- 先读相关代码再改，不要只根据 README 判断行为；当前 README 仍是 Flutter 模板内容。
+- 先读相关代码再改，不要只根据 README 判断行为。
 - 搜索使用 `rg`。
 - 手动编辑文件使用 `apply_patch`。
 - 保持改动聚焦，不做顺手重构、格式化大面积无关文件或调整生成文件。
 - 不要回退用户已有改动或本地生成状态，除非用户明确要求。
-- 不要自动安装 APK 到设备；只有用户明确要求时才运行 `adb install`。
 - 不要把 SMTP 密码、认证 token、HTTP 密钥或完整凭据写入日志、测试输出或文档。
 
 ## 验证命令
 
-使用本机已配置且满足 `pubspec.yaml` 的 Flutter SDK：
+使用满足 `pubspec.yaml` 版本约束的 Flutter SDK：
 
 ```bash
 flutter analyze
@@ -36,7 +35,7 @@ flutter test
 flutter build apk --debug
 ```
 
-如只修改文档，可以不运行 Flutter 验证，但最终说明中要说清楚。除非用户明确要求，不运行 `adb install`。
+如只修改文档，可以不运行 Flutter 验证，但最终说明中要说清楚。
 
 ## 代码边界
 

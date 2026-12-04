@@ -143,8 +143,8 @@ struct CodeWorkshopView: View {
                     if store.restoringLocalState {
                         Text("正在恢复本地会话…").font(.subheadline).foregroundStyle(HakoStyle.muted)
                     } else if !store.authenticated {
-                        ContentUnavailableView("请先登录服务器", systemImage: "server.rack",
-                            description: Text("在 Hako 首页的「设置 → 服务器与登录」完成连接，然后返回代码工坊。"))
+                        ContentUnavailableView("请添加执行电脑", systemImage: "server.rack",
+                            description: Text("在右上角工坊设置中配置电脑的内网或外网地址。"))
                     } else if let agent = store.selectedAgent {
                         if !agent.supported {
                             Text("此电脑的 Agent 尚不支持代码工坊，请更新 Windows Agent 后重新连接。")
@@ -300,7 +300,7 @@ struct CodeWorkshopView: View {
             if let conversation {
                 WorkshopConversationView(conversation: conversation).id(conversation.id)
                     .onAppear {
-                        push.workshopDestinationDisplayed(ownerID: navigationOwner, computerID: conversation.agent.id,
+                        push.workshopDestinationDisplayed(ownerID: navigationOwner, computerID: store.computerID(forAgentID: conversation.agent.id),
                             threadID: conversation.threadId, operationID: conversation.notificationOperationID)
                     }
             }
@@ -553,18 +553,13 @@ private struct WorkshopApplicationTabs: View {
 
 private struct WorkshopSettingsView: View {
     @ObservedObject var store: WorkshopStore
+    @State private var editingConnection: WorkshopConnectionProfile?
     @State private var showingGenerationDefaults = false
     @State private var editingSystemPrompt = false
     var body: some View {
         SettingsSheet(title: "代码工坊设置") {
             Form {
-                Section("执行电脑") {
-                    ForEach(store.agents) { agent in
-                        WorkshopComputerSettingsRow(store: store, agent: agent)
-                            .id(store.networkNamespace + "\n" + agent.id)
-                    }
-                    if store.agents.isEmpty { Text("启动并连接电脑端 Agent 后，执行电脑将自动显示。").foregroundStyle(.secondary) }
-                }
+                WorkshopConnectionsSettings(store: store, editing: $editingConnection)
                 Section("Codex") {
                     if let agent = store.selectedAgent {
                         Button { showingGenerationDefaults = true } label: {
@@ -599,13 +594,18 @@ private struct WorkshopSettingsView: View {
                     Text("使用电脑上已登录的 Codex。默认自动审批，也可在会话中选择请求确认、完全访问或跟随电脑配置。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                WorkshopPushSettings(authentication: store.authentication)
+                WorkshopPushSettings(store: store)
                 Section {
                     Text("手机断线后，任务保留在电脑端。回到会话会继续读取进度。桌面版仍持有写锁时，需要先由桌面版释放会话。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .sheet(isPresented: $editingSystemPrompt) { WorkshopSystemPromptSheet(store: store) }
+        }
+        // Form sections expand into changing rows. Present once from the stable
+        // settings container so adding a computer cannot recreate its editor.
+        .sheet(item: $editingConnection) { profile in
+            WorkshopConnectionEditor(store: store, initial: profile) { editingConnection = nil }
         }
     }
 }

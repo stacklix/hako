@@ -1,18 +1,25 @@
 import Foundation
 
 enum CaddyRouteTokenPlan {
-    static func applications(_ configuration: CaddyProxyConfiguration, registered: [HakoRouteApplication]) throws -> [String] {
-        let known = Set(registered.map(\.id))
-        let services = configuration.sites.flatMap(\.rules).filter { $0.kind == .service }
-        guard services.allSatisfy({ known.contains($0.service) }) else {
-            throw CaddyProxyError("配置包含未注册 App ID，请先在应用规则中重新选择。")
+    static func definitions(_ configuration: CaddyProxyConfiguration) throws -> [HakoRouteApplication] {
+        var values: [String: HakoRouteApplication] = [:]
+        for rule in configuration.sites.flatMap(\.rules) where rule.kind == .service {
+            try HakoRouteTokenVault.validateAppID(rule.service)
+            var value = HakoRouteApplication(id: rule.service, title: rule.name.isEmpty ? rule.service : rule.name)
+            value.requiresToken = rule.requiresToken || values[rule.service]?.requiresToken == true
+            values[rule.service] = value
         }
+        return values.values.sorted { $0.id < $1.id }
+    }
+    static func applications(_ configuration: CaddyProxyConfiguration) throws -> [String] {
+        let services = configuration.sites.flatMap(\.rules).filter { $0.kind == .service }
+        for rule in services { try HakoRouteTokenVault.validateAppID(rule.service) }
         return Set(services.filter(\.requiresToken).map(\.service)).sorted()
     }
-    static func rotated(_ configuration: CaddyProxyConfiguration, registered: [HakoRouteApplication],
+    static func rotated(_ configuration: CaddyProxyConfiguration,
                         generate: () -> String = CaddyProxyToken.generate) throws -> CaddyProxyConfiguration {
-        let ids = try applications(configuration, registered: registered)
-        guard !ids.isEmpty else { throw CaddyProxyError("当前配置没有需要 Token 认证的已注册应用。") }
+        let ids = try applications(configuration)
+        guard !ids.isEmpty else { throw CaddyProxyError("当前配置没有需要 Token 认证的应用。") }
         return replacing(configuration, tokens: Dictionary(uniqueKeysWithValues: ids.map { ($0, generate()) }))
     }
     static func replacing(_ configuration: CaddyProxyConfiguration, tokens: [String: String]) -> CaddyProxyConfiguration {
@@ -39,17 +46,12 @@ enum CaddyRouteTokenPlan {
         return tokens
     }
     static func prepared(configuration: CaddyProxyConfiguration, vault: HakoRouteTokenVault) throws -> [String: String] {
-        _ = try applications(configuration, registered: vault.definitions())
+        _ = try applications(configuration)
         let tokens = try tokens(configuration)
         let state = try vault.snapshot()
         guard state.pending == nil else { throw HakoRouteTokenError.pending }
-        // Existing child/Caddy values are never silently imported into the host.
-        for (id, token) in tokens where state.entries[id]?.token != token {
-            let confirmed = configuration.sites.flatMap(\.rules).contains { $0.kind == .service && $0.service == id && $0.requiresToken && $0.routeTokenConfirmed == true }
-            guard confirmed else {
-                throw CaddyProxyError("App ID \(id) 与主应用 Token 不一致，请重新选择应用或轮换路由 Token；不会导入原 Token。")
-            }
-        }
+        // The configuration being applied is authoritative. Preparation only
+        // returns candidates; the host publishes them after reload and readback.
         return tokens
     }
     /// An edited application's candidate is shared by all its authenticated rules.

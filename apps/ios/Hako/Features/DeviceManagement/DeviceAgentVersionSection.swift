@@ -25,7 +25,6 @@ struct DeviceAgentVersionSection: View {
             fact("Agent", agent.name)
             fact("当前版本", agent.online ? versions?.currentVersion ?? placeholder : placeholder)
             fact("最新版本", agent.online ? versions?.latestVersionLabel ?? placeholder : placeholder)
-            fact("期望服务端版本", agent.online ? versions?.expectedServerVersion ?? placeholder : placeholder)
             if agent.online, let versions {
                 if let hash = versions.currentBuild.split(separator: "+").last, versions.currentBuild.contains("+") {
                     fact("当前构建", String(hash.prefix(12)))
@@ -53,7 +52,7 @@ struct DeviceAgentVersionSection: View {
                 } else if !supported {
                     Text("此设备尚未提供版本查询功能。")
                 } else {
-                    Text("期望服务端版本由当前 Agent 声明。最新版本指已发布的 Agent 版本，检查结果最多缓存 5 分钟。")
+                    Text("客户端最低版本由服务端声明，低于要求仅提示。最新版本指已发布的 Agent 版本，检查结果最多缓存 5 分钟。")
                     if versions?.latestCheckState == .unavailable { Text("设备暂时无法查询发布版本，请稍后重试。") }
                     if let checked = versions?.latestCheckedAt, let date = Self.date(checked) {
                         Text("最近检查：\(date.formatted(date: .abbreviated, time: .standard))")

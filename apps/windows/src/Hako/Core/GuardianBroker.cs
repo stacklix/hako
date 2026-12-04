@@ -16,10 +16,8 @@ internal sealed class GuardianBroker : IAsyncDisposable
     private readonly AgentSettingsStore store;
     private readonly GuardianDispatcher dispatcher;
     private readonly AgentConnection connection;
-    private readonly WorkshopConnection workshop;
     private LocalRpcServer? rpc;
     private readonly SemaphoreSlim operations = new(1, 1);
-    private readonly SemaphoreSlim workshopOpening = new(1, 1);
     private readonly CancellationTokenSource stopping = new();
     private Task watching = Task.CompletedTask;
     private string? activeScope, error;
@@ -28,12 +26,7 @@ internal sealed class GuardianBroker : IAsyncDisposable
     {
         this.profile = profile; store = new AgentSettingsStore(profile);
         dispatcher = new GuardianDispatcher(profile);
-        connection = new AgentConnection(dispatcher, OpenWorkshopAsync);
-        workshop = new WorkshopConnection(new GuardianWorkshopDispatcher(profile), id =>
-        {
-            try { Directory.CreateDirectory(profile); File.WriteAllText(Path.Combine(profile, "workshop-computer-id.txt"), id); }
-            catch (IOException) { }
-        }, profileDirectory: profile);
+        connection = new AgentConnection(dispatcher);
         if (start) Start();
     }
     internal void Prepare()
@@ -52,7 +45,7 @@ internal sealed class GuardianBroker : IAsyncDisposable
         rpc = new LocalRpcServer(LocalRpc.GuardianPipe(profile), HandleAsync, LocalRpcLog.ForProfile(profile, "guardian"));
         watching = Task.Run(WatchAsync);
     }
-    private GuardianSnapshot Snapshot() => new(connection.Status, connection.CompatibilityWarning, workshop.State, workshop.ComputerId, error);
+    private GuardianSnapshot Snapshot() => new(connection.Status, connection.CompatibilityWarning, "direct_only", null, error);
     private async Task HandleAsync(LocalRequest request, Func<object?, Task> publish, CancellationToken token)
     {
         if (request.Version != 1) throw new AgentActionException("unsupported_method", "不支持的本机通信版本。");
@@ -124,7 +117,7 @@ internal sealed class GuardianBroker : IAsyncDisposable
         if (enabled) settings.Validate();
         var scope = enabled ? CommandHost.Scope(profile, settings) : null;
         if (scope == activeScope) return;
-        await connection.StopAsync(); await workshop.StopAsync(); activeScope = null;
+        await connection.StopAsync(); activeScope = null;
         if (enabled)
         {
             try
@@ -132,22 +125,14 @@ internal sealed class GuardianBroker : IAsyncDisposable
                 await connection.StartAsync(settings);
                 activeScope = scope;
             }
-            catch { await connection.StopAsync(); await workshop.StopAsync(); throw; }
+            catch { await connection.StopAsync(); throw; }
         }
-    }
-    private async Task OpenWorkshopAsync(CancellationToken token)
-    {
-        await workshopOpening.WaitAsync(token);
-        try {
-            if (workshop.State is "disconnected" or "authentication_failed") await workshop.StartAsync(store.Load());
-            while (workshop.State != "connected") await Task.Delay(50, token);
-        } finally { workshopOpening.Release(); }
     }
     public async ValueTask DisposeAsync()
     {
         await stopping.CancelAsync(); await watching;
         if (rpc is not null) await rpc.DisposeAsync();
-        await workshop.DisposeAsync(); await connection.DisposeAsync();
+         await connection.DisposeAsync();
         operations.Dispose(); stopping.Dispose();
     }
 }

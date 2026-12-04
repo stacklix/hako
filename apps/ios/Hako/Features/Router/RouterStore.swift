@@ -15,6 +15,7 @@ enum RouterCredentials {
 @MainActor final class RouterStore: ObservableObject {
     @Published private(set) var connection: RouterConnection?
     @Published private(set) var route: RouterRoute?
+    var routeTitle: String? { route?.displayTitle(publicName: (try? HakoRouteTokens.publicConnection())?.name) }
     @Published private(set) var snapshot: RouterSnapshot?
     @Published private(set) var updated: Date?
     @Published private(set) var busy = false
@@ -37,7 +38,13 @@ enum RouterCredentials {
         case devices(RouterSnapshot)
     }
 
-    init(client: (any RouterAccess)? = nil) { self.client = client; loaded = client != nil }
+    private var publicConnectionChanges: AnyCancellable?
+    init(client: (any RouterAccess)? = nil) {
+        self.client = client; loaded = client != nil
+        publicConnectionChanges = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.revision = UUID() }
+        }
+    }
     private static func makeClient(_ connection: RouterConnection) throws -> RouterClient {
         try RouterClient(connection: connection, frp: AppServices.frpHTTP(), isLocal: {
             try await Self.trustedNetwork()
@@ -83,16 +90,18 @@ enum RouterCredentials {
         }
     }
 
-    static func testConnection(_ draft: RouterConnection) async throws -> RouterRoute? {
+    static func testConnection(_ draft: RouterConnection) async throws -> String? {
         let candidate = try makeClient(draft)
         _ = try await candidate.read()
-        return await candidate.currentRoute()
+        return await candidate.currentRouteTitle()
     }
 
     func configure(_ draft: RouterConnection) throws {
         guard !busy, !pending, configurationError == nil else { throw RouterFailure(message: "请先处理配置错误或核对上次操作结果。") }
         let value = try draft.normalized(), next = try Self.makeClient(value)
-        try RouterCredentials.save(value)
+        try HakoRouteTokens.shared.registerChild(owner: "router", applications: value.routeDefinitions()) {
+            try RouterCredentials.save(value)
+        }
         route = nil
         client = next; connection = value; snapshot = nil
         resources = [:]; errors = [:]; resourceDates = [:]; freshResources = []
@@ -102,7 +111,9 @@ enum RouterCredentials {
 
     func disconnect() throws {
         guard !busy, !pending else { throw RouterFailure(message: "请先刷新核对上次操作结果。") }
-        try RouterCredentials.remove()
+        try HakoRouteTokens.shared.registerChild(owner: "router", applications: []) {
+            try RouterCredentials.remove()
+        }
         route = nil
         client = nil; connection = nil; snapshot = nil; updated = nil; fresh = false; message = nil
         resources = [:]; errors = [:]; resourceDates = [:]; freshResources = []; revision = UUID()

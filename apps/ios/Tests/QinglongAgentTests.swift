@@ -44,6 +44,7 @@ private final class AgentPanelProtocol: URLProtocol, @unchecked Sendable {
 struct QinglongAgentTests {
     @MainActor
     static func main() async throws {
+        try RouteTokenFixture.install(publicAddress: "https://panel.example.com")
         try readsStreamedRequestBodies()
         try rejectsUnsupportedAndIncompleteOperations()
         try subscriptionPayloadsRespectFileAndRepositoryModes()

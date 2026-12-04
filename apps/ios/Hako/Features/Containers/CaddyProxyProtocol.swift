@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 enum CaddyProxyToken {
     /// Same format as `openssl rand -hex 32`: 32 system-random bytes, lowercase hex, no newline.
@@ -25,12 +30,20 @@ struct CaddyProxyMatchTestSession: Identifiable {
 
 struct CaddyProxyConfiguration: Codable, Equatable {
     var sites: [CaddyProxySite] = []
+    // Trust only the proxies explicitly configured in the Caddyfile or editor.
+    var trustedProxyServers: [CaddyTrustedProxyServer]?
+    var effectiveTrustedProxyServers: [CaddyTrustedProxyServer] { trustedProxyServers ?? [] }
 
     func validated() throws -> Self {
         guard sites.count <= 20, Set(sites.map(\.id)).count == sites.count,
               Set(sites.map { $0.listen.lowercased() }).count == sites.count else {
             throw CaddyProxyError("监听入口过多、ID 重复或监听地址重复。")
         }
+        let servers = effectiveTrustedProxyServers
+        guard servers.count <= 20, Set(servers.map(\.listen)).count == servers.count else {
+            throw CaddyProxyError("可信代理监听配置重复或过多。")
+        }
+        for server in servers { try server.validate() }
         for site in sites {
             try CaddyProxyValidation.identifier(site.id)
             try CaddyProxyValidation.label(site.name)
@@ -67,6 +80,58 @@ struct CaddyProxyConfiguration: Codable, Equatable {
             }
         }
         return value
+    }
+}
+
+struct CaddyTrustedProxyServer: Codable, Equatable {
+    var listen = ""
+    var ranges: [String] = []
+    var strict = false
+    var clientIPHeaders: [String] = []
+
+    func validate() throws {
+        if !listen.isEmpty {
+            guard !listen.contains("://") else { throw CaddyProxyError("可信代理监听地址不能包含协议。") }
+            try CaddyProxyValidation.listen(listen)
+        }
+        guard !ranges.isEmpty, ranges.count <= 100,
+              ranges.allSatisfy(Self.validRange),
+              clientIPHeaders.count <= 20,
+              Set(clientIPHeaders.map { $0.lowercased() }).count == clientIPHeaders.count,
+              clientIPHeaders.allSatisfy({ !$0.isEmpty && $0.count <= 128 && $0.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 } }) else {
+            throw CaddyProxyError("可信代理需使用静态 IP/CIDR 或 private_ranges，并提供有效的客户端 IP Header。")
+        }
+    }
+    private static func validRange(_ value: String) -> Bool {
+        if value == "private_ranges" { return true }
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count) else { return false }
+        let ip = String(parts[0])
+        var ipv4 = in_addr(), ipv6 = in6_addr()
+        let bits: Int
+        if ip.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 { bits = 32 }
+        else if ip.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 { bits = 128 }
+        else { return false }
+        return parts.count == 1 || (!parts[1].isEmpty && parts[1].utf8.allSatisfy { (48...57).contains($0) } && Int(parts[1]).map { (0...bits).contains($0) } == true)
+    }
+}
+
+struct CaddyTrustedProxyDraft: Identifiable, Equatable {
+    let id = UUID()
+    var listen: String
+    var ranges: String
+    var strict: Bool
+    var clientIPHeaders: String
+    init(_ value: CaddyTrustedProxyServer) {
+        listen = value.listen; ranges = value.ranges.joined(separator: "\n")
+        strict = value.strict; clientIPHeaders = value.clientIPHeaders.joined(separator: "\n")
+    }
+    func value() throws -> CaddyTrustedProxyServer {
+        func tokens(_ text: String) -> [String] { text.split { $0.isWhitespace || $0 == "," || $0 == "，" }.map(String.init) }
+        let result = CaddyTrustedProxyServer(listen: listen.trimmingCharacters(in: .whitespacesAndNewlines),
+            ranges: tokens(ranges), strict: strict, clientIPHeaders: tokens(clientIPHeaders))
+        try result.validate()
+        return result
     }
 }
 

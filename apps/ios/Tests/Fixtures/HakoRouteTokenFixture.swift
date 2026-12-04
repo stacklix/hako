@@ -31,13 +31,22 @@ final class RouteTokenMemoryStorage: SecretStorage {
 }
 
 enum RouteTokenFixture {
-    static let applications: [HakoRouteApplication] = ["qinglong", "router", "victoria-logs", "mihomo-core", "mihomo-control"].map { .init(id: $0, title: $0) }
-    @discardableResult static func install() throws -> RouteTokenMemoryStorage {
+    static let applications: [HakoRouteApplication] = ["qinglong", "router", "victoria-logs", "mihomo-core", "mihomo-control",
+        "qinglong-home", "mihomo-core-home", "mihomo-control-home", "code-home"].map { .init(id: $0, title: $0) }
+    @discardableResult static func install(publicAddress: String = "https://gateway.example") throws -> RouteTokenMemoryStorage {
         let storage = RouteTokenMemoryStorage()
         let entries = Dictionary(uniqueKeysWithValues: applications.map { ($0.id, HakoRouteTokenVault.Entry(token: "host-" + $0.id, updatedAt: .distantPast)) })
-        storage.items["routes"] = try JSONEncoder().encode(HakoRouteTokenVault.State(entries: entries))
-        HakoRouteTokens.configure(applications, storage: storage)
+        storage.items["routes"] = try JSONEncoder().encode(HakoRouteTokenVault.State(entries: entries,
+            registrations: [.init(source: .caddy, owner: "fixture", applications: applications)]))
+        HakoRouteTokens.configure(storage: storage)
+        try HakoRouteTokens.publicConnections.save(.init(name: "Test gateway", address: publicAddress))
         return storage
+    }
+    static func usePublicAddress(_ address: String, name: String? = nil) throws {
+        var value = try HakoRouteTokens.publicConnections.snapshot().selected ?? .init(name: "Test gateway")
+        value.address = address
+        if let name { value.name = name }
+        try HakoRouteTokens.publicConnections.save(value)
     }
     static func rotate(_ tokens: [String: String]) throws {
         let vault = HakoRouteTokens.shared
