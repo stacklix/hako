@@ -654,8 +654,26 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
     public async Task<object?> ArtifactAsync(JsonElement parameters, CancellationToken token)
     {
         CodexJson.Keys(parameters, "threadId", "artifactId", "offset", "revision");
-        var thread = ThreadId(parameters);
-        var id = CodexJson.Required(parameters, "artifactId", 24);
+        var artifact = await ResolveArtifactAsync(CodexJson.Required(parameters, "threadId", 36), CodexJson.Required(parameters, "artifactId", 24), token);
+        var id = artifact.Id;
+        var expected = CodexJson.Text(parameters, "revision");
+        var snapshot = await downloads.ReadAsync("artifact:" + id, expected, () => File.ReadAllBytesAsync(artifact.Path, token), token);
+        var data = snapshot.Data;
+        if (data.Length > 2 * 1024 * 1024) throw new WorkshopException("codex_artifact_large", "原型超过 2 MB，无法在手机中预览。");
+        var revision = snapshot.Revision;
+        if (expected.Length > 0 && expected != revision) throw new WorkshopException("codex_artifact_changed", "原型在加载期间已更新，请重新打开。");
+        var offsetValue = CodexJson.Field(parameters, "offset");
+        var offset = offsetValue.ValueKind == JsonValueKind.Undefined ? 0 : offsetValue.TryGetInt32(out var number) ? number : -1;
+        if (offset < 0 || offset > data.Length) throw CodexJson.Invalid();
+        var count = Math.Min(24 * 1024, data.Length - offset);
+        return new { artifact.Id, artifact.Name, revision, offset, total = data.Length, content = Convert.ToBase64String(data, offset, count), nextOffset = offset + count };
+    }
+
+    private async Task<WorkshopArtifact> ResolveArtifactAsync(string threadId, string artifactId, CancellationToken token)
+    {
+        var thread = ThreadId(JsonSerializer.SerializeToElement(new { threadId }));
+        var id = artifactId;
+        if (id.Length != 24 || !id.All(Uri.IsHexDigit)) throw CodexJson.Invalid();
         WorkshopArtifact? artifact;
         lock (gate) artifacts.TryGetValue(id, out artifact);
         if (artifact is null)
@@ -674,17 +692,17 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         lock (gate) cwd = artifactRoots[id];
         if (!SafePath(artifact.Path, cwd) && !SafePath(artifact.Path, Path.Combine(home, "visualizations"))) throw CodexJson.Invalid();
         if (new FileInfo(artifact.Path).Length > 2 * 1024 * 1024) throw new WorkshopException("codex_artifact_large", "原型超过 2 MB，无法在手机中预览。");
-        var expected = CodexJson.Text(parameters, "revision");
-        var snapshot = await downloads.ReadAsync("artifact:" + id, expected, () => File.ReadAllBytesAsync(artifact.Path, token), token);
-        var data = snapshot.Data;
-        if (data.Length > 2 * 1024 * 1024) throw new WorkshopException("codex_artifact_large", "原型超过 2 MB，无法在手机中预览。");
-        var revision = snapshot.Revision;
-        if (expected.Length > 0 && expected != revision) throw new WorkshopException("codex_artifact_changed", "原型在加载期间已更新，请重新打开。");
-        var offsetValue = CodexJson.Field(parameters, "offset");
-        var offset = offsetValue.ValueKind == JsonValueKind.Undefined ? 0 : offsetValue.TryGetInt32(out var number) ? number : -1;
-        if (offset < 0 || offset > data.Length) throw CodexJson.Invalid();
-        var count = Math.Min(24 * 1024, data.Length - offset);
-        return new { artifact.Id, artifact.Name, revision, offset, total = data.Length, content = Convert.ToBase64String(data, offset, count), nextOffset = offset + count };
+        return artifact;
+    }
+
+    public async Task<byte[]> ReadArtifactAsync(string threadId, string artifactId, CancellationToken token)
+    {
+        var artifact = await ResolveArtifactAsync(threadId, artifactId, token);
+        await using var file = new FileStream(artifact.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, FileOptions.Asynchronous);
+        if (file.Length > 2 * 1024 * 1024) throw new WorkshopException("codex_artifact_large", "原型超过 2 MB，无法在手机中预览。");
+        var data = new byte[(int)file.Length];
+        await file.ReadExactlyAsync(data, token);
+        return data;
     }
 
     private static string ThreadId(JsonElement parameters)

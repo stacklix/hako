@@ -96,18 +96,15 @@ import Foundation
         let withTrusted = explicitlyConfigured.replacingOccurrences(of: generatedTrustedBlock, with: trustedBlock)
         let trustedDocument = try CaddyProxyDocument(source: withTrusted)
         precondition(trustedDocument.configuration.trustedProxyServers == expectedTrust)
-        var manualTrust = CaddyTrustedProxyDraft(expectedTrust[0])
-        manualTrust.listen = " :6000 "
-        manualTrust.ranges = "192.0.2.3/32, 10.0.0.0/8\n2001:db8::/32"
-        manualTrust.clientIPHeaders = "X-Forwarded-For，X-Real-IP"
-        let manualValue = try manualTrust.value()
-        precondition(manualValue.listen == ":6000" && manualValue.ranges == ["192.0.2.3/32", "10.0.0.0/8", "2001:db8::/32"] && manualValue.clientIPHeaders == ["X-Forwarded-For", "X-Real-IP"])
+        var manualTrust = CaddyTrustedProxyServer(listen: ":6000", ranges: ["192.0.2.3/32", "10.0.0.0/8", "2001:db8::/32"],
+                                                  clientIPHeaders: ["X-Forwarded-For", "X-Real-IP"])
+        try manualTrust.validate()
         for invalidRange in ["", "192.168.0.300/32", "192.0.2.3/33", "2001:db8::/129", "10.0.0.1/", "proxy.example.com", "10.0.0.1/8/9"] {
-            manualTrust.ranges = invalidRange
-            rejects { _ = try manualTrust.value() }
+            manualTrust.ranges = [invalidRange]
+            rejects { try manualTrust.validate() }
         }
-        manualTrust.ranges = "192.0.2.3/32"; manualTrust.clientIPHeaders = "X-Forwarded-For, x-forwarded-for"
-        rejects { _ = try manualTrust.value() }
+        manualTrust.ranges = ["192.0.2.3/32"]; manualTrust.clientIPHeaders = ["X-Forwarded-For", "x-forwarded-for"]
+        rejects { try manualTrust.validate() }
         let checkedTrust92 = try trustedDocument.preview(trustedDocument.configuration, scope: .full)
         precondition(checkedTrust92 == withTrusted)
         var editedTrust = trustedDocument.configuration
@@ -126,9 +123,10 @@ import Foundation
         // Ordering and caddy fmt whitespace are not configuration ownership.
         let reorderedTrust = withTrusted.replacingOccurrences(of: "trusted_proxies static 192.0.2.3/32\n        trusted_proxies_strict\n        client_ip_headers X-Forwarded-For", with: "client_ip_headers X-Forwarded-For\n        trusted_proxies_strict\n        trusted_proxies static 192.0.2.3/32")
         let checkedTrust106 = try CaddyProxyDocument(source: reorderedTrust).configuration
-        precondition(checkedTrust106 == trustedDocument.configuration)
+        precondition(checkedTrust106.trustedProxyServers == trustedDocument.configuration.trustedProxyServers)
         var overridden = editedTrust
         overridden.trustedProxyServers = [.init(listen: ":6007", ranges: ["192.168.0.9/32"], clientIPHeaders: ["X-Real-IP"])]
+        overridden.globalOptions = nil
         let overrideFile = try trustedDocument.generated(overridden)
         let overrideDocument = try CaddyProxyDocument(source: overrideFile)
         var overrideRuleEdit = overrideDocument.configuration
@@ -143,16 +141,53 @@ import Foundation
         let withDefaults = try absentDocument.generated(absentDocument.configuration)
         precondition(!withDefaults.contains("trusted_proxies"), "Saving a file without trusted proxies must leave them unconfigured")
         var multiTrust = editedTrust
+        multiTrust.globalOptions = nil
         multiTrust.sites[0].listen = ":6000"; multiTrust.sites[1].listen = ":6001"
         multiTrust.trustedProxyServers! += [.init(listen: ":6001", ranges: ["2001:db8::/32", "10.0.0.0/8"], clientIPHeaders: ["X-Real-IP", "X-Forwarded-For"]), .init(ranges: ["private_ranges"])]
         let multiText = try trustedDocument.generated(multiTrust)
         let checkedTrust110 = try CaddyProxyDocument(source: multiText).configuration
-        precondition(checkedTrust110 == multiTrust, "Multiple listener overrides, IPv6, default scope and omitted optional directives round trip")
+        let equivalentTrust = try CaddyProxyDocument.sameConfiguration(checkedTrust110, multiTrust)
+        precondition(equivalentTrust, "Multiple listener overrides, IPv6, default scope and omitted optional directives round trip")
         for replacement in ["unknown_option value", "trusted_proxies_strict unexpected", "trusted_proxies static", "trusted_proxies dynamic", "client_ip_headers", "trusted_proxies static 192.0.2.3/32\n        trusted_proxies static 10.0.0.0/8"] {
-            rejects { _ = try CaddyProxyDocument(source: withTrusted.replacingOccurrences(of: "trusted_proxies static 192.0.2.3/32", with: replacement)) }
+            let rawFile = withTrusted.replacingOccurrences(of: "trusted_proxies static 192.0.2.3/32", with: replacement)
+            let rawDocument = try CaddyProxyDocument(source: rawFile)
+            let preserved = try rawDocument.generated(rawDocument.configuration)
+            precondition(preserved.contains(replacement), "Custom global options are retained; Caddy validates their semantics before apply")
         }
-        rejects { _ = try CaddyProxyDocument(source: withTrusted.replacingOccurrences(of: trustedBlock, with: trustedBlock + "\n" + trustedBlock)) }
-        rejects { _ = try CaddyProxyDocument(source: withTrusted.replacingOccurrences(of: "\tlog {", with: "\tdebug\n\tlog {")) }
+        let customGlobal = """
+        {
+            # Retain this comment and custom indentation.
+            admin localhost:2020
+            log {
+                level DEBUG
+            }
+            servers ":18081" {
+                timeouts {
+                    read_header 10s
+                }
+            }
+        }
+        """
+        var custom = document.configuration; custom.globalOptions = customGlobal
+        let customText = try document.generated(custom)
+        precondition(customText.contains(customGlobal), "The original global block is not regenerated or reformatted during rule edits")
+        let customDocument = try CaddyProxyDocument(source: customText)
+        precondition(customDocument.configuration.globalOptions == customGlobal)
+        var customRuleEdit = customDocument.configuration; customRuleEdit.sites[0].rules[0].name = "Raw global retained"
+        let changedCustom = try customDocument.generated(customRuleEdit)
+        precondition(changedCustom.contains(customGlobal))
+        let encodedCustom = try JSONEncoder().encode(customRuleEdit)
+        let decodedCustom = try JSONDecoder().decode(CaddyProxyConfiguration.self, from: encodedCustom)
+        precondition(decodedCustom.globalOptions == customGlobal)
+        var formattedCustom = customRuleEdit; formattedCustom.globalOptions = customGlobal.replacingOccurrences(of: "    ", with: "\t")
+        let sameFormattedCustom = try CaddyProxyDocument.sameConfiguration(customRuleEdit, formattedCustom)
+        precondition(sameFormattedCustom, "Caddy formatting is checked by directive content")
+        formattedCustom.globalOptions = customGlobal.replacingOccurrences(of: "level DEBUG", with: "level WARN")
+        let differentCustom = try CaddyProxyDocument.sameConfiguration(customRuleEdit, formattedCustom)
+        precondition(!differentCustom, "A changed global option must fail readback verification")
+        for invalidGlobal in ["", "servers :6000 {\n}\n", "{\n}\n{\n}\n", "{\n", "{\n}\n:6000 {\n}\n"] {
+            rejects { _ = try CaddyProxyDocument.validateGlobalOptions(invalidGlobal) }
+        }
         let rereadGenerated = try document.generated(document.configuration)
         precondition(rereadGenerated == generated, "Directly parsed tables must regenerate without losing names, disabled rows or options")
         let regenerated = try document.generated(config)
@@ -194,7 +229,8 @@ import Foundation
         precondition(edited.original(scope: .full) == handwritten && edited.original(scope: .managed).contains("192.168.0.9:9090"))
         let unchangedPreview = try edited.preview(edited.configuration, scope: .full)
         precondition(unchangedPreview == handwritten, "Unedited rules must not invent formatting-only differences while Apply is disabled")
-        rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "level INFO", with: "level DEBUG")) }
+        let debugDocument = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "level INFO", with: "level DEBUG"))
+        precondition(debugDocument.configuration.globalOptions?.contains("level DEBUG") == true)
         rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "request>headers>X-App-Token delete", with: "request>headers>X-Other delete")) }
         rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "respond @denied \"Unauthorized\" 401", with: "respond @denied \"Unauthorized\" 403")) }
         rejects { _ = try CaddyProxyDocument(source: generated.replacingOccurrences(of: "# disabled", with: "# disabled malformed")) }

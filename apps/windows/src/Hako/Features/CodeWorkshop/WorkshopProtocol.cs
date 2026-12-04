@@ -31,7 +31,13 @@ internal interface IWorkshopDispatcher
     Task WatchAsync(JsonElement parameters, Func<JsonElement, Task> publish, CancellationToken token);
 }
 
-internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
+internal interface IWorkshopHttpFiles
+{
+    Task<object?> UploadImageAsync(string id, string sha256, byte[] image, CancellationToken token);
+    Task<byte[]> ReadArtifactAsync(string threadId, string artifactId, CancellationToken token);
+}
+
+internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher, IWorkshopHttpFiles
 {
     private readonly CodeWorkshop workshop;
     private readonly string directory;
@@ -62,6 +68,11 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     { token.ThrowIfCancellationRequested(); AcknowledgeTerminal(scope, id, questionId); return Task.CompletedTask; }
     public Task WatchAsync(JsonElement parameters, Func<JsonElement, Task> publish, CancellationToken token) =>
         workshop.WatchOperationAsync(parameters, publish, token);
+
+    public Task<object?> UploadImageAsync(string id, string sha256, byte[] image, CancellationToken token) =>
+        workshop.UploadImageAsync(id, sha256, image, token);
+    public Task<byte[]> ReadArtifactAsync(string threadId, string artifactId, CancellationToken token) =>
+        workshop.ReadArtifactAsync(threadId, artifactId, token);
 
     public async Task<object?> CallAsync(string method, JsonElement parameters, CancellationToken token)
     {
@@ -103,9 +114,8 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
             "tasks.list" => workshop.TaskProgressAsync,
             "artifact.read" => workshop.ArtifactAsync, "image.read" => workshop.ImageAsync,
             "turn.start" => workshop.StartAsync, "turn.stop" => workshop.StopAsync,
-            "thread.archive" => workshop.ArchiveAsync, "image.upload" => workshop.UploadImageAsync,
+            "thread.archive" => workshop.ArchiveAsync,
             "thread.rename" => workshop.RenameAsync, "thread.compact" => workshop.CompactAsync,
-            "image.upload.begin" => workshop.BeginBinaryUploadAsync, "image.upload.binary" => workshop.UploadBinaryAsync,
             "message.queue" => workshop.QueueAsync, "message.update" => workshop.UpdateMessageAsync,
             "message.cancel" => workshop.CancelMessageAsync, "message.steer" => workshop.SteerMessageAsync,
             "approval.reply" => workshop.AnswerAsync,

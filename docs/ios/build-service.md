@@ -61,6 +61,6 @@ GitHub 来源可填写独立发布页地址，并使用同一 `latest.json` 约�
 
 Hako 的推送设备登记使用 `POST <服务地址>/hako/push/subscription`，JSON 为 `{"id":"<32 位小写十六进制设备登记标识>","token":"<APNs token>"}`。`token=null` 表示撤销该登记。接收者固定为 Hako，通知内容可以来自服务管理的任意已登记 iOS 应用；无需在 Hako 中添加应用才接收通知。
 
-结果推送使用 `type=build_result`，附带 `appId`、`appName`、`bundleId`、`taskId`、`sourceURL`、`result`、`published` 及标准 APNs `aps`。`sourceURL` 为公网服务根地址；客户端只针对与配置连接匹配的服务查询任务。未关注应用可临时查看并手动添加，通知不会自动修改配置。
+结果推送使用 `type=build_result`，附带 `appId`、`appName`、`bundleId`、`taskId`、`result`、`published` 及标准 APNs `aps`。客户端仅向已配置服务读取该应用的构建快照，以应用标识、Bundle ID 和同一任务 ID 核实任务归属，不用 URL 判断服务身份。通知中的 `sourceURL` 不参与解析、去重或跳转，不请求通知携带的地址，也不自动修改配置。未关注应用可临时查看并手动添加。配置连接变化后会重新处理尚未成功打开的通知。
 
 服务负责成功、失败、取消和中断通知及去重。成功构建等待发布流程结束，区分已发布、仅构建完成及发布失败；无须发布页也可发送失败结果。GitHub 在此功能中仅用于查询，不由客户端发送构建通知。服务升级前已结束的历史构建不补发。

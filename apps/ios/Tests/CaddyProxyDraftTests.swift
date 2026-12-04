@@ -23,6 +23,7 @@ import Foundation
         let restoredOriginal = try CaddyProxyDocument(source: restored.baseline).configuration
         precondition(restoredOriginal == original)
         precondition(restored.configuration.trustedProxyServers == original.trustedProxyServers)
+        precondition(restored.configuration.globalOptions == original.globalOptions, "Saved drafts retain the raw global block")
         let restoredFile = try CaddyProxyDocument(source: source).generated(restored.configuration)
         let checkedTrust26 = try CaddyProxyDocument(source: restoredFile).configuration.trustedProxyServers
         precondition(checkedTrust26 == original.trustedProxyServers, "Applying a restored rule draft retains trusted proxy settings")

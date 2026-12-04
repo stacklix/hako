@@ -9,12 +9,13 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Kage.ico</ApplicationIcon>
     <AssemblyName>Kage</AssemblyName>
-    <Version>1.6.19</Version>
+    <Version>1.8.0</Version>
     <Product>Kage</Product>
     <Title>Kage</Title>
     <Description>Kage Windows Agent for Hako</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
     <Resource Include="Assets\Kage.ico"/>
     <EmbeddedResource Include="Assets\scrcpy-server-v3.3.4" LogicalName="Hako.scrcpy-server-v3.3.4"/>
     <EmbeddedResource Include="Assets\hako-video-api19.jar" LogicalName="Hako.video-api19"/>

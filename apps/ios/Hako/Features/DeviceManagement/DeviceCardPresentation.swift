@@ -31,12 +31,13 @@ enum DeviceCardOrder {
     }
 
     static func pageNames(capabilities: [String], saved: [String]) -> [String] {
-        // Android exposes telephony capabilities but does not implement SSH.
-        // Keep the existing local terminal for desktop agents.
-        let android = capabilities.contains { ["query.device.status", "query.device.storage", "query.device.battery", "query.network.wifi", "query.device.screen", "query.telephony.sims", "query.sms.messages",
+        let visible = capabilities.filter { $0 != "action.network.http.check" && $0 != terminalPageName }
+        return arranged(available: visible, saved: saved)
+    }
+
+    static func supportsTerminal(capabilities: [String]) -> Bool {
+        !capabilities.contains { ["query.device.status", "query.device.storage", "query.device.battery", "query.network.wifi", "query.device.screen", "query.telephony.sims", "query.sms.messages",
             "query.telephony.calls", "action.sms.send", "action.telephony.call"].contains($0) }
-        let visible = capabilities.filter { $0 != "action.network.http.check" }
-        return arranged(available: visible + (android ? [] : [terminalPageName]), saved: saved)
     }
 
     static func saving(visible: [String], previous: [String]) -> [String] {

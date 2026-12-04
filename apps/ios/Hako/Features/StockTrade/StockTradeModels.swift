@@ -239,27 +239,27 @@ struct StockTradeLoginStart: Decodable, Sendable {
 }
 
 struct StockTradeConnection: Codable, Hashable, Sendable {
-    var origin = ""
+    var publicEnabled = false
+    var routeAuthenticationEnabled: Bool?
+    var routeIdentity: HakoRouteIdentity {
+        .init(application: .init(id: "cerno", name: "Cerno"), service: .init(id: "api", name: "Cerno API"))
+    }
+    func routeDefinitions() throws -> [HakoRouteApplication] {
+        [try routeIdentity.definition(iconAsset: "StockTradeIcon")]
+    }
     var localAddress: String?
-    var publicEnabled: Bool?
     var allowHTTP: Bool?
-    var usesPublicConnection: Bool { publicEnabled ?? !origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var identityBase: String { origin.isEmpty ? (localAddress ?? "") : origin }
+    var usesPublicConnection: Bool { publicEnabled }
+    var identityBase: String { "cerno\n" + (localAddress ?? "") }
     func normalized() throws -> Self {
         var result = self
-        let publicText = origin.trimmingCharacters(in: .whitespacesAndNewlines)
-        if publicText.isEmpty { result.origin = "" }
-        else {
-            guard let value = Self.httpsBaseURL(publicText) else { throw StockTradeFailure.configuration }
-            result.origin = value
-        }
         let localText = (localAddress ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if localText.isEmpty { result.localAddress = nil }
         else {
             guard let value = Self.baseURL(localText, allowHTTP: allowHTTP == true) else { throw StockTradeFailure.configuration }
             result.localAddress = value
         }
-        guard (!usesPublicConnection || !result.origin.isEmpty), usesPublicConnection || result.localAddress != nil else { throw StockTradeFailure.configuration }
+        guard usesPublicConnection || result.localAddress != nil else { throw StockTradeFailure.configuration }
         return result
     }
     func route(isLocal: Bool) throws -> StockTradeRoute {
@@ -269,7 +269,9 @@ struct StockTradeConnection: Codable, Hashable, Sendable {
             return StockTradeRoute(address: address, local: true)
         }
         guard value.usesPublicConnection else { throw StockTradeFailure.publicConnectionDisabled }
-        return StockTradeRoute(address: value.origin, local: false)
+        let selected = try HakoRouteTokens.publicConnection()
+        guard let address = Self.httpsBaseURL(selected.address) else { throw StockTradeFailure.configuration }
+        return StockTradeRoute(address: address, local: false, title: selected.name)
     }
     static func httpsBaseURL(_ text: String) -> String? {
         baseURL(text, allowHTTP: false)
@@ -317,6 +319,10 @@ struct StockTradeConnection: Codable, Hashable, Sendable {
 struct StockTradeRoute: Hashable, Sendable {
     let address: String
     let local: Bool
+    var title = "内网直连"
+    // A display-name edit does not change the backend or invalidate an in-flight operation.
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.address == rhs.address && lhs.local == rhs.local }
+    func hash(into hasher: inout Hasher) { hasher.combine(address); hasher.combine(local) }
 }
 
 enum StockTradeTime {
@@ -339,7 +345,7 @@ enum StockTradeFailure: Error, LocalizedError {
     case api(status: Int, code: String, requestID: String, retryable: Bool)
     var errorDescription: String? {
         switch self {
-        case .configuration: "请填写有效的公网 HTTPS 或内网地址；内网 HTTP 需开启不加密连接。地址不要包含账号、查询参数、片段或路径跳转。"
+        case .configuration: "请在主应用选择有效的公网 HTTPS 地址，或填写内网地址；内网 HTTP 需开启不加密连接。地址不要包含账号、查询参数、片段或路径跳转。"
         case .localAddressRequired: "当前处于可信内网，请先配置 Cerno 内网地址；不会改用公网。"
         case .publicConnectionDisabled: "当前不在可信内网，公网连接未启用；请开启公网连接或连接可信内网。"
         case .authorizationMismatch: "后台授权配置与当前 Hako 服务器或已连接的 Cerno 应用不一致，已停止使用会话凭据。"

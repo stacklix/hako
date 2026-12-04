@@ -18,7 +18,7 @@ namespace Hako.Platform;
 // A separate, explicitly enabled LAN endpoint. It shares the dispatcher and
 // durable Workshop workers with the cloud transport; closing a socket never
 // cancels an execution. Device traffic uses a separate listener and dispatcher.
-internal sealed class WorkshopLocalServer : IAsyncDisposable
+internal sealed partial class WorkshopLocalServer : IAsyncDisposable
 {
     private readonly IWorkshopDispatcher dispatcher;
     private readonly Func<string?> computerId;
@@ -125,8 +125,28 @@ internal sealed class WorkshopLocalServer : IAsyncDisposable
                 using var handshake = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 handshake.CancelAfter(TimeSpan.FromSeconds(15));
                 trace.Stage = "headers";
-                var path = await AcceptRequestAsync(stream, handshake.Token, accessToken, trace);
-                if (path is null) return;
+                var path = await AcceptRequestAsync(stream, handshake, accessToken, trace);
+                if (path is null)
+                {
+                    // A rejected HTTP upload may still have bytes in flight.
+                    // Send FIN before draining them so closing the socket does
+                    // not replace the JSON error response with a TCP reset.
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    using var drain = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    drain.CancelAfter(TimeSpan.FromSeconds(1));
+                    var buffer = new byte[8192];
+                    try
+                    {
+                        for (var remaining = 2_010_000; remaining > 0;)
+                        {
+                            var count = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), drain.Token);
+                            if (count == 0) break;
+                            remaining -= count;
+                        }
+                    }
+                    catch (Exception error) when (error is OperationCanceledException or IOException or SocketException) { }
+                    return;
+                }
                 trace.Stage = "websocket";
                 using var socket = WebSocket.CreateFromStream(stream, true, null, TimeSpan.FromSeconds(15));
                 if (path.StartsWith("/agent/v1/streams/", StringComparison.Ordinal) && lan?.OpenStream is not null)
@@ -274,11 +294,12 @@ internal sealed class WorkshopLocalServer : IAsyncDisposable
 
     private static async Task<JsonDocument> ReadAsync(WebSocket socket, CancellationToken token)
     {
-        return await WorkshopBinaryFrame.ReadAsync(socket, token);
+        return await WorkshopSocketMessage.ReadAsync(socket, token);
     }
 
-    private async Task<string?> AcceptRequestAsync(NetworkStream stream, CancellationToken token, string? accessToken, WorkshopLocalConnectionLog.Connection trace)
+    private async Task<string?> AcceptRequestAsync(NetworkStream stream, CancellationTokenSource timeout, string? accessToken, WorkshopLocalConnectionLog.Connection trace)
     {
+        var token = timeout.Token;
         var bytes = new List<byte>();
         var one = new byte[1];
         while (bytes.Count < 8192)
@@ -295,6 +316,8 @@ internal sealed class WorkshopLocalServer : IAsyncDisposable
         trace.Version = request.Length == 3 && request[2] is "HTTP/1.0" or "HTTP/1.1" or "HTTP/2.0" ? request[2] : "other";
         trace.Endpoint = request.Length < 2 ? "other" : request[1] switch {
             "/health" => "health", "/workshop/v1" => "workshop", "/agent/v1/query" => "agent_query",
+            var path when path.StartsWith("/workshop/v1/images/", StringComparison.Ordinal) => "image_upload",
+            var path when path.StartsWith("/workshop/v1/artifacts/", StringComparison.Ordinal) => "artifact",
             var path when path.StartsWith("/workshop/v1/events/", StringComparison.Ordinal) => "events",
             var path when path.StartsWith("/agent/v1/streams/", StringComparison.Ordinal) => "agent_stream",
             _ => "other"
@@ -348,6 +371,13 @@ internal sealed class WorkshopLocalServer : IAsyncDisposable
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"), token);
             await stream.WriteAsync(result, token);
             trace.Status = 200; trace.Write("http_completed");
+            return null;
+        }
+        if (!deviceOnly && accessToken is null && request[1].StartsWith("/workshop/v1/", StringComparison.Ordinal)
+            && !request[1].StartsWith("/workshop/v1/events/", StringComparison.Ordinal))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            await ServeFileAsync(stream, request[0], request[1], headers, token, trace);
             return null;
         }
         if (request[0] != "GET") throw trace.Reject("unsupported_http_method");

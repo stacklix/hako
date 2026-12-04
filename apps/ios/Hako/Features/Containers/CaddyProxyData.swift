@@ -272,7 +272,7 @@ import Combine
                 catch { throw ArcaneFailure(message: "配置已写入并重载，但无法重新读取格式化后的文件。请重新读取核对，勿重复应用。", outcomeUnknown: true) }
                 guard let content = saved.content,
                       let parsed = try? CaddyProxyDocument(source: content),
-                      try CaddyProxyDocument.managed(parsed.configuration) == CaddyProxyDocument.managed(expected) else {
+                      try CaddyProxyDocument.sameConfiguration(parsed.configuration, expected) else {
                     throw ArcaneFailure(message: "配置已写入并重载，但重新读取的文件与本次规则不一致。请核对文件，勿重复应用。", outcomeUnknown: true)
                 }
                 if let operation {

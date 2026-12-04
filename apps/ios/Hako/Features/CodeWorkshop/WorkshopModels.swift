@@ -1340,7 +1340,6 @@ struct WorkshopSpeed: Decodable, Identifiable {
 }
 
 struct WorkshopModelList: Decodable { let models: [WorkshopModel] }
-struct WorkshopUpload: Decodable { let id: String; let nextOffset: Int; let complete: Bool }
 struct WorkshopPhoto: Identifiable { let id: String; let data: Data }
 
 struct WorkshopImageCaption {

@@ -5,11 +5,11 @@ import Foundation
     private static let session = HTTPTransport.makeSession(requestTimeout: 8)
 
     static func open(_ profile: WorkshopConnectionProfile, local: Bool) async throws -> (any WorkshopSocketConnection, Data) {
-        var components = URLComponents(url: try profile.baseURL(local: local).appendingPathComponent("workshop/v1"), resolvingAgainstBaseURL: false)!
+        var request = try profile.request(path: ["workshop", "v1"], local: local)
+        var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
         components.scheme = components.scheme == "https" ? "wss" : "ws"
         guard let url = components.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        try HakoRouteTokens.apply(to: &request, identity: profile.routeIdentity, enabled: !local)
+        request.url = url
         let result = try await open(request, local: local)
         do {
             if !profile.computerID.isEmpty { try WorkshopNetworkConfiguration.requireComputer(result.1, agentID: profile.computerID) }

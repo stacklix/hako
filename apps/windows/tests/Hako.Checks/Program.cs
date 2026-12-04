@@ -95,6 +95,8 @@ internal static class Program
                 return 0;
             }
             if (args.Length == 1 && args[0] == "agent-requests") { await AgentRequestChecks.RunAsync(); return 0; }
+            if (args.Length == 1 && args[0] == "agent-ssh") { await AgentSshChecks.RunAsync(); return 0; }
+            if (args.Length == 2 && args[0] == "agent-ssh-fixture") { await AgentSshChecks.RunFixtureAsync(args[1]); return 0; }
             if (args.Length == 1 && args[0] == "workshop-cloud") { WorkshopConnectionLogChecks.Run(); await WorkshopCloudChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "services") { await ServiceMonitorChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "android") { await AndroidChecks.RunAsync(); return 0; }
@@ -127,7 +129,7 @@ internal static class Program
             if (args.Length == 1 && args[0] == "workshop-files") { await WorkshopProjectFileChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "user-files") { await UserFileChecks.RunAsync(); return 0; }
             if (args.Length == 2 && args[0] == "user-files-live") { await UserFileChecks.ReadInstalledAsync(args[1]); return 0; }
-            if (args.Length == 1 && args[0] == "binary-uploads") { await BinaryUploadChecks.RunAsync(); return 0; }
+            if (args.Length == 1 && args[0] == "workshop-http") { await WorkshopHttpChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "agent-direct") { await AgentDirectChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "agent-lan") { await AgentLanChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "capabilities") { await CapabilityChecks.RunAsync(); return 0; }
@@ -173,9 +175,7 @@ internal static class Program
                     var bytes = File.ReadAllBytes(args[2]);
                     var digest = Convert.ToHexString(SHA256.HashData(bytes));
                     var imageId = Guid.NewGuid().ToString();
-                    for (var offset = 0; offset < bytes.Length; offset += 9 * 1024)
-                        await workshop.UploadImageAsync(JsonSerializer.SerializeToElement(new { uploadId = imageId, offset, total = bytes.Length, sha256 = digest,
-                            content = Convert.ToBase64String(bytes, offset, Math.Min(9 * 1024, bytes.Length - offset)) }), default);
+                    await workshop.UploadImageAsync(imageId, digest, bytes, default);
                     input["model"] = model.GetProperty("id").GetString()!;
                     input["permission"] = "auto";
                     input["imageIds"] = new[] { imageId };

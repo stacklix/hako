@@ -12,9 +12,7 @@ struct CaddyProxySection: View {
     let openPreview: () -> Void
     let openMatchTest: (CaddyProxyMatchTestSession) -> Void
     let openSite: (CaddyProxySite) -> Void
-    let openPrivacy: () -> Void
-    let openTrustedProxies: () -> Void
-    let openReload: () -> Void
+    let openGlobal: () -> Void
     @ScaledMetric(relativeTo: .caption) private var detailLabelWidth: CGFloat = 60
 
     private var index: Int? { data.configuration.sites.firstIndex { $0.id == selectedSite } ?? data.configuration.sites.indices.first }
@@ -50,46 +48,18 @@ struct CaddyProxySection: View {
             }
             if data.document != nil {
                 Section {
-                    if let site {
-                        Picker(selection: Binding(get: { site.id }, set: { selectedSite = $0; sorting = false })) {
-                            ForEach(data.configuration.sites) { entry in Text(entry.name).tag(entry.id) }
-                        } label: { Text("当前入口") }
-                        .arcaneRowSeparators()
-                        Button { openSite(site) } label: {
-                            HStack { VStack(alignment: .leading, spacing: 4) {
-                                Text(site.listen).font(.body.monospaced()).foregroundStyle(.primary)
-                                Text("修改名称与监听地址").font(.caption).foregroundStyle(.secondary)
-                            }; Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
-                        }.arcaneRowSeparators()
-                    } else { Text("添加域名或端口，创建第一个监听入口。").foregroundStyle(.secondary).arcaneRowSeparators() }
-                } header: {
-                    HStack { Text("监听入口"); Spacer(); Button { openSite(.init()) } label: { Image(systemName: "plus") }.accessibilityLabel("添加监听入口") }
-                }
-                .disabled(!data.editable)
-
-                if let site, let index {
-                    rulesSection(.service, site: site, index: index)
-                    rulesSection(.path, site: site, index: index)
-                }
-                Section {
-                    Button(action: openTrustedProxies) {
+                    Button(action: openGlobal) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("可信代理")
-                                Text(data.configuration.effectiveTrustedProxyServers.isEmpty ? "未配置" : "\(data.configuration.effectiveTrustedProxyServers.count) 组监听设置")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                Text("全局配置").foregroundStyle(.primary)
+                                Text("自定义 Caddyfile 首个配置块").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
                     }.disabled(!data.editable).arcaneRowSeparators()
-                } header: { Text("连接与来源") }
-                Section("默认行为") {
-                    LabeledContent("未匹配 / 认证失败", value: "401 Unauthorized").arcaneRowSeparators()
-                    Button(action: openPrivacy) {
-                        HStack { VStack(alignment: .leading, spacing: 4) { Text("访问日志与 Header 保护"); Text("记录 X-App-Id · Token 始终过滤").font(.caption).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
-                    }.arcaneRowSeparators()
-                }
+                } header: { Text("当前 Caddy 实例") }
+                footer: { Text("所有监听入口共用此配置，监听范围由 servers 指定。") }
                 Section {
                     Button {
                         Task { if await data.rotateRouteTokenDraft() { openPreview() } }
@@ -102,13 +72,58 @@ struct CaddyProxySection: View {
                         Button(action: openPreview) {
                             if data.applying { ProgressView().frame(maxWidth: .infinity) }
                             else { Text("预览并应用").frame(maxWidth: .infinity) }
-                        }.buttonStyle(HakoActionButtonStyle())
-                            .disabled(!data.editable)
+                        }.buttonStyle(HakoActionButtonStyle()).disabled(!data.editable)
                     }.arcaneRowSeparators()
-                } footer: { Text("保存只保留本地草稿，点击「预览并应用」后才写入 Caddyfile 并重载。Token 值不会进入 Hako 日志。X-App-Id 允许记录。") }
-            }
-            Section {
-                Button("重新读取配置", action: openReload).disabled(data.applying || data.loading).arcaneRowSeparators()
+                } footer: { Text("保存只保留本地草稿，预览并应用后才写入 Caddyfile 并重载。") }
+                Section {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .bottom, spacing: 22) {
+                                ForEach(data.configuration.sites) { entry in
+                                    Button { selectedSite = entry.id; sorting = false } label: {
+                                        VStack(spacing: 10) {
+                                            HStack(spacing: 5) {
+                                                Text(entry.listen).font(.subheadline.monospaced())
+                                                Text("\(entry.rules.count) 条").font(.caption2)
+                                            }
+                                            .foregroundStyle(site?.id == entry.id ? Color.primary : Color.secondary)
+                                            .padding(.top, 10).frame(minHeight: 34)
+                                            Capsule().fill(site?.id == entry.id ? Color.primary : Color.clear).frame(height: 2)
+                                        }.fixedSize(horizontal: true, vertical: false).contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                        .accessibilityLabel("\(entry.name)，\(entry.listen)，\(entry.rules.count) 条规则")
+                                        .accessibilityAddTraits(site?.id == entry.id ? .isSelected : [])
+                                }
+                            }
+                        }
+                        Button { openSite(.init()) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                            .buttonStyle(.plain).accessibilityLabel("添加监听入口").disabled(data.configuration.sites.count >= 20)
+                    }.arcaneRowSeparators().listRowBackground(Color.clear)
+                    if let site {
+                        Button { openSite(site) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(site.name).foregroundStyle(.primary)
+                                    Text("修改名称与监听地址").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(site.listen).font(.subheadline.monospaced()).foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.arcaneRowSeparators()
+                    } else { Text("添加域名或端口，创建第一个监听入口。").foregroundStyle(.secondary).arcaneRowSeparators() }
+                } header: { Text("监听入口") }
+                .disabled(!data.editable)
+                if let site, let index {
+                    Section {
+                        LabeledContent("当前入口的路由规则", value: site.listen).font(.caption).foregroundStyle(.secondary).arcaneRowSeparators()
+                    }.listRowBackground(Color.clear)
+                    rulesSection(.service, site: site, index: index)
+                    rulesSection(.path, site: site, index: index)
+                    Section("默认行为") {
+                        LabeledContent("未匹配 / 认证失败", value: "401 Unauthorized").arcaneRowSeparators()
+                    }
+                }
             }
         }
         .alert("核查并恢复路由 Token 更新？", isPresented: $confirmingRecovery) {
@@ -220,61 +235,58 @@ struct CaddyProxyPrivacySheet: View {
     }
 }
 
-struct CaddyProxyTrustedProxiesSheet: View {
-    let initial: [CaddyTrustedProxyDraft]
-    let suggestedListen: String
-    let save: ([CaddyTrustedProxyServer]) async throws -> Void
-    @State private var drafts: [CaddyTrustedProxyDraft]
+struct CaddyProxyGlobalSheet: View {
+    let initial: CaddyProxyGlobalDraft
+    let save: (String) async throws -> Void
+    @State private var text: String
     @State private var saving = false
     @State private var error: String?
-    @State private var removing: UUID?
+    @State private var showingPrivacy = false
+    @FocusState private var focused: Bool
 
-    init(initial: [CaddyTrustedProxyServer]?, suggestedListen: String, save: @escaping ([CaddyTrustedProxyServer]) async throws -> Void) {
-        let values = initial ?? []
-        let drafts = values.map(CaddyTrustedProxyDraft.init)
-        self.initial = drafts
-        self.suggestedListen = suggestedListen; self.save = save
-        _drafts = State(initialValue: drafts)
+    init(initial: CaddyProxyGlobalDraft, save: @escaping (String) async throws -> Void) {
+        self.initial = initial; self.save = save
+        _text = State(initialValue: initial.options)
     }
-    private var changed: Bool { drafts != initial }
+    private var changed: Bool { text != initial.options }
     var body: some View {
-        SettingsSheet(title: "可信代理", hasChanges: changed, isBusy: saving, saveEnabled: changed, onSave: {
+        SettingsSheet(title: "全局配置", hasChanges: changed, isBusy: saving, saveEnabled: changed, onSave: {
             Task {
                 saving = true; defer { saving = false }
-                do {
-                    let values = try drafts.map { try $0.value() }
-                    _ = try CaddyProxyConfiguration(trustedProxyServers: values).validated()
-                    try await save(values)
-                } catch { self.error = error.localizedDescription }
+                do { try await save(CaddyProxyDocument.validateGlobalOptions(text)) }
+                catch { self.error = error.localizedDescription }
             }
-        }, saveInProgress: saving, saveAccessibilityLabel: "保存可信代理本地草稿") {
+        }, saveInProgress: saving, saveAccessibilityLabel: "保存全局配置本地草稿") {
             Form {
-                if drafts.isEmpty {
-                    Section { Text("尚未配置信任的前置代理。").foregroundStyle(.secondary) }
-                }
-                ForEach($drafts) { $draft in
-                    Section {
-                        HakoFormTextInput(title: "监听地址", placeholder: "留空应用于默认监听范围", text: $draft.listen)
-                        HakoFormTextInput(title: "可信 IP / CIDR", placeholder: "填写可信代理的 IP 或 CIDR，每行一项", text: $draft.ranges)
-                        Toggle("严格解析转发链", isOn: $draft.strict).arcaneRowSeparators()
-                        HakoFormTextInput(title: "客户端 IP 请求头", placeholder: "留空使用 X-Forwarded-For", text: $draft.clientIPHeaders)
-                        Button("移除此监听设置", role: .destructive) { removing = draft.id }.arcaneRowSeparators()
-                    } header: { Text(draft.listen.isEmpty ? "默认监听范围" : draft.listen) }
-                    footer: { Text("只填写 Caddy 直接连接的前置代理地址。IP、CIDR 和请求头可用换行或逗号分隔。严格解析从右向左检查转发链。") }
-                }
                 Section {
-                    Button("添加监听设置") {
-                        drafts.append(.init(.init(listen: suggestedListen, strict: true, clientIPHeaders: ["X-Forwarded-For"])))
-                    }.disabled(drafts.count >= 20).arcaneRowSeparators()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("原始配置").font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                            .contentShape(Rectangle()).onTapGesture { if !saving { focused = true } }
+                        TextEditor(text: $text).focused($focused).font(.system(.subheadline, design: .monospaced))
+                            .frame(minHeight: 320).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .scrollContentBackground(.hidden).accessibilityLabel("原始全局配置")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { if !saving { focused = true } })
+                    .arcaneRowSeparators()
+                } header: { Text("当前 Caddy 实例 · 入口共用") }
+                footer: { Text("仅编辑首个全局块，包含外层 { }。servers 可指定监听范围。保存草稿后，返回反向代理页面预览并应用。") }
+                Section("访问日志与 Header 保护") {
+                    Button { showingPrivacy = true } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("日志与 Header 保护").foregroundStyle(.primary)
+                                Text("所有入口共用 · Token 始终过滤").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.arcaneRowSeparators()
                 }
-                Section { Text("未配置时不生成可信代理规则。保存只更新本地草稿；返回反向代理页「预览并应用」后生效。未填写监听地址时，应用到其他未单独配置的监听服务。") .font(.footnote).foregroundStyle(.secondary) }
-                if let error { Section { Text(error).font(.footnote).foregroundStyle(.orange) } }
+                if let error { Section { Text(error).font(.footnote).foregroundStyle(.orange).arcaneRowSeparators() } }
             }
             .disabled(saving)
-            .alert("移除此监听的可信代理设置？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-                Button("移除", role: .destructive) { drafts.removeAll { $0.id == removing }; removing = nil }
-                Button("取消", role: .cancel) { removing = nil }
-            } message: { Text("只修改本地草稿，预览并应用后才从 Caddyfile 移除。") }
+            .sheet(isPresented: $showingPrivacy) { CaddyProxyPrivacySheet(protectedRequestHeaders: initial.protectedRequestHeaders) }
         }
     }
 }

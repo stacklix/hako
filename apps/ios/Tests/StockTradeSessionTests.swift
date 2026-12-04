@@ -2,6 +2,14 @@ import Foundation
 import Combine
 import CryptoKit
 
+#if os(iOS)
+// Native SDK typechecking does not start the host's notification subscription.
+@MainActor final class BuildPushSubscription {
+    static let shared = BuildPushSubscription()
+    func syncHako() async { }
+}
+#endif
+
 private final class StockTradeTestSecrets: SecretStorage {
     var values: [String: Data] = [:]
     func read(account: String) throws -> Data? { values[account] }
@@ -155,6 +163,8 @@ private final class StockTradeTestSecrets: SecretStorage {
 
 @main struct StockTradeSessionTests {
     @MainActor static func main() async throws {
+        let routeStorage = try RouteTokenFixture.install(publicAddress: "https://trade.test")
+        defer { HakoRouteTokens.configure() }
         let suite = "stocktrade.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName:suite)!
         defer { defaults.removePersistentDomain(forName:suite) }
@@ -162,7 +172,17 @@ private final class StockTradeTestSecrets: SecretStorage {
         // Keep every fake independently scoped; no production endpoint, Keychain or secret is used.
         let api = StockTradeTestBackend(auth)
         let store = StockTradeStore(defaults:defaults,secrets:vault,authentication:auth,clientFactory:{ _, _ in api })
-        try store.configure(.init(origin:"https://trade.test"))
+        let startupRegistry = try HakoRouteTokens.shared.snapshot()
+        precondition(startupRegistry.registrations?.contains { $0.source == .child } != true, "Startup must not register")
+        try store.configure(.init(publicEnabled: true))
+        let registration = try HakoRouteTokens.shared.definitions().first { $0.id == "cerno" }
+        precondition(registration?.child?.application.name == "Cerno")
+        let retainedToken = try HakoRouteTokens.read("cerno")
+        precondition(retainedToken == "host-cerno", "Registration retains the Caddy token")
+        routeStorage.failSave = true
+        do { try store.configure(.init(localAddress: "https://local.test")); preconditionFailure("Failed registration accepted") }
+        catch { precondition(store.connection.publicEnabled) }
+        routeStorage.failSave = false
         precondition(store.entryState == .loading, "The view must wait for its initial authorization attempt")
         auth.requireConsent = true
         await store.login()
@@ -260,7 +280,7 @@ private final class StockTradeTestSecrets: SecretStorage {
         let count = api.completes
         do { try await store.confirmConsent(); preconditionFailure("Consumed context must not replay") } catch { }
         precondition(api.completes == count)
-        let client = try StockTradeClient(connection:.init(origin:"https://trade.test"))
+        let client = try StockTradeClient(connection:.init(publicEnabled: true))
         let request = try client.request(["auth","native","complete"],method:"POST",body:Data("{}".utf8),token:"own-token")
         precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer own-token")
         for name in ["Origin","Sec-Fetch-Site","X-Proxy","Cookie"] { precondition(request.value(forHTTPHeaderField:name) == nil) }
@@ -272,20 +292,21 @@ private final class StockTradeTestSecrets: SecretStorage {
         let pathAuth = StockTradeTestAuth(), pathVault = StockTradeTestSecrets()
         let pathAPI = StockTradeTestBackend(pathAuth)
         let prefixed = StockTradeStore(defaults: pathDefaults, secrets: pathVault, authentication: pathAuth, clientFactory: { _, _ in pathAPI })
-        try prefixed.configure(.init(origin: "https://trade.test/cerno/"))
+        try RouteTokenFixture.usePublicAddress("https://trade.test/cerno/")
+        try prefixed.configure(.init(publicEnabled: true, localAddress: "https://local.test/cerno"))
         await prefixed.login()
         precondition(prefixed.session != nil && prefixed.error == nil, "An application base path must still authorize against its root origin")
         prefixed.toggleFavorite(prefixed.rows[0])
         let firstPreference = prefixed.preferenceKey
         let firstKeys = Set(pathVault.values.keys)
         let starts = pathAPI.starts
-        try prefixed.configure(.init(origin: "https://trade.test/other/"))
+        try prefixed.configure(.init(publicEnabled: true, localAddress: "https://local.test/other"))
         precondition(prefixed.session == nil && prefixed.favorites.isEmpty)
         await prefixed.login()
         precondition(prefixed.session != nil && pathAPI.starts == starts + 1, "Another path must not restore the first application's token")
         precondition(prefixed.favorites.isEmpty && prefixed.preferenceKey != firstPreference)
         precondition(pathVault.values.count == 3 && firstKeys.isSubset(of: Set(pathVault.values.keys)))
-        try prefixed.configure(.init(origin: "https://trade.test/cerno"))
+        try prefixed.configure(.init(publicEnabled: true, localAddress: "https://local.test/cerno"))
         await prefixed.login()
         precondition(pathAPI.starts == starts + 1 && prefixed.favorites.count == 1, "Returning to the same normalized path restores only its own account data")
         try await routingAndAutomaticMetadata()
@@ -301,7 +322,7 @@ private final class StockTradeTestSecrets: SecretStorage {
         let factory: (StockTradeConnection, StockTradeRoute) throws -> any StockTradeAccess = { _, route in
             StockTradeTestRouteBackend(route, api, network)
         }
-        let connection = StockTradeConnection(origin: "https://trade.test/cerno", localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
+        let connection = StockTradeConnection(publicEnabled: true, localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
         let store = StockTradeStore(defaults: defaults, secrets: vault, authentication: auth, network: network, clientFactory: factory)
         try store.configure(connection)
         await store.login()

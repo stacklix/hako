@@ -1,70 +1,40 @@
 import SwiftUI
 
-struct DeviceCapabilityPages<Overview: View, Content: View, Terminal: View>: View {
+struct DeviceCapabilityPages<Overview: View, Content: View>: View {
     private let capabilities: [ConsoleAgentCapability]
     private let emptyMessage: String
     private let tabTitle: (ConsoleAgentCapability) -> String
     private let refresh: @MainActor () async -> Void
     private let overview: () -> Overview
     private let content: (ConsoleAgentCapability) -> Content
-    private let terminal: (Bool, Binding<Bool>) -> Terminal
     @AppStorage private var savedOrder: Data
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedName: String?
-    @State private var terminalOpened = false
-    @State private var terminalFullScreen = false
     private var pages: [DevicePage] { DeviceCardOrder.pages(capabilities, savedOrder: savedOrder) }
-    private var selected: DevicePage { pages.first { $0.name == selectedName } ?? pages.first ?? .terminal }
-    private var showingTerminal: Bool { selected.name == DeviceCardOrder.terminalPageName }
-    private var showingFullScreen: Bool { showingTerminal && terminalFullScreen }
+    private var selected: DevicePage? { pages.first { $0.name == selectedName } ?? pages.first }
 
     init(capabilities: [ConsoleAgentCapability], order: DeviceCardOrder.Storage, emptyMessage: String,
          tabTitle: @escaping (ConsoleAgentCapability) -> String,
          refresh: @escaping @MainActor () async -> Void,
          @ViewBuilder overview: @escaping () -> Overview,
-         @ViewBuilder content: @escaping (ConsoleAgentCapability) -> Content,
-         @ViewBuilder terminal: @escaping (Bool, Binding<Bool>) -> Terminal) {
+         @ViewBuilder content: @escaping (ConsoleAgentCapability) -> Content) {
         self.capabilities = capabilities
         self.emptyMessage = emptyMessage
         self.tabTitle = tabTitle
         self.refresh = refresh
         self.overview = overview
         self.content = content
-        self.terminal = terminal
         _savedOrder = AppStorage(wrappedValue: order.initialData, order.key)
     }
 
     var body: some View {
         let pages = self.pages
         let selected = self.selected
-        ZStack {
-            if !showingTerminal {
-                scrollablePages(pages, selected: selected.capability)
-            }
-            if terminalOpened || showingTerminal {
-                // Keep the SSH session and its renderer mounted until the device changes.
-                VStack(spacing: 0) {
-                    if !showingFullScreen {
-                        overview()
-                            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
-                        tabBar(pages, selected: selected.name)
-                            .padding(.horizontal, 20)
-                    }
-                    terminal(showingTerminal, $terminalFullScreen)
-                }
-                .opacity(showingTerminal ? 1 : 0)
-                .allowsHitTesting(showingTerminal)
-                .accessibilityHidden(!showingTerminal)
-            }
-        }
+        scrollablePages(pages, selected: selected?.capability)
         .background(HakoStyle.background)
         .foregroundStyle(HakoStyle.text)
-        .toolbar(showingFullScreen ? .hidden : .visible, for: .navigationBar)
-        .statusBarHidden(showingFullScreen)
-        .onChange(of: selected.name, initial: true) { _, name in
+        .onChange(of: selected?.name, initial: true) { _, name in
             selectedName = name
-            if name == DeviceCardOrder.terminalPageName { terminalOpened = true }
-            else { terminalFullScreen = false }
         }
     }
 
@@ -158,12 +128,10 @@ struct DeviceCapabilityPages<Overview: View, Content: View, Terminal: View>: Vie
 
     private func select(_ page: DevicePage) {
         selectedName = page.name
-        if page.name == DeviceCardOrder.terminalPageName { terminalOpened = true }
-        else { terminalFullScreen = false }
     }
 
     private func title(_ page: DevicePage) -> String {
-        page.capability.map(tabTitle) ?? "终端"
+        tabTitle(page.capability)
     }
 
     private func tab(_ page: DevicePage, selected: String?, expands: Bool) -> some View {
@@ -247,24 +215,18 @@ struct DevicePageOrderSection: View {
     }
 }
 
-private enum DevicePage: Identifiable {
-    case capability(ConsoleAgentCapability)
-    case terminal
-
-    var capability: ConsoleAgentCapability? {
-        if case .capability(let value) = self { return value }
-        return nil
-    }
-    var name: String { capability?.name ?? DeviceCardOrder.terminalPageName }
+private struct DevicePage: Identifiable {
+    let capability: ConsoleAgentCapability
+    var name: String { capability.name }
     var id: String { name }
-    var pageTitle: String { capability?.pageTitle ?? "终端" }
+    var pageTitle: String { capability.pageTitle }
 }
 
 private extension DeviceCardOrder {
     static func pages(_ capabilities: [ConsoleAgentCapability], savedOrder: Data) -> [DevicePage] {
         let byName = Dictionary(capabilities.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         return pageNames(capabilities: capabilities.map(\.name), saved: names(from: savedOrder)).compactMap { name in
-            name == terminalPageName ? .terminal : byName[name].map(DevicePage.capability)
+            byName[name].map { DevicePage(capability: $0) }
         }
     }
 }

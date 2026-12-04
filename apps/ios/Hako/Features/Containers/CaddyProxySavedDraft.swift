@@ -16,6 +16,7 @@ struct CaddyProxySavedDraft: Codable, Equatable {
         }
         _ = try CaddyProxyDocument(source: baseline)
         _ = try configuration.validated()
+        _ = try CaddyProxyDocument.globalOptions(configuration)
         return self
     }
     func encoded() throws -> Data {

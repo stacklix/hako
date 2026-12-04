@@ -84,7 +84,7 @@ internal static class AgentGuardianRefresh
                     try
                     {
                         var settings = new AgentSettingsStore(options.ProfileDirectory).Load();
-                        if (await ServerCompatibility.CheckAsync(settings.Origin(), CancellationToken.None) is null) break;
+                        if (await ServerCompatibility.CheckAsync(settings.Origin(), CancellationToken.None, forInstallation: true) is null) break;
                     }
                     catch (Exception error) when (error is System.Net.Http.HttpRequestException or TaskCanceledException) { }
                     await Task.Delay(TimeSpan.FromSeconds(30));
@@ -96,7 +96,7 @@ internal static class AgentGuardianRefresh
                 using var install = await LockAsync(AgentGuardianControl.FileFor(options.ProfileDirectory, "install.lock"), CancellationToken.None);
                 if (AgentGuardian.Hash(options.TargetPath) != hash) throw new IOException("Installed Agent changed during guardian refresh.");
                 var confirmed = new AgentSettingsStore(options.ProfileDirectory).Load();
-                if (await ServerCompatibility.CheckAsync(confirmed.Origin(), CancellationToken.None) is not null)
+                if (await ServerCompatibility.CheckAsync(confirmed.Origin(), CancellationToken.None, forInstallation: true) is not null)
                     throw new IOException("Server compatibility changed before guardian refresh.");
                 var current = AgentGuardianControl.Running(options.ProfileDirectory, executable);
                 var stop = AgentGuardianControl.FileFor(options.ProfileDirectory, "stop");

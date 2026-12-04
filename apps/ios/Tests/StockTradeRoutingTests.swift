@@ -41,29 +41,32 @@ private final class StockTradeRequestProtocol: URLProtocol {
 
 @main struct StockTradeRoutingTests {
     static func main() async throws {
+        try RouteTokenFixture.install()
+        defer { HakoRouteTokens.configure() }
         let roots = ["https://example.com", "https://example.com/"]
         let bases = roots + ["https://example.com/cerno", "https://example.com/cerno/", "https://example.com/apps/cerno/"]
         let endpoints = [["meta"], ["auth", "native", "start"], ["auth", "native", "complete"], ["auth", "session"], ["selection", "latest"], ["stocks", "600519.SH", "bars"], ["alerts"]]
         for base in bases {
-            let connection = try StockTradeConnection(origin: base).normalized()
+            try RouteTokenFixture.usePublicAddress(base)
+            let connection = try StockTradeConnection(publicEnabled: true, routeAuthenticationEnabled: true).normalized()
             let client = try StockTradeClient(connection: connection)
             for endpoint in endpoints {
                 let request = try client.request(endpoint, query: [.init(name: "cursor", value: "a/b?x=y")], token: "application-token")
                 let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
-                let prefix = URLComponents(string: connection.origin)!.path
+                let prefix = URLComponents(string: client.route.address)!.path
                 precondition(components.path == prefix + "/api/v1/" + endpoint.joined(separator: "/"), "Base path must cover every endpoint")
                 precondition(components.host == "example.com" && components.queryItems == [.init(name: "cursor", value: "a/b?x=y")])
                 precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer application-token")
+                precondition(request.value(forHTTPHeaderField: "X-App-Id") == "cerno")
+                precondition(request.value(forHTTPHeaderField: "X-App-Token") == "host-cerno")
                 for header in ["Origin", "Sec-Fetch-Site", "X-Proxy", "Cookie"] { precondition(request.value(forHTTPHeaderField: header) == nil) }
             }
         }
-        let encoded = try StockTradeConnection(origin: " HTTPS://EXAMPLE.COM:443/%63erno/ ").normalized()
-        precondition(encoded.origin == "https://example.com/cerno")
-        let nested = try StockTradeConnection(origin: "https://example.com/apps/cerno/").normalized()
-        let unicode = try StockTradeConnection(origin: "https://example.com/选股/").normalized()
-        let canonicalUnicode = try StockTradeConnection(origin: unicode.origin).normalized()
-        precondition(unicode == canonicalUnicode)
-        let client = try StockTradeClient(connection: nested)
+        precondition(StockTradeConnection.httpsBaseURL("HTTPS://EXAMPLE.COM:443/%63erno/") == "https://example.com/cerno")
+        let unicode = StockTradeConnection.httpsBaseURL("https://example.com/选股/")!
+        precondition(StockTradeConnection.httpsBaseURL(unicode) == unicode)
+        try RouteTokenFixture.usePublicAddress("https://example.com/apps/cerno/")
+        let client = try StockTradeClient(connection: .init(publicEnabled: true))
         for endpoint in [["..", "auth"], ["."], ["//other.example"], ["a/b"], ["a\\b"]] {
             do { _ = try client.request(endpoint); preconditionFailure("Unsafe endpoint accepted") }
             catch StockTradeFailure.configuration { }
@@ -73,9 +76,45 @@ private final class StockTradeRequestProtocol: URLProtocol {
                     "https://example.com/cerno/%252e%252e", "https://example.com/cerno//other", "https://example.com/cerno/%00", "https://example.com/cerno/%7f", "https://example.com/cerno/%3Ftoken", "https://example.com/cerno\\other"] {
             precondition(StockTradeConnection.httpsBaseURL(bad) == nil, "Ambiguous or unsafe base address accepted: \(bad)")
         }
+        try routingCredentialsAndSelection()
         try await cancelledRequestsDoNotBecomeViewErrors()
         try await localTransportUsesOnlyLocalAddress()
         print("Cerno routing, caller cancellation, visible transport interruptions and unchanged network/API failures passed")
+    }
+
+    static func routingCredentialsAndSelection() throws {
+        try RouteTokenFixture.usePublicAddress("https://gateway.test", name: "家里入口")
+        let config = StockTradeConnection(publicEnabled: true, routeAuthenticationEnabled: true)
+        let first = try StockTradeClient(connection: config)
+        precondition(first.route.title == "家里入口")
+        try RouteTokenFixture.usePublicAddress("https://backup.test", name: "备用入口")
+        try RouteTokenFixture.rotate(["cerno": "rotated-cerno"])
+        let second = try StockTradeClient(connection: config)
+        let old = try first.request(["meta"]), new = try second.request(["meta"])
+        precondition(old.url?.host == "gateway.test" && old.value(forHTTPHeaderField: "X-App-Token") == "host-cerno")
+        precondition(new.url?.host == "backup.test" && new.value(forHTTPHeaderField: "X-App-Token") == "rotated-cerno")
+        precondition(first.route.title == "家里入口" && second.route.title == "备用入口")
+        try RouteTokenFixture.usePublicAddress("https://backup.test", name: "新名称")
+        let renamed = try StockTradeClient(connection: config)
+        precondition(renamed.route.title == "新名称" && renamed.route == second.route)
+        let plain = try StockTradeClient(connection: .init(publicEnabled: true))
+        precondition(tryRequestWithoutRouteToken(plain))
+        // Saving a child declaration does not require a Caddy token.
+        try HakoRouteTokens.shared.registerChild(owner: "cerno", applications: config.routeDefinitions())
+        let emptyStorage = RouteTokenMemoryStorage()
+        HakoRouteTokens.configure(storage: emptyStorage)
+        try HakoRouteTokens.publicConnections.save(.init(name: "Empty", address: "https://empty.test"))
+        try HakoRouteTokens.shared.registerChild(owner: "cerno", applications: config.routeDefinitions())
+        do { _ = try StockTradeClient(connection: config); preconditionFailure("Missing route token must fail before sending") }
+        catch HakoRouteTokenError.missing { }
+        let local = StockTradeConnection(routeAuthenticationEnabled: true, localAddress: "http://192.168.0.10", allowHTTP: true)
+        let localClient = try StockTradeClient(connection: local, route: local.route(isLocal: true))
+        precondition(tryRequestWithoutRouteToken(localClient))
+        _ = try RouteTokenFixture.install()
+    }
+    static func tryRequestWithoutRouteToken(_ client: StockTradeClient) -> Bool {
+        guard let request = try? client.request(["meta"]) else { return false }
+        return request.value(forHTTPHeaderField: "X-App-Token") == nil && request.value(forHTTPHeaderField: "X-App-Id") == nil
     }
 
     static func localTransportUsesOnlyLocalAddress() async throws {
@@ -83,11 +122,12 @@ private final class StockTradeRequestProtocol: URLProtocol {
         config.protocolClasses = [StockTradeRequestProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let connection = StockTradeConnection(origin: "https://public.test/cerno", localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
+        let connection = StockTradeConnection(publicEnabled: true, routeAuthenticationEnabled: true, localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
         let route = try connection.route(isLocal: true)
         let client = try StockTradeClient(connection: connection, route: route, session: session)
         for endpoint in [["meta"], ["auth", "native", "start"], ["auth", "native", "refresh"], ["runs", "latest"]] {
             let request = try client.request(endpoint, token: "local-session")
+            precondition(request.value(forHTTPHeaderField: "X-App-Token") == nil && request.value(forHTTPHeaderField: "X-App-Id") == nil)
             precondition(request.url?.host == "192.168.0.10" && request.url?.port == 8004)
             precondition(request.url?.path == "/cerno/api/v1/" + endpoint.joined(separator: "/"))
         }
@@ -104,7 +144,7 @@ private final class StockTradeRequestProtocol: URLProtocol {
         config.protocolClasses = [StockTradeRequestProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let client = try StockTradeClient(connection: .init(origin: "https://cerno.test"), session: session)
+        let client = try StockTradeClient(connection: .init(publicEnabled: true), session: session)
         let pending = Task { try await client.data(["pending"]) }
         await StockTradeRequestProtocol.pending.wait()
         pending.cancel()

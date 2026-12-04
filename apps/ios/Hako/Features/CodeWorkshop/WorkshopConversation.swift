@@ -1116,7 +1116,7 @@ import Combine
 
     private func uploadMessageImages(_ ids: [String], id: String) async throws {
         guard !ids.isEmpty else { return }
-        let task = Task { try await store.uploadImages(ids, agent: agent) { outbox.progress($0, id: id) } }
+        let task = Task { try await store.uploadImages(ids, agent: agent) { self.outbox.progress($0, id: id) } }
         imageUpload = task
         do { try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } }
         catch {

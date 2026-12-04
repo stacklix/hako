@@ -40,7 +40,7 @@ internal static class ServerCompatibility
         changed(warning);
     }
 
-    public static async Task<string?> CheckAsync(Uri origin, CancellationToken token)
+    public static async Task<string?> CheckAsync(Uri origin, CancellationToken token, bool forInstallation = false)
     {
         using var response = await Client.GetAsync(new Uri(origin, "/api/v1/version"), token);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
@@ -48,7 +48,16 @@ internal static class ServerCompatibility
         if (response.StatusCode != HttpStatusCode.OK)
             throw new HttpRequestException("无法获取 Hako 服务端版本信息。", null, response.StatusCode);
         var body = await response.Content.ReadAsByteArrayAsync(token);
-        return WarningFor(body, AgentVersion);
+        return forInstallation ? InstallationWarningFor(body, AgentVersion) : WarningFor(body, AgentVersion);
+    }
+
+    internal static string? InstallationWarningFor(ReadOnlySpan<byte> json, string agentVersion)
+    {
+        if (WarningFor(json, agentVersion) is string warning) return warning;
+        using var document = JsonDocument.Parse(json.ToArray());
+        return document.RootElement.TryGetProperty("terminalTransportProtocol", out var protocol) &&
+            protocol.ValueKind == JsonValueKind.String && protocol.GetString() == "2" ? null :
+            "服务端尚未启用多会话终端通道，保留当前 Kage，等待服务端更新。";
     }
 
     internal static string? WarningFor(ReadOnlySpan<byte> json, string agentVersion)

@@ -134,7 +134,7 @@ CLI 直接使用当前配置中已加密保存的 Agent 密钥签名 HTTP 请求
 ## 源码目录
 
 - `src/Hako/App/` 放主窗口、托盘和服务器设置界面。WPF 应用入口 `App.xaml` 位于项目根目录。
-- `src/Hako/Core/` 管理 Agent 生命周期和能力分发。`Connection/` 放 WebSocket、版本检查和 SSH 隧道，`Configuration/` 放配置和密钥。
+- `src/Hako/Core/` 管理 Agent 生命周期和能力分发。`Connection/` 放 WebSocket、版本检查和 SSH 会话，`Configuration/` 放配置和密钥。Kage 通过 SSH.NET 为设备终端建立最多 8 个独立 Shell，支持本机、WSL、自定义端口和远程主机，以及密码或设备私钥认证；协议和信任流程见 [Kage SSH 终端](../../docs/device-monitoring.md#kage-ssh-终端)。
 - `src/Hako/Cli/` 放命令解析、帮助、本地消息格式和命名管道。
 - `src/Hako/Features/` 按功能组织系统监控、网络诊断、Git 仓库和 Codex 用量。
 - `src/Hako/Platform/` 放 Windows 系统适配，例如加密存储、开机启动、控制台和进程检查。

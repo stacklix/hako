@@ -24,6 +24,11 @@ struct BuildCenterSourceState: Sendable {
     var runs: [BuildStatusClient.Run]? {
         githubBuilds.map { $0.flatMap { $0.runs ?? [] }.sorted { $0.createdAt > $1.createdAt } }
     }
+    var summaryGitHubBuild: BuildCenterGitHubState? {
+        if let active = githubBuilds?.first(where: \.hasActiveBuilds) { return active }
+        guard let latest = runs?.first else { return nil }
+        return githubBuilds?.first { $0.runs?.contains(where: { $0.id == latest.id }) == true }
+    }
     var buildError: String?
     var releaseError: String?
     var checkedAt: Date?
@@ -37,6 +42,24 @@ struct BuildCenterSourceState: Sendable {
 struct BuildCenterClient {
     var session: URLSession = HTTPTransport.shared
     var token = ""
+
+    func notificationApplication(_ notice: BuildCenterNotice, applications: [BuildCenterApplication],
+                                 connection: BuildServiceConnection, preferLocal: Bool) async throws -> BuildCenterApplication {
+        guard connection.isConfigured else { throw HakoError(message: "请先在应用与来源中配置构建服务。") }
+        let app = applications.first { $0.serviceEnabled && $0.serviceAppID == notice.appID } ?? notice.application
+        guard notice.bundleID.isEmpty || notice.bundleID == app.bundleID else {
+            throw HakoError(message: "通知中的应用身份与已配置应用不一致。")
+        }
+        let snapshot: ServiceBuildSnapshot
+        do {
+            snapshot = try await local(app, connection: connection, preferLocal: preferLocal)
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw HakoError(message: "暂时无法核实通知来源，请检查构建服务连接后重新打开通知。") }
+        guard (snapshot.active + snapshot.history).contains(where: { $0.id == notice.taskID }) else {
+            throw HakoError(message: "未在已配置的构建服务中找到这条任务，可能已过期或来自其他服务。")
+        }
+        return app
+    }
 
     func json<T: Decodable>(_ url: URL, timeout: TimeInterval = 12) async throws -> T {
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)

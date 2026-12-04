@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct WorkshopConnectionProfile: Codable, Equatable, Identifiable, Sendable {
     var id = UUID().uuidString.lowercased()
@@ -15,6 +18,15 @@ struct WorkshopConnectionProfile: Codable, Equatable, Identifiable, Sendable {
     var publicEnabled = false
     var computerID = ""
     var legacyComputerID: String?
+
+    func request(path: [String], local: Bool) throws -> URLRequest {
+        var url = try baseURL(local: local)
+        for component in path { url.appendPathComponent(component) }
+        var request = URLRequest(url: url)
+        try HakoRouteTokens.apply(to: &request, identity: routeIdentity, enabled: !local)
+        if !computerID.isEmpty { request.setValue(computerID, forHTTPHeaderField: "X-Workshop-Computer-Id") }
+        return request
+    }
 
     func baseURL(local: Bool) throws -> URL {
         if !local { return try HakoRouteTokens.publicURL() }

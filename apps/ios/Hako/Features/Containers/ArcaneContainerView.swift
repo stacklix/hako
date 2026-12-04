@@ -34,8 +34,7 @@ struct ArcaneContainerView: View {
     @State private var caddyRuleDraft: CaddyProxyRuleDraft?
     @State private var caddySiteDraft: CaddyProxySite?
     @State private var selectedCaddySite = ""
-    @State private var showingCaddyPrivacy = false
-    @State private var showingCaddyTrustedProxies = false
+    @State private var caddyGlobalDraft: CaddyProxyGlobalDraft?
     @State private var confirmingCaddyReload = false
     @State private var caddyMatchTest: CaddyProxyMatchTestSession?
     @State private var caddyPreviewing = false
@@ -129,9 +128,11 @@ struct ArcaneContainerView: View {
                 CaddyProxySection(store: store, data: caddy, agent: environment.id, details: details,
                     selectedSite: $selectedCaddySite,
                     openRule: { caddyRuleDraft = $0 }, openPreview: { caddyPreviewing = true }, openMatchTest: { caddyMatchTest = $0 },
-                    openSite: { caddySiteDraft = $0 }, openPrivacy: { showingCaddyPrivacy = true },
-                    openTrustedProxies: { showingCaddyTrustedProxies = true },
-                    openReload: { confirmingCaddyReload = true })
+                    openSite: { caddySiteDraft = $0 }, openGlobal: {
+                        do { caddyGlobalDraft = .init(options: try CaddyProxyDocument.globalOptions(caddy.configuration),
+                                                     protectedRequestHeaders: caddy.configuration.protectedRequestHeaders) }
+                        catch { self.error = error.localizedDescription }
+                    })
             } else if tab == "commands", let details {
                 if details.labels?["com.docker.compose.service"] == "caddy", details.project != nil {
                     Section("Caddy 配置") {
@@ -278,18 +279,16 @@ struct ArcaneContainerView: View {
                 try await caddy.saveConfiguration(next); caddySiteDraft = nil
             }
         }
-        .sheet(isPresented: $showingCaddyTrustedProxies) {
-            CaddyProxyTrustedProxiesSheet(initial: caddy.configuration.trustedProxyServers,
-                suggestedListen: caddy.configuration.sites.first { $0.id == selectedCaddySite }?.listen ?? "") { values in
+        .sheet(item: $caddyGlobalDraft) { draft in
+            CaddyProxyGlobalSheet(initial: draft) { value in
                 var next = caddy.configuration
-                next.trustedProxyServers = values.isEmpty ? nil : values
+                let nodes = try CaddyMapParser.tree(value)
+                next.trustedProxyServers = try? CaddyMapParser.trustedProxyServers(nodes[0])
+                next.globalOptions = value
                 _ = try next.validated()
                 try await caddy.saveConfiguration(next)
-                showingCaddyTrustedProxies = false
+                caddyGlobalDraft = nil
             }
-        }
-        .sheet(isPresented: $showingCaddyPrivacy) {
-            CaddyProxyPrivacySheet(protectedRequestHeaders: caddy.configuration.protectedRequestHeaders)
         }
         .sheet(item: $caddyRuleDraft) { draft in
             CaddyProxyRuleSheet(initial: draft.rule, existing: caddy.configuration.sites.first { $0.id == draft.site }?.rules ?? []) { value in
@@ -318,6 +317,10 @@ struct ArcaneContainerView: View {
             if !pinPreview {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        if tab == "proxy", caddy.available {
+                            Button("重新读取服务器配置", systemImage: "arrow.clockwise") { confirmingCaddyReload = true }
+                                .disabled(caddy.applying || caddy.loading)
+                        }
                         if let connection = store.connection, let name = details?.name ?? container.names?.first {
                             HakoPinButton(page: ArcanePinRoute(connectionID: connection.id,
                                 environmentID: environment.id,

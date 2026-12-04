@@ -156,64 +156,36 @@ internal sealed partial class CodeWorkshop
         return effort;
     }
 
-    public Task<object?> UploadImageAsync(JsonElement parameters, CancellationToken token)
+    public Task<object?> UploadImageAsync(string id, string digest, byte[] image, CancellationToken token)
     {
-        CodexJson.Keys(parameters, "uploadId", "offset", "total", "sha256", "content");
-        var id = OperationId(parameters, "uploadId");
-        var offsetField = CodexJson.Field(parameters, "offset");
-        var totalField = CodexJson.Field(parameters, "total");
-        if (offsetField.ValueKind != JsonValueKind.Number || !offsetField.TryGetInt32(out var offset) || offset < 0 ||
-            totalField.ValueKind != JsonValueKind.Number || !totalField.TryGetInt32(out var total) || total < 4 || total > 2_000_000)
-            throw CodexJson.Invalid();
-        var digest = CodexJson.Required(parameters, "sha256", 64).ToLowerInvariant();
-        if (digest.Length != 64 || !digest.All(Uri.IsHexDigit)) throw CodexJson.Invalid();
-        byte[] bytes;
-        try { bytes = Convert.FromBase64String(CodexJson.Required(parameters, "content", 12 * 1024)); }
-        catch (FormatException) { throw CodexJson.Invalid(); }
-        if (bytes.Length == 0 || offset + bytes.Length > total) throw CodexJson.Invalid();
+        if (!Guid.TryParseExact(id, "D", out var uuid) || digest.Length != 64 || !digest.All(Uri.IsHexDigit)) throw CodexJson.Invalid();
+        id = uuid.ToString("D");
+        if (image.Length is < 4 or > 2_000_000 || image[0] != 0xff || image[1] != 0xd8 || image[^2] != 0xff || image[^1] != 0xd9 ||
+            !Convert.ToHexString(SHA256.HashData(image)).Equals(digest, StringComparison.OrdinalIgnoreCase))
+            throw new WorkshopException("codex_image_invalid", "图片格式或校验值不正确，请重新上传。");
         token.ThrowIfCancellationRequested();
         lock (gate)
         {
             var path = UploadPath(id);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var part = path + ".part";
-            var metadata = path + ".json";
-            var identity = total + "\n" + digest;
-            if (File.Exists(metadata))
+            if (File.Exists(path))
             {
-                if (File.ReadAllText(metadata) != identity) throw new WorkshopException("codex_upload_conflict", "图片上传 ID 已用于其他内容。");
+                if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(image))
+                    throw new WorkshopException("codex_upload_conflict", "图片上传 ID 已用于其他内容。");
             }
             else
             {
-                if (offset != 0) throw new WorkshopException("codex_upload_offset", "图片尚未开始上传，请重新发送。");
-                if (Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.part").Count() >= 20)
-                    throw new WorkshopException("codex_upload_busy", "未完成的图片上传过多，请先完成已有上传。");
-                File.WriteAllText(metadata, identity);
-            }
-            var complete = File.Exists(path);
-            using (var stream = new FileStream(complete ? path : part, complete ? FileMode.Open : FileMode.OpenOrCreate,
-                complete ? FileAccess.Read : FileAccess.ReadWrite, FileShare.Read))
-            {
-                if (offset > stream.Length) throw new WorkshopException("codex_upload_offset", "图片上传进度不一致，请重试原消息。");
-                stream.Position = offset;
-                if (offset < stream.Length)
+                var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
                 {
-                    var previous = new byte[bytes.Length];
-                    if (stream.Read(previous) != bytes.Length || !previous.AsSpan().SequenceEqual(bytes))
-                        throw new WorkshopException("codex_upload_conflict", "重复图片分片与原内容不一致。");
+                    using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    { file.Write(image); file.Flush(true); }
+                    token.ThrowIfCancellationRequested();
+                    File.Move(temporary, path);
                 }
-                else if (!complete) { stream.Write(bytes); stream.Flush(true); }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
             }
-            if (!complete && new FileInfo(part).Length == total)
-            {
-                var image = File.ReadAllBytes(part);
-                if (image[0] != 0xff || image[1] != 0xd8 || image[^2] != 0xff || image[^1] != 0xd9 ||
-                    !Convert.ToHexString(SHA256.HashData(image)).Equals(digest, StringComparison.OrdinalIgnoreCase))
-                    throw new WorkshopException("codex_image_invalid", "图片格式或校验值不正确，请重新选择图片。");
-                File.Move(part, path);
-                complete = true;
-            }
-            return Task.FromResult<object?>(new { id, nextOffset = offset + bytes.Length, complete });
+            return Task.FromResult<object?>(new { id, sha256 = digest.ToLowerInvariant(), total = image.Length });
         }
     }
 

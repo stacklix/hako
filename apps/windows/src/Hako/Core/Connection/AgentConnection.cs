@@ -94,7 +94,7 @@ public sealed class AgentConnection : IAsyncDisposable
                     var keyId = AgentSettings.KeyId(rsa);
                     var registration = WorkshopRegistration.Snapshot(settings.DirectPort);
                     var modules = ModuleManifest(openWorkshop is null ? null : new { version = 1, lan = new { addresses = registration.Addresses, port = registration.Port } });
-                    await SendAsync(socket, new { type = "hello", version = ProtocolVersion, username = settings.Username, keyId, capabilities = dispatcher.Capabilities, modules, sshTunnel = true }, authTimeout.Token);
+                    await SendAsync(socket, new { type = "hello", version = ProtocolVersion, username = settings.Username, keyId, capabilities = dispatcher.Capabilities, modules, terminalProtocol = 2 }, authTimeout.Token);
                     using var challenge = await ReceiveAsync(socket, authTimeout.Token);
                     if (challenge.RootElement.GetProperty("type").GetString() != "challenge") throw new AuthenticationException("服务端未提供认证挑战。");
                     var payload = Convert.FromBase64String(challenge.RootElement.GetProperty("payload").GetString()!);
@@ -114,7 +114,7 @@ public sealed class AgentConnection : IAsyncDisposable
                 CancellationTokenSource? telemetry = null;
                 Task? telemetryWorker = null;
                 string? telemetryId = null;
-                AgentSshTunnel? ssh = null;
+                var ssh = new Dictionary<string, AgentSshTunnel>(StringComparer.Ordinal);
 
                 async Task StopTelemetryAsync()
                 {
@@ -172,26 +172,28 @@ public sealed class AgentConnection : IAsyncDisposable
                                 if (root.GetProperty("id").GetString() == telemetryId) await StopTelemetryAsync();
                                 break;
                             case "ssh_open":
-                                if (ssh is not null) await ssh.DisposeAsync();
-                                ssh = new AgentSshTunnel(root.GetProperty("id").GetString()!,
-                                    (frame, cancellation) => SendAsync(socket, frame, cancellation), connection.Token);
+                                foreach (var ended in ssh.Where(pair => pair.Value.IsCompleted).Select(pair => pair.Key).ToArray())
+                                { await ssh[ended].DisposeAsync(); ssh.Remove(ended); }
+                                var openingSshID = root.GetProperty("id").GetString()!;
+                                if (ssh.ContainsKey(openingSshID) || ssh.Count >= AgentSshTunnel.MaxSessions)
+                                    await SendAsync(socket, new { type = "ssh_closed", id = openingSshID }, connection.Token);
+                                else ssh.Add(openingSshID, new AgentSshTunnel(openingSshID,
+                                    (frame, cancellation) => SendAsync(socket, frame, cancellation), connection.Token));
                                 break;
                             case "ssh_data":
-                                if (ssh is not null && root.GetProperty("id").GetString() == ssh.Id &&
-                                    !ssh.TryWrite(root.GetProperty("data").GetBytesFromBase64()))
+                                var inputSshID = root.GetProperty("id").GetString()!;
+                                if (ssh.TryGetValue(inputSshID, out var inputSsh) &&
+                                    (!root.TryGetProperty("kind", out var frameKind) || !frameKind.TryGetInt32(out var kind) ||
+                                     !inputSsh.TryWrite(kind, root.GetProperty("data").GetBytesFromBase64())))
                                 {
-                                    var closedID = ssh.Id;
-                                    await ssh.DisposeAsync();
-                                    ssh = null;
-                                    await SendAsync(socket, new { type = "ssh_closed", id = closedID }, connection.Token);
+                                    await inputSsh.DisposeAsync();
+                                    ssh.Remove(inputSshID);
+                                    await SendAsync(socket, new { type = "ssh_closed", id = inputSshID }, connection.Token);
                                 }
                                 break;
                             case "ssh_close":
-                                if (ssh is not null && root.GetProperty("id").GetString() == ssh.Id)
-                                {
-                                    await ssh.DisposeAsync();
-                                    ssh = null;
-                                }
+                                var closingSshID = root.GetProperty("id").GetString()!;
+                                if (ssh.Remove(closingSshID, out var closingSsh)) await closingSsh.DisposeAsync();
                                 break;
                             default: throw new InvalidDataException("未知的服务端消息。");
                         }
@@ -200,7 +202,7 @@ public sealed class AgentConnection : IAsyncDisposable
                 finally
                 {
                     await connection.CancelAsync();
-                    if (ssh is not null) await ssh.DisposeAsync();
+                    foreach (var terminal in ssh.Values) await terminal.DisposeAsync();
                     await StopTelemetryAsync();
                     try { await Task.WhenAll(workers); } catch (OperationCanceledException) { }
                 }

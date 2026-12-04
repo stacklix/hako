@@ -56,7 +56,12 @@ struct DeviceManagementView: View {
         .navigationBarTitleDisplayMode(showsDetail ? .inline : .automatic)
         .toolbar {
             if client.authenticated, !client.logoutPending {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let agent = selectedAgent, DeviceCardOrder.supportsTerminal(capabilities: agent.managementPages.map(\.name)) {
+                        DeviceSSHTerminalLauncher(agent: agent, store: DeviceSSHTerminalRegistry.shared.store(agentID: agent.id,
+                            account: DeviceCardOrder.storageKey(server: client.serverURL, account: client.username,
+                                agent: agent.id, group: "ssh")))
+                    }
                     Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel("设备管理设置")
                 }
@@ -234,10 +239,6 @@ struct DeviceMetricsView: View {
               liveContext == client.requestContext else { return nil }
         return liveContext
     }
-    private var sshAccount: String {
-        DeviceCardOrder.storageKey(server: client.serverURL, account: client.username, agent: agent.id,
-                                  group: "ssh")
-    }
     var body: some View {
         DeviceCapabilityPages(capabilities: currentAgent.managementPages,
             order: order,
@@ -270,9 +271,6 @@ struct DeviceMetricsView: View {
                 VStack(alignment: .leading, spacing: 14) { capabilityContent(capability) }
                     .devicePagePanel()
             }
-        } terminal: { selected, fullScreen in
-            DeviceSSHTerminalView(agentID: agent.id, account: sshAccount, selected: selected, fullScreen: fullScreen)
-                .id(client.requestContext)
         }
         .toolbarBackground(HakoStyle.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)

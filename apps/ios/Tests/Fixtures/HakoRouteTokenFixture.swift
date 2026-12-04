@@ -31,7 +31,7 @@ final class RouteTokenMemoryStorage: SecretStorage {
 }
 
 enum RouteTokenFixture {
-    static let applications: [HakoRouteApplication] = ["qinglong", "router", "victoria-logs", "mihomo-core", "mihomo-control",
+    static let applications: [HakoRouteApplication] = ["cerno", "qinglong", "router", "victoria-logs", "mihomo-core", "mihomo-control",
         "qinglong-home", "mihomo-core-home", "mihomo-control-home", "code-home"].map { .init(id: $0, title: $0) }
     @discardableResult static func install(publicAddress: String = "https://gateway.example") throws -> RouteTokenMemoryStorage {
         let storage = RouteTokenMemoryStorage()

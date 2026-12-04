@@ -28,12 +28,13 @@ enum CaddyFileImporter {
         var sites: [CaddyProxySite] = [], retained: [String] = [], notices: [String] = []
         var globals = 0, accessLogs = 0
         var trustedProxyServers: [CaddyTrustedProxyServer]?
+        var globalOptions: String?
         for node in nodes {
             if node.words.isEmpty {
                 globals += 1
                 guard globals == 1 else { throw CaddyProxyError("存在多个全局块，无法安全接管。") }
-                do { trustedProxyServers = try CaddyMapParser.trustedProxyServers(node) }
-                catch { throw CaddyProxyError("全局配置仅支持 INFO 日志及 servers 内的静态可信代理、严格解析和客户端 IP Header 设置，尚未修改文件。") }
+                globalOptions = try CaddyProxyDocument.validateGlobalOptions(String(decoding: Array(input.utf8)[node.start..<node.end], as: UTF8.self))
+                trustedProxyServers = try? CaddyMapParser.trustedProxyServers(node)
                 removals.append(node.start..<node.end)
             } else if node.words == ["(access_log)"] {
                 accessLogs += 1
@@ -58,7 +59,7 @@ enum CaddyFileImporter {
             }
         }
         guard !sites.isEmpty else { throw CaddyProxyError((retained.first.map { $0 + "\n" } ?? "") + "没有可完整导入的反向代理站点。支持单个 reverse_proxy、route 中的有序 handle，以及字面路径和 Header 条件；文件未修改。") }
-        let config = try CaddyProxyConfiguration(sites: sites, trustedProxyServers: trustedProxyServers).validated()
+        let config = try CaddyProxyConfiguration(sites: sites, trustedProxyServers: trustedProxyServers, globalOptions: globalOptions).validated()
         let bytes = Array(input.utf8)
         var remainder: [UInt8] = [], offset = 0
         for range in removals.sorted(by: { $0.lowerBound < $1.lowerBound }) {

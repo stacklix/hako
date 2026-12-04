@@ -8,6 +8,12 @@ struct BuildCenterView: View {
     @State private var visible = false
     @State private var noticeApplication: BuildCenterApplication?
     @State private var noticeMessage: String?
+    @State private var handledNoticeID: String?
+
+    private struct NoticeRouteIdentity: Hashable {
+        let noticeID: String?
+        let connection: BuildServiceConnection
+    }
 
     var body: some View {
         ScrollView {
@@ -21,12 +27,7 @@ struct BuildCenterView: View {
                 .font(.caption)
                 if let error = store.configurationError { BuildCenterErrorText(message: error) }
                 ForEach(store.applications) { app in
-                    NavigationLink {
-                        BuildCenterApplicationView(initialApplication: app)
-                    } label: {
-                        applicationCard(app)
-                    }
-                    .buttonStyle(.plain)
+                    applicationCard(app)
                 }
                 if let checked = store.states.values.compactMap(\.checkedAt).max() {
                     Label("上次更新 \(checked.formatted(date: .omitted, time: .shortened))", systemImage: "arrow.clockwise")
@@ -54,13 +55,23 @@ struct BuildCenterView: View {
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .modifier(BuildCenterPolling(visible: visible && !showingManagement))
-        .task(id: notice?.id) {
-            guard let notice else { return }
+        .task(id: NoticeRouteIdentity(noticeID: notice?.id, connection: store.configuration.connection)) {
+            guard let notice, handledNoticeID != notice.id else { return }
             BuildPushSubscription.shared.consumeBuildNotice(notice.id)
-            guard store.configuration.connection.matches(notice.sourceURL) else {
-                noticeMessage = "通知来自尚未配置的构建服务，请先检查服务连接。"; return
+            let connection = store.configuration.connection
+            noticeMessage = nil
+            do {
+                let app = try await BuildCenterClient().notificationApplication(notice, applications: store.applications,
+                    connection: connection, preferLocal: AppNetworkService.shared.isLocal)
+                try Task.checkCancellation()
+                guard store.configuration.connection == connection else { return }
+                handledNoticeID = notice.id
+                noticeApplication = app
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, store.configuration.connection == connection else { return }
+                noticeMessage = error.localizedDescription
             }
-            noticeApplication = store.applications.first { $0.serviceEnabled && $0.serviceAppID == notice.appID } ?? notice.application
         }
         .alert("构建通知", isPresented: Binding(get: { noticeMessage != nil }, set: { if !$0 { noticeMessage = nil } })) {
             Button("好", role: .cancel) { noticeMessage = nil }
@@ -68,6 +79,33 @@ struct BuildCenterView: View {
     }
 
     private func applicationCard(_ app: BuildCenterApplication) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            NavigationLink {
+                BuildCenterApplicationView(initialApplication: app)
+            } label: {
+                applicationOverview(app)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("查看发布版本、当前构建和历史记录")
+            ForEach(app.sources) { source in
+                Divider()
+                let state = store.state(app, source)
+                NavigationLink {
+                    BuildCenterApplicationView(initialApplication: app, initialSource: source)
+                } label: {
+                    BuildCenterSourceSummary(application: app, source: source, state: state, connection: store.configuration.connection)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("查看对应来源的构建进度")
+            }
+        }
+        .padding(16).buildCenterCard()
+        .accessibilityElement(children: .contain)
+    }
+
+    private func applicationOverview(_ app: BuildCenterApplication) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 BuildCenterApplicationIcon(application: app)
@@ -95,14 +133,7 @@ struct BuildCenterView: View {
                 Text(store.refreshing ? "正在读取发布版本…" : "暂无发布版本")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(app.sources) { source in
-                Divider()
-                BuildCenterSourceSummary(application: app, source: source, state: store.state(app, source), connection: store.configuration.connection)
-            }
         }
-        .padding(16).buildCenterCard()
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("查看发布版本、当前构建和历史记录")
     }
 }
 
@@ -158,15 +189,14 @@ struct BuildCenterSourceSummary: View {
                     Text(task.statusText).foregroundStyle(task.tint)
                 } else { Text("暂无构建").foregroundStyle(.secondary) }
             } else if source == .github, let builds = state.githubBuilds {
-                let active = builds.filter(\.hasActiveBuilds)
-                if let build = active.first, let run = build.runs?.first(where: \.isActive) {
+                if let build = state.summaryGitHubBuild, build.hasActiveBuilds,
+                   let run = build.runs?.first(where: \.isActive) {
                     Text("\(build.workflow.name) · \(BuildStatusClient.statusText(run.status, conclusion: run.conclusion))")
                         .foregroundStyle(run.tint)
                 } else if builds.contains(where: { $0.error != nil }) {
                     Text("部分进度暂未更新").foregroundStyle(.secondary)
-                } else if let run = state.runs?.first {
-                    let name = builds.first { $0.runs?.contains(where: { $0.id == run.id }) == true }?.workflow.name ?? application.name
-                    Text("\(name) · \(BuildStatusClient.statusText(run.status, conclusion: run.conclusion)) · #\(run.runNumber)")
+                } else if let build = state.summaryGitHubBuild, let run = build.runs?.first {
+                    Text("\(build.workflow.name) · \(BuildStatusClient.statusText(run.status, conclusion: run.conclusion)) · #\(run.runNumber)")
                         .foregroundStyle(run.tint)
                 } else { Text("暂无构建").foregroundStyle(.secondary) }
             } else { Text("正在读取…").foregroundStyle(.secondary) }

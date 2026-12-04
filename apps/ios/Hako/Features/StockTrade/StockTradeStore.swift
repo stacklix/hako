@@ -57,6 +57,9 @@ extension StockTradeLoginStart {
     private var renewalTask: Task<StockTradeSession, Error>?
     private var observer: AnyCancellable?
     private var networkObserver: AnyCancellable?
+    private var publicObserver: AnyCancellable?
+    private var tokenObserver: AnyCancellable?
+    @Published private var transportRevision = UUID()
     private var explicitlyLoggedOut = false
     private var configurationError: String?
     private static let settingsKey = "stocktrade.connection.v1"
@@ -77,6 +80,12 @@ extension StockTradeLoginStart {
             do { connection = try JSONDecoder().decode(StockTradeConnection.self, from: data).normalized() }
             catch { connection = .init(); configurationError = "Cerno 连接配置无法读取，请重新保存。" }
         } else { connection = .init() }
+        publicObserver = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
+            Task { @MainActor in self?.transportRevision = UUID() }
+        }
+        tokenObserver = NotificationCenter.default.publisher(for: HakoRouteTokenVault.didSave).sink { [weak self] _ in
+            Task { @MainActor in self?.transportRevision = UUID() }
+        }
         observer = authentication.changes.sink { [weak self] _ in
             Task { @MainActor in self?.synchronizeContext() }
         }
@@ -98,7 +107,7 @@ extension StockTradeLoginStart {
         .resolve(hasSnapshot: run != nil, busy: loading, missingSnapshot: missingSnapshot, hasError: error != nil)
     }
     var scope: UUID { epoch }
-    var activationKey: String { connection.identityBase + "|" + context + "|" + String(networkIsLocal) }
+    var activationKey: String { connection.identityBase + "|" + context + "|" + String(networkIsLocal) + "|" + transportRevision.uuidString }
     var preferenceKey: String? { favoriteKey.map { $0 + ".notifications" } }
     var accountName: String { session?.user.username ?? "尚未连接" }
     private var sessionKey: String { "session.v2." + Self.digest(connection.identityBase + "\n" + (authorizationMetadata?.auth.clientId ?? "") + "\n" + context) }
@@ -140,10 +149,11 @@ extension StockTradeLoginStart {
     func configure(_ value: StockTradeConnection) throws {
         let normalized = try value.normalized()
         let data = try JSONEncoder().encode(normalized)
-        if normalized != connection {
-            clearVisible(); explicitlyLoggedOut = false
+        try HakoRouteTokens.shared.registerChild(owner: "cerno", applications: normalized.routeDefinitions()) {
+            defaults.set(data, forKey: Self.settingsKey)
         }
-        defaults.set(data, forKey: Self.settingsKey); connection = normalized; configurationError = nil
+        if normalized != connection { clearVisible(); explicitlyLoggedOut = false }
+        connection = normalized; configurationError = nil; transportRevision = UUID()
     }
     func dismissConsent() { pending = nil; consent = nil; authenticating = false }
 

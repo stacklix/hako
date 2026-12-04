@@ -225,7 +225,7 @@ public partial class App : Application
     private static Task<string?> CheckConfiguredServerAsync(AgentSettings settings)
     {
         settings.ValidateConnectionSettings();
-        return ServerCompatibility.CheckAsync(settings.Origin(), CancellationToken.None);
+        return ServerCompatibility.CheckAsync(settings.Origin(), CancellationToken.None, forInstallation: true);
     }
     private bool TryOwnInstance()
     {

@@ -1,10 +1,10 @@
 import Foundation
 
 // The Caddyfile itself is the only persisted configuration. Read table values,
-// then check the complete directive tree so no unknown behavior is overwritten.
-// Comments, indentation and literal quoting are immaterial to that check.
+// then check the site and logging directive tree so no unknown behavior is overwritten.
+// The global block is retained verbatim; Caddy checks its semantics before apply.
 enum CaddyMapParser {
-    private typealias Node = CaddyFileSyntax.Node
+    typealias Node = CaddyFileSyntax.Node
     private static var unsupported: CaddyProxyError { CaddyProxyError("无法识别此 Caddyfile 配置，不支持编辑。") }
     private static let required = ["backend", "service", "auth", "expected_token"]
     private static let optional = ["upstream_scheme", "prefix", "path_mode", "remove"]
@@ -22,7 +22,9 @@ enum CaddyMapParser {
             let nodes = try tree(source)
             guard nodes.count >= 2, nodes[0].words.isEmpty, nodes[1].words == ["(access_log)"] else { throw unsupported }
             let sites = try nodes.dropFirst(2).map { try site($0, source: source) }
-            let config = try CaddyProxyConfiguration(sites: sites, trustedProxyServers: trustedProxyServers(nodes[0])).validated()
+            let global = String(decoding: Array(source.utf8)[nodes[0].start..<nodes[0].end], as: UTF8.self)
+            let config = try CaddyProxyConfiguration(sites: sites,
+                trustedProxyServers: try? trustedProxyServers(nodes[0]), globalOptions: global).validated()
             let expected = try tree(CaddyProxyDocument.managed(config))
             guard same(Array(nodes.dropFirst()), Array(expected.dropFirst())) else { throw unsupported }
             return config
@@ -66,12 +68,12 @@ enum CaddyMapParser {
         return servers.isEmpty ? nil : servers
     }
 
-    private static func tree(_ source: String) throws -> [Node] {
+    static func tree(_ source: String) throws -> [Node] {
         var parser = CaddyFileSyntax.Parser(tokens: try CaddyFileSyntax.lex(source))
         return try parser.nodes(nested: false)
     }
 
-    private static func same(_ lhs: [Node], _ rhs: [Node]) -> Bool {
+    static func same(_ lhs: [Node], _ rhs: [Node]) -> Bool {
         guard lhs.count == rhs.count else { return false }
         return zip(lhs, rhs).allSatisfy { a, b in
             guard a.words == b.words else { return false }

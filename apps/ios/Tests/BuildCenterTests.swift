@@ -31,8 +31,8 @@ private final class BuildCenterMockProtocol: URLProtocol {
             connection.publicURL = url; precondition(connection.validationMessage != nil)
         }
         connection.publicURL = "https://build.example.com/ios/"
-        precondition(connection.matches("https://build.example.com/ios"))
-        precondition(!connection.matches("https://other.example.com/ios/"))
+        var normalized = connection; normalized.publicURL = " HTTPS://BUILD.EXAMPLE.COM:443/ios/\n"
+        precondition(normalized.isConfigured && normalized.appURL("reader")!.host == "build.example.com")
         var app = BuildCenterApplication(); app.name = "Reader"; app.bundleID = "me.example.reader"; app.serviceAppID = "reader"
         precondition(app.validationMessage == nil && app.sources == [.service])
         precondition(app.iconData == nil)
@@ -130,6 +130,23 @@ private final class BuildCenterMockProtocol: URLProtocol {
         precondition(allBuilds.runs?.count == 4 && allBuilds.hasActiveBuilds)
         let sora = allBuilds.githubBuilds!.first { $0.workflow.name == "Sora" }!
         precondition(sora.runs?.first?.id == 102 && sora.hasActiveBuilds)
+        precondition(allBuilds.summaryGitHubBuild?.id == "server.yml")
+        for selected in hako.githubWorkflows {
+            var state = BuildCenterSourceState()
+            state.githubBuilds = hako.githubWorkflows.map { workflow in
+                let active = workflow.id == selected.id
+                let run = BuildStatusClient.Run(id: workflows[workflow.file]!, runNumber: 1, runAttempt: 1,
+                    status: active ? "in_progress" : "completed", conclusion: active ? nil : "success", createdAt: .now)
+                return BuildCenterGitHubState(workflow: workflow, runs: [run])
+            }
+            precondition(state.summaryGitHubBuild?.id == selected.id, "Summary must describe the active workflow")
+        }
+        var completed = BuildCenterSourceState()
+        completed.githubBuilds = hako.githubWorkflows.enumerated().map { index, workflow in
+            BuildCenterGitHubState(workflow: workflow, runs: [BuildStatusClient.Run(id: workflows[workflow.file]!,
+                runNumber: 1, runAttempt: 1, status: "completed", conclusion: "success", createdAt: Date(timeIntervalSince1970: Double(index)))])
+        }
+        precondition(completed.summaryGitHubBuild?.id == "android.yml")
         BuildCenterMockProtocol.handler = { request in
             if request.url!.host == "stacklix.github.io" { return (503, Data()) }
             let file = String(request.url!.path.split(separator: "/").dropLast().last!)
@@ -141,6 +158,7 @@ private final class BuildCenterMockProtocol: URLProtocol {
         let retained = partial.githubBuilds!.first { $0.workflow.name == "Sora" }!
         precondition(retained.error != nil && retained.runs?.first?.id == 102 && retained.checkedAt == sora.checkedAt)
         precondition(!retained.hasActiveBuilds && partial.hasActiveBuilds)
+        precondition(partial.summaryGitHubBuild?.id == "ios.yml", "Unavailable cached workflows must not override a fresh active build")
         precondition(partial.githubBuilds!.filter { $0.workflow.name != "Sora" }.allSatisfy { $0.error == nil && $0.runs?.first?.runNumber == 10 })
         precondition(partial.releaseError != nil && partial.release?.version == allBuilds.release?.version)
         BuildCenterMockProtocol.handler = { request in
@@ -168,8 +186,56 @@ private final class BuildCenterMockProtocol: URLProtocol {
         }
         let noticeData: [AnyHashable: Any] = ["appId":"reader", "taskId":String(repeating: "1", count: 32), "appName":"Reader", "bundleId":"me.example.reader", "sourceURL":"https://build.example.com/ios/"]
         let notice = BuildCenterNotice(noticeData)!
-        precondition(notice.application.serviceAppID == "reader" && connection.matches(notice.sourceURL))
+        precondition(notice.application.serviceAppID == "reader")
         precondition(BuildCenterNotice(["appId":"../private"]) == nil)
-        print("PASS: built-in protection, configuration, generic endpoints, app isolation, independent source errors, retained snapshots, numeric releases, four GitHub workflows, per-workflow failures, branch and attempt routing, notification identities")
+        var noSource = noticeData; noSource.removeValue(forKey: "sourceURL")
+        var aliasInfo = noticeData; aliasInfo["sourceURL"] = "https://notifications.example.com/another-entry/"
+        let alias = BuildCenterNotice(aliasInfo)!
+        var invalidSource = noticeData; invalidSource["sourceURL"] = "not a URL"
+        let notices = [notice, alias, BuildCenterNotice(noSource)!, BuildCenterNotice(invalidSource)!]
+        precondition(notices.allSatisfy { $0 == notice }, "Notification identity must not depend on a source URL")
+        for preferLocal in [false, true] {
+            BuildCenterMockProtocol.handler = { request in
+                precondition(request.url!.host == (preferLocal ? "build.local" : "build.example.com"))
+                precondition(request.url!.path == "/ios/reader/build-status.json")
+                precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
+                return (200, json(snapshot))
+            }
+            for candidate in notices {
+                let verified = try await client.notificationApplication(candidate, applications: [.hako, app], connection: connection, preferLocal: preferLocal)
+                precondition(verified.id == app.id, "Verified tasks must open independently of the notification URL")
+            }
+        }
+        let untracked = try await client.notificationApplication(alias, applications: [.hako], connection: connection, preferLocal: true)
+        precondition(untracked.serviceAppID == "reader" && untracked.bundleID == "me.example.reader")
+        BuildCenterMockProtocol.handler = { _ in preconditionFailure("Invalid notification identity made a network request") }
+        var wrongIdentity = aliasInfo; wrongIdentity["bundleId"] = "me.example.wrong"
+        do {
+            _ = try await client.notificationApplication(BuildCenterNotice(wrongIdentity)!, applications: [app], connection: connection, preferLocal: false)
+            preconditionFailure("Accepted another application's notification")
+        } catch is HakoError {}
+        do {
+            _ = try await client.notificationApplication(alias, applications: [app], connection: emptyConnection, preferLocal: false)
+            preconditionFailure("Accepted an unconfigured service")
+        } catch is HakoError {}
+        for invalidSnapshot in [snapshot.replacingOccurrences(of: String(repeating: "1", count: 32), with: String(repeating: "2", count: 32)),
+                                snapshot.replacingOccurrences(of: "me.example.reader", with: "me.example.wrong")] {
+            BuildCenterMockProtocol.handler = { request in
+                precondition(request.url!.host == "build.example.com", "Notification URL must never be fetched")
+                return (200, json(invalidSnapshot))
+            }
+            for candidate in notices {
+                do {
+                    _ = try await client.notificationApplication(candidate, applications: [app], connection: connection, preferLocal: false)
+                    preconditionFailure("Accepted an unverified service or task")
+                } catch is HakoError {}
+            }
+        }
+        BuildCenterMockProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+        do {
+            _ = try await client.notificationApplication(alias, applications: [app], connection: connection, preferLocal: false)
+            preconditionFailure("Accepted an unreachable service")
+        } catch let error as HakoError { precondition(error.message.contains("连接") && !error.message.contains("尚未配置")) }
+        print("PASS: built-in protection, configuration, generic endpoints, app isolation, independent source errors, retained snapshots, numeric releases, four GitHub workflows, per-workflow failures, branch and attempt routing, URL-independent notification identity and configured-service task verification")
     }
 }

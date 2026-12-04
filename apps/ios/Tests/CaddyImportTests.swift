@@ -80,8 +80,13 @@ import Foundation
         precondition(checkedTrust78 == expectedTrust)
         let mapTrustImport = try CaddyFileImporter.plan(source: CaddyProxyDocument.managed(trustEdit))
         precondition(mapTrustImport.configuration.trustedProxyServers == expectedTrust, "Both direct reverse_proxy and map imports retain server overrides")
-        rejects(trustLogs.replacingOccurrences(of: "trusted_proxies_strict", with: "unknown_setting") + site)
-        rejects(trustLogs.replacingOccurrences(of: trustedBlock, with: trustedBlock + "\n" + trustedBlock) + site)
+        for customSource in [trustLogs.replacingOccurrences(of: "trusted_proxies_strict", with: "unknown_setting"),
+                             trustLogs.replacingOccurrences(of: trustedBlock, with: trustedBlock + "\n" + trustedBlock)] {
+            let rawPlan = try CaddyFileImporter.plan(source: customSource + site)
+            let rawProposed = try rawPlan.proposed
+            precondition(rawPlan.configuration.globalOptions.map { rawProposed.contains($0) } == true,
+                         "Import retains raw server directives; their semantics are checked by Caddy before apply")
+        }
         let source = logs + site + retained
         let plan = try CaddyFileImporter.plan(source: source)
         precondition(plan.configuration.sites.count == 1 && plan.ruleCount == 2)
@@ -112,7 +117,9 @@ import Foundation
         let diff = CaddyProxyDiff.text(old: source, new: preview)
         precondition(diff.contains("fixture-secret") && diff.contains("# hako:managed-begin"))
         rejects(proposed)
-        rejects(logs.replacingOccurrences(of: "level INFO", with: "level DEBUG") + site)
+        let customGlobalPlan = try CaddyFileImporter.plan(source: logs.replacingOccurrences(of: "level INFO", with: "level DEBUG") + site)
+        let customGlobalSource = try customGlobalPlan.proposed
+        precondition(customGlobalSource.contains("level DEBUG"), "Import preserves custom global options")
         rejects(logs.replacingOccurrences(of: "X-App-Token delete", with: "X-Private delete") + site)
         rejects("import /private/*.caddy\n" + site)
         rejects("# hako:caddy version=2\n" + site)

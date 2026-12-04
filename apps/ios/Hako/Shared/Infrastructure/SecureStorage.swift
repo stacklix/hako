@@ -48,6 +48,7 @@ enum SecureStorage {
         "me.stackli.hako.github", "me.stackli.hako.language-model", "me.stackli.hako.headplane",
         "me.stackli.hako.qinglong", "me.stackli.hako.arcane", "me.stackli.hako.ecs",
         "me.stackli.hako.devices.ssh", "me.stackli.hako.investment", "me.stackli.hako.commands", "me.stackli.hako.crypto",
+        "me.stackli.hako.devices.ssh.connections",
         "me.stackli.hako.financial-tokens", "me.stackli.hako.route-tokens"
     ]
 

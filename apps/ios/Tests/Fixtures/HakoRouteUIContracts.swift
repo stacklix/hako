@@ -99,3 +99,12 @@ struct MihomoConfiguration { var connections: [MihomoConnection] = []; var appea
     func save(_ value: VLogsConnection) throws { }
     static func client(_ value: VLogsConnection) throws -> VLogsClient { fatalError() }
 }
+
+@MainActor final class StockTradeStore: ObservableObject {
+    var networkIsLocal = false
+    var authenticating = false
+    var loading = false
+    func inspectConnection(_ value: StockTradeConnection, local: Bool? = nil) async throws -> (StockTradeRoute, StockTradeMeta) { fatalError() }
+}
+
+struct StockTradeMessage: View { let text: String; var body: some View { Text(text) } }

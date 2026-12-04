@@ -226,6 +226,6 @@ internal sealed class WorkshopConnection(IWorkshopDispatcher dispatcher, Action<
     }
     private static async Task<JsonDocument> Read(WebSocket socket, CancellationToken token)
     {
-        return await WorkshopBinaryFrame.ReadAsync(socket, token);
+        return await WorkshopSocketMessage.ReadAsync(socket, token);
     }
 }

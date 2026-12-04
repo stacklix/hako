@@ -62,15 +62,27 @@ iOS 在设备详情的系统指标页显示 CPU、内存的分段平均实线曲
 
 iOS 在设备详情新增「进程」页，顶部显示系统 CPU、内存使用率，可切换 CPU 与内存前十排行，每行显示进程名、PID、CPU 百分比及内存大小。进入页面和下拉刷新随常规查询更新；勾选设备详情已有的「实时刷新」后约每秒推送新样本，离开详情或进入后台沿用原有订阅生命周期。服务端继续通用透传，不增加业务命令判断。
 
-## Windows SSH 终端
+## Kage SSH 终端
 
-iOS 在「设备管理 → 设备详情 → 终端」中配置 Windows OpenSSH 账号和密码。首次连接自动读取主机密钥 SHA256 指纹并展示确认界面；可在 Windows 上运行 `ssh-keygen -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"` 核对默认 Ed25519 主机密钥指纹。点击「信任并连接」后，先将指纹保存到 iPhone 的设备专属钥匙串，再重新建立连接，严格校验指纹后进行 SSH 密码认证。取消确认不保存指纹、不登录 Windows；钥匙串保存失败也不会继续登录。后续连接自动校验，指纹变化时中止，不自动覆盖已信任指纹。重装系统或重建主机密钥后，可在 SSH 设置中明确清除已信任指纹，保存后重新核对。
+设备详情导航栏的终端图标打开独立的全屏工作区，不占设备页面标签。每台 Kage 可保存多个连接，包括本机 SSH、使用独立端口的 WSL 和远程服务器；`127.0.0.1` 始终指当前 Kage 设备。连接使用密码或设备上的私钥文件，私钥内容不上传。目标主机需运行允许所选账号登录的 SSH 服务，终端使用目标账号的默认 Shell。
 
-Console 通过 DPoP 认证访问 `GET /ws/console/agents/terminal/{id}`。服务端经已认证的 Windows Agent 连接目标设备的 `127.0.0.1:22`，申请交互式 PTY 并执行固定命令 `powershell.exe -NoLogo`。SSH 登录信息仅用于本次连接，服务端不持久化登录信息或终端内容。每台设备同时只支持一个终端；详情内切换标签保留会话，离开设备详情、App 进入后台、客户端断线或 Agent 下线时关闭会话。
+每台设备最多同时运行 8 个独立终端，同一个连接可以新建多个会话。工作区右上角的按钮统一管理已保存连接和在线会话，显示已连接、当前和默认标记；新增入口只放在连接列表底部。切换会话、返回设备详情或切换设备不会断开其他会话，单独断开只关闭所选会话。App 进入后台、退出账号、切换服务端身份、客户端断线或 Kage 下线时结束相关连接。
 
-收到 `ssh_login` 后，客户端发送 `{username,password,fingerprint,columns,rows}`。`fingerprint` 为空字符串时只探测主机身份：服务端返回文本 JSON `{"type":"ssh_host_key","fingerprint":"SHA256:…"}`，随即中止 SSH 握手并关闭隧道，Windows 不会收到密码认证，等待用户确认期间不占终端槽位。客户端确认并保存后使用非空指纹重新连接，校验失败仍返回 `ssh_host_key_mismatch`。发现指纹与实际登录属于两次连接，第二次连接始终校验保存的指纹，避免主机在探测后被替换。首次信任流程需服务端及 iOS 0.2.2；Windows Agent 的隧道协议不变，无需为本次改动升级。
+配置按服务器、账号和设备隔离，保存在解锁时可用的 iCloud 钥匙串命名空间 `me.stackli.hako.devices.ssh.connections`。新版不读取或迁移旧单连接配置，需要重新添加。首次连接在认证前取得主机 SHA256 指纹并要求确认，保存成功后重新连接并严格校验。指纹不匹配时中止连接；清除已信任指纹需要在编辑页明确操作。测试连接完成相同的信任与认证流程，但不打开 Shell。
 
-支持此功能的 Agent 在 v4 `hello` 中发送可选字段 `sshTunnel: true`。部署该功能需更新服务端、Windows Agent 和 iOS，并在 Windows 上启用允许该账号登录的 OpenSSH 服务。
+终端识别当前未结束行中的 sudo、SSH 和常见中英文密码提示，显示手动输入密码按钮。凭据按连接、主机、端口、账号和已验证指纹匹配；无法确定账号或提示指向其他主机时，由用户明确设置对应凭据。提示变化、开始手动输入或会话结束后按钮失效。新密码、重复密码、验证码和私钥口令提示不使用账号密码辅助；保存凭据不会自动发送，点击按钮才将密码和回车写入该会话，客户端不在终端本地回显或日志记录密码。提示识别是文本辅助，不能判断目标程序是否关闭远端回显。
+
+### 终端传输协议 2
+
+Console 通过 DPoP 认证访问 `GET /ws/console/agents/terminal/{id}`。Kage 在 v4 `hello` 中声明 `terminalProtocol: 2`；服务端按会话 ID 分配通道，向客户端返回 `terminal_transport_ready`。客户端发送 `{host,port,username,authentication,password,privateKeyPath,privateKeyPassphrase,fingerprint,columns,rows,probe}`，Kage 负责校验参数、读取本机私钥并使用 SSH.NET 建立 SSH。服务端只检查通道身份、帧类别、大小及并发上限，透传内容，不解析连接目标、登录凭据、主机指纹、终端输入或输出。
+
+Agent 信封使用 `{type:"ssh_open",id}`、`{type:"ssh_data",id,kind,data}` 和 `{type:"ssh_close",id}`；`kind` 为 WebSocket 文本 1 或二进制 2，`data` 按 JSON 字节数组的 Base64 表示，单帧不超过 64 KiB，每条通道队列最多 64 帧。Kage 的终端输出按最多 4 KiB 二进制帧发送，文本帧用于状态和窗口尺寸。单通道关闭、超限或慢消费者不会关闭其他会话。
+
+空指纹时 Kage 拒绝未固定的主机密钥，在密码认证前返回 `{"type":"ssh_host_key","fingerprint":"SHA256:…"}` 并关闭连接；确认后使用保存的指纹重新连接。指纹错误返回 `ssh_host_key_mismatch`，认证失败返回 `ssh_authentication_failed`；成功后返回 `ssh_ready`。`probe:true` 成功时返回 `ssh_tested` 并结束，不启动 Shell。
+
+部署需配套使用服务端 0.12.0、iOS 0.12.0 和 Kage 1.7.0。版本接口声明 `terminalTransportProtocol:"2"`，候选 Kage 在安装前核对该字段；服务端尚未支持时保留原 Agent，由已有更新守护流程等待。旧终端协议不保留回退路径。
+
+Swift 的 `device-cards` 测试组覆盖入口、连接校验和密码提示；Windows 的 `agent-ssh` 检查参数及安装前协议要求，`agent-ssh-fixture <fixture.exe>` 使用 `apps/windows/tests/ssh-fixture/main.go` 验证真实 SSH 的主机身份先于认证、密码与设备私钥登录、多 Shell 隔离和测试连接。服务端竞争检测覆盖不透明帧转发、并发上限及单会话关闭。
 
 ## 通用设备调用
 

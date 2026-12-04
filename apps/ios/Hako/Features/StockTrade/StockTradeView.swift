@@ -23,7 +23,7 @@ struct StockTradeView: View {
                 ContentUnavailableView {
                     Label("连接 Cerno", systemImage: "chart.xyaxis.line")
                 } description: {
-                    Text("配置 Cerno 公网与内网地址，授权信息将从后台自动读取。")
+                    Text("选择共用公网连接或配置 Cerno 内网地址，授权信息将从后台自动读取。")
                 } actions: {
                     Button("配置连接") { sheet = .settings }.buttonStyle(StockTradeAppearance.action).padding(.horizontal, 32)
                 }

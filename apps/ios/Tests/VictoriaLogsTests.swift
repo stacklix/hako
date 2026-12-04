@@ -45,6 +45,7 @@ private final class VLogsStorage: SecretStorage {
     static func main() async throws {
         try RouteTokenFixture.install(publicAddress: "https://logs.example.test/base")
         try models(); try composedFilters(); try await synchronizedSearchRequests(); try overviewModels(); try searchSnapshots(); try await overviewRequests(); try await searchTimelineRequests(); try domainGrouping(); try requestAndResponse(); try await rawQueries(); try await routing(); try await streaming(); try await privacy(); try credentials()
+        try analysisModels(); try await analysisRequests()
         print("VictoriaLogs: escaping, dynamic sources, counts, NDJSON, authentication, pagination window, route isolation, pinned streaming, duplicate events and storage failure checks passed")
     }
     static func requireFailure(_ operation: () throws -> Void) { do { try operation(); preconditionFailure("Expected rejection") } catch { } }

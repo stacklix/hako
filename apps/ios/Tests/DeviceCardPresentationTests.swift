@@ -30,31 +30,31 @@ import Foundation
         precondition(DeviceCardOrder.names(from: order.initialData) == ["query.b", "query.a", "action.c"])
         precondition(order.key != other.key && DeviceCardOrder.names(from: other.initialData).isEmpty)
 
-        // The terminal participates in the same saved order and tab/menu boundary.
+        // The terminal is now an independent workspace, never a capability tab.
         let manifest = ["system", "codex", "ports", "http", "disk", "processes", "services"]
         let terminal = DeviceCardOrder.terminalPageName
         let initialPages = DeviceCardOrder.pageNames(capabilities: manifest, saved: [])
         precondition(DeviceCardOrder.pageNames(capabilities: ["query.device.status", "query.telephony.sims"],
             saved: [terminal, "query.device.status"]) == ["query.device.status", "query.telephony.sims"],
             "Android must not inherit a terminal page from desktop defaults or saved order")
-        precondition(initialPages == manifest + [terminal])
-        precondition(DeviceCardOrder.pageNames(capabilities: [], saved: []) == [terminal],
-                     "The terminal is a local page, independent of the Agent capability manifest")
+        precondition(initialPages == manifest)
+        precondition(DeviceCardOrder.pageNames(capabilities: [], saved: []) == [])
         precondition(DeviceCardOrder.pageNames(capabilities: ["query.system.metrics", "action.network.http.check", "query.network.listeners"],
-            saved: ["action.network.http.check", "query.network.listeners"]) == ["query.network.listeners", "query.system.metrics", terminal],
+            saved: ["action.network.http.check", "query.network.listeners"]) == ["query.network.listeners", "query.system.metrics"],
             "The removed URL connectivity page must stay absent from tabs, overflow and page ordering")
         let reordered = [terminal, "system", "codex", "ports", "processes", "http", "disk", "services"]
         let saved = DeviceCardOrder.saving(visible: reordered, previous: manifest)
         let restored = DeviceCardOrder.pageNames(capabilities: manifest, saved: saved)
-        precondition(Array(restored.prefix(DeviceCardOrder.visiblePageLimit)) == [terminal, "system", "codex", "ports", "processes"])
-        precondition(Array(restored.dropFirst(DeviceCardOrder.visiblePageLimit)) == ["http", "disk", "services"])
+        precondition(Array(restored.prefix(DeviceCardOrder.visiblePageLimit)) == ["system", "codex", "ports", "processes", "http"])
+        precondition(Array(restored.dropFirst(DeviceCardOrder.visiblePageLimit)) == ["disk", "services"])
         let terminalInMenu = DeviceCardOrder.saving(visible: manifest + [terminal], previous: restored)
         let menuPages = DeviceCardOrder.pageNames(capabilities: manifest, saved: terminalInMenu)
-        precondition(menuPages.dropFirst(DeviceCardOrder.visiblePageLimit).contains(terminal))
+        precondition(!menuPages.contains(terminal))
         precondition(DeviceCardOrder.pageNames(capabilities: manifest, saved: menuPages + [terminal]) == menuPages,
                      "Reopening settings must not duplicate the terminal")
-        precondition(DeviceCardOrder.pageNames(capabilities: ["system"], saved: restored) == [terminal, "system"],
-                     "Capability refreshes must preserve the terminal's saved position")
-        print("PASS: per-device page order, terminal reordering, manifest changes, and the visible-page boundary")
+        precondition(DeviceCardOrder.pageNames(capabilities: ["system"], saved: restored) == ["system"])
+        precondition(DeviceCardOrder.supportsTerminal(capabilities: ["query.system.metrics"]))
+        precondition(!DeviceCardOrder.supportsTerminal(capabilities: ["query.device.status", "query.telephony.sims"]))
+        print("PASS: per-device page order, independent terminal entry, manifest changes, and the visible-page boundary")
     }
 }

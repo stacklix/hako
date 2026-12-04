@@ -99,7 +99,7 @@ struct HomeView: View {
                 ToolbarItem(placement: .principal) { Text("").accessibilityHidden(true) }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: Destination.builds) {
-                        Image(systemName: "arrow.down.circle")
+                        Image(systemName: "hammer")
                     }.accessibilityLabel("构建与更新")
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)

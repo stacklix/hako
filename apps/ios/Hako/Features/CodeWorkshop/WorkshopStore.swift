@@ -1397,24 +1397,36 @@ import CryptoKit
         try? await projectImageDisk.write(bytes, revision: revision, to: file, budgetDirectory: sessionImageRoot)
     }
 
-    func uploadImages(_ ids: [String], agent: WorkshopAgent, progress: (Double) -> Void) async throws {
+    private func fileRoute(for agentID: String) throws -> (WorkshopConnectionProfile, Bool) {
+        guard let profile = connectionProfiles.first(where: { $0.id == agentID }), let local = activeRoutes[agentID] else {
+            throw HakoError(message: "当前网络没有可用的工坊地址，请检查连接设置及可信 Wi-Fi。")
+        }
+        return (profile, local)
+    }
+
+    func uploadImages(_ ids: [String], agent: WorkshopAgent,
+                      progress: @escaping @MainActor @Sendable (Double) -> Void) async throws {
         let ticket = scope
         try await verifyNetworkRoute()
         let route = transportRevision
-        let transport = requests(for: agent.id)
+        let (profile, local) = try fileRoute(for: agent.id)
         for (index, id) in ids.enumerated() {
-            let data = try Data(contentsOf: imageFile(id))
+            try Task.checkCancellation()
+            guard ticket == scope, route == transportRevision else { throw CancellationError() }
+            let file = try imageFile(id)
+            let data = try Data(contentsOf: file)
             guard !data.isEmpty, data.count <= 2_000_000 else { throw HakoError(message: "图片文件无效，请重新选择。") }
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            try await WorkshopImageTransfer.upload(id: id, data: data, initialize: {
-                guard ticket == self.scope, route == self.transportRevision else { throw CancellationError() }
-                return try await self.call(agent, "image.upload.begin", ["uploadId": id, "total": data.count, "sha256": hash])
-            }, send: { packet in
-                guard ticket == self.scope, route == self.transportRevision else { throw CancellationError() }
-                let reply = try await transport.sendBinary(packet, computerID: agent.id)
-                guard ticket == self.scope, route == self.transportRevision else { throw CancellationError() }
-                return reply
-            }, progress: { progress((Double(index) + $0) / Double(ids.count)) })
+            let request = try profile.request(path: ["workshop", "v1", "images", id], local: local)
+            var confirmed = 0.0
+            try await WorkshopHTTPFiles.upload(request: request, file: file, id: id, total: data.count, digest: hash, local: local) { value in
+                guard ticket == self.scope, route == self.transportRevision, !Task.isCancelled else { return }
+                confirmed = max(confirmed, value)
+                progress((Double(index) + confirmed) / Double(ids.count))
+            }
+            guard ticket == scope, route == transportRevision else { throw CancellationError() }
+            confirmed = 1
+            progress(Double(index + 1) / Double(ids.count))
         }
     }
 
@@ -1500,12 +1512,13 @@ import CryptoKit
 
     func artifact(_ artifact: WorkshopArtifact, agent: WorkshopAgent) async throws -> String {
         let ticket = scope
+        try await verifyNetworkRoute()
+        let route = transportRevision
+        let (profile, local) = try fileRoute(for: agent.id)
         let key = agent.id + ":" + artifact.threadId + ":" + artifact.id
-        let (bytes, revision) = try await WorkshopDownloadTransfer.read(id: artifact.id, maximum: 2 * 1024 * 1024, cached: artifactCache[key]) { offset, revision in
-            var params: [String: Any] = ["threadId": artifact.threadId, "artifactId": artifact.id, "offset": offset]
-            params["revision"] = revision
-            return try await self.call(agent, "artifact.read", params)
-        }
+        let request = try profile.request(path: ["workshop", "v1", "artifacts", artifact.threadId, artifact.id], local: local)
+        let (bytes, revision) = try await WorkshopHTTPFiles.artifact(request: request, cached: artifactCache[key], local: local)
+        guard ticket == scope, route == transportRevision else { throw CancellationError() }
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         guard hash == revision, let html = String(data: bytes, encoding: .utf8) else { throw CocoaError(.coderReadCorrupt) }
         guard scope == ticket else { throw CancellationError() }

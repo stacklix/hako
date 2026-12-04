@@ -28,10 +28,18 @@ struct CaddyProxyMatchTestSession: Identifiable {
     let site: CaddyProxySite
 }
 
+struct CaddyProxyGlobalDraft: Identifiable {
+    let id = UUID()
+    let options: String
+    let protectedRequestHeaders: [String]
+}
+
 struct CaddyProxyConfiguration: Codable, Equatable {
     var sites: [CaddyProxySite] = []
     // Trust only the proxies explicitly configured in the Caddyfile or editor.
     var trustedProxyServers: [CaddyTrustedProxyServer]?
+    // A supplied global block is authoritative and retained verbatim during rule edits.
+    var globalOptions: String?
     var effectiveTrustedProxyServers: [CaddyTrustedProxyServer] { trustedProxyServers ?? [] }
 
     func validated() throws -> Self {
@@ -39,7 +47,7 @@ struct CaddyProxyConfiguration: Codable, Equatable {
               Set(sites.map { $0.listen.lowercased() }).count == sites.count else {
             throw CaddyProxyError("监听入口过多、ID 重复或监听地址重复。")
         }
-        let servers = effectiveTrustedProxyServers
+        let servers = globalOptions == nil ? effectiveTrustedProxyServers : []
         guard servers.count <= 20, Set(servers.map(\.listen)).count == servers.count else {
             throw CaddyProxyError("可信代理监听配置重复或过多。")
         }
@@ -113,25 +121,6 @@ struct CaddyTrustedProxyServer: Codable, Equatable {
         else if ip.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 { bits = 128 }
         else { return false }
         return parts.count == 1 || (!parts[1].isEmpty && parts[1].utf8.allSatisfy { (48...57).contains($0) } && Int(parts[1]).map { (0...bits).contains($0) } == true)
-    }
-}
-
-struct CaddyTrustedProxyDraft: Identifiable, Equatable {
-    let id = UUID()
-    var listen: String
-    var ranges: String
-    var strict: Bool
-    var clientIPHeaders: String
-    init(_ value: CaddyTrustedProxyServer) {
-        listen = value.listen; ranges = value.ranges.joined(separator: "\n")
-        strict = value.strict; clientIPHeaders = value.clientIPHeaders.joined(separator: "\n")
-    }
-    func value() throws -> CaddyTrustedProxyServer {
-        func tokens(_ text: String) -> [String] { text.split { $0.isWhitespace || $0 == "," || $0 == "，" }.map(String.init) }
-        let result = CaddyTrustedProxyServer(listen: listen.trimmingCharacters(in: .whitespacesAndNewlines),
-            ranges: tokens(ranges), strict: strict, clientIPHeaders: tokens(clientIPHeaders))
-        try result.validate()
-        return result
     }
 }
 

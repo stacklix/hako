@@ -395,13 +395,11 @@ internal static class CodeWorkshopChecks
                 var imageId = Guid.NewGuid().ToString();
                 var imageBytes = new byte[] { 0xff, 0xd8, 1, 2, 3, 4, 0xff, 0xd9 };
                 var digest = Convert.ToHexString(SHA256.HashData(imageBytes));
-                var firstChunk = Json(new { uploadId = imageId, offset = 0, total = imageBytes.Length, sha256 = digest, content = Convert.ToBase64String(imageBytes[..4]) });
-                Check(!Result(await service.UploadImageAsync(firstChunk, default)).GetProperty("complete").GetBoolean(), "Incomplete image accepted");
-                await service.UploadImageAsync(firstChunk, default);
-                var lastChunk = Json(new { uploadId = imageId, offset = 4, total = imageBytes.Length, sha256 = digest, content = Convert.ToBase64String(imageBytes[4..]) });
-                Check(Result(await service.UploadImageAsync(lastChunk, default)).GetProperty("complete").GetBoolean(), "Image upload did not finish");
-                await service.UploadImageAsync(lastChunk, default);
-                try { await service.UploadImageAsync(Json(new { uploadId = imageId, offset = 0, total = imageBytes.Length, sha256 = digest, content = Convert.ToBase64String(new byte[] { 1, 2, 3, 4 }) }), default); throw new Exception("Conflicting image bytes accepted"); }
+                var uploaded = Result(await service.UploadImageAsync(imageId, digest, imageBytes, default));
+                Check(uploaded.GetProperty("total").GetInt32() == imageBytes.Length, "Image upload did not finish");
+                await service.UploadImageAsync(imageId, digest, imageBytes, default);
+                var changedBytes = new byte[] { 255, 216, 0, 0, 255, 217 };
+                try { await service.UploadImageAsync(imageId, Convert.ToHexString(SHA256.HashData(changedBytes)), changedBytes, default); throw new Exception("Conflicting image bytes accepted"); }
                 catch (WorkshopException e) when (e.Code == "codex_upload_conflict") { }
                 Check((string)CodeWorkshop.ThreadOptions("auto")["approvalsReviewer"] == "auto_review" &&
                     (string)CodeWorkshop.ThreadOptions("full")["sandbox"] == "danger-full-access" &&
@@ -442,6 +440,9 @@ internal static class CodeWorkshopChecks
                 Check(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(artifact.GetProperty("content").GetString()!)).Contains("interactive prototype"), "Artifact retrieval failed");
                 try { await service.ArtifactAsync(Json(new { threadId = FixtureThread, artifactId, offset = 0, revision = "changed" }), default); throw new Exception("Changed artifact accepted"); }
                 catch (WorkshopException e) when (e.Code == "codex_artifact_changed") { }
+                Check((await service.ReadArtifactAsync(FixtureThread, artifactId!, default)).AsSpan().SequenceEqual(Convert.FromBase64String(artifact.GetProperty("content").GetString()!)), "HTTP artifact bytes differ from the registered file");
+                try { await service.ReadArtifactAsync(Guid.NewGuid().ToString(), artifactId!, default); throw new Exception("Artifact escaped its thread"); }
+                catch (WorkshopException e) when (e.Code == "codex_artifact_missing") { }
                 requestId = Guid.NewGuid().ToString();
                 var parameters = Json(new { requestId, applicationId, threadId = FixtureThread, name = "Fixture", message = "Run fixture", reasoningEffort = "high" });
                 using var requestLife = new CancellationTokenSource();

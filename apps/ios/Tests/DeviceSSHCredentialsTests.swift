@@ -19,6 +19,17 @@ import Foundation
         credentials.username = "user"
         credentials.password = ""
         precondition(!credentials.isValid)
+        credentials.authentication = .privateKey
+        credentials.privateKeyPath = "~/.ssh/id_ed25519"
+        precondition(credentials.isValid)
+        credentials.host = "wsl.example.com"
+        credentials.port = 2222
+        precondition(credentials.isValid && credentials.address == "user@wsl.example.com:2222")
+        credentials.port = 65536
+        precondition(!credentials.isValid)
+        credentials.port = 22
+        credentials.host = "bad host"
+        precondition(!credentials.isValid)
 
         let offer = #"{"type":"ssh_host_key","fingerprint":"\#(fingerprint)"}"#
         precondition(DeviceSSHCredentials.offeredFingerprint(offer) == fingerprint)

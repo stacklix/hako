@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum VLogsTab: String, CaseIterable, Identifiable {
-    case overview = "概览", search = "检索", favorites = "收藏"
+    case overview = "概览", search = "检索", analysis = "分析", favorites = "收藏"
     var id: Self { self }
-    var symbol: String { switch self { case .overview: "chart.bar.xaxis"; case .search: "magnifyingglass"; case .favorites: "star" } }
+    var symbol: String { switch self { case .overview: "chart.bar.xaxis"; case .search: "magnifyingglass"; case .analysis: "chart.xyaxis.line"; case .favorites: "star" } }
 }
 
 struct VictoriaLogsView: View {
     @StateObject private var store = VLogsStore()
+    @StateObject private var analysis = VLogsAnalysisStore()
     @Environment(\.scenePhase) private var phase
     @State private var tab = VLogsTab.overview
     @State private var settings = false
@@ -15,6 +16,7 @@ struct VictoriaLogsView: View {
     @State private var input = ""
     @FocusState private var inputFocused: Bool
     @State private var savingFavorite = false
+    @State private var savingAnalysis = false
     @State private var favoriteName = ""
     @State private var refreshID = UUID()
     @State private var visible = false
@@ -30,14 +32,15 @@ struct VictoriaLogsView: View {
                     ContentUnavailableView("连接日志平台", systemImage: "text.alignleft", description: Text("统一查看各个来源的日志，检索请求并定位异常。"))
                     Button("配置日志连接") { settings = true }.buttonStyle(HakoActionButtonStyle())
                 } else {
-                    if let error = store.error { notice(error) }
+                    if let error = store.error, tab != .analysis { notice(error) }
                     switch tab {
                     case .overview: overview
                     case .search: search
+                    case .analysis: if let connection = store.connection { VLogsAnalysisView(store: analysis, connection: connection) }
                     case .favorites: favorites
                     }
-                    if store.loading { ProgressView("正在查询…").font(.footnote).frame(maxWidth: .infinity) }
-                    if let date = tab == .overview ? store.updated : store.resultsUpdated {
+                    if store.loading && (tab == .overview || tab == .search) { ProgressView("正在查询…").font(.footnote).frame(maxWidth: .infinity) }
+                    if let date = tab == .overview ? store.updated : tab == .search ? store.resultsUpdated : nil {
                         Text("\(date.formatted(date: .omitted, time: .standard)) 更新 · \(store.routeTitle)" + (tab == .search ? (store.live ? " · 5 秒自动刷新" : store.searchPaused ? " · 已暂停" : "") : ""))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -56,37 +59,47 @@ struct VictoriaLogsView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         .sheet(isPresented: $settings) { VLogsSettingsView(store: store) }
+        .sheet(isPresented: $savingAnalysis) { VLogsAnalysisFavoriteEditor(store: analysis) }
         .sheet(item: $detail) { record in VLogsDetailView(store: store, record: record, isQueryResult: store.query.usesLogsQL) { field, value in store.filter(field: field, value: value); input = store.query.input; tab = .search; detail = nil } }
         .alert("收藏当前查询", isPresented: $savingFavorite) {
             TextField("收藏名称", text: $favoriteName)
             Button("取消", role: .cancel) { }
             Button("保存") { do { try store.favorite(name: favoriteName) } catch { store.error = error.localizedDescription } }
         } message: { Text("保存来源、筛选条件和时间范围，不保存日志内容。") }
-        .onAppear { store.load(); input = store.query.input; visible = true }
-        .onDisappear { visible = false; store.live = false; moreTask?.cancel() }
+        .onAppear { store.load(); analysis.load(); input = store.query.input; visible = true }
+        .onDisappear { visible = false; store.live = false; moreTask?.cancel(); analysis.cancel() }
         .onChange(of: store.query.usesLogsQL) { _, _ in input = store.query.input }
-        .onChange(of: active) { _, value in if !value { store.live = false; moreTask?.cancel() } }
+        .onChange(of: active) { _, value in if !value { store.live = false; moreTask?.cancel(); analysis.cancel() } }
+        .onChange(of: tab) { _, value in if value != .analysis { analysis.cancel() } }
+        .onChange(of: store.revision) { _, _ in analysis.connectionChanged() }
         .task(id: work) {
-            guard active, tab != .favorites else { return }
+            guard active, tab == .overview || tab == .search else { return }
             if tab == .search { await store.searchLoop() }
             else { await store.refresh(search: false) }
         }
-        .refreshable { store.requestSearch(); refreshID = UUID() }
+        .refreshable {
+            if tab == .analysis, let connection = store.connection { analysis.run(connection: connection) }
+            else { store.requestSearch(); refreshID = UUID() }
+        }
     }
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 Text("VICTORIALOGS").font(.caption2.weight(.semibold)).tracking(1.5).foregroundStyle(.blue)
-                Text(tab == .overview ? "日志" : tab == .search ? "日志检索" : "收藏查询").font(.largeTitle.bold())
-                Text(tab == .overview ? "集中查看，快速定位。" : tab == .search ? (store.query.usesLogsQL ? "直接输入 LogsQL 查询" : "搜索内容与请求路径") : "把常用排查路径留在手边。")
+                Text(tab == .overview ? "日志" : tab == .search ? "日志检索" : tab == .analysis ? "日志分析" : "收藏查询").font(.largeTitle.bold())
+                Text(tab == .overview ? "集中查看，快速定位。" : tab == .search ? (store.query.usesLogsQL ? "直接输入 LogsQL 查询" : "搜索内容与请求路径") : tab == .analysis ? "让查询结果成为图表。" : "把常用排查路径留在手边。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if store.connection != nil && tab != .favorites && !(tab == .search && store.query.usesLogsQL) {
+            if store.connection != nil && (tab == .overview || tab == .search && !store.query.usesLogsQL) {
                 VLogsSourceButton(sources: store.sources, selected: store.query.sources, title: store.query.sourceLabel) { store.setSources($0) }
             }
             if tab == .search, store.connection != nil {
                 Button { applyInput(); favoriteName = ""; savingFavorite = true } label: { Image(systemName: "star") }.accessibilityLabel("收藏当前查询")
+            }
+            if tab == .analysis, store.connection != nil {
+                Button { savingAnalysis = true } label: { Image(systemName: "star") }
+                    .accessibilityLabel("收藏当前分析")
             }
         }
     }
@@ -222,6 +235,28 @@ struct VictoriaLogsView: View {
     private var favorites: some View {
         VStack(alignment: .leading, spacing: 14) {
             favoritePreset("服务端异常", status: "5xx"); favoritePreset("未授权访问", status: "401")
+            if !analysis.favorites.isEmpty { Text("分析收藏").font(.headline) }
+            ForEach(analysis.favorites) { favorite in
+                HStack {
+                    Button {
+                        analysis.open(favorite); tab = .analysis
+                        if let connection = store.connection { analysis.run(connection: connection) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(favorite.name, systemImage: "chart.xyaxis.line")
+                            Text(favorite.presentation.chart.rawValue + " · " + (favorite.request.fixedWindow == nil ? favorite.request.range.title : "固定时间范围") + " · " + favorite.request.comparison.title)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain)
+                    Button(role: .destructive) { do { try analysis.removeFavorite(favorite.id) } catch { store.error = error.localizedDescription } }
+                    label: { Image(systemName: "trash") }.accessibilityLabel("删除分析收藏 \(favorite.name)")
+                }.vlogsPanel()
+            }
+            if let error = analysis.configurationError {
+                Text(error).font(.footnote).foregroundStyle(.orange)
+                Button("重新读取分析收藏") { analysis.load() }
+            }
+            if !store.configuration.favorites.isEmpty { Text("日志查询收藏").font(.headline) }
             ForEach(store.configuration.favorites) { favorite in
                 HStack {
                     Button { store.query = favorite.query; input = favorite.query.input; tab = .search } label: {

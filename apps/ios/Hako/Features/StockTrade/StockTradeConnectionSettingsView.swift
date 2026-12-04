@@ -17,6 +17,7 @@ struct StockTradeConnectionSettingsView: View {
     @State private var readingID = UUID()
     @State private var reload = UUID()
     @State private var testing = false
+    @State private var publicRevision = UUID()
     @State private var testResults: [Bool: String] = [:]
     @State private var testErrors: [Bool: String] = [:]
     @State private var feedback: [Bool: HakoConnectionTestFeedback] = [:]
@@ -25,18 +26,19 @@ struct StockTradeConnectionSettingsView: View {
         let connection: StockTradeConnection
         let local: Bool
         let reload: UUID
+        let publicRevision: UUID
     }
-    private var request: MetadataRequest { .init(connection: draft, local: store.networkIsLocal, reload: reload) }
+    private var request: MetadataRequest { .init(connection: draft, local: store.networkIsLocal, reload: reload, publicRevision: publicRevision) }
     private var selected: StockTradeRoute? { try? draft.route(isLocal: store.networkIsLocal) }
     private var busy: Bool { store.authenticating || store.loading || testing }
 
     var body: some View {
         StockTradeScreen {
             VStack(alignment: .leading, spacing: 6) {
-                Text(store.networkIsLocal ? "当前访问 · 内网直连" : "当前访问 · 公网连接")
+                Text("当前访问 · " + (selected?.title ?? (store.networkIsLocal ? "内网直连" : "公网连接")))
                     .font(.caption).foregroundStyle(.secondary)
                 if let selected { Text(selected.address).font(.subheadline).textSelection(.enabled) }
-                else { Text(store.networkIsLocal ? "请配置内网地址；不会改用公网。" : "请开启公网连接并填写地址。")
+                else { Text(store.networkIsLocal ? "请配置内网地址；不会改用公网。" : "请开启公网连接，并在主应用选择公网地址。")
                     .font(.footnote).foregroundStyle(.orange) }
                 Text(store.networkIsLocal ? "登录、续期和选股请求均通过内网访问。" : "离开可信内网后，通过公网访问。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -81,6 +83,12 @@ struct StockTradeConnectionSettingsView: View {
         }
         .onAppear { local = store.networkIsLocal }
         .onChange(of: draft) { _, _ in message = nil; testResults = [:]; testErrors = [:]; feedback = [:]; metadata = nil; metadataRoute = nil }
+        .onReceive(NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave)) { _ in
+            publicRevision = UUID(); testResults = [:]; testErrors = [:]; feedback = [:]
+        }
+        .onReceive(NotificationCenter.default.publisher(for: HakoRouteTokenVault.didSave)) { _ in
+            publicRevision = UUID(); testResults = [:]; testErrors = [:]; feedback = [:]
+        }
         .task(id: request) { await readMetadata() }
         .alert("有尚未保存的修改", isPresented: $confirmingDiscard) {
             Button("继续编辑", role: .cancel) { }
@@ -106,8 +114,15 @@ struct StockTradeConnectionSettingsView: View {
                     .font(.subheadline).padding(16)
                 Divider().padding(.horizontal, 16)
                 if draft.usesPublicConnection {
-                    HakoFormTextInput(title: "后端基础地址（HTTPS）", placeholder: "https://example.com/cerno/", text: $draft.origin, keyboard: .URL)
-                } else { Text("已停用，公网地址仍保留。").font(.footnote).foregroundStyle(.secondary).padding(16) }
+                    VStack(alignment: .leading, spacing: 14) {
+                        HakoPublicConnectionFields()
+                        Divider()
+                        HakoRouteAppIDField(identity: draft.routeIdentity)
+                        Divider()
+                        HakoRouteAuthenticationFields(enabled: $draft.routeAuthenticationEnabled,
+                            appID: draft.routeIdentity.appID, showsAppID: false)
+                    }.padding(16)
+                } else { Text("已停用公网连接。").font(.footnote).foregroundStyle(.secondary).padding(16) }
             }
             StockTradeFootnote(text: "仅在不属于可信内网时使用公网连接。切换标签只编辑配置，不改变当前访问线路。")
         }
@@ -133,18 +148,18 @@ struct StockTradeConnectionSettingsView: View {
         }
     }
     private func test() {
-        let value = draft, routeLocal = local
+        let value = draft, routeLocal = local, revision = publicRevision
         testing = true; testResults[routeLocal] = nil; testErrors[routeLocal] = nil; feedback[routeLocal] = nil
         Task { @MainActor in
             defer { testing = false }
             do {
-                _ = try await store.inspectConnection(value, local: routeLocal)
+                let (route, _) = try await store.inspectConnection(value, local: routeLocal)
                 try Task.checkCancellation()
-                guard value == draft else { return }
-                testResults[routeLocal] = (routeLocal ? "内网" : "公网") + "连接可用，后台授权配置已读取。"
+                guard value == draft, revision == publicRevision else { return }
+                testResults[routeLocal] = route.title + " · 连接可用，后台授权配置已读取。"
                 feedback[routeLocal] = .init(succeeded: true)
             } catch {
-                guard !HTTPTransport.isTaskCancellation(error), value == draft else { return }
+                guard !HTTPTransport.isTaskCancellation(error), value == draft, revision == publicRevision else { return }
                 testErrors[routeLocal] = error.localizedDescription; feedback[routeLocal] = .init(succeeded: false)
             }
         }

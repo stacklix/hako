@@ -28,9 +28,10 @@ struct BuildServiceConnection: Codable, Hashable, Sendable {
     }
 
     static func webURL(_ text: String, allowHTTP: Bool = false) -> URL? {
-        guard let parts = URLComponents(string: text), let host = parts.host, !host.isEmpty,
-              parts.scheme == "https" || (allowHTTP && parts.scheme == "http"),
+        guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let host = parts.host, !host.isEmpty,
+              let scheme = parts.scheme?.lowercased(), scheme == "https" || (allowHTTP && scheme == "http"),
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
+        parts.scheme = scheme; parts.host = host.lowercased()
         return parts.url
     }
 
@@ -38,11 +39,6 @@ struct BuildServiceConnection: Codable, Hashable, Sendable {
         guard BuildCenterApplication.matches(identifier, "[a-z0-9]+(?:-[a-z0-9]+)*"),
               let base = Self.webURL(local ? localURL : publicURL, allowHTTP: local) else { return nil }
         return base.appendingPathComponent(identifier, isDirectory: true)
-    }
-
-    func matches(_ url: String) -> Bool {
-        guard let lhs = Self.webURL(publicURL), let rhs = Self.webURL(url) else { return false }
-        return lhs.appendingPathComponent("").absoluteString == rhs.appendingPathComponent("").absoluteString
     }
 }
 
@@ -123,14 +119,12 @@ struct BuildCenterNotice: Hashable, Identifiable, Sendable {
     let taskID: String
     let name: String
     let bundleID: String
-    let sourceURL: String
-    var id: String { sourceURL + "/" + appID + "/" + taskID }
+    var id: String { appID + "/" + taskID }
 
     init?(_ info: [AnyHashable: Any]) {
         guard let app = info["appId"] as? String, BuildCenterApplication.matches(app, "[a-z0-9]+(?:-[a-z0-9]+)*"),
-              let task = info["taskId"] as? String, BuildCenterApplication.matches(task, "[0-9a-f]{32}"),
-              let source = info["sourceURL"] as? String, BuildServiceConnection.webURL(source) != nil else { return nil }
-        appID = app; taskID = task; sourceURL = source
+              let task = info["taskId"] as? String, BuildCenterApplication.matches(task, "[0-9a-f]{32}") else { return nil }
+        appID = app; taskID = task
         name = info["appName"] as? String ?? app
         bundleID = info["bundleId"] as? String ?? ""
     }

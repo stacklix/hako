@@ -12,11 +12,16 @@ final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
     let route: StockTradeRoute
     private let session: URLSession
     private let ownsSession: Bool
+    private let routeHeaders: [String: String]
     init(connection: StockTradeConnection, route: StockTradeRoute? = nil, session: URLSession? = nil) throws {
         self.connection = try connection.normalized()
         let selected = try route ?? self.connection.route(isLocal: false)
         guard selected == (try self.connection.route(isLocal: selected.local)) else { throw StockTradeFailure.configuration }
         self.route = selected
+        var routingRequest = URLRequest(url: URL(string: selected.address)!)
+        try HakoRouteTokens.apply(to: &routingRequest, identity: self.connection.routeIdentity,
+                                 enabled: !selected.local && self.connection.routeAuthenticationEnabled == true)
+        routeHeaders = routingRequest.allHTTPHeaderFields ?? [:]
         ownsSession = session == nil
         self.session = session ?? HTTPTransport.makeSession(requestTimeout: 25, resourceTimeout: 60)
     }
@@ -46,6 +51,7 @@ final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        for (name, value) in routeHeaders { request.setValue(value, forHTTPHeaderField: name) }
         // No X-Proxy, Origin, Sec-Fetch-Site, Console credentials or cookies.
         return request
     }
@@ -57,7 +63,7 @@ final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
         let response: URLResponse
         do {
             (data, response) = try await HTTPTransport.data(for: request, using: session, source: .stockTrade,
-                secrets: [token].compactMap { $0 }, logBody: false, marketUsage: nil, marketGate: nil)
+                secrets: [token, routeHeaders["X-App-Token"]].compactMap { $0 }, logBody: false, marketUsage: nil, marketGate: nil)
         } catch { throw Self.transportFailure(error) }
         guard let response = response as? HTTPURLResponse, data.count <= 16 * 1024 * 1024 else {
             throw StockTradeFailure.invalidResponse

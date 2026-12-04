@@ -1,15 +1,36 @@
 import Foundation
 
-struct DeviceSSHCredentials: Codable {
+enum DeviceSSHAuthentication: String, Codable, CaseIterable {
+    case password, privateKey
+    var title: String { self == .password ? "密码" : "设备上的 SSH 私钥" }
+}
+
+struct DeviceSSHCredentials: Codable, Equatable {
+    var host = "127.0.0.1"
+    var port = 22
     var username = ""
     var password = ""
     var fingerprint = ""
+    var authentication = DeviceSSHAuthentication.password
+    var privateKeyPath = "~/.ssh/id_ed25519"
+    var privateKeyPassphrase = ""
 
     var isValid: Bool {
+        Self.validHost(host) && (1...65535).contains(port) &&
         (1...256).contains(username.utf8.count) &&
         !username.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
-        (1...4096).contains(password.utf8.count) &&
+        password.utf8.count <= 4096 && privateKeyPassphrase.utf8.count <= 4096 &&
+        (authentication == .password ? !password.isEmpty :
+            (1...2048).contains(privateKeyPath.utf8.count) &&
+            !privateKeyPath.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)) &&
         (fingerprint.isEmpty || Self.validFingerprint(fingerprint))
+    }
+
+    var address: String { username + "@" + host + ":" + String(port) }
+    static func validHost(_ value: String) -> Bool {
+        (1...253).contains(value.utf8.count) && !value.contains(where: { $0.isWhitespace }) &&
+        !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
+        !value.contains(where: { "/\\?#@".contains($0) })
     }
 
     static func validFingerprint(_ value: String) -> Bool {
@@ -23,5 +44,49 @@ struct DeviceSSHCredentials: Codable {
         guard let offer = try? JSONDecoder().decode(HostKey.self, from: Data(message.utf8)),
               offer.type == "ssh_host_key", validFingerprint(offer.fingerprint) else { return nil }
         return offer.fingerprint
+    }
+}
+
+struct DeviceSSHConnection: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name = ""
+    var credentials = DeviceSSHCredentials()
+    var isValid: Bool { (1...80).contains(name.utf8.count) &&
+        !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) && credentials.isValid }
+}
+
+struct DeviceSSHPasswordTarget: Codable, Equatable, Hashable {
+    let connectionID: UUID
+    var host: String
+    var port: Int
+    var username: String
+    var fingerprint: String
+    var address: String { username + "@" + host + ":" + String(port) }
+    var isValid: Bool { DeviceSSHCredentials.validHost(host) && (1...65535).contains(port) &&
+        (1...256).contains(username.utf8.count) &&
+        !username.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
+}
+
+struct DeviceSSHAccountPassword: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var target: DeviceSSHPasswordTarget
+    var password: String
+    static func validPassword(_ value: String) -> Bool {
+        (1...4096).contains(value.utf8.count) && !value.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" })
+    }
+}
+
+struct DeviceSSHConfiguration: Codable, Equatable {
+    var connections: [DeviceSSHConnection] = []
+    var defaultID: UUID?
+    var accountPasswords: [DeviceSSHAccountPassword] = []
+
+    var isValid: Bool {
+        connections.count <= 32 && Set(connections.map(\.id)).count == connections.count &&
+        connections.allSatisfy(\.isValid) &&
+        (defaultID == nil || connections.contains { $0.id == defaultID }) &&
+        accountPasswords.count <= 128 && accountPasswords.allSatisfy {
+            $0.target.isValid && DeviceSSHAccountPassword.validPassword($0.password)
+        }
     }
 }
