@@ -17,8 +17,9 @@ private final class RouteRequestMock: URLProtocol {
     override func startLoading() {
         Self.recorder.record(request)
         let body: String
-        if request.url!.host!.contains("router") || request.value(forHTTPHeaderField: "X-App-Id") == "router" ||
-            request.url!.path.contains("/stok=") || String(data: request.httpBody ?? Data(), encoding: .utf8)?.contains("\"login\"") == true {
+        // Router calls are POST; the Qinglong calls below are GET. URLSession
+        // may deliver a streamed body to URLProtocol, so httpBody is not a discriminator.
+        if request.httpMethod == "POST" {
             body = #"{"error_code":0,"stok":"session","network":{"lan":{"ipaddr":"192.168.0.1","netmask":"255.255.255.0"}},"system":{"sys_mode":{"mode":"0"}},"hosts_info":{"online_host":[],"offline_host":[],"blocked_host":[]},"ip_mac_bind":{"user_bind":[]}}"#
         } else if request.url!.path.hasSuffix("auth/token") {
             body = #"{"code":200,"data":{"token":"platform-token","expiration":9999999999}}"#
