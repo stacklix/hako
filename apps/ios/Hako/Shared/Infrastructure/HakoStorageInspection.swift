@@ -109,7 +109,9 @@ enum HakoStorageInspection {
                     var entry = entries[id] ?? HakoStorageEntry(id: id, area: root.area, path: path,
                         title: rule?.title ?? path, purpose: rule?.purpose ?? "当前未登记此路径的用途，不能据此判断是否仍在使用。", usage: rule?.usage ?? .unknown)
                     if try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
-                        enumerator.skipDescendants(); entry.incomplete = true
+                        // The enumerator never follows symbolic links. Calling
+                        // skipDescendants on a link can skip a real sibling directory.
+                        entry.incomplete = true
                         entries[id] = entry; continue
                     }
                     let values = try url.resourceValues(forKeys: keys)

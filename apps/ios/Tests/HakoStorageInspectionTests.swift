@@ -32,6 +32,7 @@ import Foundation
         precondition(report.entries.first { $0.path == "Clipboard" }?.bytes == 8)
         precondition(report.entries.first { $0.path == "Clipboard-old" }?.usage == .unknown, "Path prefixes require a component boundary")
         precondition(report.entries.first { $0.path == "old-cache" }?.usage == .unknown, "Unknown old caches are not declared obsolete")
+        precondition(report.entries.first { $0.path == "old-cache" }?.bytes == 7, "Links must not skip ordinary sibling directories")
         precondition(report.entries.first { $0.path == "CodeWorkshop/session-images" }?.files == 1)
         precondition(report.entries.filter(\.incomplete).count == 2)
         for (url, value) in [(active, "draft"), (retired, "old-data"), (unrelated, "keep"), (unknown, "unknown"), (image, "image"), (document, "note")] {

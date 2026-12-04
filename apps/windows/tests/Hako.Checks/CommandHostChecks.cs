@@ -91,14 +91,15 @@ internal static class CommandHostChecks
             var hostPort = endpoint.GetProperty("port").GetInt32();
             try { using var rejected = await Open(hostPort); throw new Exception("Unauthenticated executor connection accepted"); }
             catch (WebSocketException) { }
-            using var socket = await Open(hostPort, CodexJson.Text(endpoint, "token")); await Receive(socket);
+            using var socket = await Open(hostPort, CodexJson.Text(endpoint, "token"));
+            var commandComputer = CodexJson.Text(await Receive(socket), "computerId");
             var application = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(project).ToUpperInvariant())))[..16].ToLowerInvariant();
             var id = Guid.NewGuid().ToString();
             string PS(string value) => "'" + value.Replace("'", "''") + "'";
             // Pipe the GUI executable's output so PowerShell waits for the
             // restart helper, as the real installer does, before closing its job.
             var command = "Write-Output 'before replacement'; $ready=Join-Path $env:KAGE_COMMAND_TASK_DIRECTORY 'replacement-ready'; while (!(Test-Path -LiteralPath $ready)) { Start-Sleep -Milliseconds 100 }; $launch=(& $env:KAGE_COMMAND_EXECUTABLE --launch-agent --target " + PS(target) + " --data-dir " + PS(profile.Store.DirectoryPath) + " --json | Out-String) | ConvertFrom-Json; if (!$launch.ok) { throw $launch.error.message }; Write-Output 'after replacement'";
-            await Call(socket, computer, "commands.start", new { requestId = id, applicationId = application, name = "isolated Agent replacement", command, timeoutSeconds = 30, allowBackgroundProcesses = false });
+            await Call(socket, commandComputer, "commands.start", new { requestId = id, applicationId = application, name = "isolated Agent replacement", command, timeoutSeconds = 30, allowBackgroundProcesses = false });
             await AgentPipeClient.TrySendAsync(profile, new AgentCommand("exit", new()));
             await main.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             main.Dispose();
@@ -116,7 +117,7 @@ internal static class CommandHostChecks
             var deadline = DateTime.UtcNow.AddSeconds(30); JsonElement result;
             do
             {
-                result = await Call(socket, computer, "commands.read", new { taskId = id, cursor = 0 });
+                result = await Call(socket, commandComputer, "commands.read", new { taskId = id, cursor = 0 });
                 if (CodexJson.Text(result.GetProperty("task"), "state") is not ("starting" or "running" or "stopping")) break;
                 await Task.Delay(100);
             } while (DateTime.UtcNow < deadline);
@@ -131,7 +132,7 @@ internal static class CommandHostChecks
 
             var drainId = Guid.NewGuid().ToString();
             var taskDirectory = Path.Combine(profile.Store.DirectoryPath, "command-tasks", CommandHost.Scope(profile.Store), drainId);
-            await Call(socket, computer, "commands.start", new { requestId = drainId, applicationId = application, name = "guardian update drain",
+            await Call(socket, commandComputer, "commands.start", new { requestId = drainId, applicationId = application, name = "guardian update drain",
                 command = "Set-Content -LiteralPath (Join-Path $env:KAGE_COMMAND_TASK_DIRECTORY 'ready') -Value ready; while (!(Test-Path -LiteralPath (Join-Path $env:KAGE_COMMAND_TASK_DIRECTORY 'release'))) { Start-Sleep -Milliseconds 100 }; Write-Output 'drained successfully'",
                 timeoutSeconds = 40, allowBackgroundProcesses = false });
             await WaitFor(() => File.Exists(Path.Combine(taskDirectory, "ready")), "Command did not reach the drain gate");
@@ -142,9 +143,9 @@ internal static class CommandHostChecks
             await WaitFor(() => AgentGuardianControl.Read<CommandStatus>(AgentGuardianControl.FileFor(profile.Store.DirectoryPath, "commands-status.json"))?.State == "draining",
                 "Guardian command host did not begin draining");
             Check(!host.HasExited && !restarted.HasExited, "Graceful guardian stop killed a running command or the Agent");
-            Check(CodexJson.Text((await Call(socket, computer, "commands.read", new { taskId = drainId, cursor = 0 })).GetProperty("task"), "state") == "running",
+            Check(CodexJson.Text((await Call(socket, commandComputer, "commands.read", new { taskId = drainId, cursor = 0 })).GetProperty("task"), "state") == "running",
                 "Draining hid the running task");
-            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { kind = "call", id = "reject-during-drain", computerId = computer,
+            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { kind = "call", id = "reject-during-drain", computerId = commandComputer,
                 method = "commands.start", @params = new { requestId = Guid.NewGuid().ToString(), applicationId = application, name = "must reject", command = "exit 0", timeoutSeconds = 10, allowBackgroundProcesses = false } }, WorkshopProtocol.Json),
                 WebSocketMessageType.Text, true, CancellationToken.None);
             Check(CodexJson.Text((await Receive(socket)).GetProperty("error"), "code") == "command_host_stopping", "Draining accepted new work");
@@ -160,8 +161,9 @@ internal static class CommandHostChecks
             var reopened = await Call(freshBootstrap, freshComputer, "commands.open", new { });
             nextHost = Process.GetProcessById(reopened.GetProperty("processId").GetInt32());
             Check(nextHost.Id != host.Id && !restarted.HasExited, "Guardian could not restart independently after replacement");
-            using var freshCommands = await Open(reopened.GetProperty("port").GetInt32(), CodexJson.Text(reopened, "token")); await Receive(freshCommands);
-            Check(CodexJson.Text((await Call(freshCommands, freshComputer, "commands.read", new { taskId = drainId, cursor = 0 })).GetProperty("task"), "state") == "succeeded",
+            using var freshCommands = await Open(reopened.GetProperty("port").GetInt32(), CodexJson.Text(reopened, "token"));
+            var freshCommandComputer = CodexJson.Text(await Receive(freshCommands), "computerId");
+            Check(CodexJson.Text((await Call(freshCommands, freshCommandComputer, "commands.read", new { taskId = drainId, cursor = 0 })).GetProperty("task"), "state") == "succeeded",
                 "Guardian replacement lost completed task history");
             Console.WriteLine("PASS: independent guardian polling, graceful drain, rejection of new work, completed output and history after guardian replacement");
         }
