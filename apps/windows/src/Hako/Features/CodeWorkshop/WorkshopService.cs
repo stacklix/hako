@@ -37,7 +37,12 @@ internal sealed class WorkshopService : IAsyncDisposable
         if (port is < 0 or > 65535) throw new ArgumentException("代码工坊直连端口无效。");
         if ((local?.Port ?? 0) == port) { ConfigurationError = null; return; }
         if (local != null) { await local.DisposeAsync(); local = null; }
-        if (port != 0) local = new WorkshopLocalServer(Dispatcher, port, () => instanceId, directory, legacyComputerId: computerId, profileDirectory: directory);
+        if (port != 0) local = new WorkshopLocalServer(Dispatcher, port, () => instanceId, directory, legacyComputerId: computerId, profileDirectory: directory,
+            browserOrigin: () => {
+                var settings = new AgentSettingsStore(directory).Load();
+                return Uri.TryCreate(settings.Url, UriKind.Absolute, out var url) && url.Scheme == "https"
+                    ? url.GetLeftPart(UriPartial.Authority) : null;
+            });
         ConfigurationError = null;
     }
     public async ValueTask DisposeAsync()

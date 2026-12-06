@@ -79,6 +79,7 @@ internal static class WorkshopHttpChecks
 
     internal static async Task RunAsync()
     {
+        await WorkshopBrowserChecks.RunAsync();
         var directory = Path.Combine(Path.GetTempPath(), "hako-http-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try

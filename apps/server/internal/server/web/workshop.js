@@ -34,13 +34,11 @@
   }
   async function call(pc, method, params = {}, passive = true) {
     const session = csrf, generation = epoch;
-    const opened = await api('agents/' + encodeURIComponent(pc) + '/modules/open', 'POST', {module:'workshop',version:1}, passive);
+    if (!passive) await api('session');
     if (!enabled || csrf !== session || generation !== epoch) throw new Error('登录状态已变化，请重新打开会话。');
-    if (opened.result?.module !== 'workshop' || opened.result?.version !== 1 || opened.result?.path !== '/ws/workshop/client') throw new Error(opened.error?.message || '代码工坊模块未就绪。');
-    const reply = await api('workshop/calls', 'POST', {kind:'call', id:crypto.randomUUID(), computerId:pc, method, params}, passive);
+    const result = await window.hakoWorkshopConnection.call(pc, method, params, passive);
     if (!enabled || csrf !== session || generation !== epoch) throw new Error('登录状态已变化，请重新打开会话。');
-    if (reply.kind !== 'result') throw new Error(reply.error?.message || '工坊请求失败，请核对电脑状态。', {cause:reply.error?.code});
-    return reply.result;
+    return result;
   }
   function viewFor(app, session) {
     const id = key(computer, app.id, session?.id);
@@ -107,20 +105,22 @@
   }
   async function refreshComputers() {
     const generation = epoch;
-    const result = await api('agents');
+    await api('session', 'GET', undefined, true);
     if (!enabled || generation !== epoch) return;
-    computers = result.agents.filter(item => item.modules?.workshop?.version === 1);
+    const result = await window.hakoWorkshopConnection.connect();
+    if (!enabled || generation !== epoch) return;
+    computers = result;
     const previous = computer;
     if (!computers.some(item => item.id === computer)) computer = computers.find(item => item.online)?.id || computers[0]?.id || '';
     $('workshop-computer').replaceChildren(...computers.map(item => {
       const option = node('option', item.name + (item.online ? ' · 在线' : ' · 离线')); option.value = item.id; return option;
     }));
-    if (!computers.length) $('workshop-computer').append(node('option', '尚未登记执行电脑'));
+    if (!computers.length) $('workshop-computer').append(node('option', '尚未配置工坊连接'));
     $('workshop-computer').value = computer;
     if (computer !== previous) { saveDraft(); stopStream(); selected = null; applications = []; sessions = []; models = []; catalogCursor = null; }
     if (!online()) {
       stopStream();
-      $('workshop-catalog-status').textContent = computers.length ? '工坊离线，电脑重新连接后可继续。' : '请先在设备代理中登记电脑，并启动 Agent。';
+      $('workshop-catalog-status').textContent = computers.length ? '工坊离线，电脑重新连接后可继续。' : '点击「连接设置」，填写工坊公网地址。设置仅保存在当前浏览器。';
       drawProjects(); drawConversation();
     }
   }
@@ -384,7 +384,7 @@
   function startStream(view) {
     if (!current(view) || !view.operation || document.hidden || stream) return;
     const generation = streamVersion, operation = view.operation;
-    const source = new EventSource('/consilium/api/workshop/events/' + [view.computer, operation, view.cursor].map(encodeURIComponent).join('/'));
+    const source = window.hakoWorkshopConnection.watch(view.computer, operation, view.cursor);
     stream = source;
     const disconnected = message => {
       if (!current(view) || stream !== source || generation !== streamVersion || operation !== view.operation) return;
@@ -464,13 +464,7 @@
     await readOperation(view);
   }
   async function upload(view, file) {
-    const data = new Uint8Array(await file.blob.arrayBuffer());
-    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(value => value.toString(16).padStart(2, '0')).join('');
-    for (let offset = 0; offset < data.length; offset += 9 * 1024) {
-      await call(view.computer, 'image.upload', {uploadId:file.id, offset, total:data.length, sha256:hash,
-        content:btoa(String.fromCharCode(...data.slice(offset, offset + 9 * 1024)))}, false);
-    }
-    return file.id;
+    return window.hakoWorkshopConnection.upload(view.computer, file);
   }
   async function sendMessage(retry = false) {
     const view = selected;
@@ -552,7 +546,7 @@
     return blob;
   }
   async function openArtifact(view, artifact, title) {
-    const blob = await readFile(view, 'artifact.read', {threadId:view.thread, artifactId:artifact.id}, 2 * 1024 * 1024);
+    const blob = await window.hakoWorkshopConnection.artifact(view.computer, view.thread, artifact.id);
     if (!current(view)) return;
     const html = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; form-action \'none\'; base-uri \'none\'">' + await blob.text();
     if (previewURL) URL.revokeObjectURL(previewURL);
@@ -600,20 +594,28 @@
     return tile;
   }
   async function refreshAll(passive = true) {
+    const generation = epoch;
     try {
       await refreshComputers();
-      if (!enabled || !online()) return;
+      if (!enabled || generation !== epoch || !online()) return;
       await refreshCatalog(false, passive);
       if (!models.length) void loadModels();
       if (selected?.thread) await loadHistory(selected);
       if (selected?.operation) startStream(selected);
       drawControls(selected);
-    } catch (e) { if (enabled) error(e.message); }
+    } catch (e) {
+      if (enabled && generation === epoch) {
+        computers = computers.map(item => ({...item, online:false}));
+        stopStream(); drawProjects(); drawControls(selected); error(e.message);
+        $('workshop-catalog-status').textContent = '无法连接执行电脑，请检查连接设置。';
+      }
+    }
   }
   window.hakoWorkshop = {
     async start() { if (enabled) return; enabled = true; epoch++; await refreshAll(); },
     reset() {
       enabled = false; epoch++; catalogVersion++; approvalSignature = ''; stopStream();
+      window.hakoWorkshopConnection.close();
       window.hakoWorkshopCommands?.reset();
       imageObserver.disconnect(); imageQueue.length = 0;
       for (const view of conversations.values()) {
@@ -623,11 +625,64 @@
       conversations.clear(); collapsed.clear(); selected = null; computer = ''; computers = []; applications = []; sessions = []; models = []; catalogCursor = null;
       if (previewURL) URL.revokeObjectURL(previewURL); previewURL = null;
       $('workshop-preview-dialog').close(); $('workshop-preview-frame').removeAttribute('src');
+      $('workshop-connection-dialog').close(); $('workshop-connection-token').value = '';
       for (const id of ['workshop-projects', 'workshop-transcript', 'workshop-approvals', 'workshop-attachments']) $(id).replaceChildren();
       $('workshop-message').value = ''; error('');
       drawConversation();
     }
   };
+  const connectionDraft = () => ({...connectionInitial, name:$('workshop-connection-name').value,
+    address:$('workshop-connection-address').value, appId:$('workshop-connection-app').value, token:$('workshop-connection-token').value});
+  let connectionInitial = {}, connectionBusy = false;
+  function connectionStatus(message) { $('workshop-connection-status').textContent = message; }
+  function connectionLocked(value) {
+    connectionBusy = value;
+    for (const id of ['name','address','app','token','test','save','forget']) $('workshop-connection-' + id).disabled = value;
+  }
+  $('workshop-connection-open').addEventListener('click', () => {
+    try { connectionInitial = window.hakoWorkshopConnection.load() || {}; }
+    catch { connectionInitial = {}; connectionStatus('无法读取本地连接，请重新填写。'); }
+    for (const [id, field] of [['name','name'],['address','address'],['app','appId'],['token','token']]) $('workshop-connection-' + id).value = connectionInitial[field] || '';
+    $('workshop-connection-token').type = 'password'; $('workshop-connection-reveal').textContent = '显示';
+    connectionStatus('仅保存在当前浏览器，不同步到服务器。');
+    $('workshop-connection-dialog').showModal();
+  });
+  $('workshop-connection-close').addEventListener('click', () => { if (!connectionBusy) $('workshop-connection-dialog').close(); });
+  $('workshop-connection-dialog').addEventListener('cancel', event => { if (connectionBusy) event.preventDefault(); });
+  $('workshop-connection-reveal').addEventListener('click', () => {
+    const field = $('workshop-connection-token'); field.type = field.type === 'password' ? 'text' : 'password';
+    $('workshop-connection-reveal').textContent = field.type === 'password' ? '显示' : '隐藏';
+  });
+  $('workshop-connection-test').addEventListener('click', async () => {
+    connectionLocked(true); connectionStatus('正在测试工坊连接…');
+    try { await window.hakoWorkshopConnection.test(connectionDraft()); connectionStatus('连接成功，可以读取这台电脑的项目和会话。'); }
+    catch (e) { connectionStatus(e.message); }
+    finally { connectionLocked(false); }
+  });
+  $('workshop-connection-form').addEventListener('submit', async event => {
+    event.preventDefault(); if (connectionBusy) return;
+    try {
+      window.hakoWorkshopConnection.save(connectionDraft());
+      window.hakoWorkshop.reset(); $('workshop-connection-token').value = ''; $('workshop-connection-dialog').close();
+      await window.hakoWorkshop.start();
+    } catch (e) { connectionStatus(e.message); }
+  });
+  $('workshop-connection-forget').addEventListener('click', async () => {
+    try {
+      window.hakoWorkshopConnection.forget(); window.hakoWorkshop.reset();
+      $('workshop-connection-token').value = ''; $('workshop-connection-dialog').close();
+      await window.hakoWorkshop.start();
+    } catch (e) { connectionStatus(e.message); }
+  });
+  for (const row of document.querySelectorAll('.workshop-connection-field')) row.addEventListener('click', event => {
+    if (event.target.closest('button,input,textarea,select,a')) return;
+    const input = row.querySelector('input'); if (!input.disabled && !input.readOnly) input.focus();
+  });
+  window.addEventListener('storage', event => {
+    if (enabled && (event.key === 'hako.workshop.connection.v1' || event.key === null)) {
+      window.hakoWorkshop.reset(); void window.hakoWorkshop.start();
+    }
+  });
   $('workshop-refresh').addEventListener('click', () => refreshAll(false));
   $('workshop-computer').addEventListener('change', () => {
     saveDraft(); stopStream(); catalogVersion++; computer = $('workshop-computer').value; selected = null; applications = []; sessions = []; models = []; catalogCursor = null;

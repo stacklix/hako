@@ -27,6 +27,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
     private readonly AgentLanEndpoint? lan;
     private readonly bool deviceOnly;
     private readonly string? legacyComputerId;
+    private readonly Func<string?>? browserOrigin;
     private readonly TcpListener listener;
     private readonly WorkshopLocalConnectionLog diagnostics;
     private readonly CancellationTokenSource stopping = new();
@@ -36,8 +37,9 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
     private readonly Task accepting;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
-    internal WorkshopLocalServer(IWorkshopDispatcher dispatcher, int port, Func<string?> computerId, string identity, string? accessToken = null, AgentLanEndpoint? lan = null, IPAddress? bindAddress = null, bool deviceOnly = false, string? legacyComputerId = null, string? profileDirectory = null)
+    internal WorkshopLocalServer(IWorkshopDispatcher dispatcher, int port, Func<string?> computerId, string identity, string? accessToken = null, AgentLanEndpoint? lan = null, IPAddress? bindAddress = null, bool deviceOnly = false, string? legacyComputerId = null, string? profileDirectory = null, Func<string?>? browserOrigin = null)
     {
+        this.browserOrigin = browserOrigin;
         this.legacyComputerId = legacyComputerId;
         this.deviceOnly = deviceOnly;
         if (deviceOnly && lan is null) throw new ArgumentException("Device listener requires its dispatcher.");
@@ -347,7 +349,13 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         trace.HasOrigin = headers.ContainsKey("Origin");
         if (request.Length != 3) throw trace.Reject("malformed_request_line");
         if (request[2] != "HTTP/1.1") throw trace.Reject("unsupported_http_version");
-        if (headers.ContainsKey("Origin")) throw trace.Reject("origin_not_allowed");
+        if (headers.TryGetValue("Origin", out var origin))
+        {
+            if (deviceOnly || accessToken is not null || origin != browserOrigin?.Invoke() ||
+                headers.ContainsKey("Upgrade") || !(request[0] == "POST" && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events") ||
+                request[0] == "PUT" && request[1].StartsWith("/workshop/v1/images/", StringComparison.Ordinal) ||
+                request[0] == "GET" && request[1].StartsWith("/workshop/v1/artifacts/", StringComparison.Ordinal))) throw trace.Reject("origin_not_allowed");
+        }
         if (!headers.ContainsKey("Host")) throw trace.Reject("host_missing");
         if (deviceOnly && request[1].StartsWith("/workshop/", StringComparison.Ordinal) ||
             !deviceOnly && request[1].StartsWith("/agent/", StringComparison.Ordinal))
@@ -371,6 +379,12 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"), token);
             await stream.WriteAsync(result, token);
             trace.Status = 200; trace.Write("http_completed");
+            return null;
+        }
+        if (!deviceOnly && accessToken is null && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events"))
+        {
+            timeout.CancelAfter(request[1].EndsWith("/events", StringComparison.Ordinal) ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(60));
+            await ServeBrowserAsync(stream, request[0], request[1], headers, token, trace);
             return null;
         }
         if (!deviceOnly && accessToken is null && request[1].StartsWith("/workshop/v1/", StringComparison.Ordinal)

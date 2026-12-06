@@ -65,6 +65,17 @@ struct CaddyProxyConfiguration: Codable, Equatable {
         }
         for server in servers { try server.validate() }
         for site in sites {
+            let origins = site.allowedBrowserOrigins ?? []
+            guard origins.count <= 32, Set(origins).count == origins.count else {
+                throw CaddyProxyError("允许的网页来源最多 32 个，且不能重复。")
+            }
+            for origin in origins {
+                guard let url = URLComponents(string: origin), url.scheme == "https", url.host != nil,
+                      url.user == nil, url.password == nil, url.query == nil, url.fragment == nil, url.path.isEmpty,
+                      !origin.contains(where: { $0.isWhitespace || "{}\\\"`*".contains($0) }) else {
+                    throw CaddyProxyError("网页来源须为完整 HTTPS 来源，不含通配符、路径、查询参数或末尾斜杠。")
+                }
+            }
             try CaddyProxyValidation.identifier(site.id)
             try CaddyProxyValidation.label(site.name)
             try CaddyProxyValidation.listen(site.listen)
@@ -142,6 +153,7 @@ struct CaddyProxySite: Codable, Equatable, Identifiable {
     var listen = ""
     var rules: [CaddyProxyRule] = []
     var fallback = CaddyProxyFallback()
+    var allowedBrowserOrigins: [String]?
 
     func selectedRule(path: String, headers: [String: String]) -> CaddyProxyRule? {
         let service = headers.first { $0.key.caseInsensitiveCompare("X-App-Id") == .orderedSame }?.value ?? ""

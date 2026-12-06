@@ -19,6 +19,7 @@ internal sealed partial class WorkshopLocalServer
         async Task Reply(int status, string reason, byte[] data, string mime = "application/json", string? revision = null)
         {
             var head = $"HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {data.Length}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n";
+            head += BrowserCors(headers);
             if (revision is not null) head += "ETag: \"" + revision + "\"\r\n";
             if (mime.StartsWith("text/html", StringComparison.Ordinal)) head += "Content-Disposition: attachment\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(head + "\r\n"), token);

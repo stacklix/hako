@@ -27,7 +27,11 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 
 管理控制台的「代码工坊」（`/consilium/workshop`）通过已连接电脑上的 Codex 管理编程会话。页面提供独立的项目／会话菜单，支持电脑切换、搜索、会话历史分页、新建、归档与恢复、文字和图片输入、实时回复、排队消息的编辑／取消／立即追加、任务停止、审批与问题回答，以及模型、推理强度、速度和权限选择。项目内的「快捷命令」使用独立命令执行器，支持执行、超时、后台子进程选项、历史日志与停止。HTML 原型采用隔离的静态预览。任务和执行历史保存在电脑，网页关闭不停止任务；浏览器中的未发送草稿、附件、会话设置和命令编辑内容仅在当前页面内保留，刷新或退出登录后清除。
 
-网页工坊沿用扫码管理会话：`GET /consilium/api/workshop/computers` 读取电脑，`POST /consilium/api/workshop/calls` 接受原工坊请求帧并原样转发，`GET /consilium/api/workshop/events/{computerID}/{operationID}/{cursor}` 通过 SSE 转发事件。写入使用现有同源及 CSRF 校验，事件流持续复核浏览器与批准登录的 Console 身份；后台读取携带 `X-Hako-Passive: 1`，不延长管理会话的空闲期限。原生客户端的 DPoP WebSocket 认证保持独立。此管理接口扩展将服务端版本递增为 `0.6.1`，客户端最低版本要求保持不变。
+网页工坊沿用扫码管理登录，并通过「连接设置」填写电脑名称、Caddy 公网 HTTPS 基础地址、App ID 和 App Token。连接配置只保存在当前浏览器的 localStorage，不提交服务端数据库、不跟随账号同步；清除本地连接会关闭请求和事件流，清除浏览器数据后需要重新配置。测试连接只握手，不保存或执行任务。退出登录关闭直连并清除页面草稿，保留本机连接配置。
+
+浏览器直接向 Caddy 上游的 Agent 发起 `POST /workshop/v1/browser` JSON 请求和 `POST /workshop/v1/browser/events` 实时事件流，图片使用现有 HTTP 上传，原型使用现有 HTML 下载。请求携带 `X-App-Id`、`X-App-Token`，不携带后台 Cookie，不在 URL 中放凭据，不经过 Sora 工坊转发。写入失败不自动重放；重连先核对任务和事件游标。每次连接核对电脑身份，地址指向改变时要求重新保存。
+
+启用前需更新 Agent，并在 iOS「容器管理 → Caddy → 监听入口」的「允许的网页来源」填写允许的 HTTPS 来源，每行一个（仅协议、域名及可选端口，无路径和末尾斜杠），预览并应用 Caddy 配置。Caddy 对匹配来源且带 `Access-Control-Request-Method` 的 OPTIONS 统一返回 204，不选择上游、不要求预检携带 App ID 或 Token；允许方法和请求头来自本次预检声明，并对实际响应统一添加跨域头。此策略覆盖入口下所有应用，无需逐应用配置；普通 OPTIONS 和实际业务请求仍按原有 App ID / Token 与路径规则鉴权和分流。URL 不附带额外路由参数。Agent 继续按已配置的 HTTPS 服务器来源校验工坊请求 Origin，原生 WebSocket 仍拒绝浏览器 Origin。
 
 两类客户端使用配置中的唯一账号及预先登记的设备公钥：Agent 使用 RSA-PSS/SHA-256，Console 使用 Secure Enclave P-256 和 DPoP。所有已登记 Console 都是管理员，可以批准网页登录。没有密码、TOTP、管理密钥登录或公开注册入口。
 

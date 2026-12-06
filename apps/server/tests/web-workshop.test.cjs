@@ -33,7 +33,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     },
     csrf:'token', $:el, node,
     action(text, fn, className) { const result = node('button', text, className); result.events.click = fn; return result; },
-    document:{hidden:false, addEventListener() {}, createElement:tag => node(tag)},
+    document:{hidden:false, addEventListener() {}, createElement:tag => node(tag), querySelectorAll:() => []},
     window:{addEventListener() {}, prompt:() => null},
     setInterval() {}, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
     EventSource:class {
@@ -42,6 +42,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       emit(result) { this.onmessage({data:JSON.stringify({kind:'event', result})}); }
     },
     api:async (path, method, frame, passive) => {
+      if (path === 'session') return {csrfToken:'token'};
       if (path === 'agents') return {agents:[{id:pc,name:'Windows',online:true,modules:{workshop:{version:1}}}]};
       if (path === 'agents/PC/modules/open') return {result:{module:'workshop',version:1,path:'/ws/workshop/client'}};
       calls.push({method:frame.method, params:frame.params, passive});
@@ -63,6 +64,24 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       return {kind:'result',result};
     }
   });
+  context.window.hakoWorkshopConnection = {
+    connect:async () => [{id:pc,name:'Windows',online:true}], close() {}, load:() => null,
+    call:async (computer, method, params, passive) => {
+      const reply = await context.api('direct', 'POST', {method, params}, passive);
+      if (reply.kind === 'failure') throw new Error(reply.error.message, {cause:reply.error.code});
+      return reply.result;
+    },
+    watch:(computer, operation, cursor) => new context.EventSource(`/direct/${operation}/${cursor}`),
+    async artifact(computer, threadId, artifactId) {
+      const parts = []; let offset = 0;
+      do {
+        const reply = await context.api('direct', 'POST', {method:'artifact.read',params:{threadId,artifactId,offset}});
+        parts.push(Buffer.from(reply.result.content, 'base64')); offset = reply.result.nextOffset;
+        if (offset === reply.result.total) break;
+      } while (true);
+      return new Blob(parts);
+    }
+  };
   vm.runInContext(readFileSync(new URL('../internal/server/web/workshop.js', `file://${__filename}`), 'utf8'), context);
   vm.runInContext(readFileSync(new URL('../internal/server/web/workshop-commands.js', `file://${__filename}`), 'utf8'), context);
   await context.window.hakoWorkshop.start();

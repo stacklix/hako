@@ -1,0 +1,122 @@
+'use strict';
+(() => {
+  const storageKey = 'hako.workshop.connection.v1';
+  let profile = null, identity = '', revision = 0;
+  const active = new Set();
+  function normalize(value) {
+    const url = new URL(value.address.trim());
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname.split('/').some(part => ['.', '..'].includes(decodeURIComponent(part)))) throw new Error('请填写不含账号、查询参数的 HTTPS 地址。');
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(value.appId.trim()) || !value.token || value.token.length > 4096 || /[\r\n\x00]/.test(value.token)) throw new Error('请填写有效的 App ID 和 Token。');
+    url.pathname = url.pathname.replace(/\/+$/, '') + '/';
+    return {id:value.id || crypto.randomUUID(), name:value.name.trim() || url.host, address:url.href, appId:value.appId.trim(), token:value.token};
+  }
+  function load() {
+    const raw = localStorage.getItem(storageKey);
+    return raw ? normalize(JSON.parse(raw)) : null;
+  }
+  function close() {
+    revision++; identity = ''; profile = null;
+    for (const controller of active) controller.abort();
+    active.clear();
+  }
+  async function request(config, path, options = {}, streaming = false) {
+    const controller = new AbortController(), version = revision;
+    active.add(controller);
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const headers = {'X-App-Id':config.appId, 'X-App-Token':config.token, ...options.headers};
+      if (profile === config && identity) headers['X-Workshop-Computer-Id'] = identity;
+      const url = new URL(path, config.address);
+      const response = await fetch(url, {...options, headers, signal:controller.signal, credentials:'omit', redirect:'error', cache:'no-store', referrerPolicy:'no-referrer'});
+      if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? '工坊认证失败，请核对 App ID、Token 和允许的后台来源。' : `工坊返回 HTTP ${response.status}。`);
+      if (version !== revision) throw new Error('工坊连接已更换。');
+      if (streaming) return {response, controller, done:() => active.delete(controller)};
+      const data = await response.arrayBuffer();
+      if (version !== revision) throw new Error('工坊连接已更换。');
+      return {response, data};
+    } catch (error) {
+      active.delete(controller);
+      if (error instanceof TypeError || controller.signal.aborted) throw new Error('无法连接工坊，请检查地址、Token、网络、Agent 版本及 Caddy 的“允许的网页来源”设置。');
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      if (!streaming || controller.signal.aborted) active.delete(controller);
+    }
+  }
+  async function json(config, path, data) {
+    const result = await request(config, path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+    let frame;
+    try { frame = JSON.parse(new TextDecoder().decode(result.data)); } catch { throw new Error('此地址未返回工坊响应，请确认 Caddy 上游指向工坊端口。'); }
+    if (frame.kind === 'failure') throw new Error(frame.error?.message || '工坊请求失败。', {cause:frame.error?.code});
+    if (frame.kind !== 'result' || frame.id !== data.id) throw new Error('工坊响应与请求不匹配。');
+    return frame.result;
+  }
+  async function handshake(config) {
+    const result = await json(config, 'workshop/v1/browser', {id:crypto.randomUUID(), method:'connection.open', params:{}});
+    if (result?.protocol !== 'hako.workshop/1' || typeof result.computerId !== 'string' || !result.computerId) throw new Error('此地址不支持网页工坊直连，请更新 Agent。');
+    return result;
+  }
+  function current(pc) {
+    if (!profile || profile.id !== pc) throw new Error('请先配置并连接执行电脑。');
+    return profile;
+  }
+  window.hakoWorkshopConnection = {
+    normalize, load, close,
+    save(value) { const config = normalize(value); localStorage.setItem(storageKey, JSON.stringify(config)); close(); return config; },
+    forget() { localStorage.removeItem(storageKey); close(); },
+    test:async value => handshake(normalize(value)),
+    async connect() {
+      if (!profile) profile = load();
+      if (!profile) return [];
+      const config = profile, version = revision, result = await handshake(config);
+      if (config !== profile || version !== revision) throw new Error('工坊连接已更换。');
+      if (identity && identity !== result.computerId) throw new Error('此地址对应的执行电脑已改变，请重新保存连接。');
+      identity = result.computerId;
+      return [{id:config.id, name:config.name, online:true}];
+    },
+    call(pc, method, params) { return json(current(pc), 'workshop/v1/browser', {id:crypto.randomUUID(), method, params}); },
+    async upload(pc, file) {
+      const bytes = await file.blob.arrayBuffer();
+      const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
+      const result = await request(current(pc), 'workshop/v1/images/' + encodeURIComponent(file.id), {method:'PUT', headers:{'Content-Type':'image/jpeg', 'X-Content-SHA256':digest}, body:bytes});
+      const value = JSON.parse(new TextDecoder().decode(result.data));
+      if (value.error) throw new Error(value.error.message || '图片上传失败。');
+      return file.id;
+    },
+    async artifact(pc, thread, id) {
+      const {data} = await request(current(pc), 'workshop/v1/artifacts/' + [thread, id].map(encodeURIComponent).join('/'));
+      if (data.byteLength > 2 * 1024 * 1024) throw new Error('原型文件过大。');
+      return new Blob([data], {type:'text/html'});
+    },
+    watch(pc, operationId, cursor) {
+      const config = current(pc), source = {closed:false, close() { this.closed = true; this.controller?.abort(); }};
+      void (async () => {
+        let result, watchdog;
+        try {
+          result = await request(config, 'workshop/v1/browser/events', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({operationId, cursor})}, true);
+          source.controller = result.controller;
+          if (source.closed) { result.controller.abort(); return; }
+          if (!result.response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw new Error('工坊事件流格式不正确。');
+          const reader = result.response.body.getReader(), decoder = new TextDecoder();
+          let buffer = '';
+          while (!source.closed) {
+            watchdog = setTimeout(() => result.controller.abort(), 45000);
+            const {value, done} = await reader.read(); clearTimeout(watchdog);
+            if (source.closed) return;
+            if (done) throw new Error('工坊事件连接已断开。');
+            buffer += decoder.decode(value, {stream:true});
+            if (buffer.length > 256 * 1024) throw new Error('工坊事件过大。');
+            let end;
+            while ((end = buffer.indexOf('\n\n')) >= 0) {
+              const lines = buffer.slice(0, end).split('\n'); buffer = buffer.slice(end + 2);
+              const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+              if (data && !source.closed) source.onmessage?.({data});
+            }
+          }
+        } catch { if (!source.closed) source.onerror?.(); }
+        finally { clearTimeout(watchdog); result?.controller.abort(); result?.done(); }
+      })();
+      return source;
+    }
+  };
+})();

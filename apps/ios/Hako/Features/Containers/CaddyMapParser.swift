@@ -133,7 +133,12 @@ enum CaddyMapParser {
         }
         let names = try comments(node, source: source, prefix: "# Name:")
         guard names.count <= 1, names.allSatisfy({ $0.1.count == 1 }) else { throw unsupported }
-        return CaddyProxySite(id: id, name: names.first?.1.first ?? node.words[0], listen: node.words[0], rules: rules)
+        let browserMatcher = children.first { $0.words == ["@cors_origin"] }
+        let origins = browserMatcher?.children?.compactMap { matcher -> String? in
+            guard matcher.words.count == 3, matcher.words.starts(with: ["header", "Origin"]) else { return nil }
+            return matcher.words[2]
+        }
+        return CaddyProxySite(id: id, name: names.first?.1.first ?? node.words[0], listen: node.words[0], rules: rules, allowedBrowserOrigins: origins)
     }
 
     private static func columns(_ node: Node, prefix: String) throws -> [String] {

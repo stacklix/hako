@@ -197,7 +197,23 @@ struct CaddyProxyDocument {
             if hasRewrite { lines += ["    @strip_path expression `\(frozen("path_mode")) == \"prefix\"`", "    @root_path expression `\(frozen("path_mode")) == \"root\"`"] }
             if removes.count > 1 { lines.append("    @strip_headers expression `\(frozen("remove")) == \"strip\"`") }
             if schemes.count > 1 { lines.append("    @tls_upstream expression `\(frozen("upstream_scheme")) == \"https\"`") }
-            lines += ["", "    route {", "        log_name \(key)_access", "        log_append <X-App-Id {header.X-App-Id}", "        log_append <service {service}", "        respond @denied \"Unauthorized\" 401"]
+            let origins = site.allowedBrowserOrigins ?? []
+            if !origins.isEmpty {
+                let originMatchers = origins.map { "        header Origin " + quote($0) }
+                lines += ["", "    @cors_origin {"] + originMatchers + ["    }", "    @cors_preflight {", "        method OPTIONS"]
+                    + originMatchers + ["        header Access-Control-Request-Method *", "    }"]
+            }
+            lines += ["", "    route {", "        log_name \(key)_access", "        log_append <X-App-Id {header.X-App-Id}", "        log_append <service {service}"]
+            if !origins.isEmpty {
+                lines += ["        header @cors_origin {", "            Access-Control-Allow-Origin {header.Origin}",
+                    "            +Vary Origin", "            +Access-Control-Expose-Headers ETag", "            defer", "        }",
+                    "        handle @cors_preflight {",
+                    "            header Access-Control-Allow-Methods {header.Access-Control-Request-Method}",
+                    "            header Access-Control-Allow-Headers {header.Access-Control-Request-Headers}",
+                    "            header +Vary Access-Control-Request-Method", "            header +Vary Access-Control-Request-Headers",
+                    "            header Access-Control-Max-Age 600", "            respond \"\" 204", "        }"]
+            }
+            lines.append("        respond @denied \"Unauthorized\" 401")
             if hasMutation {
                 lines.append("        vars {")
                 // Freeze routing before rewriting; never retain Token in vars.
@@ -214,7 +230,12 @@ struct CaddyProxyDocument {
                 lines += ["        reverse_proxy \(matcher)\(frozen("backend")) {", "            transport http {", "                tls", "            }", "        }"]
             }
             if schemes.contains("http") || schemes.isEmpty { lines.append("        reverse_proxy \(frozen("backend"))") }
-            lines += ["    }", "}"]
+            lines.append("    }")
+            if !origins.isEmpty {
+                lines += ["    handle_errors {", "        header @cors_origin {", "            Access-Control-Allow-Origin {header.Origin}",
+                    "            +Vary Origin", "        }", "        respond \"{err.status_text}\" {err.status_code}", "    }"]
+            }
+            lines.append("}")
         }
 
         // Format only the region we own. Literal table values (including raw

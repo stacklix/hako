@@ -134,4 +134,14 @@ func TestAdminWorkshopPassiveReadsDoNotExtendIdleSession(t *testing.T) {
 	if !last.Equal(ss.LastUsed) {
 		t.Fatal("passive workshop polling extended the idle session")
 	}
+	r, _ = http.NewRequest("GET", f.http.URL+"/consilium/api/session", nil)
+	r.AddCookie(a.cookie)
+	r.Header.Set("X-Hako-Passive", "1")
+	res, err = f.http.Client().Do(r)
+	if err != nil { t.Fatal(err) }
+	res.Body.Close()
+	f.s.adminMu.Lock()
+	last = f.s.adminSessions[id].LastUsed
+	f.s.adminMu.Unlock()
+	if res.StatusCode != 200 || !last.Equal(ss.LastUsed) { t.Fatal("passive browser session check extended idle timeout", res.StatusCode) }
 }

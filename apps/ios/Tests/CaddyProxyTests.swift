@@ -368,5 +368,36 @@ import Foundation
         }
         if CommandLine.arguments.count > 1 { try Data(multiText.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1])) }
         print("PASS: Service-first map selection, auth, public paths, ordering, boundaries, Token privacy, markers, external content, conflict and apply phases")
+        var browser = config
+        browser.sites[0].allowedBrowserOrigins = ["https://console.example.com", "https://admin.example.com:8443"]
+        let browserText = try CaddyProxyDocument.managed(browser)
+        precondition(browserText.contains("header Origin \"https://console.example.com\""))
+        precondition(browserText.contains("header Access-Control-Request-Method *"))
+        precondition(browserText.contains("header Origin \"https://admin.example.com:8443\""))
+        precondition(!browserText.contains("\"https://console.example.com\" \"https://admin.example.com:8443\""), "Each Origin value needs its own header matcher")
+        precondition(browserText.contains("Access-Control-Allow-Origin {header.Origin}"))
+        precondition(!browserText.contains("@hako_"))
+        precondition(browserText.contains("Access-Control-Allow-Methods {header.Access-Control-Request-Method}"))
+        precondition(browserText.contains("Access-Control-Allow-Headers {header.Access-Control-Request-Headers}"))
+        precondition(browserText.contains("respond \"\" 204"))
+        precondition(!browserText.contains("path /workshop"), "Preflight applies to every upstream application")
+        precondition(!browserText.contains("__hako_app"), "No routing hint in the URL")
+        precondition(!browserText.contains("{method} != \"OPTIONS\""), "Ordinary OPTIONS still follows authentication")
+        precondition(browserText.range(of: "handle @cors_preflight")!.lowerBound < browserText.range(of: "respond @denied")!.lowerBound)
+        let parsedBrowser = try CaddyMapParser.configuration(browserText)
+        precondition(parsedBrowser.sites[0].allowedBrowserOrigins == ["https://console.example.com", "https://admin.example.com:8443"])
+        let repeatedBrowser = try CaddyProxyDocument.managed(parsedBrowser)
+        precondition(repeatedBrowser == browserText)
+        for invalid in ["*", "http://console.example.com", "https://console.example.com/", "https://console.example.com/path", "https://console.example.com?token=secret"] {
+            browser.sites[0].allowedBrowserOrigins = [invalid]
+            rejects { _ = try browser.validated() }
+        }
+        browser.sites[0].allowedBrowserOrigins = ["https://console.example.com", "https://console.example.com"]
+        rejects { _ = try browser.validated() }
+        browser.sites[0].allowedBrowserOrigins = []
+        let disabledBrowserText = try CaddyProxyDocument.managed(browser)
+        precondition(!disabledBrowserText.contains("@cors_"), "An empty origin list disables the CORS policy")
+        if CommandLine.arguments.count > 1 { try Data(browserText.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[1] + ".browser")) }
+        print("PASS: Shared multi-origin preflight policy, exact configurable origin, all upstreams, unchanged authentication and editable Caddy roundtrip")
     }
 }

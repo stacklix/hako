@@ -299,11 +299,13 @@ struct CaddyProxySiteSheet: View {
     let save: (CaddyProxySite) async throws -> Void
     let remove: () async throws -> Void
     @State private var draft: CaddyProxySite
+    @State private var originsText: String
     @State private var error: String?
     @State private var deleting = false
     @State private var saving = false
     init(initial: CaddyProxySite, existing: [CaddyProxySite], save: @escaping (CaddyProxySite) async throws -> Void, remove: @escaping () async throws -> Void) {
         self.initial = initial; self.existing = existing; self.save = save; self.remove = remove; _draft = State(initialValue: initial)
+        _originsText = State(initialValue: (initial.allowedBrowserOrigins ?? []).joined(separator: "\n"))
     }
     var body: some View {
         SettingsSheet(title: "监听入口", hasChanges: draft != initial, isBusy: saving, onSave: {
@@ -320,6 +322,13 @@ struct CaddyProxySiteSheet: View {
                     HakoFormTextInput(title: "入口名称", placeholder: "例如 我的 API", text: $draft.name)
                     HakoFormTextInput(title: "监听地址", placeholder: "例如 api.example.com 或 :8080", text: $draft.listen)
                 } footer: { Text("支持域名或端口。域名需先解析到服务器，并开放对应端口。保存只保留本机草稿，预览并应用后生效。") }
+                Section {
+                    HakoFormTextInput(title: "允许的网页来源", placeholder: "https://app.example.com\nhttps://admin.example.com", text: $originsText, lineLimit: 2...6)
+                        .onChange(of: originsText) { _, value in
+                            let origins = value.split(whereSeparator: \.isWhitespace).map(String.init)
+                            draft.allowedBrowserOrigins = origins.isEmpty ? nil : origins
+                        }
+                } footer: { Text("可选，每行一个完整 HTTPS 来源。统一允许这些来源的浏览器预检，适用于入口下所有应用。实际请求仍按 App ID、Token 和路径规则验证并分流，无需逐应用设置跨域。") }
                 if let error { Section { Text(error).foregroundStyle(.orange) } }
                 if existing.contains(where: { $0.id == draft.id }) {
                     Section { Button("删除监听入口", role: .destructive) { deleting = true } }

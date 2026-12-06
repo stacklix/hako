@@ -30,7 +30,7 @@ func (s *Server) adminRoutes() {
 	s.mux.HandleFunc("GET /consilium", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/consilium/", http.StatusSeeOther) })
 	pages := map[string]string{"/consilium/": "index.html", "/consilium/agents": "index.html", "/consilium/applications": "index.html", "/consilium/system": "index.html", "/consilium/notifications": "index.html", "/consilium/notifications/overview": "index.html", "/consilium/notifications/channels": "index.html", "/consilium/notifications/bots": "index.html", "/consilium/notifications/messages": "index.html", "/consilium/notifications/webhooks": "index.html", "/consilium/notifications/settings": "index.html", "/consilium/app.js": "app.js", "/consilium/applications.js": "applications.js", "/consilium/style.css": "style.css", "/consilium/sora-logo.svg": "sora-logo.svg",
 		"/consilium/investment": "index.html", "/consilium/investment.js": "investment.js",
-		"/consilium/workshop": "index.html", "/consilium/workshop.js": "workshop.js", "/consilium/workshop.css": "workshop.css", "/consilium/workshop-commands.js": "workshop-commands.js"}
+		"/consilium/workshop": "index.html", "/consilium/workshop.js": "workshop.js", "/consilium/workshop.css": "workshop.css", "/consilium/workshop-commands.js": "workshop-commands.js", "/consilium/workshop-connection.js": "workshop-connection.js"}
 	for view := range investmentAdminTables {
 		pages["/consilium/investment/"+view] = "index.html"
 	}
@@ -46,6 +46,7 @@ func (s *Server) adminRoutes() {
 			adminHeaders(w)
 			if route == "/consilium/workshop" {
 				w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "img-src 'self'", "img-src 'self' blob: data:", 1)+"; frame-src blob:")
+				w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "connect-src 'self'", "connect-src 'self' https:", 1))
 			}
 			if route == "/consilium/notifications" || strings.HasPrefix(route, "/consilium/notifications/") {
 				w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; frame-src 'self'")
@@ -164,7 +165,8 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		// Passive polling does not extend an idle administrator's session.
 		passiveWorkshop := r.URL.Path == "/consilium/api/workshop/calls" && r.Header.Get("X-Hako-Passive") == "1"
-		if !passiveWorkshop && (r.Method != http.MethodGet || (r.URL.Path != "/consilium/api/agents" && !strings.HasPrefix(r.URL.Path, "/consilium/api/notifications/") && !strings.HasPrefix(r.URL.Path, "/consilium/api/workshop/"))) {
+		passiveSession := r.Method == http.MethodGet && r.URL.Path == "/consilium/api/session" && r.Header.Get("X-Hako-Passive") == "1"
+		if !passiveWorkshop && !passiveSession && (r.Method != http.MethodGet || (r.URL.Path != "/consilium/api/agents" && !strings.HasPrefix(r.URL.Path, "/consilium/api/notifications/") && !strings.HasPrefix(r.URL.Path, "/consilium/api/workshop/"))) {
 			ss.LastUsed = time.Now()
 			s.adminSessions[id] = ss
 		}
