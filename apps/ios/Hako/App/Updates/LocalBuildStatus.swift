@@ -23,6 +23,7 @@ struct ServiceBuildSnapshot: Decodable, Sendable {
 
     var isStale: Bool { stale == true || Date.now.timeIntervalSince(updatedAt) > 90 }
     var shouldPoll: Bool { !isStale && active.contains { $0.state == "queued" || $0.state == "running" } }
+    var lastCompletedAt: Date? { history.filter { $0.state == "succeeded" }.compactMap(\.finishedAt).max() }
 }
 
 struct ServiceBuildTask: Decodable, Identifiable, Sendable {
@@ -48,6 +49,7 @@ struct ServiceBuildTask: Decodable, Identifiable, Sendable {
     let target: String
     let project: String?
     let createdAt: Date
+    let finishedAt: Date?
     let build: String?
     let summary: String?
     let state: String

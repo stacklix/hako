@@ -20,11 +20,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var readingPackets = false
     private var startReply: ((Error?) -> Void)?
     private var probe: ProxySOCKS5Probe?
+    private var startContext: ProxyTunnelStartContext?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         queue.async { [self] in
             do {
                 self.configuration = try ProxySharedStore.loadConfiguration()
+                self.startContext = ProxyTunnelStartContext(options: options)
                 self.ledger = try ProxySharedStore.loadTraffic()
                 self.ledger.beginSession(); try ProxySharedStore.saveTraffic(self.ledger)
                 self.startReply = completionHandler
@@ -107,7 +109,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func connect(path: Network.NWPath, ssid: String?, request: UUID) {
         do {
-            let scope = configuration.scope(ssid: ssid, wifi: path.usesInterfaceType(.wifi))
+            let scope = configuration.scope(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
+            startContext = nil
             let endpoint = try configuration.validatedEndpoint(for: scope)
             ledger.scope = scope; ledger.address = endpoint.address; ledger.error = nil; persist()
             let probe = ProxySOCKS5Probe(endpoint: endpoint, queue: queue)

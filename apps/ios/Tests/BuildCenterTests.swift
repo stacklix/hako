@@ -65,7 +65,80 @@ private final class BuildCenterMockProtocol: URLProtocol {
         precondition(app.validationMessage == nil)
 
         let sessionConfig = URLSessionConfiguration.ephemeral; sessionConfig.protocolClasses = [BuildCenterMockProtocol.self]
-        let client = BuildCenterClient(session: URLSession(configuration: sessionConfig), token: "fixture-token")
+        let client = BuildCenterClient(session: URLSession(configuration: sessionConfig), token: "fixture-token",
+                                       waitForNotificationRefresh: {}, waitForStatusRefresh: {})
+        precondition(connection.triggerURL == nil && connection.buildTriggerURL == nil)
+        var submitConnection = connection
+        submitConnection.triggerURL = "https://build.example.com/custom/start"
+        precondition(submitConnection.isConfigured && submitConnection.buildTriggerURL?.path == "/custom/start")
+        let submittedConfiguration = try JSONDecoder().decode(BuildServiceConnection.self, from: JSONEncoder().encode(submitConnection))
+        precondition(submittedConfiguration == submitConnection)
+        for address in ["file:///tmp/run", "https://user:secret@example.com/start", "https://example.com/start?token=secret", "invalid"] {
+            var bad = connection; bad.triggerURL = address; precondition(bad.validationMessage != nil)
+        }
+        func requestBody(_ request: URLRequest) throws -> [String: String] {
+            var data = request.httpBody ?? Data()
+            if let stream = request.httpBodyStream, data.isEmpty {
+                stream.open(); defer { stream.close() }
+                var bytes = [UInt8](repeating: 0, count: 1024)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&bytes, maxLength: bytes.count)
+                    precondition(count >= 0)
+                    if count == 0 { break }
+                    data.append(contentsOf: bytes.prefix(count))
+                }
+            }
+            return try JSONDecoder().decode([String: String].self, from: data)
+        }
+        let submitID = UUID()
+        var submitRequests = 0
+        BuildCenterMockProtocol.handler = { request in
+            submitRequests += 1
+            precondition(request.httpMethod == "POST" && request.url?.absoluteString == submitConnection.triggerURL)
+            precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            precondition(request.value(forHTTPHeaderField: "Authorization") == nil, "GitHub credentials leaked to build service")
+            precondition(request.value(forHTTPHeaderField: "Idempotency-Key") == submitID.uuidString.lowercased())
+            let body = try requestBody(request)
+            precondition(Set(body.keys) == ["bundleId", "summary"] && body["summary"] == "改进构建界面")
+            let task: [String: Any] = ["id": "service-task-1", "target": "Reader", "createdAt": "2026-12-05T03:00:00Z",
+                "summary": body["summary"]!, "state": "queued", "stages": ["prepare": "pending"]]
+            return (202, try JSONSerialization.data(withJSONObject: ["bundleId": body["bundleId"]!, "task": task]))
+        }
+        let submitted = try await client.submit(app, summary: " 改进构建界面\n", requestID: submitID, connection: submitConnection)
+        precondition(submitted.bundleId == app.bundleID && submitted.task.state == "queued")
+        var secondApp = app; secondApp.bundleID = "me.example.other"
+        let secondSubmission = try await client.submit(secondApp, summary: "改进构建界面", requestID: submitID, connection: submitConnection)
+        precondition(secondSubmission.bundleId == secondApp.bundleID && submitRequests == 2)
+        let submissionWithCredential = BuildCenterMockProtocol.handler
+        BuildCenterMockProtocol.handler = { request in
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-build-service-token")
+            var withoutCredential = request; withoutCredential.setValue(nil, forHTTPHeaderField: "Authorization")
+            return try submissionWithCredential(withoutCredential)
+        }
+        _ = try await client.submit(app, summary: "改进构建界面", requestID: submitID, connection: submitConnection,
+                                    serviceToken: "fixture-build-service-token")
+        BuildCenterMockProtocol.handler = { _ in preconditionFailure("Invalid build submission made a network request") }
+        for summary in ["", " \n", String(repeating: "字", count: 301)] {
+            do { _ = try await client.submit(app, summary: summary, requestID: submitID, connection: submitConnection); preconditionFailure("Accepted invalid summary") }
+            catch is BuildServiceSubmissionFailure {}
+        }
+        do { _ = try await client.submit(app, summary: "摘要", requestID: submitID, connection: connection); preconditionFailure("Submitted without trigger URL") }
+        catch is BuildServiceSubmissionFailure {}
+        for status in [302, 401, 403, 404, 409, 429, 500] {
+            var attempts = 0
+            BuildCenterMockProtocol.handler = { _ in attempts += 1; return (status, Data()) }
+            do { _ = try await client.submit(app, summary: "摘要", requestID: submitID, connection: submitConnection); preconditionFailure("Accepted rejected submission") }
+            catch is BuildServiceSubmissionFailure {}
+            precondition(attempts == 1, "A write request was retried automatically")
+        }
+        var lostResponseAttempts = 0
+        BuildCenterMockProtocol.handler = { _ in lostResponseAttempts += 1; throw URLError(.timedOut) }
+        do { _ = try await client.submit(app, summary: "摘要", requestID: submitID, connection: submitConnection); preconditionFailure("Accepted uncertain submission") }
+        catch is BuildServiceSubmissionFailure {}
+        precondition(lostResponseAttempts == 1)
+        BuildCenterMockProtocol.handler = { _ in (202, Data(#"{"bundleId":"me.example.unrelated","task":{"id":"other","target":"Other","createdAt":"2026-12-05T03:00:00Z","summary":"摘要","state":"queued","stages":{}}}"#.utf8)) }
+        do { _ = try await client.submit(app, summary: "摘要", requestID: submitID, connection: submitConnection); preconditionFailure("Accepted another app's submitted task") }
+        catch is BuildServiceSubmissionFailure {}
         BuildCenterMockProtocol.handler = { _ in preconditionFailure("Unconfigured service made a network request") }
         let unconfigured = await client.fetch(app, source: .service, previous: .init(), connection: emptyConnection, preferLocal: true)
         precondition(unconfigured.buildError != nil && unconfigured.local == nil && unconfigured.release == nil && unconfigured.checkedAt == nil)
@@ -77,6 +150,18 @@ private final class BuildCenterMockProtocol: URLProtocol {
             return (200, json(#"{"version":"1.0.2","build":"12","builtAt":"2026-12-04T05:00:00Z","manifest":"manifest-0123456789abcdef.plist"}"#))
         }
         let first = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
+        let finishedSnapshot = snapshot.replacingOccurrences(of: "\"state\":\"failed\"", with: "\"state\":\"succeeded\",\"finishedAt\":\"2026-12-04T05:08:00Z\"")
+        let completionDecoder = JSONDecoder(); completionDecoder.dateDecodingStrategy = .iso8601
+        let finishedTask = try completionDecoder.decode(ServiceBuildSnapshot.self, from: json(finishedSnapshot)).history[0]
+        precondition(finishedTask.finishedAt == ISO8601DateFormatter().date(from: "2026-12-04T05:08:00Z"))
+        let laterFinished = try completionDecoder.decode(ServiceBuildSnapshot.self, from: json(finishedSnapshot
+            .replacingOccurrences(of: "11111111111111111111111111111111", with: "22222222222222222222222222222222")
+            .replacingOccurrences(of: "2026-12-04T05:00:00Z", with: "2026-12-04T04:00:00Z")
+            .replacingOccurrences(of: "2026-12-04T05:08:00Z", with: "2026-12-04T05:20:00Z"))).history[0]
+        let completionOrder = ServiceBuildSnapshot(appId: app.serviceAppID, bundleId: app.bundleID, stale: false,
+            updatedAt: .now, active: [], history: [finishedTask, laterFinished], hostUsage: nil)
+        precondition(completionOrder.lastCompletedAt == laterFinished.finishedAt, "Latest finish must not be chosen by creation order")
+        precondition(first.local?.history[0].finishedAt == nil, "Missing completion time must not become creation time")
         precondition(first.buildError == nil && first.releaseError == nil && first.release?.version == "1.0.2")
         precondition(first.local?.history.first?.currentStage == "custom-phase")
         precondition(first.local?.history.first?.statusText == "失败")
@@ -85,6 +170,64 @@ private final class BuildCenterMockProtocol: URLProtocol {
         precondition(offline.buildError != nil && offline.releaseError != nil)
         precondition(offline.release?.version == first.release?.version && offline.local?.history.first?.id == first.local?.history.first?.id)
         precondition(offline.buildsCheckedAt == first.buildsCheckedAt && offline.releaseCheckedAt == first.releaseCheckedAt)
+
+        func statusData(updatedAt: Date, stale: Bool) throws -> Data {
+            var value = try JSONSerialization.jsonObject(with: json(snapshot)) as! [String: Any]
+            value["updatedAt"] = ISO8601DateFormatter().string(from: updatedAt)
+            value["stale"] = stale
+            return try JSONSerialization.data(withJSONObject: value)
+        }
+        let freshStatus = try statusData(updatedAt: .now, stale: false)
+        let agedStatus = try statusData(updatedAt: .now.addingTimeInterval(-120), stale: false)
+        let markedStaleStatus = try statusData(updatedAt: .now, stale: true)
+        for cachedStatus in [agedStatus, markedStaleStatus] {
+            var statusReads = 0
+            BuildCenterMockProtocol.handler = { request in
+                if request.url!.lastPathComponent != "build-status.json" { return (404, Data()) }
+                statusReads += 1
+                return (200, statusReads == 1 ? cachedStatus : freshStatus)
+            }
+            let refreshed = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
+            precondition(statusReads == 2 && refreshed.local?.isStale == false && refreshed.buildError == nil,
+                         "Opening the page must follow an expired cache with a fresh read without manual refresh")
+        }
+        var statusReads = 0
+        BuildCenterMockProtocol.handler = { request in
+            if request.url!.lastPathComponent != "build-status.json" { return (404, Data()) }
+            statusReads += 1
+            return (200, freshStatus)
+        }
+        let fresh = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
+        precondition(statusReads == 1 && fresh.local?.isStale == false, "Fresh results must not trigger redundant reads")
+        statusReads = 0
+        BuildCenterMockProtocol.handler = { request in
+            if request.url!.lastPathComponent != "build-status.json" { return (404, Data()) }
+            statusReads += 1
+            return (200, agedStatus)
+        }
+        let stillStale = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
+        precondition(statusReads == 3 && stillStale.local?.isStale == true,
+                     "A service that remains stale must not spin indefinitely or be shown as current")
+        statusReads = 0
+        BuildCenterMockProtocol.handler = { request in
+            if request.url!.lastPathComponent != "build-status.json" { return (404, Data()) }
+            statusReads += 1
+            if statusReads > 1 { throw URLError(.notConnectedToInternet) }
+            return (200, agedStatus)
+        }
+        let retryFailed = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
+        precondition(statusReads == 2 && retryFailed.local?.history.first?.id == first.local?.history.first?.id && retryFailed.buildError != nil,
+                     "A failed recheck must retain the real cached snapshot and report the error")
+        statusReads = 0
+        BuildCenterMockProtocol.handler = { request in
+            if request.url!.lastPathComponent != "build-status.json" { return (404, Data()) }
+            statusReads += 1
+            return (200, agedStatus)
+        }
+        let cancelRefresh = BuildCenterClient(session: client.session, waitForStatusRefresh: { throw CancellationError() })
+        let cancelledRefresh = await cancelRefresh.fetch(app, source: .service, previous: fresh, connection: connection, preferLocal: false)
+        precondition(statusReads == 1 && cancelledRefresh.local?.updatedAt == fresh.local?.updatedAt && cancelledRefresh.buildError == nil,
+                     "Leaving the page must cancel a pending recheck without replacing its previous progress")
         BuildCenterMockProtocol.handler = { _ in (200, json(snapshot.replacingOccurrences(of: "reader", with: "another-app"))) }
         do { _ = try await client.local(app, connection: connection, preferLocal: false); preconditionFailure("Accepted another app's snapshot") }
         catch is HakoError {}
@@ -116,6 +259,10 @@ private final class BuildCenterMockProtocol: URLProtocol {
                 return (200, json(#"{"version":"1.0.2","build":"12","builtAt":"2026-12-04T05:00:00Z"}"#))
             }
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-token")
+            if request.url!.lastPathComponent == "jobs" {
+                precondition(request.url!.path.contains("/attempts/2/"))
+                return (200, json(#"{"jobs":[{"id":1,"name":"Build","status":"completed","conclusion":"success","completed_at":"2026-12-04T05:10:00Z"},{"id":2,"name":"Publish","status":"completed","conclusion":"success","completed_at":"2026-12-04T05:15:00Z"}]}"#))
+            }
             let file = String(request.url!.path.split(separator: "/").dropLast().last!)
             let id = workflows[file]!
             precondition(request.url!.path == "/repos/stacklix/hako/actions/workflows/\(file)/runs")
@@ -128,6 +275,32 @@ private final class BuildCenterMockProtocol: URLProtocol {
         precondition(allBuilds.githubBuilds?.map(\.workflow.file) == hako.githubWorkflows.map(\.file))
         precondition(allBuilds.githubBuilds?.allSatisfy { $0.error == nil && $0.checkedAt != nil } == true)
         precondition(allBuilds.runs?.count == 4 && allBuilds.hasActiveBuilds)
+        let latestCompleted = allBuilds.githubBuilds!.first { $0.workflow.name == "Hako" }!.runs![0]
+        precondition(latestCompleted.completedAt == ISO8601DateFormatter().date(from: "2026-12-04T05:15:00Z"))
+        let completedHandler = BuildCenterMockProtocol.handler
+        BuildCenterMockProtocol.handler = { request in
+            precondition(request.url!.lastPathComponent != "jobs", "A completed run must reuse its cached completion time")
+            return try completedHandler(request)
+        }
+        let completedAgain = await client.fetch(hako, source: .github, previous: allBuilds, connection: connection, preferLocal: false)
+        precondition(completedAgain.githubBuilds!.first { $0.workflow.name == "Hako" }!.runs![0].completedAt == latestCompleted.completedAt)
+        BuildCenterMockProtocol.handler = { request in
+            if request.url!.lastPathComponent == "jobs" { return (503, Data()) }
+            return try completedHandler(request)
+        }
+        let missingCompletion = await client.fetch(hako, source: .github, previous: .init(), connection: connection, preferLocal: false)
+        precondition(missingCompletion.buildError == nil && missingCompletion.githubBuilds!.allSatisfy { $0.error == nil && $0.runs?.first?.completedAt == nil })
+        BuildCenterMockProtocol.handler = { request in
+            if request.url!.lastPathComponent == "jobs" {
+                precondition(request.url!.path.contains("/attempts/3/"), "Completion must come from the matching rerun attempt")
+                return (200, json(#"{"jobs":[{"id":5,"name":"Build","status":"completed","conclusion":"success","completed_at":"2026-12-04T06:30:00Z"}]}"#))
+            }
+            let (status, data) = try completedHandler(request)
+            let updated = String(data: data, encoding: .utf8)!.replacingOccurrences(of: "\"run_attempt\":2", with: "\"run_attempt\":3")
+            return (status, Data(updated.utf8))
+        }
+        let rerunCompleted = await client.fetch(hako, source: .github, previous: allBuilds, connection: connection, preferLocal: false)
+        precondition(rerunCompleted.githubBuilds!.first { $0.workflow.name == "Hako" }!.runs![0].completedAt == ISO8601DateFormatter().date(from: "2026-12-04T06:30:00Z"))
         let sora = allBuilds.githubBuilds!.first { $0.workflow.name == "Sora" }!
         precondition(sora.runs?.first?.id == 102 && sora.hasActiveBuilds)
         precondition(allBuilds.summaryGitHubBuild?.id == "server.yml")
@@ -167,6 +340,15 @@ private final class BuildCenterMockProtocol: URLProtocol {
         }
         let soraJobs = try await client.github(hako, workflow: sora.workflow.file).jobs(for: sora.runs![0])
         precondition(soraJobs.first?.activeStep == "Push image")
+        BuildCenterMockProtocol.handler = { request in
+            let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "page" }!.value!
+            let count = page == "1" ? 100 : 1
+            let time = page == "1" ? "2026-12-04T05:10:00Z" : "2026-12-04T06:45:00Z"
+            let jobs: [[String: Any]] = (0..<count).map { ["id": $0, "name": "Job \($0)", "status": "completed", "conclusion": "success", "completed_at": time] }
+            return (200, try JSONSerialization.data(withJSONObject: ["jobs": jobs]))
+        }
+        let pagedJobs = try await client.github(hako).jobs(for: latestCompleted)
+        precondition(pagedJobs.count == 101 && pagedJobs.compactMap(\.completedAt).max() == ISO8601DateFormatter().date(from: "2026-12-04T06:45:00Z"))
         BuildCenterMockProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
         let allOffline = await client.fetch(hako, source: .github, previous: allBuilds, connection: connection, preferLocal: false)
         precondition(allOffline.buildError != nil && !allOffline.hasActiveBuilds)
@@ -202,20 +384,20 @@ private final class BuildCenterMockProtocol: URLProtocol {
                 return (200, json(snapshot))
             }
             for candidate in notices {
-                let verified = try await client.notificationApplication(candidate, applications: [.hako, app], connection: connection, preferLocal: preferLocal)
-                precondition(verified.id == app.id, "Verified tasks must open independently of the notification URL")
+                let verified = try await client.notificationDestination(candidate, applications: [.hako, app], connection: connection, preferLocal: preferLocal)
+                precondition(verified.application.id == app.id && verified.task.id == notice.taskID, "Verified tasks must open independently of the notification URL")
             }
         }
-        let untracked = try await client.notificationApplication(alias, applications: [.hako], connection: connection, preferLocal: true)
-        precondition(untracked.serviceAppID == "reader" && untracked.bundleID == "me.example.reader")
+        let untracked = try await client.notificationDestination(alias, applications: [.hako], connection: connection, preferLocal: true)
+        precondition(untracked.application.serviceAppID == "reader" && untracked.application.bundleID == "me.example.reader")
         BuildCenterMockProtocol.handler = { _ in preconditionFailure("Invalid notification identity made a network request") }
         var wrongIdentity = aliasInfo; wrongIdentity["bundleId"] = "me.example.wrong"
         do {
-            _ = try await client.notificationApplication(BuildCenterNotice(wrongIdentity)!, applications: [app], connection: connection, preferLocal: false)
+            _ = try await client.notificationDestination(BuildCenterNotice(wrongIdentity)!, applications: [app], connection: connection, preferLocal: false)
             preconditionFailure("Accepted another application's notification")
         } catch is HakoError {}
         do {
-            _ = try await client.notificationApplication(alias, applications: [app], connection: emptyConnection, preferLocal: false)
+            _ = try await client.notificationDestination(alias, applications: [app], connection: emptyConnection, preferLocal: false)
             preconditionFailure("Accepted an unconfigured service")
         } catch is HakoError {}
         for invalidSnapshot in [snapshot.replacingOccurrences(of: String(repeating: "1", count: 32), with: String(repeating: "2", count: 32)),
@@ -226,16 +408,87 @@ private final class BuildCenterMockProtocol: URLProtocol {
             }
             for candidate in notices {
                 do {
-                    _ = try await client.notificationApplication(candidate, applications: [app], connection: connection, preferLocal: false)
+                    _ = try await client.notificationDestination(candidate, applications: [app], connection: connection, preferLocal: false)
                     preconditionFailure("Accepted an unverified service or task")
                 } catch is HakoError {}
             }
         }
+        func noticeSnapshot(containsTask: Bool, updatedAt: Date, stale: Bool) throws -> Data {
+            var value = try JSONSerialization.jsonObject(with: json(snapshot)) as! [String: Any]
+            value["updatedAt"] = ISO8601DateFormatter().string(from: updatedAt)
+            value["stale"] = stale
+            if !containsTask { value["history"] = [] }
+            return try JSONSerialization.data(withJSONObject: value)
+        }
+        let previousUpdate = Date.now.addingTimeInterval(-120)
+        let missingOld = try noticeSnapshot(containsTask: false, updatedAt: previousUpdate, stale: false)
+        let missingRecent = try noticeSnapshot(containsTask: false, updatedAt: .now, stale: false)
+        let missingMarkedStale = try noticeSnapshot(containsTask: false, updatedAt: .now, stale: true)
+        for unchanged in [missingOld, missingRecent, missingMarkedStale] {
+            var requests = 0
+            BuildCenterMockProtocol.handler = { _ in requests += 1; return (200, unchanged) }
+            do {
+                _ = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+                preconditionFailure("Unchanged status was treated as authoritative absence")
+            } catch let error as HakoError {
+                precondition(requests == 3 && error.message.contains("尚未更新"))
+                precondition(!error.message.contains("过期") && !error.message.contains("不存在") && !error.message.contains("其他服务"))
+            }
+        }
+        for stillUnconfirmed in [try noticeSnapshot(containsTask: false, updatedAt: Date.now.addingTimeInterval(1), stale: true),
+                                 try noticeSnapshot(containsTask: false, updatedAt: Date.now.addingTimeInterval(-60), stale: false)] {
+            var requests = 0
+            BuildCenterMockProtocol.handler = { _ in requests += 1; return (200, requests == 1 ? missingOld : stillUnconfirmed) }
+            do {
+                _ = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+                preconditionFailure("An advanced but stale status was treated as authoritative absence")
+            } catch let error as HakoError { precondition(requests == 3 && error.message.contains("尚未更新")) }
+        }
+        var requests = 0
+        let found = try noticeSnapshot(containsTask: true, updatedAt: .now, stale: false)
+        BuildCenterMockProtocol.handler = { _ in requests += 1; return (200, requests == 1 ? missingOld : found) }
+        let recovered = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+        precondition(requests == 2 && recovered.task.id == notice.taskID && recovered.task.state == "failed",
+                     "A delayed status update must return the verified task for navigation")
+        requests = 0
+        BuildCenterMockProtocol.handler = { _ in
+            requests += 1
+            return (200, requests == 1 ? missingOld : try noticeSnapshot(containsTask: false, updatedAt: Date.now.addingTimeInterval(1), stale: false))
+        }
+        do {
+            _ = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+            preconditionFailure("Freshly confirmed missing task was accepted")
+        } catch let error as HakoError {
+            precondition(requests == 2 && error.message.contains("刷新后的最近构建记录"))
+            precondition(!error.message.contains("不存在") && !error.message.contains("其他服务"))
+        }
+        requests = 0
+        BuildCenterMockProtocol.handler = { _ in
+            requests += 1
+            if requests > 1 { throw URLError(.notConnectedToInternet) }
+            return (200, missingOld)
+        }
+        do {
+            _ = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+            preconditionFailure("A failed refresh was treated as authoritative absence")
+        } catch let error as HakoError { precondition(requests == 2 && error.message.contains("最新构建状态") && !error.message.contains("过期")) }
+        requests = 0
+        BuildCenterMockProtocol.handler = { _ in requests += 1; return (200, missingOld) }
+        let cancelling = BuildCenterClient(session: client.session, waitForNotificationRefresh: { throw CancellationError() })
+        do {
+            _ = try await cancelling.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+            preconditionFailure("Notification verification ignored cancellation")
+        } catch is CancellationError { precondition(requests == 1) }
+        requests = 0
+        let staleKnown = try noticeSnapshot(containsTask: true, updatedAt: previousUpdate, stale: true)
+        BuildCenterMockProtocol.handler = { _ in requests += 1; return (200, staleKnown) }
+        let known = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
+        precondition(requests == 1 && known.task.id == notice.taskID, "A known task must not become missing just because its progress is stale")
         BuildCenterMockProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
         do {
-            _ = try await client.notificationApplication(alias, applications: [app], connection: connection, preferLocal: false)
+            _ = try await client.notificationDestination(alias, applications: [app], connection: connection, preferLocal: false)
             preconditionFailure("Accepted an unreachable service")
         } catch let error as HakoError { precondition(error.message.contains("连接") && !error.message.contains("尚未配置")) }
-        print("PASS: built-in protection, configuration, generic endpoints, app isolation, independent source errors, retained snapshots, numeric releases, four GitHub workflows, per-workflow failures, branch and attempt routing, URL-independent notification identity and configured-service task verification")
+        print("PASS: shared build submission endpoint, Bundle ID routing, summary validation, dedicated service credentials, write idempotency identity, no automatic retries, built-in protection, source isolation, releases, GitHub workflows and notification task verification")
     }
 }

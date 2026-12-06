@@ -8,16 +8,21 @@ struct HakoFormTextInput: View {
     let placeholder: String
     @Binding var text: String
     var keyboard: UIKeyboardType = .default
+    var lineLimit: ClosedRange<Int> = 1...5
+    var secure = false
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
-            TextField(placeholder, text: $text, axis: .vertical)
-                .lineLimit(1...5).focused($focused).keyboardType(keyboard)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .accessibilityLabel(title)
+            Group {
+                if secure { SecureField(placeholder, text: $text).focused($focused).privacySensitive() }
+                else { TextField(placeholder, text: $text, axis: .vertical).lineLimit(lineLimit).focused($focused) }
+            }
+            .keyboardType(keyboard)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .accessibilityLabel(title)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 12)

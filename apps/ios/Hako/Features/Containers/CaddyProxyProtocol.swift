@@ -42,6 +42,18 @@ struct CaddyProxyConfiguration: Codable, Equatable {
     var globalOptions: String?
     var effectiveTrustedProxyServers: [CaddyTrustedProxyServer] { trustedProxyServers ?? [] }
 
+    // Editing policy: paths route directly; application rules own route credentials.
+    // Keep the parsed server snapshot intact so preview can show the exact change.
+    func withoutPathAuthentication() -> Self {
+        var result = self
+        for site in result.sites.indices {
+            for rule in result.sites[site].rules.indices where result.sites[site].rules[rule].kind == .path {
+                result.sites[site].rules[rule].requiresToken = false
+            }
+        }
+        return result
+    }
+
     func validated() throws -> Self {
         guard sites.count <= 20, Set(sites.map(\.id)).count == sites.count,
               Set(sites.map { $0.listen.lowercased() }).count == sites.count else {
@@ -195,7 +207,7 @@ struct CaddyProxyRule: Codable, Equatable, Identifiable {
         rule.upstream.host = ""
         rule.upstream.port = 0
         if kind == .service { rule.service = ""; rule.match.pathMode = .any; rule.match.path = "" }
-        rule.requiresToken = true
+        rule.requiresToken = kind == .service
         return rule
     }
 

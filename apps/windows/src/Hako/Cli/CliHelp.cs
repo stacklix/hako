@@ -23,6 +23,9 @@ public static class CliHelp
         new("install-status", "查询持久化的候选升级状态，不启动或修改设备实例。", "Kage.exe install-status --id <升级任务标识> [--json]"),
         new("server schema", "读取线上投资账本表结构；需要管理员在后台为本 Agent 开启数据查询权限。", "Kage.exe server schema [--json]"),
         new("server query", "只读查询线上投资数据库，支持单条 SELECT/WITH；默认每页 100 行，最多 200 行。权限默认关闭。", "Kage.exe server query (--sql <SQL> | --sql-file <UTF-8文件>) [--limit 100] [--offset 0] [--json]"),
+        new("workshop queue", "读取同 Git 项目的实时执行与消息队列；--thread 只排除该会话当前执行，仍检查后续排队消息。需要正在运行的 Agent。", "Kage.exe workshop queue --project <项目目录> [--thread <当前会话UUID>] [--json]"),
+        new("workshop build", "保存本机构建请求；队列未清空时暂缓，最后一轮结束后合并同一构建目标的变更摘要并提交。", "Kage.exe workshop build --request <构建请求JSON> [--json]"),
+        new("workshop builds", "查询持久化构建请求、暂缓原因和提交日志；submitted 仅表示提交成功。", "Kage.exe workshop builds [--id <请求UUID>] [--json]"),
         new("exit", "退出当前配置对应的 Kage 实例，保留已保存的配置和密钥。", "Kage.exe exit [--json]")
     ];
     public static Entry[] Get(string topic)

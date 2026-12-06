@@ -45,6 +45,8 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     private readonly bool ownsUsage;
     internal Func<string, JsonElement, CancellationToken, Task<object?>>? DirectCall { get; set; }
     internal CommandTasks? Commands { get; }
+    internal Task<WorkshopBuildQueue> ReadBuildQueueAsync(string project, string? thread, CancellationToken token) =>
+        workshop.ReadBuildQueueAsync(project, thread, token);
     internal WorkshopDispatcher(string dataDirectory, bool commandsOnly = false, bool prewarmWorkers = false, CodexUsage? usage = null)
     {
         directory = dataDirectory;

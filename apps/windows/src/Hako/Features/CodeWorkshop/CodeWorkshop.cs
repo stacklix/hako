@@ -56,6 +56,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
     private readonly WorkshopDownloadCache downloads = new();
     private readonly HashSet<string> changingArchive = new();
     private bool recovered;
+    private readonly List<string> recoveryFailures = new();
     private readonly Func<string, CodexWriterState> readWriter;
 
     public CodeWorkshop(string storage, string? root = null, string? codexHome = null,
@@ -81,7 +82,8 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
             {
                 if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) continue;
                 try { GetJob(id.ToString("D")); }
-                catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+                catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+                { recoveryFailures.Add("无法读取工坊任务：" + id.ToString("D")); }
             }
         recovered = true;
     }

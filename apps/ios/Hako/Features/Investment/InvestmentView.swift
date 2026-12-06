@@ -41,7 +41,8 @@ struct InvestmentView: View {
                 InvestmentOverview(book: store.book, bookVersion: store.bookVersion, presentation: store.presentation,
                                    showsArchived: store.showsArchived, insuranceGainBasis: store.insuranceGainBasis,
                                    updateStatus: store.loading ? .init(stage: "同步账本") : store.snapshotUpdateStatus ??
-                                    (store.snapshotWriteRunning ? .init(stage: "计算历史快照") : store.refreshing ? .init(stage: "更新行情") : nil),
+                                    (store.snapshotCalculationRunning ? .init(stage: "计算历史快照") : nil),
+                                   isUpdating: store.updateRunning,
                                    isLoading: !store.hasLoaded, loadError: store.loading ? nil : store.loadError,
                                    retry: { Task { await store.refreshIfNeeded() } }) { id in
                     dailyGainAccount = id
@@ -91,6 +92,8 @@ struct InvestmentView: View {
             await InvestmentDiagnostics.run("进入投资记账并自动更新") {
                 await store.refreshIfNeeded(checkUnconfirmedRates: true)
             }
+            do { try await InvestmentAgentSession.shared.importSharedReplies() }
+            catch { HakoLog.record(.investment, .warning, "分享会话尚未导入", detail: "分享记录已保留，打开助手历史时可重试。") }
         }
         .onChange(of: store.rateCurrencies) { _, currencies in
             guard scenePhase == .active else { return }
@@ -270,8 +273,8 @@ struct InvestmentAccountView: View {
     var body: some View {
         InvestmentScroll {
             let prepared = store.presentation.accounts[account.id]
-            if let ledger = prepared?.ledger {
-                summary(prepared?.valuationLedger ?? ledger, valuation: prepared?.value)
+            if prepared?.ledger != nil {
+                summary(prepared?.valuationLedger, valuation: prepared?.value)
             } else if let error = prepared?.error {
                 InvestmentCard { Text(error).foregroundStyle(.secondary) }
             }
@@ -281,7 +284,7 @@ struct InvestmentAccountView: View {
             case .details:
                 if let ledger = prepared?.ledger {
                     cash(ledger)
-                    holdings(ledger)
+                    holdings(prepared?.valuationLedger)
                 } else {
                     Button("查看并修改流水") { sheet = .history }
                         .buttonStyle(HakoActionButtonStyle(primary: false))
@@ -313,7 +316,7 @@ struct InvestmentAccountView: View {
 
     private var preparedValuationDay: Date? { store.presentation.accounts[account.id]?.valuationDay }
 
-    private func summary(_ ledger: InvestmentLedger, valuation: InvestmentValuation?) -> some View {
+    private func summary(_ ledger: InvestmentLedger?, valuation: InvestmentValuation?) -> some View {
         let currencies: [InvestmentCurrency] = switch account.currency {
         case .cny: [.usd]
         case .usd: [.cny]
@@ -337,13 +340,13 @@ struct InvestmentAccountView: View {
                 }
                 .padding(.top, -investmentCardInset)
                 .padding(.trailing, -investmentCardInset)
-                Text(valuation == nil ? "收盘估值待补齐" : preparedValuationDay.map { "收盘估值 · " + InvestmentText.date($0) } ?? "收盘估值待补齐")
+                Text(preparedValuationDay.map { "账户快照 · " + InvestmentText.date($0) } ?? "暂无完整账户快照")
                     .font(.caption2).foregroundStyle(.secondary)
                 Text(InvestmentText.money(valuation?.value, account.currency))
                     .font(.title2.weight(.semibold))
                     .monospacedDigit()
                 ForEach(currencies) { currency in
-                    let amount = valuation.flatMap { book.convert($0.value, from: account.currency, to: currency, on: preparedValuationDay ?? InvestmentBook.day()) }
+                    let amount = store.presentation.accounts[account.id]?.convertedValues[currency]
                     Text("折合" + currency.title + " · " + InvestmentText.money(amount, currency))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
@@ -352,7 +355,7 @@ struct InvestmentAccountView: View {
                 InvestmentMetric(title: "历史总盈亏", value: InvestmentText.money(valuation?.gain, account.currency, signed: true),
                                  color: InvestmentTrendStyle.tint(valuation?.gain))
                 Spacer(minLength: 10)
-                InvestmentMetric(title: "持仓估值", value: InvestmentText.money(valuation.map { $0.value - ledger.cash }, account.currency))
+                InvestmentMetric(title: "持仓估值", value: InvestmentText.money(valuation.flatMap { value in ledger.map { value.value - $0.cash } }, account.currency))
             }
         }
     }
@@ -361,7 +364,26 @@ struct InvestmentAccountView: View {
         let plans = book.plans(for: account.id).filter(\.enabled)
         let balance = InvestmentText.money(ledger.cash, account.currency)
         return InvestmentCard {
-            DisclosureGroup(isExpanded: $cashExpanded) {
+            Button {
+                cashExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Text("现金管理").font(Self.sectionTitleFont)
+                    Spacer(minLength: 0)
+                    Text(balance)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .accessibilityLabel("现金余额 \(balance)")
+                    Image(systemName: cashExpanded ? "chevron.down" : "chevron.right")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(cashExpanded ? "已展开" : "已折叠")
+            if cashExpanded {
                 VStack(alignment: .leading, spacing: 9) {
                     Text("累计余额调整收益 " + InvestmentText.money(ledger.cashIncome, account.currency, signed: true))
                         .font(.caption).foregroundStyle(.secondary)
@@ -385,18 +407,6 @@ struct InvestmentAccountView: View {
                     }.buttonStyle(.plain)
                 }
                 .padding(.top, 8)
-            } label: {
-                HStack(spacing: 8) {
-                    Text("现金管理").font(Self.sectionTitleFont)
-                    Spacer(minLength: 0)
-                    Text(balance)
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                        .accessibilityLabel("现金余额 \(balance)")
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .combine)
             }
         }
     }
@@ -408,9 +418,10 @@ struct InvestmentAccountView: View {
             .disabled(account.isArchived)
     }
 
-    private func holdings(_ ledger: InvestmentLedger) -> some View {
+    private func holdings(_ ledger: InvestmentLedger?) -> some View {
+        let positions = ledger?.positions ?? [:]
         let assets = (store.presentation.accounts[account.id]?.holdings ?? []).filter { asset in
-            store.showsZeroPositions || ledger.positions[asset.id].map { !book.positionIsEmpty($0, assetID: asset.id) } == true
+            store.showsZeroPositions || positions[asset.id].map { !book.positionIsEmpty($0, assetID: asset.id) } == true
         }
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -428,13 +439,13 @@ struct InvestmentAccountView: View {
             }
             InvestmentCard {
                 if assets.isEmpty {
-                    Text(ledger.positions.isEmpty ? "这个账户目前只有现金。" : "零余额持仓已隐藏，可在设置中显示。")
+                    Text(ledger == nil ? "尚无完整账户快照，生成后显示持仓。" : positions.isEmpty ? "这个账户在快照日期只有现金。" : "零余额持仓已隐藏，可在设置中显示。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(assets) { asset in
-                    if let position = ledger.positions[asset.id] {
+                    if let position = positions[asset.id] {
                         let closedPosition = store.presentation.accounts[account.id]?.valuationLedger?.positions[asset.id]
-                        let value = preparedValuationDay.flatMap { date in closedPosition.flatMap { book.positionValue($0, asset: asset, on: date, requiresDailyPrices: true) } }
+                        let value = store.presentation.accounts[account.id]?.allocation.first { $0.id == asset.id.uuidString }?.value
                         let gain = closedPosition.flatMap { p in value.map { $0 - p.netCost + p.realized } }
                         let rate = closedPosition.flatMap { p in p.netCost > 0 ? value.map {
                             ($0 - p.netCost + (asset.kind == .insurance ? p.realized : 0)) / p.netCost

@@ -126,7 +126,7 @@ const investmentData = {tables: {
     {snapshot_date: '2026-11-08', total_cny: '990', total_usd: '139', cumulative_gain_cny: '90', status: 'complete'},
     {snapshot_date: '2026-11-09', total_cny: '1000', total_usd: '140', cumulative_gain_cny: '100', daily_gain_cny: '10', status: 'complete'}
   ],
-  investment_account_daily_snapshots: [{account_id: 'bank', snapshot_date: '2026-11-09', cash_native: '600', holdings_native: '400', gain_native: '100'}],
+  investment_account_daily_snapshots: [{account_id: 'bank', snapshot_date: '2026-11-09', status: 'complete', cash_native: '600', holdings_native: '400', gain_native: '100'}],
   investment_watchlist: [{asset_id: 'watch', instrument_id: 'stock', sort_order: '0'}],
   market_daily_prices: [
     {instrument_id: 'stock', session_date: '2026-11-02', price: '50', is_final: '1', source: '测试行情'},
@@ -160,6 +160,45 @@ for (const [view, title, contents] of [
     assert.equal(get('investment-content').children.length, 0);
   });
 }
+
+test('investment pages keep the latest complete snapshot while a newer day is pending', async () => {
+  const data = structuredClone(investmentData);
+  data.tables.investment_daily_snapshots.push({snapshot_date: '2026-11-10', status: 'missing'});
+  data.tables.investment_account_daily_snapshots.push(
+    {account_id: 'bank', snapshot_date: '2026-11-10', status: 'partial', cash_native: '700'},
+    {account_id: 'other', snapshot_date: '2026-11-11', status: 'complete', cash_native: '9000', holdings_native: '0', gain_native: '0'});
+  const text = node => [node.textContent || '', ...node.children.map(text)].join(' ');
+  for (const page of ['overview', 'accounts', 'balance-sheet']) {
+    const {document} = await openPage('/consilium/investment/' + page, data);
+    const content = text(document.getElementById('investment-content'));
+    assert.match(content, page === 'balance-sheet' ? /总资产.*1,050\.00/ : /1,000\.00/);
+    if (page !== 'balance-sheet') {
+      assert.match(content, /日终快照 2026-11-09 · 已保存 · 2026-11-10 尚未完成/);
+      assert.doesNotMatch(content, /9,000\.00/);
+    }
+  }
+});
+
+test('pending snapshots never become zero totals or overwrite a complete zero balance', async () => {
+  const data = structuredClone(investmentData);
+  data.tables.investment_daily_snapshots = [{snapshot_date: '2026-11-10', status: 'missing'}];
+  data.tables.investment_account_daily_snapshots = [{account_id: 'bank', snapshot_date: '2026-11-10', status: 'partial', cash_native: '700'}];
+  const text = node => [node.textContent || '', ...node.children.map(text)].join(' ');
+  for (const page of ['overview', 'accounts']) {
+    const {document} = await openPage('/consilium/investment/' + page, data);
+    const content = text(document.getElementById('investment-content'));
+    assert.match(content, /暂无完整的日终快照 · 2026-11-10 尚未完成/);
+    assert.doesNotMatch(content, /账户总资产[^—]*700\.00|总资产 · CNY[^—]*0\.00/);
+  }
+  data.tables.investment_daily_snapshots.unshift({snapshot_date: '2026-11-09', status: 'complete', total_cny: '0', cumulative_gain_cny: '0'});
+  data.tables.investment_account_daily_snapshots.unshift({account_id: 'bank', snapshot_date: '2026-11-09', status: 'complete', cash_native: '0', holdings_native: '0', gain_native: '0'});
+  for (const page of ['overview', 'accounts']) {
+    const {document} = await openPage('/consilium/investment/' + page, data);
+    const content = text(document.getElementById('investment-content'));
+    assert.match(content, /日终快照 2026-11-09 · 已保存/);
+    assert.match(content, /0\.00/);
+  }
+});
 
 test('balance charts align recorded balances to Beijing dates and leave missing valuation days open', async () => {
   const {context} = await openPage('/consilium/investment/balance-sheet', investmentData);

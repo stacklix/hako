@@ -12,6 +12,8 @@ struct GlobalProxyTrafficView: View {
         List {
             Section {
                 Picker("统计范围", selection: $period) { ForEach(ProxyTrafficPeriod.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
             }
             Section {
                 VStack(alignment: .leading, spacing: 8) {

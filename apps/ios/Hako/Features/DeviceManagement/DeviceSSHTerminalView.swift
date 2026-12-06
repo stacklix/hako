@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DeviceSSHTerminalLauncher: View {
     let agent: ConsoleAgent
@@ -102,13 +103,6 @@ private struct DeviceSSHSessionView: View {
                     }.padding(24).frame(maxWidth: 360).environment(\.colorScheme, .dark)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack {
-                Label(session.stateTitle, systemImage: "circle.fill")
-                    .foregroundStyle(terminal.connected ? .green : .secondary)
-                Spacer()
-                Text("\(store.onlineCount) 个会话在线").foregroundStyle(.secondary)
-            }.font(.caption2).padding(.horizontal, 14).padding(.vertical, 6).background(.bar)
-                .environment(\.colorScheme, .dark)
             if let prompt = terminal.passwordPrompt {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -148,6 +142,7 @@ struct DeviceSSHConnectionsView: View {
     let agent: ConsoleAgent
     @ObservedObject var store: DeviceSSHTerminalStore
     let onOpen: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var editing: DeviceSSHConnection?
     @State private var connectAfterEditing: DeviceSSHConnection?
     @State private var openingID: UUID?
@@ -156,40 +151,62 @@ struct DeviceSSHConnectionsView: View {
     @State private var actionConnection: DeviceSSHConnection?
     @State private var actionSession: DeviceSSHSession?
     @State private var actions = false
-    @State private var deleting: DeviceSSHConnection?
+    @State private var confirmingDelete = false
+    @State private var afterActions: (() -> Void)?
     @State private var error: String?
 
+    private var connections: [DeviceSSHConnection] {
+        store.liveSessions.reduce(into: store.configuration.connections) { result, session in
+            if !result.contains(where: { $0.id == session.connection.id }) { result.append(session.connection) }
+        }
+    }
+
     var body: some View {
-        SettingsSheet(title: store.liveSessions.isEmpty ? "选择终端连接" : "终端连接") {
-            List {
-                if !store.liveSessions.isEmpty {
-                    Section {
-                        ForEach(store.liveSessions) { session in sessionRow(session) }
-                    } header: { Text("在线会话 · \(store.onlineCount) 个已连接") } footer: {
-                        Text("切换或返回设备详情时，其他会话继续保持连接。")
+        DeviceSSHBottomSheet {
+            HStack(alignment: .center, spacing: 12) {
+                Text("已保存的连接").font(.headline).foregroundStyle(DeviceSSHSheetStyle.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !connections.isEmpty {
+                    Text("\(connections.count) 个").font(.caption).foregroundStyle(DeviceSSHSheetStyle.muted)
+                }
+                Button(store.liveSessions.isEmpty ? "取消" : "完成") { dismiss() }
+                    .font(.subheadline).foregroundStyle(DeviceSSHSheetStyle.accent)
+                    .frame(minWidth: 44, minHeight: 44).buttonStyle(.plain)
+            }.padding(.horizontal, 20).padding(.top, 3).padding(.bottom, 13)
+
+            VStack(spacing: 0) {
+                if connections.isEmpty {
+                    emptyConnections
+                } else {
+                    ForEach(Array(connections.enumerated()), id: \.element.id) { index, connection in
+                        if index > 0 { separator }
+                        connectionRow(connection)
                     }
+                    Rectangle().fill(DeviceSSHSheetStyle.line).frame(height: 1)
+                    Button { editing = DeviceSSHConnection() } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "plus").font(.system(size: 22, weight: .regular)).frame(width: 22)
+                            Text("新增连接").font(.subheadline)
+                        }.foregroundStyle(DeviceSSHSheetStyle.accent)
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                            .padding(.horizontal, 20).padding(.vertical, 16).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-                Section {
-                    if store.configuration.connections.isEmpty {
-                        VStack(spacing: 14) {
-                            Image(systemName: "terminal").font(.largeTitle).foregroundStyle(.secondary)
-                            Text("还没有终端连接").font(.headline)
-                            Text("添加本机 SSH、WSL 或远程服务器，连接成功后打开全屏终端。")
-                                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button("添加 SSH 连接") { editing = DeviceSSHConnection() }.buttonStyle(HakoActionButtonStyle())
-                        }.padding(.vertical, 18).frame(maxWidth: .infinity)
-                    } else {
-                        ForEach(store.configuration.connections) { connection in connectionRow(connection) }
-                        Button { editing = DeviceSSHConnection() } label: { Label("新增连接", systemImage: "plus") }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).sshFullRow()
-                    }
-                } header: { if !store.configuration.connections.isEmpty { Text("已保存的连接") } } footer: {
-                    Text("通过「\(agent.name)」访问 SSH 目标。127.0.0.1 指向这台 Kage 设备，每台设备独立管理连接。")
-                }
-                if let message = error ?? store.error ?? store.selected?.terminal.message {
-                    Section { Text(message).font(.footnote).foregroundStyle(.orange) }
-                }
-                if store.error != nil { Section { Button("重新读取连接") { store.load() } } }
+            }.background(DeviceSSHSheetStyle.panel, in: RoundedRectangle(cornerRadius: 17))
+                .padding(.horizontal, 20)
+
+            Text("通过当前 Kage 设备访问 SSH 目标。\n127.0.0.1 指向「\(agent.name)」，每台设备独立管理连接。")
+                .font(.caption2).foregroundStyle(DeviceSSHSheetStyle.muted).lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 26).padding(.top, 12)
+            if let message = error ?? store.error ?? store.selected?.terminal.message {
+                Text(message).font(.footnote).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 26).padding(.top, 12)
+            }
+            if store.error != nil {
+                Button("重新读取连接") { store.load() }.font(.subheadline)
+                    .foregroundStyle(DeviceSSHSheetStyle.accent).padding(.horizontal, 26).padding(.top, 12)
             }
         }
         .privacySensitive().task { store.load() }
@@ -197,7 +214,7 @@ struct DeviceSSHConnectionsView: View {
             if let session = store.selected, session.terminal.pendingHostKey != nil { openingID = session.id; handleOpening() }
         }
         .onDisappear {
-            if !confirmingTrust, trusting == nil, editing == nil, let openingID { store.close(openingID) }
+            if !actions, !confirmingTrust, trusting == nil, editing == nil, let openingID { store.close(openingID) }
         }
         .onChange(of: store.revision) { _, _ in handleOpening() }
         .sheet(item: $editing, onDismiss: {
@@ -227,83 +244,171 @@ struct DeviceSSHConnectionsView: View {
                 }
             }
         }
-        .confirmationDialog(actionSession?.title ?? actionConnection?.name ?? "终端操作", isPresented: $actions, titleVisibility: .visible) {
-            if let session = actionSession {
-                Button("切换到此会话") { choose(session) }
-                Button("新建独立会话") { start(session.connection, newSession: true) }.disabled(!agent.online)
-                Button("断开此会话", role: .destructive) { store.close(session.id) }
-            } else if let connection = actionConnection {
-                Button("打开终端") { start(connection, newSession: false) }.disabled(!agent.online)
-                if store.liveSessions.contains(where: { $0.connection.id == connection.id }) {
-                    Button("新建独立会话") { start(connection, newSession: true) }.disabled(!agent.online)
-                }
-                Button("编辑连接") { editing = connection }
-                if store.configuration.defaultID != connection.id {
-                    Button("设为默认连接") { do { try store.setDefault(connection.id) } catch { self.error = "默认连接无法保存。" } }
-                }
-                Button("删除连接", role: .destructive) { deleting = connection }
-            }
-        }
-        .alert("删除连接？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("取消", role: .cancel) { deleting = nil }
-            Button("删除", role: .destructive) {
-                guard let connection = deleting else { return }
-                do { try store.deleteConnection(connection.id); deleting = nil }
-                catch { self.error = "连接配置无法删除，请解锁设备后重试。" }
-            }
-        } message: { Text("仅删除保存的连接配置，已经打开的会话会继续保留。") }
+        .sheet(isPresented: $actions, onDismiss: {
+            let action = afterActions; afterActions = nil; confirmingDelete = false
+            action?()
+        }) { actionSheet }
     }
 
-    private func sessionRow(_ session: DeviceSSHSession) -> some View {
-        HStack(spacing: 8) {
-            Button { choose(session) } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(session.title).font(.subheadline.weight(.medium))
-                        Text(session.connection.credentials.address).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .trailing, spacing: 4) {
-                        status(session.stateTitle, online: session.terminal.connected)
-                        if store.selectedID == session.id { Text("当前").font(.caption2).foregroundStyle(.blue) }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Button { actionConnection = nil; actionSession = session; actions = true } label: {
-                Image(systemName: "ellipsis").frame(width: 36, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel("管理会话 " + session.title)
-        }.sshFullRow()
+    private var separator: some View {
+        Rectangle().fill(DeviceSSHSheetStyle.line).frame(height: 1).padding(.horizontal, 14)
     }
+
+    private var emptyConnections: some View {
+        VStack(spacing: 12) {
+            Text("›_").font(.system(size: 32, design: .monospaced)).foregroundStyle(DeviceSSHSheetStyle.muted)
+                .accessibilityHidden(true)
+            Text("还没有终端连接").font(.headline).foregroundStyle(DeviceSSHSheetStyle.text)
+            Text("添加本机 SSH、WSL 或远程服务器。\n连接成功后会打开全屏终端。")
+                .font(.subheadline).foregroundStyle(DeviceSSHSheetStyle.muted).multilineTextAlignment(.center)
+            Button("添加 SSH 连接") { editing = DeviceSSHConnection() }
+                .buttonStyle(HakoActionButtonStyle()).padding(.top, 4)
+        }.padding(24).frame(maxWidth: .infinity)
+    }
+
     private func connectionRow(_ connection: DeviceSSHConnection) -> some View {
         let live = store.liveSessions.filter { $0.connection.id == connection.id && $0.terminal.connected }
-        return HStack(spacing: 8) {
+        let isDefault = store.configuration.defaultID == connection.id
+        return HStack(spacing: 0) {
             Button { start(connection, newSession: false) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "terminal").foregroundStyle(.secondary).frame(width: 26)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Text(connection.name).font(.subheadline.weight(.medium))
-                            if store.configuration.defaultID == connection.id { Text("默认").font(.caption2).foregroundStyle(.blue) }
-                        }
-                        Text(connection.credentials.address).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        if !live.isEmpty {
-                            HStack(spacing: 6) {
-                                status(live.count > 1 ? "已连接 · \(live.count) 个会话" : "已连接", online: true)
-                                if live.contains(where: { $0.id == store.selectedID }) { Text("当前").font(.caption2).foregroundStyle(.blue) }
+                HStack(spacing: 10) {
+                    Text("⌁").font(.system(size: 20, weight: .medium, design: .monospaced))
+                        .foregroundStyle(isDefault ? DeviceSSHSheetStyle.accent : DeviceSSHSheetStyle.muted)
+                        .frame(width: 39, height: 39)
+                        .background(isDefault ? DeviceSSHSheetStyle.soft : DeviceSSHSheetStyle.background,
+                                    in: RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(connection.name).font(.subheadline.weight(.semibold)).foregroundStyle(DeviceSSHSheetStyle.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if isDefault {
+                                Text("默认").font(.caption2.weight(.medium)).foregroundStyle(DeviceSSHSheetStyle.accent)
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(DeviceSSHSheetStyle.soft, in: RoundedRectangle(cornerRadius: 5))
+                                    .fixedSize()
                             }
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Text(live.isEmpty ? "连接" : "继续").font(.caption).foregroundStyle(.blue)
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        address(connection.credentials.address)
+                        if !live.isEmpty {
+                            HStack(spacing: 5) {
+                                status(live.count > 1 ? "已连接 · \(live.count) 个会话" : "已连接", online: true)
+                                if live.contains(where: { $0.id == store.selectedID }) {
+                                    Text("当前").font(.caption2).foregroundStyle(DeviceSSHSheetStyle.accent)
+                                }
+                            }.padding(.top, 2)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+                }.padding(.leading, 14).padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(!agent.online && live.isEmpty)
-            Button { actionSession = nil; actionConnection = connection; actions = true } label: {
-                Image(systemName: "ellipsis").frame(width: 36, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel("管理连接 " + connection.name)
-        }.sshFullRow()
+            moreButton("管理连接 " + connection.name) {
+                actionSession = nil; actionConnection = connection; confirmingDelete = false; actions = true
+            }
+        }.padding(.trailing, 5)
     }
+
+    private func address(_ value: String) -> some View {
+        Text(value).font(.caption.monospaced()).foregroundStyle(DeviceSSHSheetStyle.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func moreButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: "ellipsis").font(.system(size: 19)).frame(width: 40, height: 48) }
+            .foregroundStyle(DeviceSSHSheetStyle.muted).buttonStyle(.plain).accessibilityLabel(label)
+    }
+
     private func status(_ title: String, online: Bool) -> some View {
-        Label(title, systemImage: "circle.fill").font(.caption2)
-            .foregroundStyle(online ? .green : .secondary)
+        HStack(spacing: 4) {
+            Circle().fill(online ? DeviceSSHSheetStyle.green : DeviceSSHSheetStyle.muted).frame(width: 4, height: 4)
+            Text(title)
+        }.font(.caption2).foregroundStyle(online ? DeviceSSHSheetStyle.green : DeviceSSHSheetStyle.muted)
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background((online ? DeviceSSHSheetStyle.green : DeviceSSHSheetStyle.muted).opacity(0.12), in: Capsule())
     }
+
+    private var actionSheet: some View {
+        DeviceSSHBottomSheet {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(confirmingDelete ? "删除「\(actionConnection?.name ?? "连接")」？" : actionSession?.title ?? actionConnection?.name ?? "终端操作")
+                    .font(.headline).foregroundStyle(DeviceSSHSheetStyle.text)
+                Text(confirmingDelete ? "删除保存的连接配置，已打开的会话会继续保留。" :
+                    actionSession != nil ? "切换不会断开连接，结束此会话不影响其他在线会话。" : actionConnection?.credentials.address ?? "")
+                    .font(.caption.monospaced()).foregroundStyle(DeviceSSHSheetStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 16)
+            VStack(spacing: 0) {
+                if confirmingDelete, let connection = actionConnection {
+                    actionRow("确认删除", symbol: "trash", destructive: true) {
+                        finishActions {
+                            do { try store.deleteConnection(connection.id) }
+                            catch { self.error = "连接配置无法删除，请解锁设备后重试。" }
+                        }
+                    }
+                } else if let session = actionSession {
+                    actionRow("切换到此会话", symbol: "arrow.up.right") { finishActions { choose(session) } }
+                    actionSeparator
+                    actionRow("新建独立会话", symbol: "plus", enabled: agent.online) { finishActions { start(session.connection, newSession: true) } }
+                    actionSeparator
+                    actionRow("断开此会话", symbol: "xmark", destructive: true) { finishActions { store.close(session.id) } }
+                } else if let connection = actionConnection {
+                    let online = store.liveSessions.contains { $0.connection.id == connection.id }
+                    actionRow("打开终端", symbol: "arrow.up.right", enabled: agent.online || online) {
+                        finishActions { start(connection, newSession: false) }
+                    }
+                    if online {
+                        actionSeparator
+                        actionRow("新建独立会话", symbol: "plus", enabled: agent.online) { finishActions { start(connection, newSession: true) } }
+                        ForEach(store.liveSessions.filter { $0.connection.id == connection.id }) { session in
+                            actionSeparator
+                            actionRow("管理会话 · " + session.title, symbol: "terminal") {
+                                actionConnection = nil; actionSession = session
+                            }
+                        }
+                    }
+                    actionSeparator
+                    actionRow("编辑连接", symbol: "chevron.right") { finishActions { editing = connection } }
+                    let saved = store.configuration.connections.contains { $0.id == connection.id }
+                    if saved && store.configuration.defaultID != connection.id {
+                        actionSeparator
+                        actionRow("设为默认连接", symbol: "star") {
+                            finishActions {
+                                do { try store.setDefault(connection.id) }
+                                catch { self.error = "默认连接无法保存。" }
+                            }
+                        }
+                    }
+                    if saved {
+                        actionSeparator
+                        actionRow("删除连接", symbol: "minus", destructive: true) { confirmingDelete = true }
+                    }
+                }
+            }.background(DeviceSSHSheetStyle.panel, in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 20)
+            Button("取消") { actions = false }
+                .font(.subheadline).foregroundStyle(DeviceSSHSheetStyle.accent)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(DeviceSSHSheetStyle.panel, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DeviceSSHSheetStyle.line, lineWidth: 1))
+                .contentShape(Rectangle()).buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 15)
+        }
+    }
+
+    private var actionSeparator: some View { Rectangle().fill(DeviceSSHSheetStyle.line).frame(height: 1) }
+
+    private func actionRow(_ title: String, symbol: String, destructive: Bool = false, enabled: Bool = true,
+                           action: @escaping () -> Void) -> some View {
+        Button(role: destructive ? .destructive : nil, action: action) {
+            HStack(spacing: 12) {
+                Text(title).font(.subheadline)
+                Spacer(minLength: 8)
+                Image(systemName: symbol).font(.subheadline).accessibilityHidden(true)
+            }.foregroundStyle(destructive ? DeviceSSHSheetStyle.red : DeviceSSHSheetStyle.text)
+                .padding(.horizontal, 16).padding(.vertical, 15)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    }
+
+    private func finishActions(_ action: @escaping () -> Void) { afterActions = action; actions = false }
+
     private func choose(_ session: DeviceSSHSession) {
         store.selectedID = session.id
         if session.terminal.connected { openingID = nil; onOpen() }
@@ -327,10 +432,78 @@ struct DeviceSSHConnectionsView: View {
 
 private struct DeviceSSHHostTrust: Identifiable { let id = UUID(); let sessionID: UUID; let fingerprint: String }
 
-private extension View {
-    func sshFullRow() -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+// The confirmed prototype uses compact, content-sized bottom sheets instead of
+// a navigation bar or the system's floating confirmation dialog.
+private struct DeviceSSHBottomSheet<Content: View>: View {
+    @State private var contentHeight: CGFloat = 420
+    @State private var availableHeight: CGFloat = 800
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    private var height: CGFloat { min(max(contentHeight, 180), max(180, availableHeight * 0.86)) }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Capsule().fill(DeviceSSHSheetStyle.muted.opacity(0.35)).frame(width: 32, height: 5)
+                    .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 2).accessibilityHidden(true)
+                content
+            }.padding(.bottom, 18).frame(maxWidth: .infinity)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: DeviceSSHSheetHeight.self, value: proxy.size.height)
+                    }
+                }
+        }.frame(height: height).scrollBounceBehavior(.basedOnSize)
+            .onPreferenceChange(DeviceSSHSheetHeight.self) { next in
+                if next > 0, abs(contentHeight - next) > 1 { contentHeight = next.rounded(.up) }
+            }
+            .background(DeviceSSHSheetStyle.background)
+            .background(DeviceSSHSheetViewport { availableHeight = $0 })
+            .presentationDetents([.height(height)])
+            .presentationDragIndicator(.hidden).presentationCornerRadius(24)
+            .presentationBackground(DeviceSSHSheetStyle.background).presentationCompactAdaptation(.sheet)
+    }
+}
+
+private struct DeviceSSHSheetViewport: UIViewRepresentable {
+    let onHeight: (CGFloat) -> Void
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe(); view.isUserInteractionEnabled = false; view.onHeight = onHeight
+        return view
+    }
+    func updateUIView(_ uiView: Probe, context: Context) { uiView.onHeight = onHeight; uiView.reportHeight() }
+    final class Probe: UIView {
+        var onHeight: ((CGFloat) -> Void)?
+        private var lastHeight: CGFloat = 0
+        override func didMoveToWindow() { super.didMoveToWindow(); reportHeight() }
+        override func layoutSubviews() { super.layoutSubviews(); reportHeight() }
+        func reportHeight() {
+            guard let height = window?.bounds.height, height > 0, abs(height - lastHeight) > 1 else { return }
+            lastHeight = height
+            DispatchQueue.main.async { [weak self] in self?.onHeight?(height) }
+        }
+    }
+}
+
+private enum DeviceSSHSheetHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private enum DeviceSSHSheetStyle {
+    static let background = adaptive(0xf3f4f7, 0x121318)
+    static let panel = adaptive(0xffffff, 0x202127)
+    static let text = adaptive(0x20222a, 0xf0f1f5)
+    static let muted = adaptive(0x6f7481, 0xa0a5b1)
+    static let line = adaptive(0xe9ebf0, 0x34363e)
+    static let accent = adaptive(0x5269e8, 0x8ab4f8)
+    static let soft = adaptive(0xedf0ff, 0x303957)
+    static let green = adaptive(0x268367, 0x65cfab)
+    static let red = adaptive(0xc3444e, 0xff8790)
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(UIColor { traits in
+            let value = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((value >> 16) & 255) / 255, green: CGFloat((value >> 8) & 255) / 255,
+                           blue: CGFloat(value & 255) / 255, alpha: 1)
+        })
     }
 }

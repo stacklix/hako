@@ -232,106 +232,108 @@ struct InvestmentHoldingView: View {
         }
     }
 
-    private func positionCard(_ position: InvestmentPosition) -> some View {
+    private func positionCard(_ currentPosition: InvestmentPosition) -> some View {
         let insurance = asset.kind == .insurance
         let termDeposit = asset.kind.isTermDeposit
         let prepared = store.presentation.accounts[account.id]
         let closedPosition = prepared?.valuationLedger?.positions[asset.id]
-        let quote = prepared?.valuationDay.flatMap { date in closedPosition.flatMap {
-            store.book.positionQuote(for: asset, on: date, requiresDailyPrices: true, position: $0)
-        } }
-        let value = prepared?.valuationDay.flatMap { date in closedPosition.flatMap {
-            store.book.positionValue($0, asset: asset, on: date, requiresDailyPrices: true)
-        } }
+        let quote = prepared?.valuationQuotes[asset.id]
+        let value = prepared?.allocation.first { $0.id == asset.id.uuidString }?.value
         let gain = closedPosition.flatMap { p in value.map { $0 - p.netCost + p.realized } }
         let rate = closedPosition.flatMap { p in p.netCost > 0 ? value.map { ($0 - p.netCost + (insurance ? p.realized : 0)) / p.netCost } : nil }
         let sinceEntry = closedPosition?.lastEntry.flatMap { entry in quote.map { ($0.price / entry - 1) * asset.priceDirection } }
         return InvestmentCard {
-            let description = "\(asset.kindLabel) · \(InvestmentText.number(position.quantity)) \(asset.historyUnit)"
-            InvestmentTitle("持仓概况", subtitle: asset.kind.usesBalance ? asset.kindLabel : asset.displayCode + " · " + description)
-            Text(value == nil ? "收盘快照待补齐" : prepared?.valuationDay.map { "收盘估值 · " + InvestmentText.date($0) } ?? "收盘快照待补齐")
-                .font(.caption2).foregroundStyle(.secondary)
-            InvestmentMetric(title: asset.kind == .wealth ? "理财余额" : asset.kind == .generic ? "标的余额" : (termDeposit ? "存款余额" : (insurance ? "保单现金价值" : "持仓估值")),
-                             value: InvestmentText.money(value, account.currency), prominent: true)
-            HStack(alignment: .top) {
-                InvestmentMetric(title: "累计盈亏", value: InvestmentText.money(gain, account.currency, signed: true), color: InvestmentText.tint(gain))
-                Spacer(minLength: 6)
-                InvestmentMetric(title: "盈亏比例", value: InvestmentText.percent(rate), color: InvestmentText.tint(rate))
-                if !insurance && !asset.kind.usesBalance {
+            if let position = closedPosition {
+                let description = "\(asset.kindLabel) · \(InvestmentText.number(position.quantity)) \(asset.historyUnit)"
+                InvestmentTitle("持仓概况", subtitle: asset.kind.usesBalance ? asset.kindLabel : asset.displayCode + " · " + description)
+                Text(prepared?.valuationDay.map { "持仓快照 · " + InvestmentText.date($0) } ?? "暂无完整持仓快照")
+                    .font(.caption2).foregroundStyle(.secondary)
+                InvestmentMetric(title: asset.kind == .wealth ? "理财余额" : asset.kind == .generic ? "标的余额" : (termDeposit ? "存款余额" : (insurance ? "保单现金价值" : "持仓估值")),
+                                 value: InvestmentText.money(value, account.currency), prominent: true)
+                HStack(alignment: .top) {
+                    InvestmentMetric(title: "累计盈亏", value: InvestmentText.money(gain, account.currency, signed: true), color: InvestmentText.tint(gain))
                     Spacer(minLength: 6)
-                    InvestmentMetric(title: "较上次买入",
-                                     value: InvestmentText.percent(sinceEntry), color: InvestmentText.tint(sinceEntry))
+                    InvestmentMetric(title: "盈亏比例", value: InvestmentText.percent(rate), color: InvestmentText.tint(rate))
+                    if !insurance && !asset.kind.usesBalance {
+                        Spacer(minLength: 6)
+                        InvestmentMetric(title: "较上次买入",
+                                         value: InvestmentText.percent(sinceEntry), color: InvestmentText.tint(sinceEntry))
+                    }
                 }
-            }
-            if termDeposit {
-                Button { showsDepositTerms = true } label: {
-                    HStack {
-                        if let terms = asset.depositTerms {
-                            let annualRate = terms.annualRate.formatted(.percent)
-                            Text("年利率 \(annualRate) · 到期日 \(InvestmentText.date(terms.maturity))")
-                        } else {
-                            Text("填写年利率和到期日")
-                        }
-                        Spacer(minLength: 4)
-                        InvestmentChevron()
-                    }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityHint("编辑存款信息")
-                Text("存款本金 " + InvestmentText.money(max(0, position.netCost), account.currency))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if asset.kind == .generic {
-                Text("净投入 " + InvestmentText.money(position.netCost - position.realized, account.currency))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            if position.quantity > 0, !asset.kind.usesMargin, !asset.kind.usesBalance {
-                Text((insurance ? "累计保费 " : "摊薄成本价 ")
-                     + InvestmentText.price(position.netCost / (position.quantity * asset.multiplier), account.currency))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let quote {
-                Text((insurance ? "估值" : "报价") + " " + InvestmentText.number(quote.price)
-                     + " " + store.book.quoteUnit(for: asset) + " · " + InvestmentText.quoteDetail(quote))
-                    .font(.caption).foregroundStyle(.secondary)
-                if asset.isStockConnect, value == nil {
-                    Text("缺少港币兑人民币汇率。").font(.caption).foregroundStyle(.secondary)
+                if termDeposit {
+                    Button { showsDepositTerms = true } label: {
+                        HStack {
+                            if let terms = asset.depositTerms {
+                                let annualRate = terms.annualRate.formatted(.percent)
+                                Text("年利率 \(annualRate) · 到期日 \(InvestmentText.date(terms.maturity))")
+                            } else {
+                                Text("填写年利率和到期日")
+                            }
+                            Spacer(minLength: 4)
+                            InvestmentChevron()
+                        }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityHint("编辑存款信息")
+                    Text("存款本金 " + InvestmentText.money(max(0, position.netCost), account.currency))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if asset.kind == .generic {
+                    Text("净投入 " + InvestmentText.money(position.netCost - position.realized, account.currency))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
-            } else if !asset.kind.usesBalance {
-                Text(insurance ? "待录入现金价值。" : "缺少报价。").font(.caption).foregroundStyle(.secondary)
+                if position.quantity > 0, !asset.kind.usesMargin, !asset.kind.usesBalance {
+                    Text((insurance ? "累计保费 " : "摊薄成本价 ")
+                         + InvestmentText.price(position.netCost / (position.quantity * asset.multiplier), account.currency))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let quote {
+                    Text((insurance ? "估值" : "报价") + " " + InvestmentText.number(quote.price)
+                         + " " + store.book.quoteUnit(for: asset) + " · " + InvestmentText.quoteDetail(quote))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if asset.isStockConnect, value == nil {
+                        Text("缺少港币兑人民币汇率。").font(.caption).foregroundStyle(.secondary)
+                    }
+
+                } else if !asset.kind.usesBalance {
+                    Text(insurance ? "待录入现金价值。" : "缺少报价。").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                InvestmentTitle("持仓概况", subtitle: asset.kindLabel)
+                Text("该标的尚无完整持仓快照。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
                 if asset.kind.usesBalance {
                     Button(asset.transactionTitle(.buy)) { depositAction = .init(kind: .buy) }.buttonStyle(HakoActionButtonStyle())
-                    if position.quantity > 0 {
+                    if currentPosition.quantity > 0 {
                         Button(asset.transactionTitle(.sell)) { depositAction = .init(kind: .sell) }.buttonStyle(HakoActionButtonStyle(primary: false))
                     }
                 } else {
-                    if !insurance || position.quantity > 0 {
+                    if !insurance || currentPosition.quantity > 0 {
                         InvestmentLink(route: .trade(account.id, asset.id, .buy)) { Text(asset.transactionTitle(.buy)) }
                             .buttonStyle(HakoActionButtonStyle())
                     }
-                    if position.quantity > 0 {
+                    if currentPosition.quantity > 0 {
                         InvestmentLink(route: .trade(account.id, asset.id, .sell)) { Text(asset.transactionTitle(.sell)) }
                             .buttonStyle(HakoActionButtonStyle(primary: false))
                     }
                 }
             }
-            if asset.kind.usesMargin, position.quantity > 0 {
+            if asset.kind.usesMargin, currentPosition.quantity > 0 {
                 Divider()
                 Button { showsMarginTransfer = true } label: {
                     InvestmentPageRow(title: "调整保证金", symbol: "arrow.left.arrow.right")
                 }.buttonStyle(.plain)
             }
-            if asset.kind == .future, position.quantity > 0 {
+            if asset.kind == .future, currentPosition.quantity > 0 {
                 Divider()
                 Button { showsFuturesSettlement = true } label: {
                     InvestmentPageRow(title: "记实际结算", symbol: "calendar.badge.checkmark")
                 }.buttonStyle(.plain)
             }
             adjustmentAction
-            if position.quantity > 0, [.stock, .etf, .fund].contains(asset.kind) {
+            if currentPosition.quantity > 0, [.stock, .etf, .fund].contains(asset.kind) {
                 Divider()
                 Button { showsCostAdjustment = true } label: {
                     InvestmentPageRow(title: "调整成本价", symbol: "slider.horizontal.3")
@@ -357,7 +359,7 @@ struct InvestmentHoldingView: View {
                     InvestmentPageRow(title: "调整余额", symbol: "slider.horizontal.3")
                 }.buttonStyle(.plain)
             } else if asset.kind == .insurance {
-                if position.quantity > 0 {
+                if currentPosition.quantity > 0 {
                     Button { depositAction = .init(kind: .insuranceWithdrawal) } label: {
                         InvestmentPageRow(title: "部分提取", symbol: "banknote")
                     }.buttonStyle(.plain)

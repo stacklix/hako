@@ -22,7 +22,7 @@ struct LanguageModelSettingsSheet: View {
                             LabeledContent("当前模型", value: active.name)
                         }
                     } footer: {
-                        Text("记账助手与青龙助手使用这里选中的模型。切换模型、速度或推理强度后，下一条消息会开启新对话。")
+                        Text("记账助手、青龙助手与日志助手使用这里选中的模型。切换模型、速度或推理强度后，下一条消息会开启新对话。")
                     }
                 }
                 Section("模型配置") {

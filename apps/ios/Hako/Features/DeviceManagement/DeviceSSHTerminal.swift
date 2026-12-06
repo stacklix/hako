@@ -15,7 +15,8 @@ import Combine
     private var reader: Task<Void, Never>?
     private var writer: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
-    private var messages: AsyncStream<URLSessionWebSocketTask.Message>.Continuation?
+    private var input = DeviceSSHInputBuffer()
+    private var windowFrame: URLSessionWebSocketTask.Message?
     private var generation = UUID()
     private var columns = 80
     private var rows = 24
@@ -62,7 +63,6 @@ import Combine
                     guard !Task.isCancelled, generation == ticket, authentication.requestContext == context else { return }
                     switch event {
                     case .string("ssh_ready") where connecting && !credentials.fingerprint.isEmpty:
-                        beginWriting(socket, ticket: ticket)
                         deadline?.cancel()
                         connecting = false
                         connected = true
@@ -97,18 +97,17 @@ import Combine
 
     func send(_ bytes: Data) {
         guard connected else { return }
-        passwordPrompt = nil
-        passwordTargetOverride = nil
-        passwordDetector.reset()
         var data = bytes
         if control, data.count == 1, let byte = data.first, (64...127).contains(byte) {
             data = Data([byte & 0x1f])
             control = false
         }
         guard data.count <= 131_072 else { message = "单次粘贴最多 128 KB。"; return }
-        for offset in stride(from: 0, to: data.count, by: 4096) {
-            enqueue(.data(data.subdata(in: offset..<min(offset + 4096, data.count))))
-        }
+        guard input.append(data) else { message = "待发送的 SSH 输入过多，请稍后再粘贴。"; return }
+        passwordPrompt = nil
+        passwordTargetOverride = nil
+        passwordDetector.reset()
+        beginWriting()
     }
 
     func resize(columns: Int, rows: Int) {
@@ -118,10 +117,22 @@ import Combine
         if let lastWindowSize, lastWindowSize == size { return }
         guard connected, let frame = try? Self.json(["columns": self.columns, "rows": self.rows]) else { return }
         lastWindowSize = size
-        enqueue(frame)
+        windowFrame = frame
+        beginWriting()
     }
 
     func disconnect() { end(nil) }
+
+    func checkConnection() {
+        guard connected, let socket else { return }
+        let ticket = generation
+        socket.sendPing { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                if let self, self.generation == ticket { self.end("SSH 终端连接已断开，请重新连接。") }
+            }
+        }
+    }
 
     func selectPasswordTarget(_ target: DeviceSSHPasswordTarget, promptID: UUID) {
         guard connected, passwordPrompt?.id == promptID, target.isValid else { return }
@@ -130,6 +141,9 @@ import Combine
 
     @discardableResult func submitPassword(_ password: String, promptID: UUID) -> Bool {
         guard connected, passwordPrompt?.id == promptID, DeviceSSHAccountPassword.validPassword(password) else { return false }
+        guard password.utf8.count + 1 <= DeviceSSHInputBuffer.capacity - input.count else {
+            message = "待发送的 SSH 输入过多，请稍后再输入密码。"; return false
+        }
         control = false
         var bytes = Data(password.utf8)
         bytes.append(13)
@@ -146,20 +160,24 @@ import Combine
         passwordTargetOverride = nil
     }
 
-    private func beginWriting(_ socket: URLSessionWebSocketTask, ticket: UUID) {
-        let (stream, continuation) = AsyncStream<URLSessionWebSocketTask.Message>.makeStream(bufferingPolicy: .bufferingOldest(64))
-        messages = continuation
+    private func beginWriting() {
+        guard writer == nil, connected, let socket else { return }
+        let ticket = generation
         writer = Task {
             do {
-                for await frame in stream { try await socket.send(frame) }
+                while !Task.isCancelled, generation == ticket {
+                    if let frame = windowFrame {
+                        windowFrame = nil
+                        try await socket.send(frame)
+                    } else if let bytes = input.next() {
+                        try await socket.send(.data(bytes))
+                    } else { break }
+                }
+                if generation == ticket { writer = nil }
             } catch {
                 if !Task.isCancelled, generation == ticket { end("SSH 输入发送失败，请重新连接。") }
             }
         }
-    }
-
-    private func enqueue(_ frame: URLSessionWebSocketTask.Message) {
-        if case .dropped? = messages?.yield(frame) { end("SSH 输入过快，请重新连接。") }
     }
 
     private func end(_ message: String?) {
@@ -168,7 +186,7 @@ import Combine
         deadline?.cancel(); deadline = nil
         reader?.cancel(); reader = nil
         writer?.cancel(); writer = nil
-        messages?.finish(); messages = nil
+        input.reset(); windowFrame = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         display.blur()
         control = false
@@ -187,6 +205,7 @@ import Combine
 
     private static func status(_ code: String) -> String {
         switch code {
+        case "ssh_login": return "Hako 服务端仍在使用旧版终端协议，请先部署新版服务端，再更新 Kage。当前尚未进行 SSH 账号密码验证。"
         case "agent_offline": return "设备离线，请先连接 Windows Agent。"
         case "ssh_unsupported": return "设备尚未支持多会话终端，请更新 Kage 和 Hako 服务端。"
         case "ssh_busy": return "当前设备的在线终端已达到上限，请先断开一个会话。"

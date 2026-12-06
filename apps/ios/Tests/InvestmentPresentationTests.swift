@@ -12,14 +12,17 @@ private final class ReadCounter: @unchecked Sendable {
 
 @main struct InvestmentPresentationTests {
     static func main() async throws {
+        snapshotLogsDescribeChangesWithoutAmounts()
         sharedMarketRemovalDoesNotDeletePublicRecords()
         try insuranceGainBasisOnlyChangesOverviewGain()
-        try allocationUsesCurrentValues()
+        try allocationUsesSnapshots()
         try dailyAccountGainRanking()
         try dailyAssetGainBreakdown()
         try dailyAssetGainCurrencies()
-        try accountAnalysisUsesCurrentValuations()
+        try accountAnalysisUsesSnapshots()
         try accountTransactionsIncludeAllHistory()
+        try currentTransactionsDoNotReplaceSnapshot()
+        try confirmedClosesWaitForSnapshot()
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         var book = InvestmentClosingPriceFixtures.book()
@@ -118,6 +121,103 @@ private final class ReadCounter: @unchecked Sendable {
                      "The prepared account must reflect the confirmed write before the editor is dismissed")
         print(String(format: "Presentation: 1,206 events, 10 repeated renders %.3fs; one background preparation %.3fs", repeated, preparation))
         print("Presentation/cache/write: valuation parity, holdings order, one cache read, scope isolation, invalidation and prepared save data passed")
+    }
+
+    static func confirmedClosesWaitForSnapshot() throws {
+        let today = InvestmentBook.day(), yesterday = InvestmentBook.addDays(-1, to: today)
+        let account = InvestmentAccount(name: "收盘后", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let asset = try book.register(.init(name: "ETF", code: "510300.SH", market: "SH", kind: .etf, currency: .cny))
+        try book.post(.init(day: yesterday, kind: .opening, assetID: asset, quantity: 10, price: 10), accountID: account.id)
+        book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true), .init(day: today, price: 8, isDailyClose: false)]
+        book.addQuotes([.init(day: yesterday, price: 10, isDailyClose: true), .init(day: today, price: 12, isDailyClose: false)], assetID: asset)
+        book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
+        book.addQuotes([.init(day: today, price: 12, isDailyClose: true)], assetID: asset)
+        let before = InvestmentPresentation(book: book)
+        precondition(before.accounts[account.id]?.value?.value == 100, "New quotes alone must not replace the displayed snapshot")
+        precondition(before.accounts[account.id]?.valuationDay == yesterday)
+        precondition(before.accounts[account.id]?.valuationQuotes[asset]?.day == yesterday)
+        precondition(before.accounts[account.id]?.convertedValues[.usd] == 100 / Decimal(7))
+        let afterClose = InvestmentBook.calendar.date(bySettingHour: 16, minute: 1, second: 0, of: today)!
+        book.dailySnapshots = book.makeClosingSnapshots(through: today, rebuild: false, now: afterClose)
+        let after = InvestmentPresentation(book: book)
+        precondition(after.accounts[account.id]?.value?.value == 120 && after.accounts[account.id]?.value?.gain == 20)
+        precondition(after.accounts[account.id]?.valuationDay == today && after.accounts[account.id]?.valuationQuotes[asset]?.day == today,
+                     "Once the complete snapshot is saved, account and asset details advance together")
+        precondition(after.accounts[account.id]?.convertedValues[.usd] == 120 / Decimal(7), "Provisional FX must stay out of converted snapshot amounts")
+        book.dailySnapshots = nil
+        let missing = InvestmentPresentation(book: book).accounts[account.id]!
+        precondition(missing.value == nil && missing.valuationLedger == nil && missing.valuationQuotes.isEmpty,
+                     "Without a complete snapshot do not substitute a current estimate")
+    }
+
+    static func currentTransactionsDoNotReplaceSnapshot() throws {
+        let today = InvestmentBook.day(), yesterday = InvestmentBook.addDays(-1, to: today)
+        let owner = InvestmentAccount(name: "加密套利", currency: .usd, type: .crypto)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [owner])
+        let balance = try book.register(.init(name: "HTX资产", code: "HTX", market: "", kind: .generic, currency: .usd))
+        let spot = try book.register(.init(name: "TRON", code: "TRX", market: "", kind: .crypto, currency: .usd))
+        try book.post(.init(day: yesterday, kind: .opening, assetID: balance, quantity: 1, price: 3900), accountID: owner.id)
+        try book.post(.init(day: yesterday, kind: .opening, assetID: spot, quantity: 100, price: 2), accountID: owner.id)
+        book.addQuotes([.init(day: yesterday, price: 2, isDailyClose: true),
+                        .init(day: today, price: 9, isDailyClose: false)], assetID: spot)
+        book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
+        let historicalValue = book.dailySnapshots?.accountValues?[owner.id]?[yesterday]?.holdings
+        try book.adjustAssetBalance(assetID: balance, accountID: owner.id, balance: 4000, on: today)
+        try book.adjustSpotBalance(assetID: spot, accountID: owner.id, balance: 120, on: today)
+        try book.post(.init(day: today, kind: .deposit, amount: 50), accountID: owner.id)
+        book.accounts[0].events.append(.init(day: InvestmentBook.addDays(1, to: today), kind: .deposit, amount: 999))
+        func check(_ expectedBalance: Decimal) {
+            let prepared = InvestmentPresentation(book: book, day: today)
+            let row = prepared.accounts[owner.id]!
+            precondition(row.ledger?.positions[balance]?.depositBalance == expectedBalance)
+            precondition(row.valuationLedger?.positions[balance]?.depositBalance == 3900 && row.allocation.first { $0.id == balance.uuidString }?.value == 3900)
+            precondition(row.allocation.first { $0.id == spot.uuidString }?.value == 200,
+                         "Snapshot quantities and prices must come from the same date")
+            precondition(row.value?.value == 4100)
+            precondition(row.value?.gain == 0)
+            precondition(row.ledger?.cash == 50 && row.valuationLedger?.cash == 0, "Future transactions must not affect current balances")
+            precondition(prepared.allocation.first { $0.id == owner.id.uuidString }?.value == 4100 * 7)
+            precondition(book.dailySnapshots?.accountValues?[owner.id]?[yesterday]?.holdings == historicalValue,
+                         "Current transaction display must not rewrite the historical snapshot")
+        }
+        check(4000)
+        try book.adjustAssetBalance(assetID: balance, accountID: owner.id, balance: 0, on: today)
+        check(0)
+        book.quotes[spot] = nil
+        let missing = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
+        precondition(missing.value?.value == 4100 && missing.allocation.first { $0.id == spot.uuidString }?.value == nil)
+        // Missing snapshots must remain distinct from the operational cash balance.
+        book.accounts[0].events.removeAll { $0.assetID == spot }
+        book.dailySnapshots = nil
+        let noSnapshot = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
+        precondition(noSnapshot.value == nil && noSnapshot.valuationDay == nil && noSnapshot.holdings.isEmpty)
+        precondition(noSnapshot.ledger?.cash == 50)
+    }
+
+    static func snapshotLogsDescribeChangesWithoutAmounts() {
+        let before: InvestmentServerRow = ["instrument_id": "ETF:US:QQQM:USD", "session_date": "2026-12-02",
+            "valuation_date": "2026-12-03", "price_type": "close", "price": "123.4567", "source": "old", "is_final": "1"]
+        var after = before
+        after["source"] = "new-private-provider"
+        let deleted: InvestmentServerRow = ["id": "event-one"]
+        let changes: [String: InvestmentRecordChange] = [
+            "market_daily_prices": .init(upserts: [after], deletes: []),
+            "investment_events": .init(upserts: [], deletes: [deleted])]
+        let summary = InvestmentRecordChange.snapshotLogSummary(changes, previous: [
+            "market_daily_prices": [before],
+            "investment_events": [["id": "event-one", "effective_date": "2026-12-02", "amount": "987654.32"]]])
+        for text in ["QQQM", "2026-12-02", "valuation_date=2026-12-03", "字段：source", "删除", "event-one"] {
+            precondition(summary.contains(text), "Missing searchable input identity: " + text)
+        }
+        for value in ["123.4567", "987654.32", "new-private-provider"] { precondition(!summary.contains(value)) }
+        let bounded = InvestmentRecordChange.snapshotLogSummary(["investment_events": .init(
+            upserts: (0..<30).map { ["id": "event-\($0)", "effective_date": "2026-12-02"] }, deletes: [])], previous: [:])
+        precondition(bounded.split(separator: "\n").count == 13 && bounded.contains("其余 18 条"))
+        let state = InvestmentClosingPriceFixtures.state(generation: 3, revision: 1100,
+            dirtyFrom: "2026-12-02", through: "2026-12-04", tables: [:])
+        precondition(state.snapshotLogSummary.contains("1100") && state.snapshotLogSummary.contains("2026-12-02"))
     }
 
     static func accountTransactionsIncludeAllHistory() throws {
@@ -300,7 +400,7 @@ private final class ReadCounter: @unchecked Sendable {
         for row in rows { precondition(prepared.accounts[row.id]?.dailyGain == nil, "Live daily estimates must stay out of account detail valuations") }
     }
 
-    static func accountAnalysisUsesCurrentValuations() throws {
+    static func accountAnalysisUsesSnapshots() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         var book = InvestmentClosingPriceFixtures.book()
@@ -332,8 +432,9 @@ private final class ReadCounter: @unchecked Sendable {
         precondition(rows[1].valueCNY == 80 && rows[1].gainCNY == -20 && rows[1].gainRate == Decimal(-20) / 100)
         precondition(rows[0].gainWeight(losses: false) == 140 && rows[0].gainWeight(losses: true) == 0)
         precondition(rows[1].gainWeight(losses: false) == 0 && rows[1].gainWeight(losses: true) == 20)
-        precondition(rows[2].valueCNY == 0 && rows[2].gainCNY == 0 && rows[2].gainRate == nil)
-        precondition(rows[2].gainWeight(losses: true) == 0 && rows[2].gainWeight(losses: false) == 0)
+        precondition(rows[2].valueCNY == nil && rows[2].gainCNY == nil && rows[2].gainRate == nil)
+        precondition(rows[2].gainWeight(losses: true) == nil && rows[2].gainWeight(losses: false) == nil,
+                     "An account without a snapshot must not contribute an invented valuation")
         for row in rows {
             precondition(row.valueCNY == view.allocation.first { $0.id == row.id.uuidString }?.value)
         }
@@ -420,7 +521,7 @@ private final class ReadCounter: @unchecked Sendable {
         try check(InvestmentClosingPriceFixtures.book(), cashValueGain: 0, premiumGain: 0)
     }
 
-    static func allocationUsesCurrentValues() throws {
+    static func allocationUsesSnapshots() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         let owner = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
@@ -452,7 +553,11 @@ private final class ReadCounter: @unchecked Sendable {
         book.quotes[id] = nil
         book.fx[.usd] = nil
         let missing = InvestmentPresentation(book: book, day: today)
-        precondition(missing.allocation.allSatisfy { $0.value == nil }, "Missing prices or FX must not become zero")
+        precondition(missing.allocation.first { $0.id == owner.id.uuidString }?.value == 40,
+                     "A saved native snapshot remains authoritative even if its raw prices are temporarily unavailable")
+        precondition(missing.allocation.first { $0.id == foreign.id.uuidString }?.value == nil,
+                     "A missing conversion rate must not become zero")
+        precondition(missing.accounts[owner.id]?.allocation.first { $0.id == id.uuidString }?.value == nil)
         precondition(missing.accounts[owner.id]?.allocation.first { $0.id == "cash" }?.value == 20)
     }
 }

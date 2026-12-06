@@ -1,5 +1,9 @@
 import Foundation
-import SwiftUI
+
+// App-level share-extension synchronization is outside this feature's type check.
+enum HakoShareBridge {
+    static func publishModel(_ profiles: LanguageModelProfiles) throws { }
+}
 
 // Host boundaries only; all VictoriaLogs models, transport, stores and views are real.
 enum AppServices {

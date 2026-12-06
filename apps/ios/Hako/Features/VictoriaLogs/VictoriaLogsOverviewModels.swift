@@ -5,6 +5,12 @@ enum VLogsOverviewInventory: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+struct VLogsOverviewDrill: Identifiable {
+    let id = UUID()
+    let title: String
+    let query: VLogsQuery
+}
+
 // The histogram and paged rows share one successful query and absolute window.
 // A fresh identity also distinguishes repeated searches in a fixed window.
 struct VLogsSearchSnapshot: Hashable, Sendable {

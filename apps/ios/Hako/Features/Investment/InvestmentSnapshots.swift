@@ -88,6 +88,13 @@ extension InvestmentAsset {
         if marketClose(on: day) > now { day = InvestmentBook.addDays(-1, to: day) }
         return kind == .crypto ? day : InvestmentBook.weekdayMarketDate(on: day)
     }
+
+    func availableDailyQuoteDay(at now: Date, calendars: [InvestmentTradingCalendar]) -> Date? {
+        if let market = InvestmentTradingCalendar.market(for: self) {
+            return InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: market, now: now)
+        }
+        return lastClosedMarketDay(at: kind == .fund ? now.addingTimeInterval(-6 * 3600) : now)
+    }
 }
 
 struct InvestmentDailySnapshotReport {
@@ -212,6 +219,79 @@ extension InvestmentBook {
         return InvestmentDailySnapshots(through: end, values: values, hasUSD: true, accountValues: accountValues)
     }
 
+    /// Reuse the historical calculation, then close today's accounts separately.
+    /// This consumes existing final inputs only; it never requests market data.
+    func makeClosingSnapshots(through end: Date, rebuild: Bool, now: Date) -> InvestmentDailySnapshots? {
+        let today = Self.day(now)
+        var historical = self
+        historical.invalidateDailySnapshots(from: today)
+        let previous = Self.addDays(-1, to: today)
+        let result = historical.makeDailySnapshots(through: min(end, previous), rebuild: rebuild)
+            ?? (rebuild ? nil : historical.dailySnapshots)
+        guard end >= today, let earliest, earliest <= today else { return result }
+        var snapshots = result ?? InvestmentDailySnapshots(through: previous, values: [:], hasUSD: true, accountValues: [:])
+        let closing = closingValuationBook(on: today)
+        var complete = true
+        for account in accounts where account.earliest.map({ $0 <= today }) == true {
+            guard let ledger = try? closing.ledger(account, through: today) else {
+                snapshots.accountValues?[account.id]?.removeValue(forKey: today)
+                complete = false
+                continue
+            }
+            let ready = closing.canCloseSnapshot(ledger, on: today, now: now)
+            let value = ready ? closing.value(ledger, on: today, requiresDailyPrices: true) : nil
+            if value == nil { complete = false }
+            if snapshots.accountValues == nil { snapshots.accountValues = [:] }
+            snapshots.accountValues?[account.id, default: [:]][today] = .init(
+                cash: ledger.cash, holdings: value.map { $0.value - ledger.cash }, gain: value?.gain)
+        }
+        snapshots.values.removeValue(forKey: today)
+        if complete, var value = closing.portfolio(on: today, requiresDailyPrices: true) {
+            value.valueUSD = value.value == 0 ? 0 : closing.rateToCNY(.usd, on: today, requiresDailyPrice: true).map { value.value / $0 }
+            snapshots.values[today] = value
+        }
+        snapshots.through = today
+        return snapshots
+    }
+
+    /// The publication window can open without changing any stored quote or
+    /// revision. Revisit only accounts that can now complete their pending row.
+    func needsClosingSnapshotUpdate(now: Date) -> Bool {
+        let today = Self.day(now)
+        let pending = accounts.filter { account in
+            guard account.earliest.map({ $0 <= today }) == true else { return false }
+            let saved = dailySnapshots?.accountValues?[account.id]?[today]
+            return saved?.holdings == nil || saved?.gain == nil
+        }
+        guard !pending.isEmpty else { return false }
+        let closing = closingValuationBook(on: today)
+        return pending.contains { account in
+            guard let ledger = try? closing.ledger(account, through: today),
+                  closing.canCloseSnapshot(ledger, on: today, now: now) else { return false }
+            return closing.value(ledger, on: today, requiresDailyPrices: true) != nil
+        }
+    }
+
+    private func canCloseSnapshot(_ ledger: InvestmentLedger, on day: Date, now: Date) -> Bool {
+        for (id, position) in ledger.positions where position.quantity != 0 {
+            guard let asset = assets[id] else { return false }
+            if asset.kind.isManual { continue }
+            if let market = InvestmentTradingCalendar.market(for: asset) {
+                guard let required = requiredClosingSession(for: asset, on: day),
+                      InvestmentTradingCalendar.lastDailyQuoteDay(tradingCalendars, market: market, now: now) == required,
+                      let quote = positionQuote(for: asset, on: day, requiresDailyPrices: true, position: position),
+                      quote.day == required, quote.isDailyClose == true else { return false }
+            } else {
+                // Continuous markets have not finished today's bar until midnight.
+                // Funds and derivatives need their own published final observation.
+                guard asset.marketClose(on: day).addingTimeInterval(asset.kind == .fund ? 6 * 3600 : 0) <= now,
+                      let quote = positionQuote(for: asset, on: day, requiresDailyPrices: true, position: position),
+                      quote.day == day, quote.isDailyClose == true else { return false }
+            }
+        }
+        return true
+    }
+
     func dailySnapshotReport(through day: Date) -> InvestmentDailySnapshotReport {
         guard let earliest, earliest <= day else {
             return InvestmentDailySnapshotReport(day: day, saved: 0, missing: 0, includesDay: false)
@@ -232,6 +312,26 @@ extension InvestmentBook {
                                              missingExamples: examples, missingUSD: saved.values.filter { $0.valueUSD == nil }.count,
                                              missingDetails: snapshotMissingDetails(on: Array(Set(examples +
                                                 (values[day] == nil || values[day]?.valueUSD == nil ? [day] : [])))))
+    }
+
+    /// An unfinished current day is expected; only completed-day gaps fail a
+    /// shortcut. Keep the successful per-account work visible in its result.
+    func shortcutSnapshotResult(on day: Date) -> (message: String, failure: String?) {
+        let previous = Self.addDays(-1, to: day)
+        let historical = dailySnapshotReport(through: previous)
+        let hasHistory = earliest.map { $0 <= previous } == true
+        let failure = hasHistory ? historical.failureMessage : nil
+        let active = accounts.filter { $0.earliest.map { $0 <= day } == true }
+        guard !active.isEmpty else { return (historical.message, failure) }
+        let complete = active.filter { account in
+            guard let saved = dailySnapshots?.accountValues?[account.id]?[day] else { return false }
+            return saved.holdings != nil && saved.gain != nil
+        }.count
+        let current = dailySnapshotReport(through: day)
+        let totalReady = current.latest?.valueUSD != nil
+        let status = totalReady ? "今日组合快照已完成。" : "今日组合快照等待收盘条件或确认数据。"
+        return (historical.message + "\n今日账户快照已完成 \(complete)/\(active.count) 个。\n"
+                + status + "\n" + current.totals, failure)
     }
 
     func snapshotMissingDetails(on dates: [Date], limit: Int = 8) -> [String] {
@@ -440,7 +540,7 @@ extension InvestmentBook {
             }
             for id in ids {
                 guard let asset = assets[id], !asset.kind.isManual else { continue }
-                let session = asset.lastClosedMarketDay(at: now)
+                guard let session = asset.availableDailyQuoteDay(at: now, calendars: tradingCalendars) else { continue }
                 guard first.map({ session >= $0 }) ?? true,
                       !(quotes[id] ?? []).contains(where: { $0.day == session && $0.price > 0 && $0.isDailyClose == true }) else { continue }
                 // Valuation may carry an earlier price, but that does not fill the latest session's quote.

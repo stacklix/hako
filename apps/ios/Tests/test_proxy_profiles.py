@@ -48,4 +48,16 @@ class ProxyProfileTests(unittest.TestCase):
         self.app["Entitlements"]["com.apple.security.application-groups"] = []
         with self.assertRaises(ValueError): module.validate_proxy_profiles(self.app, self.extension, self.now)
 
+    def test_share_extension_requires_only_its_own_id_group_and_matching_signing(self):
+        share = self.profile("me.stackli.hako.ShareExtension")
+        share["Entitlements"].pop("com.apple.developer.networking.networkextension")
+        share["Entitlements"].pop("com.apple.developer.networking.wifi-info")
+        module.validate_share_profile(self.app, share, self.now)
+        for key, value in (("application-identifier", "TEAM.me.stackli.hako"),
+                           ("com.apple.security.application-groups", []), ("get-task-allow", True)):
+            candidate = copy.deepcopy(share)
+            candidate["Entitlements"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                module.validate_share_profile(self.app, candidate, self.now)
+
 if __name__ == "__main__": unittest.main()

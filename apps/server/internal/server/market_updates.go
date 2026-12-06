@@ -406,7 +406,7 @@ func (s *Server) writeMarketQuotes(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	total := 0
 	changed := false
-	sharedFXFrom := ""
+	var marketImpact investmentMarketImpact
 	for _, item := range input.Items {
 		result := marketUpdateResult{TargetID: item.TargetID, Status: "rejected"}
 		target, valid := s.parseMarketTarget(c, item.TargetID, now)
@@ -506,9 +506,9 @@ func (s *Server) writeMarketQuotes(w http.ResponseWriter, r *http.Request) {
 			if target.Kind == "fx" && finalInvestmentFX(previous) {
 				continue
 			}
-			dateColumn, timeColumn := "valuation_date", "closed_at_utc"
+			timeColumn := "closed_at_utc"
 			if target.Kind == "fx" {
-				dateColumn, timeColumn = "rate_date", "available_at_utc"
+				timeColumn = "available_at_utc"
 			}
 			oldTime, oldErr := time.Parse(time.RFC3339Nano, previous[timeColumn])
 			newTime, _ := time.Parse(time.RFC3339Nano, row[timeColumn])
@@ -524,12 +524,7 @@ func (s *Server) writeMarketQuotes(w http.ResponseWriter, r *http.Request) {
 			}
 			changed = true
 			result.Count++
-			if sharedFXFrom == "" || row[dateColumn] < sharedFXFrom {
-				sharedFXFrom = row[dateColumn]
-			}
-			if !dirty.Valid || row[dateColumn] < dirty.String {
-				dirty = sql.NullString{String: row[dateColumn], Valid: true}
-			}
+			marketImpact.record(table.name, previous, row)
 		}
 		result.Status = "unchanged"
 		if result.Count > 0 {
@@ -553,7 +548,10 @@ func (s *Server) writeMarketQuotes(w http.ResponseWriter, r *http.Request) {
 		results = append(results, result)
 	}
 	if changed {
-		if sharedFXFrom != "" {
+		if sharedFXFrom := marketImpact.from; sharedFXFrom != "" {
+			if !dirty.Valid || sharedFXFrom < dirty.String {
+				dirty = sql.NullString{String: sharedFXFrom, Valid: true}
+			}
 			if err = invalidateSharedFX(r.Context(), tx, book, sharedFXFrom); err != nil {
 				reject(w, 503, "storage_unavailable")
 				return
@@ -569,6 +567,7 @@ func (s *Server) writeMarketQuotes(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "storage_unavailable")
 		return
 	}
+	marketImpact.log("collector", revision)
 	if len(completed) > 0 {
 		if err = s.store.update(func(st *state) error {
 			if st.MarketCoverage == nil {

@@ -32,6 +32,9 @@ struct WorkshopConversationView: View {
     @State private var visibleTranscriptIDs: Set<String> = []
     @State private var collapsedPlanIDs: Set<String> = []
     @State private var expandedFloatingPlanID: String?
+    @State private var planTopPositions: [String: CGFloat] = [:]
+    @State private var transcriptVisibleTop: CGFloat?
+    @State private var contextPanelHeight: CGFloat = 0
     @State private var collapsedAgentGroups: Set<String> = []
     @State private var expandedAgentRows: Set<String> = []
     @State private var expandedFloatingAgentID: String?
@@ -80,10 +83,11 @@ struct WorkshopConversationView: View {
     private var floatingExecutionPlan: WorkshopExecutionPlan? {
         guard let plan = activeExecutionPlan else { return nil }
         let groups = conversation.presentation.groups
-        guard let index = groups.firstIndex(where: { $0.entries.contains(where: { $0.id == plan.id }) }),
-              !visibleTranscriptIDs.contains(groups[index].id),
-              let firstVisible = groups.firstIndex(where: { visibleTranscriptIDs.contains($0.id) }),
-              index < firstVisible else { return nil }
+        guard let index = groups.firstIndex(where: { $0.entries.contains(where: { $0.id == plan.id }) }) else { return nil }
+        let visibleTop = transcriptVisibleTop.map { Double($0 + (showingContextUsage ? contextPanelHeight : 0)) }
+        guard WorkshopExecutionPlan.shouldFloat(cardTop: planTopPositions[plan.id].map(Double.init), visibleTop: visibleTop,
+            cardIndex: index, firstVisibleIndex: groups.firstIndex(where: { visibleTranscriptIDs.contains($0.id) }),
+            cardVisible: visibleTranscriptIDs.contains(groups[index].id)) else { return nil }
         return plan
     }
 
@@ -125,6 +129,7 @@ struct WorkshopConversationView: View {
                             .overlay(alignment: .bottom) { Divider() }
                             .shadow(color: .black.opacity(0.08), radius: 8, y: 4)
                             .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contextPanelHeight = $0 }
                       }
                       if let floatingPlan = floatingExecutionPlan {
                           WorkshopExecutionPlanCard(plan: floatingPlan,
@@ -370,6 +375,7 @@ struct WorkshopConversationView: View {
             }
             .scrollTargetLayout()
             .padding(.horizontal, 20).padding(.top, 20)
+            .coordinateSpace(name: "workshop-transcript-content")
             .environment(\.openURL, OpenURLAction { url in
                 if url.absoluteString == UIApplication.openSettingsURLString { return .systemAction }
                 if let link = WorkshopProjectLink(url: url, projectPath: conversation.cwd) {
@@ -408,6 +414,11 @@ struct WorkshopConversationView: View {
             // the stable final row rather than LazyVStack's estimated height.
             scrollPosition = ScrollPosition(edge: .bottom)
             alignLatestMessage()
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.minY } action: { _, top in
+            // Keep this independent of the scroll-following flags, which can
+            // remain equal while the user scrolls through older messages.
+            transcriptVisibleTop = top
         }
         .onScrollGeometryChange(for: ConversationScrollFollowing.Layout.self) { geometry in
             ConversationScrollFollowing.Layout(contentHeight: geometry.contentSize.height,
@@ -581,6 +592,9 @@ struct WorkshopConversationView: View {
             WorkshopExecutionPlanCard(plan: WorkshopExecutionPlan(entry: entry),
                 expanded: Binding(get: { !collapsedPlanIDs.contains(entry.id) },
                     set: { if $0 { collapsedPlanIDs.remove(entry.id) } else { collapsedPlanIDs.insert(entry.id) } }), floating: false)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("workshop-transcript-content")).minY } action: {
+                    planTopPositions[entry.id] = $0
+                }
         } else if entry.kind == "plan", entry.plan != nil {
             EmptyView()
         } else if entry.kind == "notice" {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -33,7 +34,10 @@ internal sealed class LocalRpcLog
                 kind = Identifier(request?.Kind), method = Identifier(request?.Method), active, streams,
                 availableWorkers, busyWorkers = maxWorkers - availableWorkers, availableIo,
                 pendingWork = ThreadPool.PendingWorkItemCount,
-                exceptionType = error?.GetType().Name, hResult = error?.HResult
+                exceptionType = error?.GetType().Name, hResult = error?.HResult,
+                innerTypes = error is AggregateException aggregate
+                    ? aggregate.Flatten().InnerExceptions.Take(16).Select(inner => inner.GetType().Name).ToArray()
+                    : error?.InnerException is { } innerError ? new[] { innerError.GetType().Name } : null
             });
             lock (gate)
             {

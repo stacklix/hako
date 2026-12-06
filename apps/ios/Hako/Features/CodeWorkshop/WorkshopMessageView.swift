@@ -348,6 +348,35 @@ private struct WorkshopCodeSnippet: View {
     }
 }
 
+private struct WorkshopPhotoLayout: Layout {
+    private let spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = frames(width: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, frame) in frames(width: bounds.width, subviews: subviews).enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        return subviews.map { view in
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0; y += rowHeight + spacing; rowHeight = 0
+            }
+            let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            x += size.width + spacing; rowHeight = max(rowHeight, size.height)
+            return frame
+        }
+    }
+}
+
 struct WorkshopUserMessage: View {
     let entry: WorkshopEntry
     let threadId: String?
@@ -378,8 +407,7 @@ struct WorkshopUserMessage: View {
                     .accessibilityHint("双击复制整条消息，长按可选择文本")
             }
             if photos.count > 1 {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 140), spacing: 10, alignment: .topLeading)],
-                          alignment: .leading, spacing: 10) {
+                WorkshopPhotoLayout {
                     ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
                         thumbnail(photo, index: index)
                     }
@@ -400,10 +428,17 @@ struct WorkshopUserMessage: View {
     @ViewBuilder private func thumbnail(_ photo: WorkshopPhoto, index: Int) -> some View {
         if let image = UIImage(data: photo.data) {
             Button { selected = photo } label: {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .frame(maxWidth: photos.count > 1 ? 140 : entry.role == "assistant" ? .infinity : 220,
-                           maxHeight: photos.count > 1 ? 180 : entry.role == "assistant" ? 440 : 180,
-                           alignment: .topLeading)
+                if photos.count > 1 {
+                    // Fit the visible image, rather than reserving a wide grid
+                    // cell around a narrow portrait screenshot.
+                    let scale = min(140 / max(image.size.width, 1), 180 / max(image.size.height, 1))
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(width: image.size.width * scale, height: image.size.height * scale)
+                } else {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxWidth: entry.role == "assistant" ? .infinity : 220,
+                               maxHeight: entry.role == "assistant" ? 440 : 180, alignment: .topLeading)
+                }
             }.buttonStyle(.plain)
                 .accessibilityLabel("查看第 \(index + 1) 张图片，共 \(photos.count) 张")
                 .accessibilityHint(photos.count > 1 ? "打开后可左右滑动查看其他图片" : "打开图片预览")

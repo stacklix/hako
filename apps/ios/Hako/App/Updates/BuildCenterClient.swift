@@ -39,26 +39,107 @@ struct BuildCenterSourceState: Sendable {
     }
 }
 
+struct BuildCenterNotificationDestination: Sendable {
+    let application: BuildCenterApplication
+    let task: ServiceBuildTask
+}
+
+struct BuildServiceSubmission: Decodable, Sendable {
+    let bundleId: String
+    let task: ServiceBuildTask
+}
+
+struct BuildServiceSubmissionFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 struct BuildCenterClient {
     var session: URLSession = HTTPTransport.shared
     var token = ""
+    var waitForNotificationRefresh: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
+    var waitForStatusRefresh: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
 
-    func notificationApplication(_ notice: BuildCenterNotice, applications: [BuildCenterApplication],
-                                 connection: BuildServiceConnection, preferLocal: Bool) async throws -> BuildCenterApplication {
+    func submit(_ application: BuildCenterApplication, summary: String, requestID: UUID,
+                connection: BuildServiceConnection, serviceToken: String = "") async throws -> BuildServiceSubmission {
+        guard application.serviceEnabled, connection.isConfigured,
+              let endpoint = connection.buildTriggerURL else {
+            throw BuildServiceSubmissionFailure(message: "请先在构建服务中配置构建触发地址。")
+        }
+        let summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !summary.isEmpty, summary.utf16.count <= 300 else {
+            throw BuildServiceSubmissionFailure(message: "请填写不超过 300 字的本次变更摘要。")
+        }
+        struct Request: Encodable { let bundleId: String; let summary: String }
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 150)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(Request(bundleId: application.bundleID, summary: summary))
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(requestID.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
+        if !serviceToken.isEmpty {
+            guard !serviceToken.contains(where: { $0.isWhitespace || $0.isNewline }) else {
+                throw BuildServiceSubmissionFailure(message: "构建服务 Token 不能包含空白字符。")
+            }
+            request.setValue("Bearer " + serviceToken, forHTTPHeaderField: "Authorization")
+        }
+        let data: Data
+        let response: URLResponse
+        do { (data, response) = try await HTTPTransport.data(for: request, using: session, secrets: serviceToken.isEmpty ? [] : [serviceToken]) }
+        catch { throw BuildServiceSubmissionFailure(message: "提交结果未确认，请先刷新构建记录后再重试。") }
+        guard let response = response as? HTTPURLResponse else {
+            throw BuildServiceSubmissionFailure(message: "提交结果未确认，请先刷新构建记录。")
+        }
+        guard [200, 202].contains(response.statusCode) else {
+            let message: String
+            switch response.statusCode {
+            case 401, 403: message = "构建服务拒绝了请求，请检查构建服务 Token 和构建权限。"
+            case 404, 405: message = "构建触发接口不可用，请检查配置的完整地址。"
+            case 409: message = "此应用已有进行中的构建，请刷新构建记录。"
+            case 429: message = "构建请求过于频繁，请稍后重试。"
+            default: message = "构建服务未确认提交（HTTP \(response.statusCode)），请先刷新构建记录。"
+            }
+            throw BuildServiceSubmissionFailure(message: message)
+        }
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        guard let result = try? decoder.decode(BuildServiceSubmission.self, from: data),
+              result.bundleId == application.bundleID,
+              !result.task.id.isEmpty, ["queued", "running", "stalled", "succeeded", "failed", "cancelled", "interrupted"].contains(result.task.state),
+              result.task.summary == summary else {
+            throw BuildServiceSubmissionFailure(message: "提交结果未确认，服务返回的任务信息不匹配，请刷新构建记录。")
+        }
+        return result
+    }
+
+    func notificationDestination(_ notice: BuildCenterNotice, applications: [BuildCenterApplication],
+                                 connection: BuildServiceConnection, preferLocal: Bool) async throws -> BuildCenterNotificationDestination {
         guard connection.isConfigured else { throw HakoError(message: "请先在应用与来源中配置构建服务。") }
         let app = applications.first { $0.serviceEnabled && $0.serviceAppID == notice.appID } ?? notice.application
         guard notice.bundleID.isEmpty || notice.bundleID == app.bundleID else {
             throw HakoError(message: "通知中的应用身份与已配置应用不一致。")
         }
-        let snapshot: ServiceBuildSnapshot
-        do {
-            snapshot = try await local(app, connection: connection, preferLocal: preferLocal)
-        } catch is CancellationError { throw CancellationError() }
-        catch { throw HakoError(message: "暂时无法核实通知来源，请检查构建服务连接后重新打开通知。") }
-        guard (snapshot.active + snapshot.history).contains(where: { $0.id == notice.taskID }) else {
-            throw HakoError(message: "未在已配置的构建服务中找到这条任务，可能已过期或来自其他服务。")
+        let startedAt = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970))
+        var initialUpdate: Date?
+        for attempt in 0..<3 {
+            try Task.checkCancellation()
+            let snapshot: ServiceBuildSnapshot
+            do { snapshot = try await local(app, connection: connection, preferLocal: preferLocal) }
+            catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
+                throw HakoError(message: "暂时无法获取最新构建状态，请检查构建服务连接后重试。")
+            }
+            try Task.checkCancellation()
+            if let task = (snapshot.active + snapshot.history).first(where: { $0.id == notice.taskID }) {
+                return BuildCenterNotificationDestination(application: app, task: task)
+            }
+            if let initialUpdate, !snapshot.isStale, snapshot.updatedAt > initialUpdate, snapshot.updatedAt >= startedAt {
+                throw HakoError(message: "刷新后的最近构建记录未包含这条任务，可能已超出最近记录范围。")
+            }
+            if initialUpdate == nil { initialUpdate = snapshot.updatedAt }
+            if attempt < 2 { try await waitForNotificationRefresh() }
         }
-        return app
+        throw HakoError(message: "构建状态尚未更新，暂时无法确认这条任务。请稍后重新检查。")
     }
 
     func json<T: Decodable>(_ url: URL, timeout: TimeInterval = 12) async throws -> T {
@@ -123,7 +204,17 @@ struct BuildCenterClient {
                              previous: BuildCenterSourceState, connection: BuildServiceConnection, preferLocal: Bool) async -> BuildCenterSourceState {
         var state = previous
         do {
-            if source == .service { state.local = try await local(app, connection: connection, preferLocal: preferLocal) }
+            if source == .service {
+                // A service can return its cached snapshot while refreshing in the background.
+                // Give that refresh a bounded chance to finish before the normal polling interval.
+                for attempt in 0..<3 {
+                    try Task.checkCancellation()
+                    let snapshot = try await local(app, connection: connection, preferLocal: preferLocal)
+                    state.local = snapshot
+                    if !snapshot.isStale || attempt == 2 { break }
+                    try await waitForStatusRefresh()
+                }
+            }
             else {
                 state.githubBuilds = await withTaskGroup(of: BuildCenterGitHubState.self) { group in
                     for workflow in app.githubWorkflows {
@@ -131,7 +222,23 @@ struct BuildCenterClient {
                         group.addTask {
                             var result = cached ?? BuildCenterGitHubState(workflow: workflow)
                             do {
-                                result.runs = try await github(app, workflow: workflow.file).runs()
+                                let client = try github(app, workflow: workflow.file)
+                                var runs = try await client.runs()
+                                if let latest = runs.first, latest.status == "completed", latest.conclusion == "success" {
+                                    if let known = cached?.runs?.first(where: { $0.id == latest.id && $0.runAttempt == latest.runAttempt }),
+                                       let completedAt = known.completedAt {
+                                        runs[0].completedAt = completedAt
+                                    } else {
+                                        do {
+                                            let jobs = try await client.jobs(for: latest)
+                                            if !jobs.isEmpty, jobs.allSatisfy({ $0.status == "completed" && ($0.completedAt != nil || $0.conclusion == "skipped") }) {
+                                                runs[0].completedAt = jobs.compactMap(\.completedAt).max()
+                                            }
+                                        } catch is CancellationError { throw CancellationError() }
+                                        catch { /* Completion metadata must not hide a successfully read build status. */ }
+                                    }
+                                }
+                                result.runs = runs
                                 result.error = nil; result.checkedAt = .now
                             } catch is CancellationError { return result }
                             catch { result.error = "无法更新 \(workflow.name) 构建进度，已保留上次记录。请检查网络或 GitHub 权限。" }

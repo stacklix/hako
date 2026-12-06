@@ -92,7 +92,11 @@ extension InvestmentBook {
         var dates: [Date] = []
         var date = start
         while date <= today, !Task.isCancelled { dates.append(date); date = Self.addDays(1, to: date) }
-        dates.removeAll { $0 >= Self.day() && dailySnapshots?.values[$0] == nil }
+        dates.removeAll { date in
+            guard date >= Self.day() else { return false }
+            if let target { return dailySnapshots?.accountValues?[target.id]?[date]?.holdings == nil }
+            return dailySnapshots?.values[date] == nil
+        }
         var scoped = self
         if let target { scoped.accounts = [target] }
         let accountStarts = scoped.accounts.map(\.earliest)
@@ -143,7 +147,8 @@ extension InvestmentBook {
                     invested += net
                     let flow = previousPositionNet[key].map { net - $0 } ?? 0
                     previousPositionNet[key] = net
-                    let value = self.asset(id).flatMap { scoped.positionValue(position, asset: $0, on: day, requiresDailyPrices: true) }
+                    let pricing = day >= Self.day() ? scoped.closingValuationBook(on: day) : scoped
+                    let value = self.asset(id).flatMap { pricing.positionValue(position, asset: $0, on: day, requiresDailyPrices: true) }
                     categorySamples[key, default: []].append(.init(day: day, value: value, gain: value.map { $0 - net }, flow: flow))
                 }
                 let net = ledger.flows - invested
@@ -178,8 +183,9 @@ extension InvestmentBook {
     private func performanceConvert(_ amount: Decimal, from source: InvestmentCurrency, to destination: InvestmentCurrency,
                                     on day: Date, today: Date) -> Decimal? {
         if amount == 0 || source == destination { return amount }
-        guard let sourceRate = rateToCNY(source, on: day, requiresDailyPrice: true),
-              let destinationRate = rateToCNY(destination, on: day, requiresDailyPrice: true) else { return nil }
+        let pricing = day >= Self.day() ? closingValuationBook(on: day) : self
+        guard let sourceRate = pricing.rateToCNY(source, on: day, requiresDailyPrice: true),
+              let destinationRate = pricing.rateToCNY(destination, on: day, requiresDailyPrice: true) else { return nil }
         return amount * sourceRate / destinationRate
     }
 }

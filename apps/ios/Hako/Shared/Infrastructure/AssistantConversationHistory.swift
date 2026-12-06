@@ -60,6 +60,13 @@ actor AssistantConversationHistory {
         }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// Import a completed share conversation without replacing the active thread or its draft.
+    func importShared(_ snapshot: Snapshot, current: URL) throws {
+        let target = folder(snapshot.entry.id, current: current)
+        try write(snapshot, to: target.appendingPathComponent("snapshot.plist"))
+        try write(snapshot.entry, to: target.appendingPathComponent("metadata.plist"))
+    }
+
     func load(_ id: UUID, current: URL) throws -> Snapshot {
         guard let snapshot = try read(Snapshot.self, from: folder(id, current: current).appendingPathComponent("snapshot.plist")),
               snapshot.entry.id == id else { throw CocoaError(.coderReadCorrupt) }

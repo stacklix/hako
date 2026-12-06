@@ -121,8 +121,13 @@ struct LanguageModelProfiles: Codable {
         return profiles
     }
 
+    @MainActor
     private func persist(using storage: any SecretStorage) throws {
         try storage.save(JSONEncoder().encode(self), account: Self.account, accessibility: .whenUnlocked)
+        #if os(iOS) && !HAKO_SHARE_EXTENSION
+        do { try HakoShareBridge.publishModel(self) }
+        catch { HakoLog.record(.hako, .warning, "分享扩展模型配置尚未同步", detail: "主应用配置已保存，下次打开 Hako 时重试同步。") }
+        #endif
     }
 }
 

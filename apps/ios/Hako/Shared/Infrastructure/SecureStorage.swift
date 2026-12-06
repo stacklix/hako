@@ -45,7 +45,7 @@ enum SecureStorage {
 
     // Device identities and server sessions deliberately remain device-bound.
     static let synchronizedServices: Set<String> = [
-        "me.stackli.hako.github", "me.stackli.hako.language-model", "me.stackli.hako.headplane",
+        "me.stackli.hako.github", "me.stackli.hako.build-service", "me.stackli.hako.language-model", "me.stackli.hako.headplane",
         "me.stackli.hako.qinglong", "me.stackli.hako.arcane", "me.stackli.hako.ecs",
         "me.stackli.hako.devices.ssh", "me.stackli.hako.investment", "me.stackli.hako.commands", "me.stackli.hako.crypto",
         "me.stackli.hako.devices.ssh.connections",

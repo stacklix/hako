@@ -70,12 +70,13 @@ struct VLogsOperation: Sendable {
         request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
         return request
     }
-    func rows(query: String, window: VLogsWindow, limit: Int, offset: Int = 0) async throws -> [[String: String]] {
+    func rows(query: String, window: VLogsWindow?, limit: Int, offset: Int = 0) async throws -> [[String: String]] {
         guard (1...10_001).contains(limit), (0...10_000).contains(offset), limit <= 10_001 - offset else { throw VLogsFailure(message: "查询条数无效。") }
         // The query API has no offset argument. Fetch a bounded prefix without
         // changing the user's pipes or ordering, then take the requested page.
-        let request = try request(parameters: ["query": query, "start": VLogsFormat.timestamp(window.start),
-            "end": VLogsFormat.timestamp(window.end), "limit": String(limit + offset), "timeout": "30s"])
+        var parameters = ["query": query, "limit": String(limit + offset), "timeout": "30s"]
+        if let window { parameters["start"] = VLogsFormat.timestamp(window.start); parameters["end"] = VLogsFormat.timestamp(window.end) }
+        let request = try request(parameters: parameters)
         do {
             let result = try await HTTPTransport.metadataOnly.withValue(true) {
                 try await HTTPTransport.logSource.withValue(.victoriaLogs) {
@@ -124,10 +125,10 @@ struct VLogsOperation: Sendable {
             return VLogsFacet(value: row[field] ?? "", count: count)
         }.sorted { $0.count == $1.count ? $0.value < $1.value : $0.count > $1.count }
     }
-    func groups(query: String, window: VLogsWindow) async throws -> [VLogsGroup] {
+    func groups(query: String, window: VLogsWindow, grouping: VLogsGrouping = VLogsGrouping()) async throws -> [VLogsGroup] {
         let values = try await rows(query: query + " | stats by (server, service, request.host) count() as hits", window: window, limit: 10_001)
         guard values.count < 10_001 else { throw VLogsFailure(message: "分组超过 10000 项，请缩小时间范围后刷新。") }
-        return try VLogsGroup.grouped(values)
+        return try VLogsGroup.grouped(values, grouping: grouping)
     }
     func tail(query: VLogsQuery, receive: @escaping @Sendable (VLogsRecord) async throws -> Void) async throws {
         let request = try request("tail", parameters: ["query": try query.validatedExpression(), "start_offset": "0s", "refresh_interval": "2s"])

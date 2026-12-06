@@ -54,10 +54,12 @@ final class InvestmentStore: ObservableObject {
     private let updatePipeline = InvestmentUpdatePipeline()
     private let automaticRefreshHistory = InvestmentAutomaticRefreshHistory()
     private var forceLatestRequested = false
-    private var updateStatusOwner: UUID?
+    @Published private var updateStatusOwner: UUID?
     private lazy var updateProgress = InvestmentRefreshProgress { [weak self] in self?.snapshotUpdateStatus = $0 }
     @Published private(set) var snapshotUpdateStatus: InvestmentRefreshStatus?
     @Published private(set) var snapshotWriteRunning = false
+    @Published private(set) var snapshotCalculationRunning = false
+    var updateRunning: Bool { updateStatusOwner != nil || loading || refreshing || saving || snapshotWriteRunning }
     private var cryptoCatalog: (loadedAt: Date, entries: [InvestmentAsset])?
     private var cryptoCatalogRequest: Task<[InvestmentAsset], Error>?
     private var selectedInstruments: [String: InvestmentAsset] = [:]
@@ -150,6 +152,12 @@ final class InvestmentStore: ObservableObject {
             guard context == authentication.requestContext else { throw CancellationError() }
             let state = try await Task.detached { try JSONDecoder().decode(InvestmentServerState.self, from: data) }.value
             HakoExecutionDiagnostics.record("服务端账本状态", detail: "版本 \(state.revision)，代次 \(state.generation)；快照截止 \(state.through ?? "无")；待重算起点 \(state.dirtyFrom ?? "无")。总快照 \(state.tables["investment_daily_snapshots"]?.count ?? 0) 条，账户快照 \(state.tables["investment_account_daily_snapshots"]?.count ?? 0) 条。")
+            if let dirty = state.dirtyFrom.flatMap(records.day.date(from:)), dirty < InvestmentBook.day(),
+               serverState?.revision != state.revision || serverState?.dirtyFrom != state.dirtyFrom {
+                HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照失效"), detail:
+                    "发现服务端已有的历史待重算标记；读取不会导致失效。\n读取前：" + (serverState?.snapshotLogSummary ?? "尚未读取账本。")
+                    + "\n读取后：" + state.snapshotLogSummary + "\n具体写入来源需结合快照提交／确认记录或服务端 investment_snapshot_invalidated 日志。")
+            }
             if !loaded || (serverState?.generation != state.generation || serverState?.revision != state.revision)
                 || quoteCalendars != (state.calendars ?? []) {
                 let decoded = try await Task.detached { try InvestmentServerRecords().decode(state) }.value
@@ -464,6 +472,11 @@ final class InvestmentStore: ObservableObject {
             body["through"] = through.map { $0 as Any } ?? NSNull()
             return body
         }
+        let submissionID = UUID().uuidString
+        let inputSummary = prepared.snapshotLogSummary
+        HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照提交"), detail:
+            "提交 ID：" + submissionID + "\n提交前：" + state.snapshotLogSummary
+            + "\n请求快照截止：\(through ?? "无")；请求待重算起点：\(dirtyFrom ?? "无")。\n" + inputSummary)
         do {
             let data = try await HakoExecutionDiagnostics.measure("提交账本变化") {
                 let bytes = try JSONSerialization.data(withJSONObject: body).count
@@ -478,6 +491,19 @@ final class InvestmentStore: ObservableObject {
             let previousState = state
             let response = try HakoExecutionDiagnostics.measure("解析服务器同步结果") {
                 try JSONDecoder().decode(InvestmentDeltaResponse.self, from: data)
+            }
+            let confirmation = "提交 ID：" + submissionID
+                + "\n输入版本：\(previousState.revision) → \(response.revision)；代次：\(previousState.generation) → \(response.generation)。"
+                + "\n服务端快照截止：\(response.through ?? "无")；待重算起点：\(response.dirtyFrom ?? "无")；需要重新同步：\(response.reloadRequired ? "是" : "否")。"
+            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照确认"), detail: confirmation)
+            if includeInputs, let dirty = response.dirtyFrom.flatMap(records.day.date(from:)), dirty < InvestmentBook.day(),
+               response.revision != previousState.revision || response.dirtyFrom != previousState.dirtyFrom {
+                HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照失效"), detail:
+                    confirmation + "\n" + (response.reloadRequired
+                        ? "检测到并发输入版本，不能仅归因于本次提交；需对照服务端失效日志。"
+                        : response.dirtyFrom == previousState.dirtyFrom
+                            ? "待重算标记在提交前已存在，本次确认后仍保留；不能仅凭版本增加判断本次新增了失效范围。"
+                            : "本次输入提交确认后，待重算起点发生变化；请对照提交前后日期与输入字段。") + "\n" + inputSummary)
             }
             if response.reloadRequired {
                 let marketOnly = !prepared.delta.isEmpty && prepared.delta.keys.allSatisfy {
@@ -524,6 +550,8 @@ final class InvestmentStore: ObservableObject {
             serverState = state
             await persistCache(state, scope: dataCacheScope)
         } catch let error as ServerHTTPError where error.status == 409 {
+            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照提交冲突"), state: .failed,
+                detail: "提交 ID：" + submissionID + "\n" + state.snapshotLogSummary + "\n" + HakoExecutionDiagnostics.failure(error))
             HakoExecutionDiagnostics.record("账本提交冲突", state: .failed,
                 detail: "POST \(Self.bookPath)/changes；HTTP \(error.status)；错误码 \(error.code)。将重新读取服务端账本。")
             saving = false
@@ -531,8 +559,12 @@ final class InvestmentStore: ObservableObject {
             let refreshed = serverState?.generation != state.generation
             throw InvestmentError.invalid(refreshed ? "账本已重新读取。请核对后再保存。" : "账本版本已变更，请重新读取后再保存。")
         } catch is CancellationError {
+            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照提交取消"), state: .cancelled,
+                detail: "提交 ID：" + submissionID + "\n" + state.snapshotLogSummary + "\n请求已取消，不能据此认定服务端已保存或未保存。")
             throw CancellationError()
         } catch {
+            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照提交失败"), state: .failed,
+                detail: "提交 ID：" + submissionID + "\n" + state.snapshotLogSummary + "\n" + HakoExecutionDiagnostics.failure(error))
             if let failure = error as? ServerHTTPError {
                 HakoExecutionDiagnostics.record("账本提交失败", state: .failed,
                     detail: "POST \(Self.bookPath)/changes；HTTP \(failure.status)；错误码 \(failure.code)。")
@@ -547,6 +579,8 @@ final class InvestmentStore: ObservableObject {
                    }
                    return InvestmentServerRecords.ordered(saved) == rows
                }) {
+                HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照确认"), detail:
+                    "提交 ID：" + submissionID + "\n响应未完整收到；重新读取服务端后已核对提交结果。\n" + confirmed.snapshotLogSummary)
                 return
             }
             throw error
@@ -573,15 +607,18 @@ final class InvestmentStore: ObservableObject {
         return report
     }
 
-    func saveDailySnapshots(rebuild: Bool = false) async throws -> InvestmentDailySnapshotReport {
-        try await InvestmentDiagnostics.run("计算并保存日终快照") {
-            let report = try await saveSnapshots(rebuild: rebuild)
-            HakoExecutionDiagnostics.record("日终快照保存结果", detail: report.message + "\n截止日期：" + records.day.string(from: report.day))
+    func saveDailySnapshots(rebuild: Bool = false, includingClosedToday: Bool = false) async throws -> InvestmentDailySnapshotReport {
+        try await InvestmentDiagnostics.run(InvestmentDiagnostics.snapshotTitle("快照补算")) {
+            let report = try await saveSnapshots(rebuild: rebuild, includingClosedToday: includingClosedToday)
+            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("补算结果"), detail:
+                report.message + "\n截止日期：" + records.day.string(from: report.day)
+                + "\n" + (serverState?.snapshotLogSummary ?? "无已确认服务端状态。")
+                + (report.failureMessage.map { "\n仍有缺口：" + $0 } ?? "\n本次检查范围内估值完整。"))
             return report
         }
     }
 
-    private func saveSnapshots(rebuild: Bool) async throws -> InvestmentDailySnapshotReport {
+    private func saveSnapshots(rebuild: Bool, includingClosedToday: Bool) async throws -> InvestmentDailySnapshotReport {
         while snapshotWriteRunning { try await Task.sleep(for: .milliseconds(50)) }
         try Task.checkCancellation()
         snapshotWriteRunning = true
@@ -590,20 +627,24 @@ final class InvestmentStore: ObservableObject {
         while saving || loading { try await Task.sleep(for: .milliseconds(50)) }
         try checkWritable()
         let resetVersion = ledgerRevision
-        let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
+        let end = InvestmentBook.addDays(includingClosedToday ? 0 : -1, to: InvestmentBook.day())
         guard let initial = serverState else { throw InvestmentError.invalid("请先读取服务端投资账本。") }
         guard let start = book.snapshotBatchStart(state: initial, through: end, rebuild: rebuild) else {
+            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照跳过"), detail:
+                "没有需要计算的日期；检查至 " + records.day.string(from: end) + "。\n" + initial.snapshotLogSummary)
             var report = book.dailySnapshotReport(through: end)
             report.noUpdateNeeded = true
             return report
         }
+        snapshotCalculationRunning = true
+        defer { snapshotCalculationRunning = false }
         let oldLast = InvestmentServerRecords.snapshotTables.flatMap { initial.tables[$0] ?? [] }
             .compactMap { $0["snapshot_date"].flatMap(records.day.date(from:)) }.max()
         let processingEnd = rebuild || book.earliest == nil ? max(end, oldLast ?? end) : end
         let inputRevision = initial.revision
         var expectedGeneration = initial.generation
         var cursor = start
-        HakoExecutionDiagnostics.record("检查日终快照", detail: "按账户和月份分别保存；计算至 \(records.day.string(from: end))；从 \(records.day.string(from: start)) 继续；现存截止 \(initial.through ?? "无")；待重算起点 \(initial.dirtyFrom ?? "无")；输入版本 \(inputRevision)。")
+        HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("补算开始"), detail: "按账户和月份分别保存；计算至 \(records.day.string(from: end))；从 \(records.day.string(from: start)) 继续；现存截止 \(initial.through ?? "无")；待重算起点 \(initial.dirtyFrom ?? "无")；输入版本 \(inputRevision)；方式：\(rebuild ? "手动全历史重算" : "增量补算")。")
         while cursor <= processingEnd {
             while saving || loading { try await Task.sleep(for: .milliseconds(50)) }
             try Task.checkCancellation()
@@ -682,7 +723,7 @@ final class InvestmentStore: ObservableObject {
     private func computeSnapshots(_ source: InvestmentBook, through end: Date, rebuild: Bool) async throws -> InvestmentBook {
         let worker = Task.detached(priority: .utility) {
             var result = source
-            if let snapshots = source.makeDailySnapshots(through: end, rebuild: rebuild) { result.dailySnapshots = snapshots }
+            if let snapshots = source.makeClosingSnapshots(through: end, rebuild: rebuild, now: .now) { result.dailySnapshots = snapshots }
             if source.earliest == nil { result.dailySnapshots = nil }
             return result
         }
@@ -692,8 +733,8 @@ final class InvestmentStore: ObservableObject {
     }
 
     private func scheduleDailySnapshots() {
-        let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
-        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil else { return }
+        let end = InvestmentBook.day()
+        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil || book.needsClosingSnapshotUpdate(now: .now) else { return }
         Task { [weak self] in await self?.refreshIfNeeded() }
     }
 
@@ -896,6 +937,8 @@ final class InvestmentStore: ObservableObject {
         guard book.plans.contains(where: { $0.enabled && $0.nextDay <= end }) else { return }
         var preview = book
         guard preview.runPlans(through: end) else { return }
+        let progressItem = updateProgress.begin("到期计划")
+        defer { updateProgress.end(progressItem) }
         try await update(scheduleSnapshots: scheduleSnapshots) {
             $0.runPlans(through: end)
         }
@@ -953,11 +996,13 @@ final class InvestmentStore: ObservableObject {
 
     private func reuseRecentAutomaticUpdate() async throws -> Bool {
         guard loaded, !cacheWasCleared, let state = serverState,
-              automaticRefreshHistory.isRecent(scope: dataCacheScope, revision: state.revision) else { return false }
+              automaticRefreshHistory.isRecent(scope: dataCacheScope, revision: state.revision),
+              !book.needsClosingSnapshotUpdate(now: .now) else { return false }
         // Midnight may change the local display date during the cooldown. This
         // only rebuilds the presentation, without history checks or API calls.
         if presentation.day != InvestmentBook.day() { try await publish(book, context: serverContext) }
-        HakoExecutionDiagnostics.record("复用投资更新记录", detail: "最近一次更新流程已在 5 分钟内完成，跳过自动历史检查和最新报价更新；下拉刷新可立即更新。")
+        HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照跳过"), detail:
+            "最近一次更新流程已在 5 分钟内完成，跳过自动历史检查和最新报价更新；下拉刷新可立即更新。\n" + state.snapshotLogSummary)
         return true
     }
 
@@ -968,6 +1013,7 @@ final class InvestmentStore: ObservableObject {
             if updateStatusOwner == statusOwner { updateProgress.setStage(nil); updateStatusOwner = nil }
         }
         var failures: [String] = []
+        var snapshotAttemptRevision: Int64?
         do {
             try await InvestmentUpdatePipeline.runStages(synchronize: synchronize,
                 isCurrent: { scope == self.dataCacheScope },
@@ -977,6 +1023,11 @@ final class InvestmentStore: ObservableObject {
                     failures.append(title + "：" + error.localizedDescription)
                     HakoExecutionDiagnostics.record(title, state: .failed,
                         detail: HakoExecutionDiagnostics.failure(error) + "；保留缺口并继续后续阶段。")
+                }, snapshotsChangedAfterLatest: {
+                    guard let state = self.serverState else { return false }
+                    return InvestmentUpdatePipeline.needsSnapshotFollowup(attemptedRevision: snapshotAttemptRevision,
+                        currentRevision: state.revision, dirtyFrom: state.dirtyFrom.flatMap(self.records.day.date(from:)),
+                        today: InvestmentBook.day())
                 }) { phase in
                     switch phase {
                     case .synchronize:
@@ -991,11 +1042,16 @@ final class InvestmentStore: ObservableObject {
                     case .plans:
                         try await processDuePlans(scheduleSnapshots: false)
                     case .snapshots:
-                        let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
-                        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil else { return }
+                        if let attempted = snapshotAttemptRevision, let state = self.serverState, attempted != state.revision {
+                            HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("最新价后补算"), detail:
+                                "输入版本 \(attempted) → \(state.revision)；待重算起点 \(state.dirtyFrom ?? "无")。仅保存失效区间，不重复请求行情。")
+                        }
+                        snapshotAttemptRevision = self.serverState?.revision
+                        let end = InvestmentBook.day()
+                        guard book.needsDailySnapshots(through: end) || serverState?.dirtyFrom != nil || book.needsClosingSnapshotUpdate(now: .now) else { return }
                         let key = "snapshots|\(serverState?.revision ?? -1)|\(end.timeIntervalSince1970)"
                         guard attempts.begin(key) else { return }
-                        do { _ = try await saveDailySnapshots() }
+                        do { _ = try await saveDailySnapshots(includingClosedToday: true) }
                         catch { snapshotSaveError = error.localizedDescription; throw error }
                     case .latest:
                         let force = forceLatestRequested
@@ -1004,6 +1060,11 @@ final class InvestmentStore: ObservableObject {
                             settlePlans: false, reuseRecentMarketCache: !force, attempts: attempts)
                         if quoteStatus.hasPrefix("部分行情不可用") { failures.append(quoteStatus) }
                     case .presentation:
+                        // Every confirmed input/snapshot write already publishes
+                        // its presentation. Only a date rollover needs another pass.
+                        guard presentation.day != InvestmentBook.day() else { return }
+                        let progressItem = updateProgress.begin("当日汇总")
+                        defer { updateProgress.end(progressItem) }
                         try await publish(book, context: serverContext)
                     }
                 }
@@ -1011,7 +1072,10 @@ final class InvestmentStore: ObservableObject {
             // Partial/unpublished history remains pending, but a drained pass
             // still counts as an attempt. Never mark queued/cancelled work fresh.
             if !Task.isCancelled, scope == dataCacheScope, lastServerReadSucceeded,
-               let state = serverState {
+               let state = serverState,
+               !InvestmentUpdatePipeline.needsSnapshotFollowup(attemptedRevision: snapshotAttemptRevision,
+                    currentRevision: state.revision, dirtyFrom: state.dirtyFrom.flatMap(records.day.date(from:)),
+                    today: InvestmentBook.day()) {
                 automaticRefreshHistory.complete(scope: scope, revision: state.revision)
             }
         } catch is CancellationError { return }
@@ -1031,15 +1095,15 @@ final class InvestmentStore: ObservableObject {
         var failure: String?
         var report: InvestmentDailySnapshotReport?
         updateProgress.setStage("计算历史快照")
-        do { report = try await saveDailySnapshots(rebuild: true) }
+        do { report = try await saveDailySnapshots(rebuild: true, includingClosedToday: true) }
         catch is CancellationError { throw CancellationError() }
         catch { failure = error.localizedDescription }
-        updateProgress.setStage("补充历史行情")
+        updateProgress.setStage(InvestmentUpdatePipeline.Stage.history.progress)
         do { try await refreshSnapshotHistory(fullHistory: true) }
         catch is CancellationError { throw CancellationError() }
         catch { failure = error.localizedDescription }
         updateProgress.setStage("计算历史快照")
-        do { report = try await saveDailySnapshots(rebuild: true) }
+        do { report = try await saveDailySnapshots(rebuild: true, includingClosedToday: true) }
         catch is CancellationError { throw CancellationError() }
         catch { failure = error.localizedDescription }
         // Historical failures must not suppress today's provisional prices.
@@ -1325,7 +1389,11 @@ final class InvestmentStore: ObservableObject {
                     }
                     let requested = (latestOnly || recent) ? [] : (assetRequests?[asset.id] ?? [sourceBook.automaticQuoteWindow(for: asset.id, through: today)])
                     for originalRange in requested {
-                        let end = asset.usesPublishedFundNAV ? min(originalRange.upperBound, asset.lastClosedMarketDay(at: now)) : originalRange.upperBound
+                        let eligible = exchangeClose || asset.kind == .fund
+                            ? asset.availableDailyQuoteDay(at: now, calendars: self.quoteCalendars) : nil
+                        if exchangeClose && eligible == nil { continue }
+                        let cutoff = eligible ?? originalRange.upperBound
+                        let end = min(originalRange.upperBound, cutoff)
                         guard originalRange.lowerBound <= end else { continue }
                         let range = originalRange.lowerBound...end
                         let requests: [ClosedRange<Date>] = HakoExecutionDiagnostics.measure("行情缓存缺口 · " + asset.displayCode, success: { (windows: [ClosedRange<Date>]) in
@@ -1336,7 +1404,7 @@ final class InvestmentStore: ObservableObject {
                             }
                             return marketCache.missingWindows(key: key, start: range.lowerBound, end: range.upperBound,
                                 today: today, observations: observations, additionalCoverage: checkedWindows,
-                                requiredClose: includeClosedMarkets ? asset.lastClosedMarketDay(at: now) : nil, publishedNAV: asset.usesPublishedFundNAV)
+                                requiredClose: includeClosedMarkets ? (exchangeClose ? eligible : asset.lastClosedMarketDay(at: now)) : nil, publishedNAV: asset.usesPublishedFundNAV)
                         }
                         for request in InvestmentHistoryRange.quoteWindows(for: requests) {
                             try checkRefresh()
@@ -1379,7 +1447,7 @@ final class InvestmentStore: ObservableObject {
                     }
                     if !snapshotRefresh, !recent,
                        provider.needsLatestQuote(for: asset, observations: observations, now: now)
-                        || (latestOnly && asset.usesEastmoneyMarketData),
+                        || (latestOnly && asset.usesEastmoneyMarketData && !exchangeClose),
                        attempts?.begin("latest|" + asset.id.uuidString) ?? true {
                         let progressItem = self.updateProgress.begin(asset.displayCode)
                         defer { self.updateProgress.end(progressItem) }
@@ -1394,7 +1462,8 @@ final class InvestmentStore: ObservableObject {
                             successfulLatestRequests += 1
                         } catch {
                             try checkRefresh()
-                            errors.append(asset.displayCode + "（最新价：" + error.localizedDescription + "）")
+                            let pendingNAV = asset.kind == .fund && asset.availableDailyQuoteDay(at: now, calendars: self.quoteCalendars) == today
+                            if !pendingNAV { errors.append(asset.displayCode + "（最新价：" + error.localizedDescription + "）") }
                         }
                     }
                     try checkRefresh()
@@ -1562,6 +1631,15 @@ final class InvestmentStore: ObservableObject {
                 apply(&draft)
                 preview(draft)
                 return failures.isEmpty
+            }
+            if !prices.isEmpty || !rates.isEmpty {
+                let targets = prices.keys.compactMap { sourceBook.asset($0)?.displayCode }.sorted()
+                HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("行情写入"), detail:
+                    "触发来源：" + (latestOnly ? "最新报价刷新" : snapshotRefresh ? "历史行情与汇率补齐" : "行情刷新")
+                    + "\n" + (serverState?.snapshotLogSummary ?? "无已确认服务端状态。")
+                    + "\n标的：" + targets.prefix(12).joined(separator: "、") + (targets.count > 12 ? "等\(targets.count)项" : "")
+                    + "；汇率：" + rates.keys.map(\.rawValue).sorted().joined(separator: "、")
+                    + "。合并后如有变化，快照提交／确认记录会列出具体日期和字段。")
             }
             do { try await update(scheduleSnapshots: scheduleSnapshots && !snapshotRefresh, apply) }
             catch {

@@ -47,6 +47,7 @@ internal static class CodeWorkshopChecks
 
     public static async Task RunAsync()
     {
+        await WorkshopBuildChecks.RunAsync();
         await RunArtifactPagingAsync(streaming: true);
         await WorkshopWorktreeChecks.RunAsync();
         WorkshopTaskProgressChecks.Run();
@@ -164,6 +165,9 @@ internal static class CodeWorkshopChecks
         var launch = CodexAppServer.WithArguments(new ProcessStartInfo("codex.exe"));
         Check(launch.ArgumentList.Contains("--enable") && launch.ArgumentList.Contains("default_mode_request_user_input"),
             "Default-mode questions must be enabled for the phone's interactive answer UI");
+        var planConfig = launch.ArgumentList.IndexOf("tools.update_plan.enabled=true");
+        Check(planConfig > 0 && launch.ArgumentList[planConfig - 1] == "--config",
+            "The structured execution checklist needs Codex's update_plan tool enabled at worker startup");
         var code = Path.Combine(directory, "Code");
         var project = Path.Combine(code, "fixture");
         Directory.CreateDirectory(Path.Combine(project, ".git"));

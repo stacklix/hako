@@ -45,10 +45,65 @@ private final class VLogsStorage: SecretStorage {
     static func main() async throws {
         try RouteTokenFixture.install(publicAddress: "https://logs.example.test/base")
         try models(); try composedFilters(); try await synchronizedSearchRequests(); try overviewModels(); try searchSnapshots(); try await overviewRequests(); try await searchTimelineRequests(); try domainGrouping(); try requestAndResponse(); try await rawQueries(); try await routing(); try await streaming(); try await privacy(); try credentials()
-        try analysisModels(); try await analysisRequests()
+        try analysisModels(); try await analysisRequests(); try mergedDomains()
+        try await agentQueries()
+        #if canImport(Combine)
+        await storeQueryLifecycle()
+        #endif
         print("VictoriaLogs: escaping, dynamic sources, counts, NDJSON, authentication, pagination window, route isolation, pinned streaming, duplicate events and storage failure checks passed")
     }
     static func requireFailure(_ operation: () throws -> Void) { do { try operation(); preconditionFailure("Expected rejection") } catch { } }
+    #if canImport(Combine)
+    @MainActor static func storeQueryLifecycle() {
+        let store = VLogsStore()
+        let initial = store.searchRevision
+        store.setRange(.hour)
+        precondition(store.query.range == .hour && store.searchRevision != initial)
+        let unchanged = store.searchRevision
+        store.setRange(.hour)
+        precondition(store.searchRevision == unchanged)
+        store.setSource("new-source")
+        precondition(store.query.sources == ["new-source"] && store.searchRevision != unchanged)
+        store.setSource("replacement")
+        precondition(store.query.sources == ["replacement"])
+        store.setSource("replacement")
+        precondition(store.query.sources == ["replacement"])
+        store.setSource("")
+        precondition(store.query.sources == [""])
+        store.setSource(nil)
+        precondition(store.query.sources == nil && store.query.sourceExpression == "*")
+        store.query = VLogsQuery(domain: "example.test", grouping: .init(defaultKind: .service))
+        precondition(store.query.grouping == store.configuration.grouping)
+        store.query.keyword = "nested update"
+        precondition(store.query.keyword == "nested update")
+        store.live = true
+        store.query.fixedWindow = VLogsWindow(range: .hour)
+        precondition(!store.live)
+        store.resetFilters()
+        precondition(store.query.domain == nil && store.query.fixedWindow == nil)
+        store.query = VLogsQuery(sources: ["edge"], keyword: "parent query", range: .hour)
+        let parentQuery = store.query, parentRevision = store.searchRevision
+        let window = VLogsWindow(start: Date(timeIntervalSince1970: 10), end: Date(timeIntervalSince1970: 20))
+        let group = VLogsGroup(kind: .domain, value: "app.example.test", count: 12)
+        let grouped = store.overviewQuery(window: window, group: group)
+        precondition(grouped.sources == ["edge"] && grouped.range == .hour && grouped.fixedWindow == window)
+        precondition(grouped.domain == group.value && grouped.keyword.isEmpty)
+        let failed = store.overviewQuery(window: window, status: "5xx")
+        precondition(failed.status == "5xx" && failed.fixedWindow == window && failed.domain == nil)
+        let stream = VLogsStream(id: "stream\"id", labels: "", source: "edge", count: 12)
+        precondition(store.overviewQuery(window: window, stream: stream).streamID == stream.id)
+        let field = store.overviewQuery(window: window, field: "request.method", value: "GET")
+        precondition(field.usesLogsQL && field.expression.contains("\"request.method\":=\"GET\"") && field.fixedWindow == window)
+        var configuration = VLogsConfiguration()
+        configuration.grouping = .init(defaultKind: .domain, sources: ["edge": .service])
+        let child = VLogsStore(configuration: configuration, query: grouped)
+        precondition(child.query.grouping == configuration.grouping && child.query.fixedWindow == window)
+        child.setSource("another-source")
+        child.query.keyword = "child query"
+        precondition(store.query == parentQuery && store.searchRevision == parentRevision)
+        print("VictoriaLogs store: initialization, source/range changes, configuration binding and fixed windows passed")
+    }
+    #endif
     static func overviewModels() throws {
         let window = VLogsWindow(start: Date(timeIntervalSince1970: 2), end: Date(timeIntervalSince1970: 17))
         precondition(window.previous.end == window.start && window.previous.start.timeIntervalSince1970 == -13)
@@ -97,6 +152,7 @@ private final class VLogsStorage: SecretStorage {
             else if query.contains("stats count() as total") { response = "{\"total\":\"20\"}" }
             else if query.contains("field_names") { response = "{\"name\":\"request.host\",\"hits\":\"30\"}" }
             else if query.contains("_stream_id, _stream") { response = "{\"_stream_id\":\"demo\",\"_stream\":\"{server=ecs}\",\"server\":\"ecs\",\"hits\":\"30\"}" }
+            else if query.contains("server, service, request.host") { response = "{\"server\":\"ecs\",\"service\":\"configured-service\",\"request.host\":\"ignored.test\",\"hits\":\"30\"}" }
             else if query.contains("_time:5s") { response = "{\"_time\":\"1970-01-01T00:00:00Z\",\"hits\":\"30\",\"server\":\"ecs\",\"status\":\"200\"}" }
             else {
                 precondition(query.contains("\"x\\\" | stats count()\""))
@@ -111,6 +167,8 @@ private final class VLogsStorage: SecretStorage {
         precondition(metrics.total == 30 && metrics.previousTotal == 20 && metrics.streams == 2)
         let fields = try await op.overviewFields(query: query, window: window)
         let streams = try await op.overviewStreams(query: query, window: window)
+        let groups = try await op.groups(query: query, window: window, grouping: .init(defaultKind: .domain, sources: ["ecs": .service]))
+        precondition(groups == [.init(kind: .service, value: "configured-service", count: 30)])
         let timeline = try await op.timeline(query: query, window: window, step: 5)
         let values = try await op.overviewValues(field: "x\" | stats count()", query: query, window: window)
         precondition(fields.first?.value == "request.host" && streams.first?.id == "demo" && values.first?.value == "value")
@@ -204,29 +262,109 @@ private final class VLogsStorage: SecretStorage {
         .init(endpoint: endpoint, authentication: authentication, username: username, password: password, token: token, session: .shared, route: nil, routeTitle: "Test")
     }
     static func domainGrouping() throws {
+        let grouping = VLogsGrouping(defaultKind: .domain, sources: ["nas": .service, "worker-17": .service])
         let groups = try VLogsGroup.grouped([
             ["server": "ecs", "request.host": "same", "service": "ignored", "hits": "2"],
             ["server": "ecs", "request.host": "same", "service": "another", "hits": "3"],
             ["server": "ecs", "service": "ignored", "hits": "1"],
             ["server": "nas", "request.host": "first.test", "service": "same", "hits": "4"],
             ["server": "worker-17", "request.host": "second.test", "service": "same", "hits": "6"]
-        ])
+        ], grouping: grouping)
         precondition(groups.count == 3 && groups.reduce(0, { $0 + $1.count }) == 16)
         precondition(groups.first { $0.kind == .domain && $0.value == "same" }?.count == 5)
         precondition(groups.first { $0.kind == .service && $0.value == "same" }?.count == 10)
         precondition(groups.first { $0.kind == .domain && $0.value.isEmpty }?.label == "未标注域名")
         let ecs = VLogsRecord(fields: ["server": "ecs", "request.host": "app.example.test", "service": "old-service"])
-        precondition(ecs.group.label == "app.example.test" && ecs.group.field == "request.host")
+        precondition(ecs.group(using: grouping).label == "app.example.test" && ecs.group(using: grouping).field == "request.host")
         let nas = VLogsRecord(fields: ["server": "nas", "request.host": "app.example.test", "service": "qinglong"])
-        precondition(nas.group.label == "qinglong" && nas.group.field == "service")
+        precondition(nas.group(using: grouping).label == "qinglong" && nas.group(using: grouping).field == "service")
         let missing = VLogsRecord(fields: ["server": "ecs", "service": "old-service"])
-        precondition(missing.group.label == "未标注域名")
-        let domain = VLogsQuery(domain: "a\" | stats count()")
-        precondition(domain.expression.contains("server:=\"ecs\"") && domain.expression.contains("\"request.host\":=\"a\\\""))
+        precondition(missing.group(using: grouping).label == "未标注域名")
+        let domain = VLogsQuery(domain: "a\" | stats count()", grouping: grouping)
+        precondition(domain.expression.contains("NOT server:in(\"nas\", \"worker-17\")") && domain.expression.contains("\"request.host\":~"))
         precondition(domain.groupSelection != VLogsQuery(service: "a\" | stats count()").groupSelection)
-        precondition(VLogsQuery(sources: ["ecs"]).groupTitle == "域名")
-        precondition(VLogsQuery(sources: ["nas"]).groupTitle == "服务")
-        precondition(VLogsQuery().groupTitle == "服务与域名")
+        precondition(VLogsQuery(sources: ["ecs"], grouping: grouping).groupTitle == "域名")
+        precondition(VLogsQuery(sources: ["nas"], grouping: grouping).groupTitle == "服务")
+        precondition(VLogsQuery(grouping: grouping).groupTitle == "服务与域名")
+        let changed = VLogsGrouping(defaultKind: .service, sources: ["nas": .domain, "": .domain, "future-source": .domain])
+        precondition(nas.group(using: changed).field == "request.host" && ecs.group(using: changed).field == "service")
+        precondition(VLogsRecord(fields: [:]).group(using: changed).label == "未标注域名")
+        let rows = [
+            ["server": "nas", "request.host": "same", "service": "same", "hits": "3"],
+            ["server": "unconfigured", "request.host": "same", "service": "same", "hits": "4"],
+            ["server": "future-source", "request.host": "same", "service": "different", "hits": "5"],
+            ["service": "ignored", "hits": "2"]
+        ]
+        let changedGroups = try VLogsGroup.grouped(rows, grouping: changed)
+        precondition(changedGroups.count == 3 && changedGroups.reduce(0, { $0 + $1.count }) == 14)
+        precondition(changedGroups.first { $0.id == "domain:same" }?.count == 8)
+        precondition(changedGroups.first { $0.id == "service:same" }?.count == 4)
+        precondition(changedGroups.first { $0.id == "domain:" }?.count == 2)
+        for row in rows {
+            let record = VLogsRecord(fields: row)
+            precondition(changedGroups.contains { $0.id == record.group(using: changed).id })
+        }
+        let defaults = VLogsGrouping()
+        precondition(defaults.kind(source: "nas") == defaults.kind(source: "ecs"))
+        precondition(defaults.kind(source: "new") == .domain)
+        precondition(defaults.filter(kind: .service, value: "x").contains("(* AND NOT *)"))
+        let injected = VLogsGrouping(defaultKind: .domain, sources: ["source\" | stats count()": .service])
+        precondition(injected.filter(kind: .service, value: "x").contains("source\\\" | stats count()"))
+        var configuration = VLogsConfiguration()
+        configuration.grouping = changed
+        let restored = try JSONDecoder().decode(VLogsConfiguration.self, from: JSONEncoder().encode(configuration))
+        precondition(restored == configuration)
+        var configuredQuery = VLogsQuery(sources: ["nas"], domain: "same", grouping: grouping)
+        let originalExpression = configuredQuery.expression
+        configuredQuery.grouping = changed
+        precondition(configuredQuery.groupTitle == "域名" && configuredQuery.expression != originalExpression)
+        requireFailure { _ = try VLogsGroup.grouped([["hits": "-1"]], grouping: grouping) }
+        requireFailure { _ = try VLogsGroup.grouped([["hits": String(Int64.max)], ["hits": "1"]], grouping: grouping) }
+    }
+    static func mergedDomains() throws {
+        let grouping = VLogsGrouping(defaultKind: .domain, sources: ["nas": .service])
+        let rows = [
+            ["server": "edge", "request.host": "Mag.test", "hits": "2"],
+            ["server": "edge", "request.host": "Mag.test:443", "hits": "3"],
+            ["server": "ecs", "request.host": "mag.test:80", "hits": "5"],
+            ["request.host": "mag.test:8443", "hits": "7"],
+            ["server": "nas", "request.host": "mag.test", "service": "mag.test:443", "hits": "11"],
+            ["request.host": "mag.test.evil", "hits": "13"],
+            ["request.host": "[::1]:443", "hits": "17"],
+            ["request.host": "[::1]", "hits": "19"]
+        ]
+        let groups = try VLogsGroup.grouped(rows, grouping: grouping)
+        precondition(groups.count == 4 && groups.reduce(0, { $0 + $1.count }) == 77)
+        precondition(groups.first { $0.id == "domain:mag.test" }?.count == 17)
+        precondition(groups.first { $0.id == "domain:[::1]" }?.count == 36)
+        precondition(groups.first { $0.id == "service:mag.test:443" }?.count == 11)
+        let record = VLogsRecord(fields: rows[1])
+        precondition(record.group(using: grouping).value == "mag.test" && record["request.host"] == "Mag.test:443")
+        for (input, expected) in [("mag.test:443", "mag.test"), ("[2001:db8::1]:8443", "[2001:db8::1]"), ("2001:db8::1", "2001:db8::1"), (":443", ":443"), ("mag.test:abc", "mag.test:abc"), ("mag.test:", "mag.test:"), ("[::1]:bad", "[::1]:bad")] {
+            precondition(VLogsDomain.host(input) == expected)
+        }
+        func pattern(_ authority: String) throws -> NSRegularExpression {
+            let expression = VLogsDomain.expression(authority)
+            let json = String(expression.dropFirst("\"request.host\":~".count))
+            return try NSRegularExpression(pattern: JSONDecoder().decode(String.self, from: Data(json.utf8)))
+        }
+        let domain = try pattern("Mag.test:443")
+        for raw in ["mag.test", "Mag.test:443", "mag.test:80", "MAG.TEST:8443"] {
+            precondition(domain.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil)
+        }
+        for raw in ["mag.test.evil", "othermag.test", "magXtest", "mag.test:bad"] {
+            precondition(domain.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) == nil)
+        }
+        let ipv6 = try pattern("[::1]:443"), literal = try pattern("a\" | stats count()")
+        precondition(ipv6.firstMatch(in: "[::1]:8443", range: NSRange(location: 0, length: 10)) != nil)
+        let injected = "a\" | stats count()"
+        precondition(literal.firstMatch(in: injected, range: NSRange(injected.startIndex..., in: injected)) != nil)
+        precondition(VLogsDomain.expression("") == "\"request.host\":=\"\"")
+        var filters = VLogsFilters(); filters[.groups].values = ["domain:Mag.test:443", "domain:mag.test", "service:mag.test:443"]
+        let query = VLogsQuery(domain: "MAG.TEST:80", filters: filters)
+        precondition(query.groupSelection == "domain:mag.test")
+        precondition(query.editableFilters[.groups].values == ["domain:mag.test", "service:mag.test:443"])
+        precondition(VLogsFilterValue(values: ["domain:Mag.test:443"]).summary(.groups) == "mag.test")
     }
     static func requestAndResponse() throws {
         let op = operation(try connection().normalized().internet, authentication: "basic", username: "user", password: "pass")
@@ -328,6 +466,7 @@ private final class VLogsStorage: SecretStorage {
     static func credentials() throws {
         let storage = VLogsStorage(); var configuration = VLogsConfiguration()
         configuration.connection = connection(); configuration.favorites = [.init(name: "All", query: VLogsQuery()), .init(name: "Domain", query: VLogsQuery(domain: "app.example.test")), .init(name: "LogsQL", query: VLogsQuery(logsQL: "* | stats by (server) count() as requests"))]
+        configuration.grouping = VLogsGrouping(defaultKind: .domain, sources: ["custom-source": .service])
         try VLogsCredentials.save(configuration, storage: storage)
         let restored = try VLogsCredentials.load(storage: storage)
         precondition(restored == configuration)

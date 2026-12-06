@@ -38,6 +38,20 @@ import Foundation
                         #"{"type":"ssh_host_key","fingerprint":"SHA256:bad"}"#] {
             precondition(DeviceSSHCredentials.offeredFingerprint(invalid) == nil)
         }
+        var input = DeviceSSHInputBuffer()
+        let command = Data("caddy fmt --overwrite /etc/caddy/Caddyfile && \\\nrc-service caddy reload".utf8)
+        for byte in command { precondition(input.append(Data([byte]))) }
+        precondition(input.next() == command, "Character-at-a-time paste must coalesce without a 64-frame overflow")
+        let paste = Data(String(repeating: "密码🧪\n", count: 8192).utf8)
+        precondition(input.append(paste))
+        var received = Data()
+        while let chunk = input.next() { precondition(chunk.count <= 4096); received.append(chunk) }
+        precondition(received == paste, "Large UTF-8 paste must preserve every byte and its order")
+        let full = Data(repeating: 65, count: DeviceSSHInputBuffer.capacity)
+        precondition(input.append(full))
+        precondition(!input.append(command) && input.count == full.count, "Overflow must reject the whole input without a partial command")
+        input.reset()
+        precondition(input.next() == nil && input.append(command), "Disconnect must clear queued input")
         print("Device SSH credentials: first connection, saved pin and malformed offers passed")
     }
 }

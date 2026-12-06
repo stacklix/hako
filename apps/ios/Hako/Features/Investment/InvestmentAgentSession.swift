@@ -165,10 +165,38 @@ final class InvestmentAgentSession: ObservableObject {
         guard let file = conversationFile else { throw CocoaError(.fileReadNoSuchFile) }
         changingConversation = true
         defer { changingConversation = false }
+        try await importSharedReplies()
         try await archiveCurrent(file)
         let entries = try await AssistantConversationHistory.shared.list(current: file.url)
         guard isCurrentHistoryFile(file) else { throw CancellationError() }
         return entries
+    }
+
+    func importSharedReplies() async throws {
+        restoreConversation()
+        guard let conversationFile else { return }
+        let inbox = try HakoShareInbox.shared()
+        let items = try await Task.detached(priority: .utility) { try inbox.items() }.value
+        let scope = store.dataCacheScope
+        let current = conversationFile.url
+        for item in items where item.destination == .investment {
+            guard let reply = try inbox.reply(for: item.id), reply.id == item.id, reply.scope == scope,
+                  let format = LanguageModelFormat(rawValue: reply.format) else { continue }
+            let images = try await Task.detached(priority: .utility) { try inbox.images(for: item) }.value
+            guard self.conversationFile?.url == current, store.dataCacheScope == scope else { throw CancellationError() }
+            let escaped = reply.text.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\n", with: "<br>")
+            let conversation = InvestmentAgentConversation(messages: [
+                .init(id: item.id, text: item.text.isEmpty ? "识别交易截图" : item.text, isUser: true, images: images.map(\.data)),
+                .init(text: reply.text, isUser: false, html: AssistantHTML("<p>" + escaped + "</p>"))
+            ], history: reply.wireHistory, modelKey: reply.modelKey, format: format, proposal: nil, canExport: false, commitStarted: false)
+            let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
+            let entry = AssistantConversationHistory.Entry(id: item.id, title: "分享 · " + String((item.text.isEmpty ? "交易截图" : item.text).prefix(100)),
+                preview: String(reply.text.prefix(180)), updatedAt: reply.completedAt)
+            try await AssistantConversationHistory.shared.importShared(.init(entry: entry, conversation: encoder.encode(conversation), tools: nil, draft: nil), current: current)
+            try inbox.remove(item.id)
+        }
     }
 
     func historyMessages(_ id: UUID) async throws -> [AssistantHistoryMessage] {

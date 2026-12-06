@@ -48,6 +48,12 @@ enum InvestmentRefreshCoordinator {
 /// active task; a recheck uses current state instead of synchronizing again.
 @MainActor
 final class InvestmentUpdatePipeline {
+    static func needsSnapshotFollowup(attemptedRevision: Int64?, currentRevision: Int64,
+                                      dirtyFrom: Date?, today: Date) -> Bool {
+        guard let attemptedRevision, attemptedRevision != currentRevision, let dirtyFrom else { return false }
+        return dirtyFrom <= today
+    }
+
     enum Stage: String, CaseIterable {
         case synchronize, history, plans, snapshots, latest, presentation
         var progress: String? {
@@ -65,12 +71,24 @@ final class InvestmentUpdatePipeline {
     static func runStages(synchronize: Bool, isCurrent: () -> Bool,
                           progress: (String?) -> Void,
                           failure: (Stage, Error) -> Void,
+                          snapshotsChangedAfterLatest: () -> Bool = { false },
                           operation: (Stage) async throws -> Void) async throws {
         for stage in Stage.allCases {
             if stage == .synchronize && !synchronize { continue }
             try Task.checkCancellation()
             guard isCurrent() else { throw CancellationError() }
             if let text = stage.progress { progress(text) }
+            // Latest-price writes can also confirm a late historical close/NAV.
+            // Finish only that new snapshot revision, without another provider pass.
+            if stage == .presentation && snapshotsChangedAfterLatest() {
+                progress(Stage.snapshots.progress)
+                do { try await operation(.snapshots) }
+                catch is CancellationError { throw CancellationError() }
+                catch { failure(.snapshots, error) }
+                try Task.checkCancellation()
+                guard isCurrent() else { throw CancellationError() }
+                progress(stage.progress)
+            }
             do { try await operation(stage) }
             catch is CancellationError { throw CancellationError() }
             catch { failure(stage, error) }
@@ -130,6 +148,9 @@ struct InvestmentRefreshStatus: Equatable, Sendable {
     let stage: String
     var detail: String? = nil
     var text: String { stage + (detail.map { " " + $0 } ?? "") + "中.." }
+    static func displayText(_ status: Self?, isUpdating: Bool, failed: Bool) -> String {
+        failed ? "读取未完成" : status?.text ?? (isUpdating ? "更新中.." : "更新完成")
+    }
 }
 
 @MainActor
@@ -158,6 +179,14 @@ final class InvestmentRefreshProgress {
     private func publish() {
         guard let stage else { changed(nil); return }
         let names = Set(items.values).sorted()
+        if names.isEmpty && (stage == InvestmentUpdatePipeline.Stage.latest.progress ||
+                              stage == InvestmentUpdatePipeline.Stage.snapshots.progress ||
+                              stage == InvestmentUpdatePipeline.Stage.plans.progress ||
+                              stage == InvestmentUpdatePipeline.Stage.history.progress ||
+                              stage == InvestmentUpdatePipeline.Stage.presentation.progress) {
+            changed(nil)
+            return
+        }
         var detail = names.prefix(3).joined(separator: "、")
         if names.count > 3 { detail += "等\(names.count)项" }
         let title = stage == InvestmentUpdatePipeline.Stage.history.progress && !names.isEmpty ? "补充历史行情" : stage

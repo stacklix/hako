@@ -7,12 +7,15 @@ struct BuildCenterView: View {
     @State private var showingManagement = false
     @State private var visible = false
     @State private var noticeApplication: BuildCenterApplication?
+    @State private var verifiedNoticeTask: ServiceBuildTask?
     @State private var noticeMessage: String?
     @State private var handledNoticeID: String?
+    @State private var noticeRefreshID = UUID()
 
     private struct NoticeRouteIdentity: Hashable {
         let noticeID: String?
         let connection: BuildServiceConnection
+        let refreshID: UUID
     }
 
     var body: some View {
@@ -41,32 +44,33 @@ struct BuildCenterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(store.refreshing).accessibilityLabel("刷新构建与更新")
                 Button { showingManagement = true } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("应用与来源设置")
             }
         }
-        .refreshable { await store.refresh() }
+        .refreshable { await refresh() }
         .sheet(isPresented: $showingManagement) { BuildCenterManagementView() }
         .navigationDestination(item: $noticeApplication) { app in
-            BuildCenterApplicationView(initialApplication: app, noticeTaskID: notice?.taskID)
+            BuildCenterApplicationView(initialApplication: app, noticeTask: verifiedNoticeTask)
         }
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .modifier(BuildCenterPolling(visible: visible && !showingManagement))
-        .task(id: NoticeRouteIdentity(noticeID: notice?.id, connection: store.configuration.connection)) {
+        .task(id: NoticeRouteIdentity(noticeID: notice?.id, connection: store.configuration.connection, refreshID: noticeRefreshID)) {
             guard let notice, handledNoticeID != notice.id else { return }
             BuildPushSubscription.shared.consumeBuildNotice(notice.id)
             let connection = store.configuration.connection
             noticeMessage = nil
             do {
-                let app = try await BuildCenterClient().notificationApplication(notice, applications: store.applications,
+                let destination = try await BuildCenterClient().notificationDestination(notice, applications: store.applications,
                     connection: connection, preferLocal: AppNetworkService.shared.isLocal)
                 try Task.checkCancellation()
                 guard store.configuration.connection == connection else { return }
                 handledNoticeID = notice.id
-                noticeApplication = app
+                verifiedNoticeTask = destination.task
+                noticeApplication = destination.application
             } catch is CancellationError { return }
             catch {
                 guard !Task.isCancelled, store.configuration.connection == connection else { return }
@@ -74,16 +78,23 @@ struct BuildCenterView: View {
             }
         }
         .alert("构建通知", isPresented: Binding(get: { noticeMessage != nil }, set: { if !$0 { noticeMessage = nil } })) {
+            Button("重新检查") { noticeMessage = nil; noticeRefreshID = UUID() }
             Button("好", role: .cancel) { noticeMessage = nil }
         } message: { Text(noticeMessage ?? "") }
     }
 
+    private func refresh() async {
+        noticeRefreshID = UUID()
+        await store.refresh()
+    }
+
     private func applicationCard(_ app: BuildCenterApplication) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             NavigationLink {
                 BuildCenterApplicationView(initialApplication: app)
             } label: {
                 applicationOverview(app)
+                    .padding(.vertical, 16)
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -101,7 +112,7 @@ struct BuildCenterView: View {
                 .accessibilityHint("查看对应来源的构建进度")
             }
         }
-        .padding(16).buildCenterCard()
+        .padding(.horizontal, 16).buildCenterCard()
         .accessibilityElement(children: .contain)
     }
 
@@ -186,7 +197,7 @@ struct BuildCenterSourceSummary: View {
                 Text("进度暂未更新").foregroundStyle(.secondary)
             } else if source == .service, let snapshot = state.local {
                 if let task = snapshot.active.first ?? snapshot.history.first {
-                    Text(task.statusText).foregroundStyle(task.tint)
+                    summaryStatus(task.statusText, tint: task.tint, finishedAt: task.state == "succeeded" ? snapshot.lastCompletedAt : nil)
                 } else { Text("暂无构建").foregroundStyle(.secondary) }
             } else if source == .github, let builds = state.githubBuilds {
                 if let build = state.summaryGitHubBuild, build.hasActiveBuilds,
@@ -196,12 +207,24 @@ struct BuildCenterSourceSummary: View {
                 } else if builds.contains(where: { $0.error != nil }) {
                     Text("部分进度暂未更新").foregroundStyle(.secondary)
                 } else if let build = state.summaryGitHubBuild, let run = build.runs?.first {
-                    Text("\(build.workflow.name) · \(BuildStatusClient.statusText(run.status, conclusion: run.conclusion)) · #\(run.runNumber)")
-                        .foregroundStyle(run.tint)
+                    summaryStatus("\(build.workflow.name) · \(BuildStatusClient.statusText(run.status, conclusion: run.conclusion)) · #\(run.runNumber)",
+                                  tint: run.tint, finishedAt: run.status == "completed" && run.conclusion == "success" ? run.completedAt : nil)
                 } else { Text("暂无构建").foregroundStyle(.secondary) }
             } else { Text("正在读取…").foregroundStyle(.secondary) }
         }
         .font(.caption)
+    }
+
+    private func summaryStatus(_ text: String, tint: Color, finishedAt: Date?) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(text).foregroundStyle(tint)
+            if let finishedAt {
+                Text(finishedAt, format: .dateTime.month().day().hour().minute())
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityLabel("最近完成于 \(finishedAt.formatted(date: .abbreviated, time: .shortened))")
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

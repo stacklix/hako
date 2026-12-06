@@ -8,11 +8,28 @@ import Combine
             Task { @MainActor [weak self] in self?.revision = UUID() }
         }
     }
+    convenience init(configuration: VLogsConfiguration, query: VLogsQuery) {
+        self.init()
+        self.configuration = configuration
+        loaded = true
+        self.query = query
+    }
     @Published private(set) var configuration = VLogsConfiguration()
     @Published private(set) var revision = UUID()
     @Published private(set) var searchRevision = UUID()
     @Published private(set) var searchPaused = false
-    @Published var query = VLogsQuery() { didSet { if query != oldValue { requestSearch(); if query.fixedWindow != nil { live = false } } } }
+    @Published private var queryState = VLogsQuery()
+    var query: VLogsQuery {
+        get { queryState }
+        set {
+            var next = newValue
+            next.grouping = configuration.grouping
+            guard next != queryState else { return }
+            queryState = next
+            requestSearch()
+            if next.fixedWindow != nil { live = false }
+        }
+    }
     @Published private(set) var summary: VLogsSummary?
     @Published private(set) var overviewMetrics: VLogsOverviewMetrics?
     @Published private(set) var searchSnapshot: VLogsSearchSnapshot?
@@ -51,7 +68,8 @@ import Combine
     private var summaryScope: VLogsQuery?
     private var timelineID = UUID()
     private var inventoryID = UUID()
-    var summaryIsCurrent: Bool { summaryScope?.sources == query.sources && summaryScope?.range == query.range }
+    var summaryIsCurrent: Bool { summaryScope?.sources == query.sources && summaryScope?.range == query.range && summaryScope?.grouping == query.grouping }
+    var grouping: VLogsGrouping { configuration.grouping ?? VLogsGrouping() }
     var connection: VLogsConnection? { configuration.connection }
     static func client(_ connection: VLogsConnection) throws -> VLogsClient {
         try VLogsClient(connection: connection, frp: AppServices.frpHTTP(), isLocal: {
@@ -87,10 +105,15 @@ import Combine
             loading = false; loadingMore = false; hasMore = false; appliedQuery = nil; window = nil; error = nil; routeTitle = "尚未连接"
         }
     }
-    func preferences(range: VLogsRange, pageSize: Int) throws {
+    func preferences(range: VLogsRange, pageSize: Int, grouping: VLogsGrouping) throws {
         guard [100, 200, 500].contains(pageSize) else { return }
-        var next = configuration; next.defaultRange = range; next.pageSize = pageSize
+        var next = configuration; next.defaultRange = range; next.pageSize = pageSize; next.grouping = grouping
+        let groupingChanged = self.grouping != grouping
         try persist(next)
+        if groupingChanged {
+            query.grouping = grouping; summary = nil; summaryScope = nil; groups = []; records = []
+            overviewMetrics = nil; updated = nil; resultsUpdated = nil; revision = UUID()
+        }
     }
     func favorite(name: String) throws {
         guard connection != nil else { throw VLogsFailure(message: "请先配置日志平台。") }
@@ -103,8 +126,8 @@ import Combine
     func removeFavorite(_ id: String) throws {
         var next = configuration; next.favorites.removeAll { $0.id == id }; try persist(next)
     }
-    func setSources(_ values: [String]?) {
-        var next = query; next.logsQL = nil; next.sources = values?.sorted()
+    func setSource(_ value: String?) {
+        var next = query; next.logsQL = nil; next.sources = value.map { [$0] }
         var filters = next.editableFilters; filters[.groups] = VLogsFilterValue(); filters[.streams] = VLogsFilterValue()
         next.applyFilters(filters); query = next
     }
@@ -112,21 +135,21 @@ import Combine
     func removeFilter(_ key: VLogsFilterKey) { var filters = query.editableFilters; filters[key] = VLogsFilters()[key]; applyFilters(filters) }
     func setTimelineStep(_ step: Int) { guard query.range.timelineSteps.contains(step) else { return }; timelineSelection = step; requestSearch() }
     func setRange(_ range: VLogsRange) { var next = query; next.range = range; next.fixedWindow = nil; query = next }
-    func overviewDrill(window: VLogsWindow? = nil, group: VLogsGroup? = nil, status: String? = nil, stream: VLogsStream? = nil, field: String? = nil, value: String? = nil) {
-        var next = VLogsQuery(sources: query.sources, range: query.range)
+    func overviewQuery(window: VLogsWindow? = nil, group: VLogsGroup? = nil, status: String? = nil, stream: VLogsStream? = nil, field: String? = nil, value: String? = nil) -> VLogsQuery {
+        var next = VLogsQuery(sources: query.sources, range: query.range, grouping: configuration.grouping)
         next.fixedWindow = window ?? overviewMetrics?.window
         next.status = status; next.streamID = stream?.id
         if let group { next.service = group.kind == .service ? group.value : nil; next.domain = group.kind == .domain ? group.value : nil }
         if let field, let value { next.logsQL = next.sourceExpression + " " + VLogsQuery.quote(field) + ":=" + VLogsQuery.quote(value) }
-        query = next
+        return next
     }
     func filter(field: String, value: String) {
         var next = query; next.logsQL = nil
-        if field == "server" { setSources([value]); return }
+        if field == "server" { setSource(value); return }
         var filters = next.editableFilters
         switch field {
         case "service": filters[.groups] = VLogsFilterValue(values: ["service:" + value])
-        case "request.host": filters[.groups] = VLogsFilterValue(values: ["domain:" + value])
+        case "request.host": filters[.groups] = VLogsFilterValue(values: ["domain:" + VLogsDomain.host(value)])
         case "level": filters[.levels] = VLogsFilterValue(values: [value])
         case "status": filters[.statuses] = VLogsFilterValue(values: [value])
         default: return
@@ -180,7 +203,7 @@ import Combine
                 timeline = page.timeline; timelineError = page.timelineError
                 resultsUpdated = .now; hasMore = page.rows.count == configuration.pageSize
             } else {
-                async let services = operation.groups(query: selected.sourceExpression, window: requestedWindow)
+                async let services = operation.groups(query: selected.sourceExpression, window: requestedWindow, grouping: selected.displayGrouping)
                 async let statuses = operation.facets(field: "status", query: selected.sourceExpression, window: requestedWindow)
                 async let metrics = operation.overviewMetrics(query: selected.sourceExpression, window: requestedWindow)
                 let (sourceResult, groups, statusResult, metricResult) = try await (allSources, services, statuses, metrics)

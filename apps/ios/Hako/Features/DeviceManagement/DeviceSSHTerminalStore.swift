@@ -153,6 +153,17 @@ import UIKit
         session.fingerprint
     }
 
+    func passwordTargets(for session: DeviceSSHSession, prompt: DeviceSSHPasswordPrompt) -> [DeviceSSHPasswordTarget] {
+        configuration.passwordTargets(connection: session.connection, fingerprint: session.fingerprint, prompt: prompt)
+    }
+
+    @discardableResult func submitSavedPassword(_ target: DeviceSSHPasswordTarget, session: DeviceSSHSession,
+                                                promptID: UUID) -> Bool {
+        guard session.terminal.connected, let prompt = session.terminal.passwordPrompt, prompt.id == promptID,
+              passwordTargets(for: session, prompt: prompt).contains(target), let password = password(for: target) else { return false }
+        return session.terminal.submitPassword(password, promptID: promptID)
+    }
+
     func password(for target: DeviceSSHPasswordTarget) -> String? {
         if let value = configuration.accountPasswords.last(where: { $0.target == target }) { return value.password }
         guard let connection = configuration.connections.first(where: { $0.id == target.connectionID }),
@@ -173,16 +184,24 @@ import UIKit
 }
 
 // Keep sessions independently of the workspace's presentation lifetime, including
-// returning to the device or selecting another device. Logout and backgrounding
-// explicitly close them instead of leaving stale green connection badges.
+// returning to the device, switching devices or briefly backgrounding the app.
+// Account/server changes still close every session.
 @MainActor final class DeviceSSHTerminalRegistry {
     static let shared = DeviceSSHTerminalRegistry()
     private var stores: [String: DeviceSSHTerminalStore] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var context = AuthenticatedServerService.shared.requestContext
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private init() {
-        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
-            Task { @MainActor in self?.disconnectAll() }
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification).sink { [weak self] _ in
+            Task { @MainActor in self?.beginBackgroundTime() }
+        }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.endBackgroundTime()
+                self.stores.values.flatMap(\.liveSessions).forEach { $0.terminal.checkConnection() }
+            }
         }.store(in: &subscriptions)
         AuthenticatedServerService.shared.changes.sink { [weak self] _ in
             Task { @MainActor in
@@ -197,5 +216,16 @@ import UIKit
         if let value = stores[key] { return value }
         let value = DeviceSSHTerminalStore(agentID: agentID, account: account); stores[key] = value; return value
     }
-    private func disconnectAll() { stores.values.forEach { $0.disconnectAll() } }
+    private func beginBackgroundTime() {
+        guard backgroundTask == .invalid, stores.values.contains(where: { !$0.liveSessions.isEmpty }) else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "SSH sessions") { [weak self] in
+            self?.endBackgroundTime()
+        }
+    }
+    private func endBackgroundTime() {
+        guard backgroundTask != .invalid else { return }
+        let task = backgroundTask; backgroundTask = .invalid
+        UIApplication.shared.endBackgroundTask(task)
+    }
+    private func disconnectAll() { endBackgroundTime(); stores.values.forEach { $0.disconnectAll() } }
 }

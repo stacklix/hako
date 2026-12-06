@@ -68,6 +68,7 @@ enum HakoStorageInspection {
         .init(area: .support, path: "CodeWorkshop", title: "工坊会话数据", purpose: "保存会话列表、消息及草稿，属于功能数据。", usage: .active),
         .init(area: .support, path: "WorkshopCommands", title: "工坊快捷提示词", purpose: "保存自定义提示词，属于用户配置。", usage: .active),
         .init(area: .support, path: "QinglongAssistant", title: "青龙助手会话", purpose: "保存助手消息与草稿。", usage: .active),
+        .init(area: .support, path: "VictoriaLogsAssistant", title: "日志助手会话", purpose: "保存助手消息、查询证据、工具调用与输入草稿。", usage: .active),
         .init(area: .support, path: "InvestmentAgent", title: "投资助手会话", purpose: "保存助手会话及附件引用。", usage: .active),
         .init(area: .support, path: "Hako/InvestmentCache", title: "投资行情缓存", purpose: "供投资页面恢复已加载的行情与数据。", usage: .active),
         .init(area: .support, path: "Hako/DeviceGit", title: "设备 Git 状态缓存", purpose: "供设备 Git 页面恢复已读取的状态。", usage: .active),

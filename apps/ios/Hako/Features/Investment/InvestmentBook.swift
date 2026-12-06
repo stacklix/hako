@@ -552,12 +552,25 @@ struct InvestmentTradingCalendar: Codable, Equatable, Sendable {
         return nil
     }
 
-    /// Daily bars are requested only after the session's local calendar day has ended.
+    /// Hong Kong publishes daily closes around 18:00, including half-day sessions.
+    /// Other equity markets become queryable one hour after their actual close.
+    static func dailyQuoteTime(_ calendars: [Self], market: String, date: String) -> Date? {
+        guard let last = sessions(calendars, market: market, date: date)?.last,
+              let close = instant(market: market, date: date, time: last.close) else { return nil }
+        if market == "HK" {
+            guard let publication = instant(market: market, date: date, time: "18:00") else { return nil }
+            return max(close, publication)
+        }
+        return close.addingTimeInterval(3600)
+    }
+
     static func lastDailyQuoteDay(_ calendars: [Self], market: String, now: Date) -> Date? {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = formatter(market: market).timeZone
-        let previousDayEnd = calendar.startOfDay(for: now).addingTimeInterval(-1)
-        return lastClosed(calendars, market: market, now: previousDayEnd)
+        guard let day = lastClosed(calendars, market: market, now: now) else { return nil }
+        let date = InvestmentBook.snapshotDateFormatter().string(from: day)
+        guard let available = dailyQuoteTime(calendars, market: market, date: date) else { return nil }
+        if available <= now { return day }
+        guard let midnight = instant(market: market, date: date, time: "00:00") else { return nil }
+        return lastClosed(calendars, market: market, now: midnight.addingTimeInterval(-1))
     }
 
     static func isOpen(_ calendars: [Self], market: String, now: Date) -> Bool {
@@ -1528,7 +1541,11 @@ struct InvestmentBook: Codable {
     }
 
     private static func firstChangedQuoteDay(_ old: [InvestmentQuote], _ new: [InvestmentQuote]) -> Date? {
-        for (oldQuote, newQuote) in zip(old, new) where oldQuote != newQuote {
+        // Provider attribution does not change valuation. Manual observations
+        // remain distinct because they cannot satisfy a formal market close.
+        for (oldQuote, newQuote) in zip(old, new) where oldQuote.day != newQuote.day ||
+            oldQuote.price != newQuote.price || oldQuote.isDailyClose != newQuote.isDailyClose ||
+            (oldQuote.source == "手动录入") != (newQuote.source == "手动录入") {
             return min(oldQuote.day, newQuote.day)
         }
         return old.count > new.count ? old[new.count].day : new.dropFirst(old.count).first?.day
@@ -2054,7 +2071,8 @@ extension InvestmentBook {
                 result.append(.init(day: day, value: 0, segment: segment))
                 return
             }
-            guard let value = scoped.positionValue(position, asset: asset, on: day, requiresDailyPrices: true) else {
+            let pricing = day >= Self.day() ? scoped.closingValuationBook(on: day) : scoped
+            guard let value = pricing.positionValue(position, asset: asset, on: day, requiresDailyPrices: true) else {
                 segment += 1
                 return
             }
@@ -2076,7 +2094,8 @@ extension InvestmentBook {
                   let value = asset.historyUsesInvestment
                     ? Optional(position.netCost - position.realized)
                     : (asset.historyUsesAmount
-                        ? scoped.positionValue(position, asset: asset, on: day, requiresDailyPrices: true)
+                        ? (day >= Self.day() ? scoped.closingValuationBook(on: day) : scoped)
+                            .positionValue(position, asset: asset, on: day, requiresDailyPrices: true)
                         : Optional(position.quantity)) else {
                 segment += 1
                 return

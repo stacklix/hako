@@ -50,11 +50,12 @@ struct InvestmentLoadingPlaceholder: ViewModifier {
 
 struct InvestmentLoadingStatus: View {
     let status: InvestmentRefreshStatus?
+    var isUpdating = false
     var failed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var text: AttributedString {
-        var text = AttributedString(failed ? "读取未完成" : status?.text ?? "更新完成")
+        var text = AttributedString(InvestmentRefreshStatus.displayText(status, isUpdating: isUpdating, failed: failed))
         if let detail = status?.detail, let range = text.range(of: detail) {
             text[range].foregroundColor = .accentColor
         }
@@ -66,7 +67,7 @@ struct InvestmentLoadingStatus: View {
             Group {
                 if failed {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
-                } else if status != nil {
+                } else if status != nil || isUpdating {
                     if reduceMotion {
                         Image(systemName: "circle.dotted").foregroundStyle(.secondary)
                     } else {

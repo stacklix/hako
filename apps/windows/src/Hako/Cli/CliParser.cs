@@ -18,7 +18,9 @@ public static class CliParser
         ["notifications import"] = ["config"],
         ["metrics"] = [], ["exit"] = [], ["show"] = [],
         ["install"] = ["directory"], ["install-status"] = ["id"],
-        ["server schema"] = [], ["server query"] = ["sql", "sql-file", "limit", "offset"]
+        ["server schema"] = [], ["server query"] = ["sql", "sql-file", "limit", "offset"],
+        ["workshop queue"] = ["project", "thread"],
+        ["workshop build"] = ["request"], ["workshop builds"] = ["id"]
     };
     public static CliInvocation Parse(string[] args)
     {
@@ -50,7 +52,7 @@ public static class CliParser
             CliHelp.Get(topic);
             return new CliInvocation(profile, new AgentCommand("help", new() { ["topic"] = topic }), json, false);
         }
-        int wordCount = tokens[0] is "key" or "config" or "server" or "notifications" ? 2 : 1;
+        int wordCount = tokens[0] is "key" or "config" or "server" or "notifications" or "workshop" ? 2 : 1;
         if (tokens.Count < wordCount) throw new CliUsageException("子命令不完整，请运行 Kage.exe help。");
         var command = string.Join(" ", tokens.Take(wordCount));
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -69,7 +71,7 @@ public static class CliParser
         }
         var request = new AgentCommand(command, options);
         Validate(request);
-        foreach (var path in new[] { "input", "output", "sql-file", "directory", "config" }) if (options.TryGetValue(path, out var value)) options[path] = Path.GetFullPath(value);
+        foreach (var path in new[] { "input", "output", "sql-file", "directory", "config", "project", "request" }) if (options.TryGetValue(path, out var value)) options[path] = Path.GetFullPath(value);
         return new CliInvocation(profile, request, json, false);
     }
     public static void Validate(AgentCommand request)
@@ -95,6 +97,13 @@ public static class CliParser
             if (request.Options.TryGetValue("offset", out var offset) && (!int.TryParse(offset, out var skip) || skip < 0 || skip > 1000000))
                 throw new CliUsageException("--offset 必须为 0–1000000 的整数。");
         }
+        if (request.Command == "workshop queue" && !request.Options.ContainsKey("project"))
+            throw new CliUsageException("workshop queue 需要 --project <项目目录>。");
+        if (request.Command == "workshop build" && !request.Options.ContainsKey("request"))
+            throw new CliUsageException("workshop build 需要 --request <构建请求JSON>。");
+        foreach (var name in new[] { "thread", "id" })
+            if (request.Command.StartsWith("workshop ", StringComparison.Ordinal) && request.Options.TryGetValue(name, out var value) &&
+                !Guid.TryParseExact(value, "D", out _)) throw new CliUsageException("--" + name + " 需要完整 UUID。");
         if (request.Options.Any(p => string.IsNullOrWhiteSpace(p.Value))) throw new CliUsageException("选项值不能为空。");
         if (request.Options.TryGetValue("force", out var force) && force != "true") throw new CliUsageException("--force 不接受参数值。");
     }

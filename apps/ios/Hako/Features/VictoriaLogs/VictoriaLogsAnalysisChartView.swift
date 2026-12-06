@@ -29,7 +29,7 @@ struct VLogsAnalysisChartView: View {
                 else { cartesian(data) }
                 if data.omitted > 0 { Text("\(data.omitted) 行缺少所选横轴或数值，未绘制；表格保留全部行。").font(.caption2).foregroundStyle(.secondary) }
                 HStack(alignment: .top) {
-                    Text((presentation.x ?? "全部") + " → " + (presentation.y ?? "未选择") + (presentation.groups.isEmpty ? "" : " · " + presentation.groups.joined(separator: ", ")))
+                    Text((presentation.x ?? "全部") + " → " + result.valueAxisTitle(presentation) + (presentation.groups.isEmpty ? "" : " · " + presentation.groups.joined(separator: ", ")))
                     Spacer(minLength: 0)
                     Text("单位：" + unit.rawValue).fixedSize(horizontal: true, vertical: false)
                 }.font(.caption2).foregroundStyle(.secondary)
@@ -65,7 +65,7 @@ struct VLogsAnalysisChartView: View {
             }
             .chartForegroundStyleScale(domain: data.series.map(\.id), range: data.series.indices.map(color))
             .chartLegend(.hidden)
-            .chartYAxisLabel(presentation.y ?? "数值")
+            .chartYAxisLabel(result.valueAxisTitle(presentation))
             .chartXAxisLabel(presentation.x ?? "分类")
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in

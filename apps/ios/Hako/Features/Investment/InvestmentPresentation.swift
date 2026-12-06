@@ -54,6 +54,8 @@ struct InvestmentPresentation {
         var value: InvestmentValuation?
         var valuationDay: Date?
         var valuationLedger: InvestmentLedger?
+        var valuationQuotes: [UUID: InvestmentQuote] = [:]
+        var convertedValues: [InvestmentCurrency: Decimal] = [:]
         var dailyGain: Decimal?
         var holdings: [InvestmentAsset] = []
         var allocation: [InvestmentAllocationItem] = []
@@ -107,9 +109,19 @@ struct InvestmentPresentation {
                 dailyCashGains[account.id] = ledger.cashIncome - previousLedger.cashIncome
                 let valuationDay = book.lastCompleteSnapshotDay(through: day, accountID: account.id)
                 let closing = valuationDay.map { book.closingValuationBook(on: $0) }
-                let closingLedger = valuationDay.flatMap { try? book.ledger(account, through: $0) } ?? (account.earliest == nil ? ledger : nil)
-                let confirmed = valuationDay.flatMap { date in closingLedger.flatMap { closing?.value($0, on: date, requiresDailyPrices: true) } } ?? (account.earliest == nil ? .init(value: 0, gain: 0) : nil)
-                let holdings = ledger.positions.keys.compactMap { book.asset($0) }.sorted { $0.code < $1.code }
+                let closingLedger = valuationDay.flatMap { try? book.ledger(account, through: $0) }
+                let confirmed = valuationDay.flatMap { book.dailySnapshots?.accountValues?[account.id]?[$0] }.flatMap { saved in
+                    saved.holdings.flatMap { holdings in saved.gain.map { InvestmentValuation(value: saved.cash + holdings, gain: $0) } }
+                }
+                let holdings = (closingLedger?.positions.keys.map { $0 } ?? []).compactMap { book.asset($0) }.sorted { $0.code < $1.code }
+                let valuationQuotes = Dictionary(uniqueKeysWithValues: holdings.compactMap { asset in
+                    valuationDay.flatMap { date in closing?.positionQuote(for: asset, on: date, requiresDailyPrices: true,
+                                          position: closingLedger?.positions[asset.id]) }.map { (asset.id, $0) }
+                })
+                let convertedValues = Dictionary(uniqueKeysWithValues: InvestmentCurrency.allCases.compactMap { currency in
+                    valuationDay.flatMap { date in confirmed.flatMap { closing?.convert($0.value, from: account.currency, to: currency, on: date) } }
+                        .map { (currency, $0) }
+                })
                 let allocation = holdings.map { asset in
                     InvestmentAllocationItem(id: asset.id.uuidString, name: asset.name,
                         value: valuationDay.flatMap { date in closingLedger?.positions[asset.id].flatMap {
@@ -117,7 +129,7 @@ struct InvestmentPresentation {
                         } })
                 } + [InvestmentAllocationItem(id: "cash", name: "现金", value: closingLedger?.cash)]
                 accounts[account.id] = Account(ledger: ledger, value: confirmed, valuationDay: valuationDay,
-                    valuationLedger: closingLedger, dailyGain: nil,
+                    valuationLedger: closingLedger, valuationQuotes: valuationQuotes, convertedValues: convertedValues, dailyGain: nil,
                     holdings: holdings, allocation: allocation,
                     transactions: Self.transactionDays(account, book: book, cashRows: ledger.cashRows))
             } catch {
@@ -143,18 +155,17 @@ struct InvestmentPresentation {
         }.map(\.1)
         total = book.portfolio(on: day)
         allocation = book.accounts.map { account in
-            let current = accounts[account.id]?.value?.value
-            return InvestmentAllocationItem(id: account.id.uuidString, name: account.name,
-                value: current.flatMap {
-                    book.convert($0, from: account.currency, to: .cny, on: accounts[account.id]?.valuationDay ?? day)
-                })
+            InvestmentAllocationItem(id: account.id.uuidString, name: account.name,
+                value: accounts[account.id]?.convertedValues[.cny])
         }
         accountAnalysis = book.accounts.enumerated().map { index, account in
             let current = accounts[account.id]?.value
+            let date = accounts[account.id]?.valuationDay
+            let closing = date.map { book.closingValuationBook(on: $0) }
             return AccountAnalysis(id: account.id, name: account.name, isArchived: account.isArchived,
                 colorIndex: index,
-                valueCNY: current.flatMap { book.convert($0.value, from: account.currency, to: .cny, on: accounts[account.id]?.valuationDay ?? day) },
-                gainCNY: current.flatMap { book.convert($0.gain, from: account.currency, to: .cny, on: accounts[account.id]?.valuationDay ?? day) },
+                valueCNY: accounts[account.id]?.convertedValues[.cny],
+                gainCNY: date.flatMap { date in current.flatMap { closing?.convert($0.gain, from: account.currency, to: .cny, on: date) } },
                 gainRate: current?.gainRate)
         }
         dollars = book.portfolio(on: day, currency: .usd)?.value
@@ -248,6 +259,7 @@ struct InvestmentPreparedWrite {
     let changes: InvestmentServerTables
     let delta: [String: InvestmentRecordChange]
     let through: String?
+    let snapshotLogSummary: String
 
     init(draft: InvestmentBook, current: InvestmentBook, state: InvestmentServerState,
          dirtyFrom: String?, includeInputs: Bool, includeSnapshots: Bool,
@@ -262,6 +274,10 @@ struct InvestmentPreparedWrite {
             let replacement = InvestmentServerRecords.ordered((state.tables[batch.table] ?? []).filter { !batch.includes($0) } + selected)
             delta = InvestmentRecordChange.difference(changes: [batch.table: replacement], current: state.tables)
             changes = delta.isEmpty ? [:] : [batch.table: replacement]
+            let account = batch.accountID.map { draft.account($0)?.name ?? $0.uuidString } ?? "总账"
+            snapshotLogSummary = "仅提交快照结果；账户：" + account
+                + "；日期范围：" + records.day.string(from: batch.window.lowerBound) + " 至 " + records.day.string(from: batch.window.upperBound)
+                + "；写入 \(delta[batch.table]?.upserts.count ?? 0) 条，删除 \(delta[batch.table]?.deletes.count ?? 0) 条。"
             return
         }
         if includeInputs { try records.validateEventInputs(draft, comparedTo: current) }
@@ -281,12 +297,40 @@ struct InvestmentPreparedWrite {
         if includeInputs { try records.validateLedgers(next, comparedTo: old) }
         self.changes = changes
         delta = InvestmentRecordChange.difference(changes: changes, current: old)
+        snapshotLogSummary = includeInputs ? InvestmentRecordChange.snapshotLogSummary(delta, previous: state.tables) : "仅提交快照结果。"
     }
 }
 
 struct InvestmentRecordChange: Codable {
     var upserts: [InvestmentServerRow]
     var deletes: [InvestmentServerRow]
+
+    // Log identities and changed field names, never amounts or full row bodies.
+    static func snapshotLogSummary(_ changes: [String: Self], previous: InvestmentServerTables) -> String {
+        var lines: [String] = [], count = 0
+        for table in changes.keys.sorted() where !InvestmentServerRecords.snapshotTables.contains(table) {
+            guard let change = changes[table], let schema = InvestmentWriteValidation.schema[table] else { continue }
+            let keys = schema.keys.split(separator: " ").map(String.init)
+            func key(_ row: InvestmentServerRow) -> String { keys.map { row[$0] ?? "" }.joined(separator: "|") }
+            let old = Dictionary((previous[table] ?? []).map { (key($0), $0) }, uniquingKeysWith: { _, last in last })
+            for (row, deleting) in change.upserts.map({ ($0, false) }) + change.deletes.map({ ($0, true) }) {
+                count += 1
+                guard lines.count < 12 else { continue }
+                let before = old[key(row)] ?? [:]
+                let fields = deleting ? [] : Set(before.keys).union(row.keys).filter {
+                    $0 != "revision" && before[$0] != row[$0]
+                }.sorted()
+                let identity = keys.map { $0 + "=" + (row[$0] ?? "无") }.joined(separator: ", ")
+                let dates = ["effective_date", "valuation_date"].compactMap { field in
+                    (row[field] ?? before[field]).map { field + "=" + $0 }
+                }.joined(separator: ", ")
+                lines.append(table + " [" + identity + "] " + (deleting ? "删除" : before.isEmpty ? "新增" : "修改")
+                    + (dates.isEmpty ? "" : "；" + dates) + (fields.isEmpty ? "" : "；字段：" + fields.joined(separator: ", ")))
+            }
+        }
+        if count > lines.count { lines.append("其余 \(count - lines.count) 条输入变化省略；按表统计见提交请求。") }
+        return lines.isEmpty ? "未提交原始输入变化。" : lines.joined(separator: "\n")
+    }
 
     static func difference(changes: InvestmentServerTables, current: InvestmentServerTables) -> [String: Self] {
         var result: [String: Self] = [:]
@@ -307,6 +351,12 @@ struct InvestmentRecordChange: Codable {
             if !upserts.isEmpty || !deletes.isEmpty { result[table] = Self(upserts: upserts, deletes: deletes) }
         }
         return result
+    }
+}
+
+extension InvestmentServerState {
+    var snapshotLogSummary: String {
+        "输入版本：\(revision)；代次：\(generation)；快照截止：\(through ?? "无")；待重算起点：\(dirtyFrom ?? "无")。"
     }
 }
 
@@ -351,7 +401,7 @@ extension InvestmentBook {
         return addDays(-1, to: next)
     }
 
-    func snapshotBatchStart(state: InvestmentServerState, through end: Date, rebuild: Bool) -> Date? {
+    func snapshotBatchStart(state: InvestmentServerState, through end: Date, rebuild: Bool, now: Date = .now) -> Date? {
         let formatter = Self.snapshotDateFormatter()
         let existing = InvestmentServerRecords.snapshotTables.flatMap { state.tables[$0] ?? [] }
         let oldDates = existing.compactMap { $0["snapshot_date"].flatMap(formatter.date(from:)) }
@@ -363,6 +413,10 @@ extension InvestmentBook {
             // when its computed revision still matches the source inputs.
             start = earliest
         } else { start = dirty ?? snapshotStart(rebuild: false) }
+        let today = Self.day(now)
+        if !rebuild, end >= today, needsClosingSnapshotUpdate(now: now) {
+            start = min(start ?? today, today)
+        }
         // Explicit rebuilds also remove obsolete derived rows before a ledger or
         // account's new start date; no source records are touched.
         if rebuild {
@@ -373,6 +427,7 @@ extension InvestmentBook {
                 if obsolete { start = min(start ?? day, day) }
             }
         }
+        if !rebuild, let start, start > end { return nil }
         return start
     }
 

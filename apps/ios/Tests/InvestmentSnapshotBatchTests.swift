@@ -9,9 +9,30 @@ import Foundation
         try obsoleteRowsAndEmptyLedgersCanBeRemoved()
         try monthBoundaryDailyGainKeepsUnroundedAnchor()
         try previewInputsCommitSeparatelyFromSnapshotBatches()
+        try providerMetadataDoesNotInvalidateConfirmedHistory()
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2024-02-12")) == day("2024-02-29"))
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2026-12-31")) == day("2026-12-31"))
         print("Investment snapshot batches: account isolation, month checkpoints, retry, revision changes and obsolete rows passed")
+    }
+
+    static func providerMetadataDoesNotInvalidateConfirmedHistory() throws {
+        let account = InvestmentAccount(name: "Crypto", currency: .usd, type: .crypto)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let id = try book.register(.init(name: "Bitcoin", code: "BTC", market: "BINANCE", kind: .crypto, currency: .usd))
+        let first = day("2026-12-02"), last = day("2026-12-04")
+        try book.post(.init(day: first, kind: .opening, assetID: id, quantity: 1, price: 100), accountID: account.id)
+        book.addQuotes([.init(day: first, price: 100, source: "external:collector", isDailyClose: true),
+                        .init(day: last, price: 102, source: "external:collector", isDailyClose: true)], assetID: id)
+        book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: last, rebuild: true)
+        book.addQuotes([.init(day: first, price: 100, source: "Binance", isDailyClose: true)], assetID: id)
+        precondition(book.dailySnapshots?.through == last && book.dailySnapshots?.values[last] != nil,
+                     "Changing provider attribution must not erase already confirmed snapshots")
+        book.addQuotes([.init(day: last, price: 104, source: "Binance", isDailyClose: false)], assetID: id)
+        precondition(book.dailySnapshots?.through == last, "A provisional tick cannot replace a formal historical close")
+        book.addQuotes([.init(day: first, price: 101, source: "Binance", isDailyClose: true)], assetID: id)
+        precondition(book.dailySnapshots?.through == InvestmentBook.addDays(-1, to: first),
+                     "A real historical price correction must still invalidate the affected dates")
     }
 
     static func apply(_ prepared: InvestmentPreparedWrite, dirty: String?, to state: inout InvestmentServerState) throws {

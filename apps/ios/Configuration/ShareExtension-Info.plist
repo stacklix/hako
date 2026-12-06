@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>Hako</string>
+<key>NSLocalNetworkUsageDescription</key><string>连接你选择的工坊电脑，将截图发送到指定会话。</string>
+<!-- Match the host app's policy for user-configured service endpoints.
+     HTTPS still uses the system's default certificate trust evaluation.
+     NSAllowsLocalNetworking must not coexist with NSAllowsArbitraryLoads:
+     its presence would cause iOS to ignore NSAllowsArbitraryLoads. -->
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+<key>NSExtension</key><dict>
+<key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
+<key>NSExtensionPrincipalClass</key><string>ShareViewController</string>
+<key>NSExtensionAttributes</key><dict><key>NSExtensionActivationRule</key><dict>
+<key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>3</integer>
+</dict></dict>
+</dict>
+</dict></plist>

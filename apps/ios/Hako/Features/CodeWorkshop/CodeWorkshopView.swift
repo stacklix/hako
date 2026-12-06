@@ -650,13 +650,8 @@ private struct WorkshopNewSessionView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded { nameFocused = true })
-                    Picker("工作区", selection: Binding(get: { tree?.id ?? "" }, set: { worktreeID = $0 })) {
-                        if tree == nil { Text("请选择工作区").tag("") }
-                        ForEach(worktrees.filter { !$0.missing }) { tree in
-                            Text(tree.name + (tree.isMain ? " · 主工作区" : "")).tag(tree.id)
-                        }
-                    }
-                    .disabled(model.mutating || worktrees.isEmpty)
+                    WorkshopSessionWorktreePicker(model: model, store: store, agent: agent,
+                        application: application, selection: $worktreeID)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("工作目录").font(.subheadline).foregroundStyle(.secondary)
                         Text(tree?.path ?? "未选择工作区").font(.caption.monospaced()).textSelection(.enabled)

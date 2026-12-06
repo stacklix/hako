@@ -255,7 +255,8 @@ extension InvestmentMarketDataTests {
             let latest = try await provider.latestQuote(for: target, keys: [.twelveData: "fixture"], now: observed)
             precondition(latest.day == day(30) && latest.isDailyClose == false,
                          "After-close and next-day latest prices must keep their actual session date and remain provisional")
-            precondition(provider.needsLatestQuote(for: target, observations: [latest], now: observed))
+            precondition(!provider.needsLatestQuote(for: target, observations: [latest], now: observed),
+                         "A missing final close must not trigger repeated after-hours latest-price calls")
             var confirmed = latest; confirmed.isDailyClose = true
             precondition(!provider.needsLatestQuote(for: target, observations: [confirmed], now: observed),
                          "A saved daily close replaces the need to fetch the closed session's latest price")
@@ -521,13 +522,74 @@ extension InvestmentMarketDataTests {
         let noRequest = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { _, _ in preconditionFailure("A future NAV date must not reach the network") }
         let future = try await noRequest.history(asset: fund, start: today, through: today, cached: nil, keys: [:], now: now)
         precondition(future.isEmpty)
-        let evening = now.addingTimeInterval(18*3600)
+        let evening = today.addingTimeInterval(21 * 3600)
+        let beforeNAV = try await noRequest.history(asset: fund, start: today, through: today, cached: nil, keys: [:], now: evening.addingTimeInterval(-1))
+        precondition(beforeNAV.isEmpty, "Do not query today's NAV before the six-hour publication window")
         let publishedToday = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
             precondition(eastmoneyQuery(request)["endDate"] == format.string(from: today))
             return response(request, "{\"ErrCode\":0,\"TotalCount\":1,\"Data\":{\"LSJZList\":[{\"FSRQ\":\"\(format.string(from: today))\",\"DWJZ\":\"1.3456\"}]}}")
         }
         let actual = try await publishedToday.latestQuote(for: fund, keys: [:], now: evening)
         precondition(actual.day == today && actual.isDailyClose == true, "Same-evening official NAVs remain available")
+    }
+
+    static func currentDayDailyFailuresWaitUntilNextMarketDate() async throws {
+        let clock = ISO8601DateFormatter()
+        let format = InvestmentBook.snapshotDateFormatter()
+        let current = format.date(from: "2026-11-25")!, previous = format.date(from: "2026-11-24")!
+        let cn = asset("510300.SH", .etf, .cny, market: "SH")
+        var calls = 0
+        let failing = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { _, _ in
+            calls += 1
+            throw URLError(.timedOut)
+        }
+        let now = clock.date(from: "2026-11-25T16:00:00+08:00")!
+        let absent = try await failing.history(asset: cn, start: current, through: current, cached: nil, keys: [.tushare: "fixture"], now: now)
+        precondition(absent.isEmpty && calls == 1, "A current-session failure is pending and must not be retried immediately")
+        do {
+            _ = try await failing.history(asset: cn, start: current, through: current, cached: nil, keys: [.tushare: "fixture"], now: clock.date(from: "2026-11-26T09:00:00+08:00")!)
+            preconditionFailure("The same failed query must surface on the next market date")
+        } catch is URLError { }
+        var mixedCalls = 0
+        let mixed = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
+            mixedCalls += 1
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let params = body["params"] as! [String: String]
+            if params["start_date"] == "20261125" { throw URLError(.timedOut) }
+            precondition(params["end_date"] == "20261124")
+            return response(request, #"{"code":0,"data":{"fields":["ts_code","trade_date","close"],"items":[["510300.SH","20261124",10]]}}"#)
+        }
+        let older = try await mixed.history(asset: cn, start: previous, through: current, cached: nil, keys: [.tushare: "fixture"], now: now)
+        precondition(older.count == 1 && older[0].day == previous && mixedCalls == 2, "A current-day failure must preserve successfully fetched history")
+        do {
+            _ = try await failing.history(asset: cn, start: previous, through: current, cached: nil, keys: [.tushare: "fixture"], now: now)
+            preconditionFailure("Do not hide a historical failure inside a mixed-date request")
+        } catch is URLError { }
+        let us = asset("SPYM", .etf, .usd, market: "US")
+        let sameNYDate = clock.date(from: "2026-11-25T22:30:00Z")!
+        let overnight = try await failing.history(asset: us, start: current, through: current, cached: nil, keys: [.twelveData: "fixture"], now: sameNYDate)
+        precondition(overnight.isEmpty, "US errors remain pending until the New York date changes")
+        do {
+            _ = try await failing.history(asset: us, start: current, through: current, cached: nil, keys: [.twelveData: "fixture"], now: clock.date(from: "2026-11-26T05:00:00Z")!)
+            preconditionFailure("New York midnight advances failure reporting even when Beijing is already next day")
+        } catch is URLError { }
+        var fundCalls = 0
+        let fundFailure = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { _, _ in
+            fundCalls += 1
+            throw URLError(.timedOut)
+        }
+        let fund = asset("017302.OF", .fund, .cny)
+        let fundAbsent = try await fundFailure.history(asset: fund, start: current, through: current, cached: nil, keys: [:], now: clock.date(from: "2026-11-25T21:00:00+08:00")!)
+        precondition(fundAbsent.isEmpty && fundCalls == 1, "A current NAV failure must skip the provider's transient retry")
+        do {
+            _ = try await fundFailure.history(asset: fund, start: current, through: current, cached: nil, keys: [:], now: clock.date(from: "2026-11-26T02:00:00+08:00")!)
+            preconditionFailure("A NAV query failure on the following date must be reported")
+        } catch is InvestmentError { }
+        let cancelled = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { _, _ in throw CancellationError() }
+        do {
+            _ = try await cancelled.history(asset: cn, start: current, through: current, cached: nil, keys: [.tushare: "fixture"], now: now)
+            preconditionFailure("Cancellation must not become a successful empty response")
+        } catch is CancellationError { }
     }
 
     static func localMarketsBecomeFinalAtClose() async throws {
@@ -546,16 +608,17 @@ extension InvestmentMarketDataTests {
                 return try eastmoneyBars(request, code: code, market: secid, bars: ["2026-10-30,23,24,25,22,1"])
             }
             let close = format.date(from: "2026-10-30T\(hour):00:00+08:00")!
+            let eligible = currency == .hkd ? format.date(from: "2026-10-30T18:00:00+08:00")! : close.addingTimeInterval(3600)
             let target = asset(symbol, .etf, currency, market: market)
-            for now in [close.addingTimeInterval(-1), close, day(31).addingTimeInterval(-1)] {
+            for now in [close.addingTimeInterval(-1), close, eligible.addingTimeInterval(-1)] {
                 do {
                     _ = try await provider.history(asset: target, start: session, through: session,
                         cached: nil, keys: [.tushare: "fixture"], now: now)
-                    preconditionFailure("Daily bars must not be requested before the next local day")
+                    preconditionFailure("Daily bars must not be requested before their publication window")
                 } catch InvestmentError.noMarketData(_) { }
             }
             let after = try await provider.history(asset: target, start: session, through: session,
-                cached: nil, keys: [.tushare: "fixture"], now: day(31))
+                cached: nil, keys: [.tushare: "fixture"], now: eligible)
             precondition(after.last?.isDailyClose == true)
         }
     }
@@ -568,8 +631,8 @@ extension InvestmentMarketDataTests {
             precondition(query["interval"] == "1day" && query["adjust"] == "none" && query["type"] == "ETF")
             precondition(query["country"] == "United States")
             if query["start_date"] != "2026-10-01" {
-                precondition(query["start_date"] == "2026-10-16" && query["end_date"] == "2026-10-31",
-                             "Watch validation must only request the most recent 14 days")
+                precondition(["2026-10-16", "2026-10-30"].contains(query["start_date"] ?? "") && query["end_date"] == "2026-10-31",
+                             "Watch validation uses 14 days; a current session can be queried separately")
             }
             let code = query["symbol"]!
             if code == "VOO" { precondition(query["mic_code"] == "ARCX") }
@@ -582,9 +645,11 @@ extension InvestmentMarketDataTests {
         precondition(!symbol.usesEastmoneyMarketData)
         let early = try await provider.history(asset: symbol, start: day(1), through: day(30), cached: nil, keys: keys, now: close.addingTimeInterval(-60))
         let atClose = try await provider.history(asset: symbol, start: day(1), through: day(30), cached: nil, keys: keys, now: close)
-        precondition(atClose.last?.day == day(29), "US daily bars must wait until the next local day")
-        let midnight = InvestmentTradingCalendar.instant(market: "US", date: "2026-10-31", time: "00:00")!
-        let done = try await provider.history(asset: symbol, start: day(1), through: day(30), cached: nil, keys: keys, now: midnight)
+        precondition(atClose.last?.day == day(29), "US daily bars must wait one hour after close")
+        let eligible = close.addingTimeInterval(3600)
+        let waiting = try await provider.history(asset: symbol, start: day(1), through: day(30), cached: nil, keys: keys, now: eligible.addingTimeInterval(-1))
+        precondition(waiting.last?.day == day(29))
+        let done = try await provider.history(asset: symbol, start: day(1), through: day(30), cached: nil, keys: keys, now: eligible)
         precondition(early.last?.day == day(29) && early.last?.isDailyClose == true && done.last?.day == day(30) && done.last?.isDailyClose == true)
         precondition(done.last?.source == "Twelve Data" && done.last?.price == Decimal(string: "500.20"))
         let watch = try await provider.watchQuotes(for: symbol, keys: keys, through: day(30))
@@ -688,12 +753,28 @@ extension InvestmentMarketDataTests {
     static func sharedTradingCalendarSkipsUnopenedAndHolidayQuotes() async throws {
         var calendars = sampleTradingCalendars()
         for market in ["CN_A", "HK", "US"] {
-            let midnight = InvestmentTradingCalendar.instant(market: market, date: "2026-10-31", time: "00:00")!
+            let close = InvestmentTradingCalendar.instant(market: market, date: "2026-10-30", time: market == "CN_A" ? "15:00" : "16:00")!
+            let eligible = market == "HK" ? InvestmentTradingCalendar.instant(market: market, date: "2026-10-30", time: "18:00")! : close.addingTimeInterval(3600)
             let formatter = InvestmentBook.snapshotDateFormatter()
-            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: market, now: midnight.addingTimeInterval(-1)) == formatter.date(from: "2026-10-29"),
-                         "A closed session must wait until the next local date in \(market)")
-            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: market, now: midnight) == formatter.date(from: "2026-10-30"),
-                         "Friday's daily bar becomes eligible on Saturday in \(market)")
+            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: market, now: eligible.addingTimeInterval(-1)) == formatter.date(from: "2026-10-29"),
+                         "A closed session must wait for publication in \(market)")
+            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: market, now: eligible) == formatter.date(from: "2026-10-30"),
+                         "The daily bar becomes eligible at its publication time in \(market)")
+            let weekend = InvestmentTradingCalendar.instant(market: market, date: "2026-10-31", time: "12:00")!
+            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: market, now: weekend) == formatter.date(from: "2026-10-30"))
+        }
+        let hkIndex = calendars.firstIndex { $0.market == "HK" && $0.year == 2026 }!
+        calendars[hkIndex].sessionOverrides["2026-10-30"] = [.init(open: "09:30", close: "12:00")]
+        for (time, expected) in [("13:00", "2026-10-29"), ("17:59", "2026-10-29"), ("18:00", "2026-10-30")] {
+            let now = InvestmentTradingCalendar.instant(market: "HK", date: "2026-10-30", time: time)!
+            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: "HK", now: now)
+                         == InvestmentBook.snapshotDateFormatter().date(from: expected), "Hong Kong half-days still wait until 18:00")
+        }
+        for (time, expected) in [("2026-07-15T20:59:59Z", "2026-07-14"), ("2026-07-15T21:00:00Z", "2026-07-15"),
+                                 ("2026-11-25T21:59:59Z", "2026-11-24"), ("2026-11-25T22:00:00Z", "2026-11-25")] {
+            let now = ISO8601DateFormatter().date(from: time)!
+            precondition(InvestmentTradingCalendar.lastDailyQuoteDay(calendars, market: "US", now: now)
+                         == InvestmentBook.snapshotDateFormatter().date(from: expected), "The US publication window follows daylight saving time")
         }
         let index = calendars.firstIndex { $0.market == "US" && $0.year == 2026 }!
         var days = Array(calendars[index].tradingDays)
@@ -704,13 +785,16 @@ extension InvestmentMarketDataTests {
         calendars[index].tradingDays = String(days)
         calendars[index].sessionOverrides["2026-11-27"] = [.init(open: "09:30", close: "13:00")]
         for (time, end) in [("2026-11-26T05:00:00Z", "2026-11-25"), ("2026-11-27T14:29:59Z", "2026-11-25"), ("2026-11-27T18:00:00Z", "2026-11-25"),
-                            ("2026-11-27T22:53:41Z", "2026-11-25"), ("2026-11-28T04:59:59Z", "2026-11-25"), ("2026-11-28T05:00:00Z", "2026-11-27")] {
+                            ("2026-11-27T18:59:59Z", "2026-11-25"), ("2026-11-27T19:00:00Z", "2026-11-27"),
+                            ("2026-11-27T22:53:41Z", "2026-11-27"), ("2026-11-28T04:59:59Z", "2026-11-27"), ("2026-11-28T05:00:00Z", "2026-11-27")] {
             let now = ISO8601DateFormatter().date(from: time)!
             let provider = InvestmentQuoteProvider(calendars: calendars) { request, _ in
                 precondition(request.url?.path == "/time_series", "Historical snapshots must only query daily bars")
                 let session = InvestmentBook.snapshotDateFormatter().date(from: end)!
-                precondition(eastmoneyQuery(request)["end_date"] == InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.addDays(1, to: session)))
-                return response(request, "{\"meta\":{\"symbol\":\"SPYM\",\"currency\":\"USD\",\"mic_code\":\"ARCX\",\"type\":\"ETF\"},\"values\":[{\"datetime\":\"\(end)\",\"close\":\"100\"}]}")
+                let requested = eastmoneyQuery(request)["end_date"]!
+                precondition(requested <= InvestmentBook.snapshotDateFormatter().string(from: InvestmentBook.addDays(1, to: session)))
+                let returned = end == "2026-11-27" && requested <= "2026-11-27" ? "2026-11-25" : end
+                return response(request, "{\"meta\":{\"symbol\":\"SPYM\",\"currency\":\"USD\",\"mic_code\":\"ARCX\",\"type\":\"ETF\"},\"values\":[{\"datetime\":\"\(returned)\",\"close\":\"100\"}]}")
             }
             let quote = try await provider.history(asset: asset("SPYM", .etf, .usd, market: "US"), start: day(1),
                 through: InvestmentBook.snapshotDateFormatter().date(from: "2026-11-28")!, cached: nil,
@@ -718,13 +802,13 @@ extension InvestmentMarketDataTests {
             precondition(InvestmentBook.snapshotDateFormatter().string(from: quote.day) == end && quote.isDailyClose == true)
         }
         let pending = InvestmentQuoteProvider(calendars: calendars) { _, _ in
-            preconditionFailure("A daily bar before the next US date must not reach the network")
+            preconditionFailure("A daily bar before the one-hour publication window must not reach the network")
         }
         do {
             let date = InvestmentBook.snapshotDateFormatter().date(from: "2026-11-27")!
             _ = try await pending.history(asset: asset("SPYM", .etf, .usd, market: "US"), start: date, through: date,
                                           cached: nil, keys: [.twelveData: "fixture"],
-                                          now: ISO8601DateFormatter().date(from: "2026-11-27T22:53:41Z")!)
+                                          now: ISO8601DateFormatter().date(from: "2026-11-27T18:59:59Z")!)
             preconditionFailure("An unpublished daily bar must be deferred")
         } catch InvestmentError.noMarketData(_) { }
         let unknown = InvestmentQuoteProvider { _, _ in preconditionFailure("Unknown calendars must not be guessed") }

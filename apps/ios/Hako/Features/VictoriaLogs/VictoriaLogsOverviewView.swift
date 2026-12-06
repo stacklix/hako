@@ -3,11 +3,11 @@ import SwiftUI
 struct VLogsOverviewView: View {
     @ObservedObject var store: VLogsStore
     let active: Bool
-    let showSearch: () -> Void
     @State private var inventory = VLogsOverviewInventory.groups
     @State private var expanded = false
     @State private var field: VLogsFacet?
     @State private var streamInfo = false
+    @State private var drill: VLogsOverviewDrill?
     private struct InventoryWork: Hashable { let revision: UUID; let sources: [String]?; let range: VLogsRange; let window: VLogsWindow?; let active: Bool; let inventory: VLogsOverviewInventory }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -31,11 +31,11 @@ struct VLogsOverviewView: View {
         .onChange(of: store.query.sources) { _, _ in expanded = false }
         .sheet(item: $field) { value in
             if let window = store.overviewMetrics?.window {
-                VLogsFieldValuesView(store: store, field: value.value, window: window) { selected in
-                    store.overviewDrill(window: window, field: value.value, value: selected)
-                    field = nil; showSearch()
-                }
+                VLogsFieldValuesView(store: store, field: value.value, window: window)
             }
+        }
+        .sheet(item: $drill) { target in
+            VLogsOverviewResultsView(configuration: store.configuration, target: target)
         }
         .sheet(isPresented: $streamInfo) {
             SettingsSheet(title: "日志流数量") {
@@ -88,7 +88,7 @@ struct VLogsOverviewView: View {
         } else { Text("前一时段无日志").font(.caption2).foregroundStyle(.secondary) }
     }
     private func errorButton(_ title: String, count: Int64, status: String) -> some View {
-        Button { store.overviewDrill(status: status); showSearch() } label: {
+        Button { drill = .init(title: title + " · " + status, query: store.overviewQuery(status: status)) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack { Text(title + " · " + status).font(.caption2).foregroundStyle(.secondary); Spacer(minLength: 0); Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary) }
                 Text(count.formatted()).font(.title2.weight(.semibold)).monospacedDigit()
@@ -100,7 +100,7 @@ struct VLogsOverviewView: View {
             inventoryHeading("\(summary.groups.count) 个" + store.query.groupTitle, count: "日志条数")
             LazyVStack(spacing: 0) {
                 ForEach(expanded ? summary.groups : Array(summary.groups.prefix(5))) { group in
-                    Button { store.overviewDrill(group: group); showSearch() } label: { inventoryRow(group.label, subtitle: group.kind == .domain ? "请求域名" : "服务", count: group.count) }.buttonStyle(.plain)
+                    Button { drill = .init(title: group.label, query: store.overviewQuery(group: group)) } label: { inventoryRow(group.label, subtitle: group.kind == .domain ? "请求域名" : "服务", count: group.count) }.buttonStyle(.plain)
                     Divider()
                 }
             }
@@ -128,7 +128,7 @@ struct VLogsOverviewView: View {
                 inventoryHeading("\(streams.count) 个日志流", count: "日志条数")
                 LazyVStack(spacing: 0) {
                     ForEach(expanded ? streams : Array(streams.prefix(8))) { stream in
-                        Button { store.overviewDrill(stream: stream); showSearch() } label: { inventoryRow(stream.title, subtitle: stream.labels, count: stream.count) }.buttonStyle(.plain)
+                        Button { drill = .init(title: stream.title, query: store.overviewQuery(stream: stream)) } label: { inventoryRow(stream.title, subtitle: stream.labels, count: stream.count) }.buttonStyle(.plain)
                         Divider()
                     }
                 }
@@ -153,7 +153,7 @@ private struct VLogsFieldValuesView: View {
     @ObservedObject var store: VLogsStore
     let field: String
     let window: VLogsWindow
-    let select: (String) -> Void
+    @State private var drill: VLogsOverviewDrill?
     @State private var values: [VLogsFacet] = []
     @State private var loading = true
     @State private var error: String?
@@ -166,9 +166,9 @@ private struct VLogsFieldValuesView: View {
                     if loading { ProgressView("正在读取取值分布…") }
                     if let error { Text(error).font(.footnote).foregroundStyle(.orange); Button("重新读取") { refresh = UUID() }.font(.caption) }
                     if !loading && error == nil {
-                        Text("\(values.count) 种取值 · 点击继续检索").font(.caption).foregroundStyle(.secondary)
+                        Text("\(values.count) 种取值 · 点击查看日志").font(.caption).foregroundStyle(.secondary)
                         ForEach(values) { value in
-                            Button { select(value.value) } label: {
+                            Button { drill = .init(title: field + " · " + (value.value.isEmpty ? "（空）" : value.value), query: store.overviewQuery(window: window, field: field, value: value.value)) } label: {
                                 HStack(alignment: .top, spacing: 12) { Text(value.value.isEmpty ? "（空）" : value.value).font(.subheadline.monospaced()).frame(maxWidth: .infinity, alignment: .leading); Text(value.count.formatted() + " 条").font(.caption).monospacedDigit() }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             Divider()
@@ -176,6 +176,9 @@ private struct VLogsFieldValuesView: View {
                         if values.isEmpty { Text("当前范围暂无取值").foregroundStyle(.secondary) }
                     }
                 }.padding(20)
+            }
+            .sheet(item: $drill) { target in
+                VLogsOverviewResultsView(configuration: store.configuration, target: target)
             }
             .task(id: refresh) {
                 loading = true; error = nil
@@ -189,6 +192,71 @@ private struct VLogsFieldValuesView: View {
                     guard generation == store.revision else { throw CancellationError() }
                     values = result
                 } catch { if !HTTPTransport.isTaskCancellation(error), generation == store.revision { self.error = error.localizedDescription } }
+            }
+        }
+    }
+}
+
+private struct VLogsOverviewResultsView: View {
+    @StateObject private var store: VLogsStore
+    let title: String
+    @Environment(\.scenePhase) private var phase
+    @State private var detail: VLogsRecord?
+    @State private var moreTask: Task<Void, Never>?
+    private struct Work: Hashable { let revision: UUID; let query: VLogsQuery; let search: UUID; let step: Int; let active: Bool }
+    private var active: Bool { phase == .active && detail == nil }
+    init(configuration: VLogsConfiguration, target: VLogsOverviewDrill) {
+        title = target.title
+        _store = StateObject(wrappedValue: VLogsStore(configuration: configuration, query: target.query))
+    }
+    var body: some View {
+        SettingsSheet(title: title) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(store.query.sourceLabel).font(.caption).foregroundStyle(.secondary)
+                    if let window = store.query.fixedWindow { Text(window.title).font(.caption2).foregroundStyle(.secondary) }
+                    if let error = store.error {
+                        Text(error).font(.footnote).foregroundStyle(.orange)
+                        Button("重新查询") { store.requestSearch() }.font(.caption)
+                    }
+                    VLogsSearchTimelineView(store: store, active: active)
+                    HStack {
+                        Text("日志明细").font(.headline)
+                        Spacer(minLength: 8)
+                        Text(store.timeline.map { "共 \($0.total.formatted()) 条 · 已加载 \(store.records.count) 条" } ?? "已加载 \(store.records.count) 条")
+                            .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.records) { record in
+                            Button { detail = record } label: {
+                                if store.query.usesLogsQL { VLogsFieldsRow(record: record) }
+                                else { VLogsRecordRow(record: record, grouping: store.grouping) }
+                            }.buttonStyle(.plain)
+                            Divider()
+                        }
+                    }
+                    if store.loading { ProgressView("正在查询…").font(.caption).frame(maxWidth: .infinity) }
+                    if store.records.isEmpty && !store.loading && store.error == nil {
+                        ContentUnavailableView("没有匹配日志", systemImage: "text.magnifyingglass", description: Text("当前来源和时间范围内没有符合条件的日志。"))
+                    }
+                    if store.hasMore {
+                        Button { moreTask = Task { await store.more() } } label: {
+                            if store.loadingMore { ProgressView() } else { Text("加载更多") }
+                        }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(store.loadingMore || store.loading)
+                    }
+                }.padding(20)
+            }
+            .background(Color(.systemGroupedBackground))
+            .task(id: Work(revision: store.revision, query: store.query, search: store.searchRevision, step: store.timelineStep, active: active)) {
+                guard active else { return }
+                await store.searchLoop()
+            }
+            .refreshable { await store.refresh(search: true) }
+            .onDisappear { moreTask?.cancel() }
+            .sheet(item: $detail) { record in
+                VLogsDetailView(store: store, record: record, isQueryResult: store.query.usesLogsQL) { field, value in
+                    store.filter(field: field, value: value); detail = nil
+                }
             }
         }
     }

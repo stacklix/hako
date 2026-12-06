@@ -36,6 +36,49 @@ func setupMarketBook(t *testing.T, f *fixture) investmentState {
 	return state
 }
 
+func TestCollectorMetadataAndIntradayQuotesDoNotInvalidateSnapshots(t *testing.T) {
+	f := newFixture(t, true)
+	setupMarketBook(t, f)
+	c, secret := appTestClient(f, "snapshot_collector")
+	c.MarketReadEnabled, c.MarketWriteEnabled = true, true
+	if err := f.s.store.update(func(st *state) error { st.AuthClients[c.ID] = c; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	day := now.AddDate(0, 0, -2).Format(time.DateOnly)
+	target := marketTarget{Key: "price|BTC", Kind: "history", InstrumentID: "CRYPTO:CRYPTO:BTC:USD", PriceType: "close",
+		Exchange: "BINANCE", Source: "collector", From: day, Through: day, Expires: now.Add(10 * time.Minute).Unix()}
+	post := func(kind, value string, observed time.Time) {
+		t.Helper()
+		target.Kind = kind
+		item := marketUpdateItem{TargetID: f.s.signMarketTarget(c, target), Quotes: []marketObservation{{Date: day, Value: value, ObservedAt: observed.Format(time.RFC3339Nano)}}}
+		w := marketCall(f, c, secret, "POST", "/api/v1/market/quote-batches", map[string]any{"items": []marketUpdateItem{item}})
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	post("history", "100", now.Add(-time.Minute))
+	owner := f.s.investmentSubject()
+	var generation, revision int64
+	if err := f.s.investment.QueryRow("SELECT generation,revision FROM investment_books WHERE owner_id=?", owner).Scan(&generation, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.persistInvestmentChanges(context.Background(), owner, investmentChangeWrite{Generation: generation, Revision: revision, Changes: investmentChanges{}}); err != nil {
+		t.Fatal(err)
+	}
+	post("history", "100.0000", now)
+	var dirty *string
+	if err := f.s.investment.QueryRow("SELECT snapshot_dirty_from FROM investment_books WHERE owner_id=?", owner).Scan(&dirty); err != nil || dirty != nil {
+		t.Fatal("metadata refresh invalidated history", dirty, err)
+	}
+	day = now.Format(time.DateOnly)
+	target.From, target.Through = day, day
+	post("latest", "101", now)
+	if err := f.s.investment.QueryRow("SELECT snapshot_dirty_from FROM investment_books WHERE owner_id=?", owner).Scan(&dirty); err != nil || dirty != nil {
+		t.Fatal("live tick invalidated history", dirty, err)
+	}
+}
+
 func TestMarketFXTargetsAreSourceIndependentAndOnlySkipFinalPositiveRates(t *testing.T) {
 	f := newFixture(t, true)
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)

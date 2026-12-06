@@ -19,10 +19,34 @@ import Foundation
         let generic = detector.append(Data("Password:".utf8))!
         precondition(generic.username == nil && generic.target(connection: connection) == nil,
                      "An ambiguous password prompt must not choose a saved account")
+        let root = DeviceSSHPasswordTarget(connectionID: connection.id, host: credentials.host, port: credentials.port,
+                                           username: "root", fingerprint: pin)
+        var otherServer = root; otherServer.host = "other.example.com"
+        var otherPort = root; otherPort.port = 22
+        var otherKey = root; otherKey.fingerprint = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+        let accounts = DeviceSSHConfiguration(connections: [connection], accountPasswords: [
+            .init(target: root, password: "saved-root"),
+            .init(target: otherServer, password: "other-server"),
+            .init(target: otherPort, password: "other-port"),
+            .init(target: otherKey, password: "other-key"),
+        ])
+        let choices = accounts.passwordTargets(connection: connection, fingerprint: pin, prompt: generic)
+        precondition(choices.contains(root) && choices.count == 2,
+                     "Account picker must show only this server, port and host key, including root and the login account")
+        precondition(accounts.passwordTargets(connection: connection, fingerprint: pin, prompt: prompt).map(\.username) == ["alice"])
+        precondition(accounts.passwordTargets(connection: connection, fingerprint: "changed-key", prompt: generic).isEmpty,
+                     "Saved passwords must not be offered after a host key change")
+        var differentPort = connection; differentPort.credentials.port = 22; differentPort.credentials.authentication = .privateKey
+        precondition(accounts.passwordTargets(connection: differentPort, fingerprint: pin, prompt: generic) == [otherPort],
+                     "Switching ports must offer only credentials saved for that port")
+        var differentConnection = connection; differentConnection.id = UUID(); differentConnection.credentials.authentication = .privateKey
+        precondition(accounts.passwordTargets(connection: differentConnection, fingerprint: pin, prompt: generic).isEmpty,
+                     "Saved root passwords must remain scoped to their configured connection")
         detector.reset()
         let other = detector.append(Data("backup@other.example.com's password:".utf8))!
         precondition(other.username == "backup" && other.host == "other.example.com" && other.target(connection: connection) == nil,
                      "A different host must not receive this connection's password")
+        precondition(accounts.passwordTargets(connection: connection, fingerprint: pin, prompt: other).isEmpty)
         detector.reset()
         var chinese: DeviceSSHPasswordPrompt?
         for byte in Data("alice的密码：".utf8) { chinese = detector.append(Data([byte])) }

@@ -19,17 +19,15 @@ struct WorkshopTakeoverView: View {
                             Text("以下会话中的任务可能中断，已保存的会话历史保留。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
-                    }
+                    }.hakoFormRow()
                 }.listRowBackground(Color.clear)
                 if loading {
-                    Section { ProgressView("正在检查占用进程和影响范围…") }
+                    Section { ProgressView("正在检查占用进程和影响范围…").hakoFormRow() }
                 }
                 if let preview {
                     Section("占用进程") {
                         LabeledContent(preview.process.name, value: "PID \(preview.process.id)")
-                            .frame(maxWidth: .infinity)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                            .hakoFormRow()
                     }
                     Section {
                         ForEach(preview.sessions) { session in
@@ -47,10 +45,8 @@ struct WorkshopTakeoverView: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                             .accessibilityElement(children: .combine)
+                            .hakoFormRow()
                         }
                     } header: {
                         HStack {
@@ -62,6 +58,7 @@ struct WorkshopTakeoverView: View {
                     Section {
                         Text("确认前会再次检查。占用方或影响范围变化时，需要重新确认。")
                             .font(.footnote).foregroundStyle(.secondary)
+                            .hakoFormRow()
                         Button(role: .destructive) { Task { await confirm(preview) } } label: {
                             HStack {
                                 if executing { ProgressView().controlSize(.small) }
@@ -70,16 +67,19 @@ struct WorkshopTakeoverView: View {
                         }
                         .buttonStyle(HakoActionButtonStyle(destructive: true))
                         .disabled(executing || loading || !conversation.canTakeover)
+                        .hakoFormRow()
                         Button("取消") { dismiss() }
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .foregroundStyle(HakoStyle.link).disabled(executing)
+                            .hakoFormRow(alignment: .center)
                     }.listRowBackground(Color.clear)
                 }
                 if let error {
                     Section {
-                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                        Text(error).font(.footnote).foregroundStyle(.secondary).hakoFormRow()
                         Button("重新检查影响范围") { Task { await load() } }
                             .disabled(loading || executing)
+                            .hakoFormRow()
                     }
                 }
             }

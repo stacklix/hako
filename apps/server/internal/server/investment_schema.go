@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"database/sql"
+	"log"
 	"math/big"
+	"strings"
 )
 
 // Investment is a separate SQLite database with its own schema version.
@@ -25,12 +27,6 @@ func equalInvestmentNumber(left, right string) bool {
 	return aOK && bOK && a.Cmp(b) == 0
 }
 
-func investmentChangesCount(ctx context.Context, tx *sql.Tx) (int64, error) {
-	var count int64
-	err := tx.QueryRowContext(ctx, "SELECT total_changes()").Scan(&count)
-	return count, err
-}
-
 func earliestMarketDate(rows []investmentRow) string {
 	first := ""
 	for _, row := range rows {
@@ -46,6 +42,54 @@ func earliestMarketDate(rows []investmentRow) string {
 		}
 	}
 	return first
+}
+
+// Track valuation changes per confirmed row, never the oldest date in a batch.
+// Source/timestamp refreshes do not alter an already confirmed closing value.
+type investmentMarketImpact struct {
+	from    string
+	reasons []string
+}
+
+func (impact *investmentMarketImpact) record(table string, before, after investmentRow) {
+	if table != "market_daily_prices" && table != "market_daily_fx" {
+		return
+	}
+	field := "price"
+	if table == "market_daily_fx" {
+		field = "rate"
+	} else if (before == nil || before["is_final"] == "0") && (after == nil || after["is_final"] == "0") {
+		// Intraday ticks are only used by today's estimate.
+		return
+	}
+	if before != nil && after != nil && equalInvestmentNumber(before[field], after[field]) &&
+		before["is_final"] == after["is_final"] && before["valuation_date"] == after["valuation_date"] {
+		return
+	}
+	day := earliestMarketDate([]investmentRow{before, after})
+	if day == "" {
+		return
+	}
+	if impact.from == "" || day < impact.from {
+		impact.from = day
+	}
+	if len(impact.reasons) < 12 {
+		row := after
+		if row == nil {
+			row = before
+		}
+		target := row["instrument_id"]
+		if table == "market_daily_fx" {
+			target = row["base_currency"] + "/" + row["quote_currency"]
+		}
+		impact.reasons = append(impact.reasons, target+"@"+day+" final:"+before["is_final"]+"->"+after["is_final"])
+	}
+}
+
+func (impact investmentMarketImpact) log(channel string, revision int64) {
+	if impact.from != "" {
+		log.Printf("investment_snapshot_invalidated channel=%s revision=%d from=%s inputs=%q", channel, revision, impact.from, strings.Join(impact.reasons, ";"))
+	}
 }
 
 // Shared FX can change every ledger's valuation, including ledgers that did

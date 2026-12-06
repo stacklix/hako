@@ -15,8 +15,9 @@ struct BuildServiceConnection: Codable, Hashable, Sendable {
     var name = ""
     var publicURL = ""
     var localURL = ""
+    var triggerURL: String?
 
-    var isEmpty: Bool { [name, publicURL, localURL].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    var isEmpty: Bool { [name, publicURL, localURL, triggerURL ?? ""].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
     var isConfigured: Bool { !isEmpty && validationMessage == nil }
     var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "构建服务" : name }
 
@@ -24,8 +25,12 @@ struct BuildServiceConnection: Codable, Hashable, Sendable {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写服务显示名称。" }
         if Self.webURL(publicURL) == nil { return "公网服务地址须为不含凭据、参数或片段的 HTTPS 地址。" }
         if !localURL.isEmpty && Self.webURL(localURL, allowHTTP: true) == nil { return "局域网服务地址须为有效的 HTTP 或 HTTPS 地址。" }
+        if let triggerURL, !triggerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           Self.webURL(triggerURL, allowHTTP: true) == nil { return "构建触发地址须为不含凭据、参数或片段的 HTTP 或 HTTPS 完整地址。" }
         return nil
     }
+
+    var buildTriggerURL: URL? { Self.webURL(triggerURL ?? "", allowHTTP: true) }
 
     static func webURL(_ text: String, allowHTTP: Bool = false) -> URL? {
         guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let host = parts.host, !host.isEmpty,

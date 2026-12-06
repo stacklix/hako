@@ -288,7 +288,29 @@ import CryptoKit
     }
 
     var selectedAgent: WorkshopAgent? { agents.first { $0.id == selectedAgentID } }
+    func sharingRoutes() -> [HakoShareRoute] {
+        connectionProfiles.flatMap { profile -> [HakoShareRoute] in
+            guard !profile.computerID.isEmpty else { return [] }
+            return [true, false].compactMap { local -> HakoShareRoute? in
+                guard local ? !profile.localAddress.isEmpty : profile.publicEnabled else { return nil }
+                guard let request = try? profile.request(path: [], local: local), let url = request.url else { return nil }
+                return HakoShareRoute(id: profile.id + (local ? ":local" : ":public"),
+                    name: profile.name + (local ? " · 内网" : " · 外网"), baseURL: url,
+                    headers: request.allHTTPHeaderFields ?? [:], computerID: profile.computerID, local: local)
+            }
+        }
+    }
     var selectedApplication: WorkshopApplication? { applications.first { $0.id == selectedApplicationID } }
+    func sharingCatalog(for route: HakoShareRoute) -> HakoShareWorkshopCatalog? {
+        guard let agent = agents.first(where: { route.id == $0.id + ":local" || route.id == $0.id + ":public" }),
+              let catalog = quickAccessCatalog(for: agent) else { return nil }
+        let visible = localSessions.merging(catalog.sessions, agentId: agent.id, applications: catalog.applications, archived: false)
+        return .init(applications: catalog.applications.map { .init(id: $0.id, name: $0.name, path: $0.path) },
+            sessions: visible.map { .init(id: $0.id, title: $0.listTitle, applicationId: $0.applicationId,
+                updatedAt: $0.updatedAt, lastSentAt: $0.lastSentAt, state: $0.state, operationId: $0.operationId,
+                access: $0.access.map { .init(state: $0.state) }) }, nextCursor: catalog.nextCursor)
+    }
+
     var orderedApplications: [WorkshopApplication] {
         // Browsing archived conversations must not change the active project order.
         let active = showingArchived ? (cachedCatalogs[catalogKey(selectedAgentID, archived: false)]?.catalog.sessions ?? []) : sessions

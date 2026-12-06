@@ -16,6 +16,7 @@ struct SettingsSheet<Content: View>: View {
     private let closePlacement: ToolbarItemPlacement
     private let closeSystemImage: String
     private let content: Content
+    private let onClose: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDiscard = false
 
@@ -27,6 +28,7 @@ struct SettingsSheet<Content: View>: View {
          cancelTitle: String? = nil, saveTitle: String? = nil,
          closePlacement: ToolbarItemPlacement = .topBarLeading,
          closeSystemImage: String = "xmark",
+         onClose: (() -> Void)? = nil,
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.hasChanges = hasChanges
@@ -41,6 +43,7 @@ struct SettingsSheet<Content: View>: View {
         self.saveTitle = saveTitle
         self.closePlacement = closePlacement
         self.closeSystemImage = closeSystemImage
+        self.onClose = onClose
         self.content = content()
     }
 
@@ -61,7 +64,7 @@ struct SettingsSheet<Content: View>: View {
                     if let onSave {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                HakoDiagnosticStore.shared.breadcrumb("点击弹层保存/确认", detail: "内容类型：" + String(describing: Content.self).prefix(160))
+                                HakoSheetBreadcrumb.record("点击弹层保存/确认", detail: "内容类型：" + String(describing: Content.self).prefix(160))
                                 onSave()
                             } label: {
                                 if saveInProgress { ProgressView().controlSize(.small) }
@@ -76,8 +79,8 @@ struct SettingsSheet<Content: View>: View {
         }
         .presentationDetents(detents)
         .presentationDragIndicator(.visible)
-        .onAppear { HakoDiagnosticStore.shared.breadcrumb("弹层内容出现", detail: "内容类型：" + String(describing: Content.self).prefix(160)) }
-        .onDisappear { HakoDiagnosticStore.shared.breadcrumb("弹层内容离开", detail: "内容类型：" + String(describing: Content.self).prefix(160)) }
+        .onAppear { HakoSheetBreadcrumb.record("弹层内容出现", detail: "内容类型：" + String(describing: Content.self).prefix(160)) }
+        .onDisappear { HakoSheetBreadcrumb.record("弹层内容离开", detail: "内容类型：" + String(describing: Content.self).prefix(160)) }
         .interactiveDismissDisabled(hasChanges || isBusy)
         .background {
             SheetDismissGuard(isBlocked: hasChanges || isBusy, edgeDismissEnabled: edgeDismissEnabled, onAttempt: requestDismiss)
@@ -85,17 +88,21 @@ struct SettingsSheet<Content: View>: View {
         }
         .alert("有尚未保存的修改", isPresented: $confirmingDiscard) {
             Button("继续编辑", role: .cancel) { }
-            Button("放弃并关闭", role: .destructive) { dismiss() }
+            Button("放弃并关闭", role: .destructive) { finishDismiss() }
         } message: {
             Text("关闭后，本次修改将不会保存。")
         }
     }
 
+    private func finishDismiss() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     private func requestDismiss() {
-        HakoDiagnosticStore.shared.breadcrumb("请求关闭弹层", detail: "busy=\(isBusy), hasChanges=\(hasChanges)")
+        HakoSheetBreadcrumb.record("请求关闭弹层", detail: "busy=\(isBusy), hasChanges=\(hasChanges)")
         guard !isBusy else { return }
         if hasChanges { confirmingDiscard = true }
-        else { dismiss() }
+        else { finishDismiss() }
     }
 }
 
@@ -192,17 +199,26 @@ private struct SheetDismissGuard: UIViewControllerRepresentable {
             !isBlocked && (originalDelegate?.presentationControllerShouldDismiss?(presentationController) ?? true)
         }
         func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
-            HakoDiagnosticStore.shared.breadcrumb("尝试下滑关闭弹层", detail: "blocked=\(isBlocked)")
+            HakoSheetBreadcrumb.record("尝试下滑关闭弹层", detail: "blocked=\(isBlocked)")
             if isBlocked { onAttempt() }
             else { originalDelegate?.presentationControllerDidAttemptToDismiss?(presentationController) }
         }
         func presentationControllerWillDismiss(_ presentationController: UIPresentationController) {
-            HakoDiagnosticStore.shared.breadcrumb("弹层即将关闭")
+            HakoSheetBreadcrumb.record("弹层即将关闭")
             originalDelegate?.presentationControllerWillDismiss?(presentationController)
         }
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            HakoDiagnosticStore.shared.breadcrumb("弹层已关闭")
+            HakoSheetBreadcrumb.record("弹层已关闭")
             originalDelegate?.presentationControllerDidDismiss?(presentationController)
         }
+    }
+}
+
+@MainActor
+private enum HakoSheetBreadcrumb {
+    static func record(_ message: String, detail: String = "") {
+        #if !HAKO_SHARE_EXTENSION
+        HakoDiagnosticStore.shared.breadcrumb(message, detail: detail)
+        #endif
     }
 }

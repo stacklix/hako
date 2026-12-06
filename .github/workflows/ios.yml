@@ -34,6 +34,8 @@ jobs:
           bash scripts/test-swift.sh core
       - name: Test multi-app build center and typecheck its iOS views
         run: bash scripts/test-swift.sh build-center
+      - name: Test direct screenshot sharing
+        run: bash scripts/test-swift.sh sharing
       - name: Test global proxy routing and traffic accounting
         run: bash scripts/test-swift.sh global-proxy
       - name: Test shared assistant reply formatting
@@ -133,6 +135,7 @@ jobs:
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
           IOS_PACKET_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_PACKET_TUNNEL_PROFILE_BASE64 }}
+          IOS_SHARE_EXTENSION_PROFILE_BASE64: ${{ secrets.IOS_SHARE_EXTENSION_PROFILE_BASE64 }}
         run: bash scripts/ci-archive.sh
       - name: Create installation page
         env:

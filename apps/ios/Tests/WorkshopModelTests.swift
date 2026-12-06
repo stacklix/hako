@@ -113,6 +113,24 @@ import Foundation
         let operation = WorkshopOperation(id: "o", applicationId: "a", threadId: "t", turnId: "round", state: "running", message: nil, startedAt: 100)
         let plan = WorkshopExecutionPlan.active(in: [entry], operation: operation)
         precondition(plan?.completedCount == 1 && plan?.summary == "测试")
+        precondition(WorkshopExecutionPlan.shouldFloat(cardTop: 99, visibleTop: 100, cardIndex: 1,
+            firstVisibleIndex: 1, cardVisible: true), "A partially visible plan must float as soon as its header is covered")
+        precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: 101, visibleTop: 100, cardIndex: 1,
+            firstVisibleIndex: 1, cardVisible: true), "Returning below the visible content edge must restore the inline plan")
+        precondition(WorkshopExecutionPlan.shouldFloat(cardTop: 140, visibleTop: 180, cardIndex: 1,
+            firstVisibleIndex: 1, cardVisible: true), "Expanded context details move the plan's visible top boundary")
+        precondition(WorkshopExecutionPlan.shouldFloat(cardTop: nil, visibleTop: 100, cardIndex: 1,
+            firstVisibleIndex: 3, cardVisible: false), "A culled lazy row above the viewport must keep its floating summary")
+        precondition(WorkshopExecutionPlan.shouldFloat(cardTop: 900, visibleTop: 100, cardIndex: 1,
+            firstVisibleIndex: 3, cardVisible: false), "A culled plan above the viewport must float even if its last measured geometry is stale")
+        precondition(WorkshopExecutionPlan.shouldFloat(cardTop: 120, visibleTop: 121, cardIndex: 1,
+            firstVisibleIndex: nil, cardVisible: false), "Scrolling the visible edge past a stable content anchor must float without a new row measurement")
+        precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: 120, visibleTop: 119, cardIndex: 1,
+            firstVisibleIndex: nil, cardVisible: false), "Scrolling back before the same content anchor must hide the summary")
+        precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: 0, visibleTop: 100, cardIndex: 3,
+            firstVisibleIndex: 1, cardVisible: false), "A plan below the viewport must ignore stale geometry from a previous scroll")
+        precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: nil, visibleTop: nil, cardIndex: 1,
+            firstVisibleIndex: nil, cardVisible: false), "An unmeasured plan must not create a floating summary")
         precondition(WorkshopExecutionPlan.active(in: [entry], operation: nil) == nil)
         var next = entry; next.turnId = "another"
         precondition(WorkshopExecutionPlan.active(in: [next], operation: operation) == nil, "Prior-turn plans cannot float in a new round")

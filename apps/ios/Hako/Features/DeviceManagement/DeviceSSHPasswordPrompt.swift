@@ -69,3 +69,23 @@ struct DeviceSSHPasswordDetector {
         return value
     }
 }
+
+extension DeviceSSHConfiguration {
+    func passwordTargets(connection: DeviceSSHConnection, fingerprint: String,
+                         prompt: DeviceSSHPasswordPrompt) -> [DeviceSSHPasswordTarget] {
+        let credentials = connection.credentials
+        guard prompt.host == nil || prompt.host?.lowercased() == credentials.host.lowercased() else { return [] }
+        var targets = accountPasswords.map(\.target)
+        if credentials.authentication == .password, DeviceSSHAccountPassword.validPassword(credentials.password),
+           credentials.fingerprint == fingerprint {
+            targets.append(.init(connectionID: connection.id, host: credentials.host, port: credentials.port,
+                                 username: credentials.username, fingerprint: fingerprint))
+        }
+        return targets.reduce(into: []) { result, target in
+            guard target.connectionID == connection.id, target.host == credentials.host, target.port == credentials.port,
+                  target.fingerprint == fingerprint, prompt.username == nil || target.username == prompt.username,
+                  !result.contains(target) else { return }
+            result.append(target)
+        }
+    }
+}

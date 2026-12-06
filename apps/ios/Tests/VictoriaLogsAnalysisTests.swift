@@ -6,6 +6,7 @@ import FoundationNetworking
 extension VictoriaLogsTests {
     private static func analysisExpect(_ value: Bool) { precondition(value) }
     static func analysisModels() throws {
+        try multiQueryAnalysisModels()
         let start = VLogsFormat.date("2026-12-04T00:00:00Z")!
         let window = VLogsWindow(start: start, end: start.addingTimeInterval(86400))
         let request = VLogsAnalysisRequest(logsQL: "* | stats by (_time:1h, service) count() as events", fixedWindow: window)
@@ -89,6 +90,7 @@ extension VictoriaLogsTests {
     }
 
     static func analysisRequests() async throws {
+        try await multiQueryAnalysisRequests()
         let query = "service:in(\"api+a&b\", \"worker\")\n| stats by (_time:1h, service) count() as events"
         let window = VLogsWindow(start: VLogsFormat.date("2026-12-04T00:00:00Z")!, end: VLogsFormat.date("2026-12-05T00:00:00Z")!)
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -121,5 +123,81 @@ extension VictoriaLogsTests {
             preconditionFailure("Oversized analysis must not be presented as complete")
         } catch { analysisExpect(error.localizedDescription.contains("5000")) }
         print("VictoriaLogs analysis: unchanged LogsQL, independent windows, pinned route and result limits passed")
+    }
+    static func multiQueryAnalysisModels() throws {
+        let other = VLogsAnalysisQuery(id: "b", name: "错误", logsQL: "status:range[500,600) | stats by (_time:1h) count() as errors")
+        let request = VLogsAnalysisRequest(logsQL: "* | stats by (_time:1h) count() as requests", queryName: "访问", additionalQueries: [other], queryTime: true)
+        analysisExpect(try request.queryWindow() == nil && request.validatedQueries().count == 2)
+        let batches = [
+            VLogsAnalysisResult.Batch(query: request.queries[0], current: [["_time": "2026-12-05T00:00:00Z", "requests": "12"], ["_time": "2026-12-05T02:00:00Z", "requests": "18"]]),
+            VLogsAnalysisResult.Batch(query: other, current: [["_time": "2026-12-05T00:00:00Z", "errors": "3"]])
+        ]
+        let result = try VLogsAnalysisResult(batches: batches, request: request, window: nil)
+        var mapping = result.inferredPresentation()
+        analysisExpect(mapping.x == "_time" && mapping.y == "requests" && mapping.chart == .line)
+        let points = try result.points(mapping)
+        analysisExpect(points.count == 3 && Set(points.map(\.series)).count == 2)
+        analysisExpect(Set(points.map(\.seriesLabel)) == ["访问", "错误"] && result.valueAxisTitle(mapping) == "数值")
+        analysisExpect(points.filter { $0.axis == .time(VLogsFormat.date("2026-12-05T00:00:00Z")!) }.count == 2)
+        analysisExpect(result.rows[2].fields["errors"] == "3" && result.rows[2].queryID == "b")
+        mapping.metrics = ["b": "missing"]
+        requireFailure { _ = try result.points(mapping) }
+        let incompatible = try VLogsAnalysisResult(batches: [batches[0], .init(query: other, current: [["_time": "category", "errors": "3"]])], request: request, window: nil)
+        mapping.metrics = nil
+        requireFailure { _ = try incompatible.points(mapping) }
+        requireFailure { _ = try incompatible.points(incompatible.inferredPresentation()) }
+        let missingAxis = try VLogsAnalysisResult(batches: [batches[0], .init(query: other, current: [["errors": "3"]])], request: request, window: nil)
+        requireFailure { _ = try missingAxis.points(mapping) }
+        requireFailure { _ = try missingAxis.points(missingAxis.inferredPresentation()) }
+        let duplicate = try VLogsAnalysisResult(batches: [batches[0], .init(query: other, current: [batches[1].current[0], batches[1].current[0]])], request: request, window: nil)
+        requireFailure { _ = try duplicate.points(mapping) }
+        var invalid = request; invalid.comparison = .previousDay
+        requireFailure { _ = try invalid.queryWindow() }
+        invalid = request; invalid.additionalQueries = [.init(name: "访问", logsQL: "*")]
+        requireFailure { _ = try invalid.validatedQueries() }
+        invalid = request; invalid.additionalQueries = [.init(logsQL: " ")]
+        requireFailure { _ = try invalid.validatedQueries() }
+        invalid = request; invalid.additionalQueries = (0..<6).map { .init(name: "\($0)", logsQL: "*") }
+        requireFailure { _ = try invalid.validatedQueries() }
+        let favorite = VLogsAnalysisFavorite(name: "多查询", request: request, presentation: mapping)
+        analysisExpect(try JSONDecoder().decode(VLogsAnalysisFavorite.self, from: JSONEncoder().encode(favorite)) == favorite)
+        var editing = request
+        let added = editing.addQuery(copying: "b")!
+        analysisExpect(editing.queries.last?.logsQL == other.logsQL)
+        editing.removeQuery(added)
+        analysisExpect(editing.queries.count == 2 && editing.queries[1] == other)
+        editing.removeQuery("primary")
+        analysisExpect(editing.queries.count == 1 && editing.queries[0].name == other.name && editing.logsQL == other.logsQL)
+        editing.removeQuery("primary")
+        analysisExpect(editing.queries.count == 1)
+        editing.queryName = "查询 2"
+        analysisExpect(editing.addQuery(copying: "primary") != nil)
+        analysisExpect(try editing.validatedQueries().map(\.name) == ["查询 2", "查询 3"])
+        while editing.queries.count < VLogsAnalysisRequest.queryLimit { _ = editing.addQuery(copying: "primary") }
+        analysisExpect(editing.addQuery(copying: "primary") == nil)
+    }
+    static func multiQueryAnalysisRequests() async throws {
+        var connection = Self.connection(); connection.publicEnabled = false
+        let first = "_time:24h | stats by (_time:1h) count() as count"
+        let second = "_time:24h status:=\"500\" | stats by (_time:1h) count() as errors"
+        let stub = ConnectionFRPStub { request in
+            let form = Dictionary(uniqueKeysWithValues: URLComponents(string: "https://test/?" + String(decoding: request.httpBody!, as: UTF8.self))!.queryItems!.map { ($0.name, $0.value!) })
+            analysisExpect(form["start"] == nil && form["end"] == nil && [first, second].contains(form["query"]!))
+            let row = ["_time": "2026-12-05T01:00:00Z", form["query"] == first ? "count" : "errors": "4"]
+            return (try JSONEncoder().encode(row), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let operation = try await VLogsClient(connection: connection, frp: stub).operation()
+        let request = VLogsAnalysisRequest(logsQL: first, additionalQueries: [.init(name: "错误", logsQL: second)], queryTime: true)
+        let result = try await operation.analysis(request)
+        let requests = await stub.requests, preparations = await stub.preparations
+        analysisExpect(requests.count == 2 && preparations == 1 && result.rows.count == 2 && result.window == nil)
+        analysisExpect(try result.points(result.inferredPresentation()).count == 2)
+        let failing = ConnectionFRPStub { request in
+            let form = URLComponents(string: "https://test/?" + String(decoding: request.httpBody!, as: UTF8.self))!
+            if form.queryItems!.contains(where: { $0.name == "query" && $0.value == second }) { throw VLogsFailure(message: "query failed") }
+            return (Data("{\"count\":\"4\"}".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        do { _ = try await VLogsClient(connection: connection, frp: failing).operation().analysis(request); preconditionFailure("Partial multi-query results must not be published") }
+        catch { analysisExpect(error.localizedDescription.contains("错误")) }
     }
 }

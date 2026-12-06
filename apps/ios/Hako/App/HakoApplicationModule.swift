@@ -19,6 +19,8 @@ struct HakoApplicationModule {
     var notifications: [@MainActor (ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) -> Void] = []
     var pins: [@MainActor (HakoPinRegistry) -> Void] = []
     var backups: [@MainActor (HakoCloudSettings) -> Void] = []
+    var shareRoutes: [@MainActor () -> [HakoShareRoute]] = []
+    var shareReceipts: [@MainActor () async -> Void] = []
     let credentialValidators = HakoCredentialValidatorRegistry()
     private var settings: [Setting: @MainActor () -> AnyView] = [:]
 

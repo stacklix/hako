@@ -99,6 +99,10 @@ internal sealed class CodexAppServer : IAsyncDisposable
         // The phone can answer structured questions while Codex is in Default mode.
         start.ArgumentList.Add("--enable");
         start.ArgumentList.Add("default_mode_request_user_input");
+        // Codex disables its structured plan tool by default. The workshop's
+        // execution checklist needs real turn/plan/updated notifications.
+        start.ArgumentList.Add("--config");
+        start.ArgumentList.Add("tools.update_plan.enabled=true");
         start.ArgumentList.Add("--listen");
         start.ArgumentList.Add("stdio://");
         return start;

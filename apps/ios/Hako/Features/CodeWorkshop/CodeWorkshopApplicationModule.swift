@@ -7,5 +7,7 @@ enum CodeWorkshopApplicationModule {
         registration.notifications.append(WorkshopNotificationContributor.registerNotifications)
         registration.pins.append(WorkshopPinContributor.register)
         registration.backups.append { $0.registerBackupScopes(WorkshopBackup.scopes) }
+        registration.shareRoutes.append(WorkshopShareContributor.routes)
+        registration.shareReceipts.append(WorkshopShareContributor.importImages)
     })
 }

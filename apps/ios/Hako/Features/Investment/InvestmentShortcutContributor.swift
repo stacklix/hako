@@ -23,15 +23,18 @@ enum InvestmentShortcutContributor {
                 let marketWarning = store.quoteStatus.hasPrefix("部分行情不可用") ? store.quoteStatus : nil
                 try await store.settleHistoricalPlans()
                 let plans = store.book.planReport(since: priorRuns)
-                let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
+                let end = InvestmentBook.day()
                 guard let earliest = store.book.earliest, earliest <= end else {
-                    return plans.message + "\n暂无已结束的记账日。"
+                    return plans.message + "\n暂无可计算的记账日。"
                 }
-                let report = try await HakoExecutionDiagnostics.measure("保存每日账本快照", success: { $0.message + "\n" + $0.totals }) { try await store.saveDailySnapshots() }
-                if let failure = report.failureMessage {
+                _ = try await HakoExecutionDiagnostics.measure("保存每日账本快照", success: { $0.message + "\n" + $0.totals }) {
+                    try await store.saveDailySnapshots(includingClosedToday: true)
+                }
+                let result = store.book.shortcutSnapshotResult(on: InvestmentBook.day())
+                if let failure = result.failure {
                     throw InvestmentError.invalid(failure + (marketWarning.map { "\n本次行情请求：" + $0 } ?? ""))
                 }
-                return plans.message + "\n" + report.message + "\n" + report.totals
+                return plans.message + "\n" + result.message
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

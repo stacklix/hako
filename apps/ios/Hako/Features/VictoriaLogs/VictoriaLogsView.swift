@@ -9,9 +9,11 @@ enum VLogsTab: String, CaseIterable, Identifiable {
 struct VictoriaLogsView: View {
     @StateObject private var store = VLogsStore()
     @StateObject private var analysis = VLogsAnalysisStore()
+    @StateObject private var agent = VLogsAgentSession()
     @Environment(\.scenePhase) private var phase
     @State private var tab = VLogsTab.overview
     @State private var settings = false
+    @State private var showsAgent = false
     @State private var detail: VLogsRecord?
     @State private var input = ""
     @FocusState private var inputFocused: Bool
@@ -22,7 +24,7 @@ struct VictoriaLogsView: View {
     @State private var visible = false
     @State private var moreTask: Task<Void, Never>?
     private struct Work: Hashable { let revision: UUID; let query: VLogsQuery; let tab: VLogsTab; let active: Bool; let live: Bool; let refresh: UUID; let searchRevision: UUID; let step: Int }
-    private var active: Bool { visible && phase == .active && !settings && detail == nil }
+    private var active: Bool { visible && phase == .active && !settings && !showsAgent && detail == nil }
     private var work: Work { Work(revision: store.revision, query: store.query, tab: tab, active: active, live: store.live, refresh: refreshID, searchRevision: store.searchRevision, step: store.timelineStep) }
     var body: some View {
         ScrollView {
@@ -53,12 +55,27 @@ struct VictoriaLogsView: View {
         }
         .background(Color(.systemGroupedBackground)).navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(action: openAgent) { Image(systemName: "bubble.left") }
+                    .accessibilityLabel("日志助手").disabled(store.connection == nil)
                 Button { settings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("日志平台连接设置")
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         .sheet(isPresented: $settings) { VLogsSettingsView(store: store) }
+        .sheet(isPresented: $showsAgent) {
+            VLogsAgentSheet(agent: agent, store: store, analysis: analysis) { result in
+                if result.kind == .analysis {
+                    do {
+                        if let chart = try result.chartResult() { analysis.show(chart, presentation: result.presentation); tab = .analysis }
+                    } catch { store.error = error.localizedDescription }
+                } else {
+                    store.live = false; store.query = result.query; input = store.query.input
+                    store.requestSearch(); tab = .search
+                }
+                showsAgent = false
+            }
+        }
         .sheet(isPresented: $savingAnalysis) { VLogsAnalysisFavoriteEditor(store: analysis) }
         .sheet(item: $detail) { record in VLogsDetailView(store: store, record: record, isQueryResult: store.query.usesLogsQL) { field, value in store.filter(field: field, value: value); input = store.query.input; tab = .search; detail = nil } }
         .alert("收藏当前查询", isPresented: $savingFavorite) {
@@ -71,7 +88,7 @@ struct VictoriaLogsView: View {
         .onChange(of: store.query.usesLogsQL) { _, _ in input = store.query.input }
         .onChange(of: active) { _, value in if !value { store.live = false; moreTask?.cancel(); analysis.cancel() } }
         .onChange(of: tab) { _, value in if value != .analysis { analysis.cancel() } }
-        .onChange(of: store.revision) { _, _ in analysis.connectionChanged() }
+        .onChange(of: store.revision) { _, _ in analysis.connectionChanged(); showsAgent = false; agent.invalidateConnection() }
         .task(id: work) {
             guard active, tab == .overview || tab == .search else { return }
             if tab == .search { await store.searchLoop() }
@@ -82,17 +99,35 @@ struct VictoriaLogsView: View {
             else { store.requestSearch(); refreshID = UUID() }
         }
     }
+    private func openAgent() {
+        guard let connection = store.connection else { return }
+        let context: VLogsAgentContext
+        if tab == .analysis {
+            var request = analysis.result?.request ?? analysis.request
+            if !request.usesQueryTime, let window = analysis.result?.window { request.fixedWindow = window }
+            context = .init(query: VLogsQuery(range: request.range, logsQL: request.logsQL.isEmpty ? "*" : request.logsQL,
+                fixedWindow: analysis.result?.window ?? request.fixedWindow, grouping: store.configuration.grouping), analysis: request.logsQL.isEmpty ? nil : request)
+        } else if tab == .search {
+            var query = store.searchSnapshot?.query ?? store.query
+            if let snapshot = store.searchSnapshot { query.fixedWindow = snapshot.window }
+            context = .init(query: query)
+        } else { context = .init(query: store.overviewQuery()) }
+        agent.connect(connection, revision: store.revision, initial: context)
+        showsAgent = true
+    }
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 Text("VICTORIALOGS").font(.caption2.weight(.semibold)).tracking(1.5).foregroundStyle(.blue)
                 Text(tab == .overview ? "日志" : tab == .search ? "日志检索" : tab == .analysis ? "日志分析" : "收藏查询").font(.largeTitle.bold())
-                Text(tab == .overview ? "集中查看，快速定位。" : tab == .search ? (store.query.usesLogsQL ? "直接输入 LogsQL 查询" : "搜索内容与请求路径") : tab == .analysis ? "让查询结果成为图表。" : "把常用排查路径留在手边。")
-                    .font(.caption).foregroundStyle(.secondary)
+                if tab != .analysis {
+                    Text(tab == .overview ? "集中查看，快速定位。" : tab == .search ? (store.query.usesLogsQL ? "直接输入 LogsQL 查询" : "搜索内容与请求路径") : "把常用排查路径留在手边。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             if store.connection != nil && (tab == .overview || tab == .search && !store.query.usesLogsQL) {
-                VLogsSourceButton(sources: store.sources, selected: store.query.sources, title: store.query.sourceLabel) { store.setSources($0) }
+                VLogsSourceButton(sources: store.sources, selected: store.query.sources, title: store.query.sourceLabel) { store.setSource($0) }
             }
             if tab == .search, store.connection != nil {
                 Button { applyInput(); favoriteName = ""; savingFavorite = true } label: { Image(systemName: "star") }.accessibilityLabel("收藏当前查询")
@@ -114,7 +149,7 @@ struct VictoriaLogsView: View {
         }.background(Color(.secondarySystemGroupedBackground)).overlay(alignment: .top) { Divider() }
     }
     private var overview: some View {
-        VLogsOverviewView(store: store, active: active) { input = store.query.input; tab = .search }
+        VLogsOverviewView(store: store, active: active)
     }
     private var rangePicker: some View {
         VLogsDropdown(title: "时间范围", valueText: store.query.range.title,
@@ -178,7 +213,7 @@ struct VictoriaLogsView: View {
                 ForEach(store.records) { record in
                     Button { store.live = false; detail = record } label: {
                         if store.query.usesLogsQL { VLogsFieldsRow(record: record) }
-                        else { VLogsRecordRow(record: record) }
+                        else { VLogsRecordRow(record: record, grouping: store.grouping) }
                     }.buttonStyle(.plain)
                     Divider()
                 }
@@ -305,6 +340,7 @@ struct VLogsFieldsRow: View {
 
 struct VLogsRecordRow: View {
     let record: VLogsRecord
+    let grouping: VLogsGrouping
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -319,7 +355,7 @@ struct VLogsRecordRow: View {
                 Spacer(minLength: 4)
                 if !record["status"].isEmpty { Text(record["status"]).foregroundStyle((Int(record["status"]) ?? 0) >= 500 ? Color.red : Color.primary) }
             }.font(.subheadline)
-            HStack { Text(record.group.label).lineLimit(1).truncationMode(.middle); Spacer(); Text(VLogsFormat.milliseconds(record["duration"])); Image(systemName: "chevron.right") }.font(.caption2).foregroundStyle(.secondary)
+            HStack { Text(record.group(using: grouping).label).lineLimit(1).truncationMode(.middle); Spacer(); Text(VLogsFormat.milliseconds(record["duration"])); Image(systemName: "chevron.right") }.font(.caption2).foregroundStyle(.secondary)
         }.padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
 }

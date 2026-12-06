@@ -46,13 +46,13 @@ extension InvestmentQuoteProvider {
             do {
                 let (data, response) = try await send(request, [])
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if attempt == 0, status == 429 || status >= 500 {
+                if Self.allowsTransientRetry, attempt == 0, status == 429 || status >= 500 {
                     try await Task.sleep(for: .milliseconds(500))
                     continue
                 }
                 guard status == 200 else { throw InvestmentError.invalid("东方财富请求失败（HTTP \(status)）") }
                 return data
-            } catch let error as URLError where attempt == 0 &&
+            } catch let error as URLError where Self.allowsTransientRetry && attempt == 0 &&
                 [.timedOut, .networkConnectionLost, .cannotConnectToHost, .badServerResponse].contains(error.code) {
                 try await Task.sleep(for: .milliseconds(300))
             }

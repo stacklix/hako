@@ -96,3 +96,19 @@ struct ProxyTrafficLedger: Codable {
         return (String(format: "%.0f", count), "B/s")
     }
 }
+
+// Opening the screen restores historical totals, not historical alerts. A new
+// tunnel session can report the same failure again, but each snapshot reports once.
+struct ProxyTrafficErrorReporter {
+    private var observed = false
+    private var reported: (sessionID: UUID, message: String)?
+
+    mutating func message(from ledger: ProxyTrafficLedger, active: Bool) -> String? {
+        let historical = !observed && !active
+        observed = true
+        guard let message = ledger.error else { reported = nil; return nil }
+        guard reported?.sessionID != ledger.sessionID || reported?.message != message else { return nil }
+        reported = (ledger.sessionID, message)
+        return historical ? nil : message
+    }
+}

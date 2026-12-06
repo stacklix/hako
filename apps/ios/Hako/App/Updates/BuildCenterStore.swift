@@ -1,11 +1,26 @@
 import Combine
 import Foundation
 
+@MainActor enum BuildServiceCredentials {
+    private static let storage = SecureStorage.namespace("me.stackli.hako.build-service")
+    static func read(for endpoint: URL) throws -> String {
+        guard let data = try storage.read(account: endpoint.absoluteString) else { return "" }
+        guard let value = String(data: data, encoding: .utf8) else { throw HakoError(message: "构建服务 Token 格式无效。") }
+        return value
+    }
+    static func save(_ token: String, for endpoint: URL) throws {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if token.isEmpty { try storage.delete(account: endpoint.absoluteString) }
+        else { try storage.save(Data(token.utf8), account: endpoint.absoluteString, accessibility: .afterFirstUnlock) }
+    }
+}
+
 @MainActor final class BuildCenterStore: ObservableObject {
     static let shared = BuildCenterStore()
     @Published private(set) var configuration = BuildCenterConfiguration()
     @Published private(set) var states: [BuildCenterKey: BuildCenterSourceState] = [:]
     @Published private(set) var refreshing = false
+    @Published private(set) var submitting: Set<String> = []
     @Published private(set) var configurationError: String?
     private let defaults: UserDefaults
     private var observation: AnyCancellable?
@@ -72,6 +87,28 @@ import Foundation
 
     func state(_ app: BuildCenterApplication, _ source: BuildCenterSource) -> BuildCenterSourceState {
         states[BuildCenterKey(applicationID: app.id, source: source)] ?? BuildCenterSourceState()
+    }
+
+    func submit(_ app: BuildCenterApplication, summary: String, requestID: UUID) async throws -> ServiceBuildTask {
+        guard submitting.insert(app.bundleID).inserted else {
+            throw BuildServiceSubmissionFailure(message: "正在提交此应用的构建，请稍候。")
+        }
+        defer { submitting.remove(app.bundleID) }
+        let connection = configuration.connection
+        guard let endpoint = connection.buildTriggerURL else { throw BuildServiceSubmissionFailure(message: "请先配置构建触发地址。") }
+        let token = try BuildServiceCredentials.read(for: endpoint)
+        let result = try await BuildCenterClient().submit(app, summary: summary, requestID: requestID, connection: connection, serviceToken: token)
+        if configuration.connection == connection {
+            var current = state(app, .service)
+            let previous = current.local
+            let active = ["queued", "running", "stalled"].contains(result.task.state)
+            current.local = ServiceBuildSnapshot(appId: app.serviceAppID, bundleId: app.bundleID, stale: false,
+                updatedAt: .now, active: (active ? [result.task] : []) + (previous?.active.filter { $0.id != result.task.id } ?? []),
+                history: Array(((active ? [] : [result.task]) + (previous?.history.filter { $0.id != result.task.id } ?? [])).prefix(10)), hostUsage: previous?.hostUsage)
+            current.buildError = nil; current.checkedAt = .now; current.buildsCheckedAt = .now
+            states[BuildCenterKey(applicationID: app.id, source: .service)] = current
+        }
+        return result.task
     }
 
     func refresh(extra: BuildCenterApplication? = nil) async {

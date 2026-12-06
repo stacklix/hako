@@ -2,7 +2,7 @@ import SwiftUI
 
 struct BuildCenterApplicationView: View {
     let initialApplication: BuildCenterApplication
-    var noticeTaskID: String? = nil
+    var noticeTask: ServiceBuildTask? = nil
     @ObservedObject private var store = BuildCenterStore.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -14,12 +14,15 @@ struct BuildCenterApplicationView: View {
     @State private var editing = false
     @State private var selectedTask: TaskRoute?
     @State private var alertMessage: String?
-    @State private var handledNotice = false
+    @State private var handledNoticeID: String?
+    @State private var submittingBuild = false
+    @State private var configuringBuildService = false
+    @State private var needsBuildService = false
 
-    init(initialApplication: BuildCenterApplication, noticeTaskID: String? = nil,
+    init(initialApplication: BuildCenterApplication, noticeTask: ServiceBuildTask? = nil,
          initialSource: BuildCenterSource? = nil) {
         self.initialApplication = initialApplication
-        self.noticeTaskID = noticeTaskID
+        self.noticeTask = noticeTask
         _source = State(initialValue: initialSource ?? initialApplication.sources.first ?? .service)
         _selectedWorkflowID = State(initialValue: initialApplication.githubWorkflows.first!.id)
     }
@@ -36,7 +39,6 @@ struct BuildCenterApplicationView: View {
     private var application: BuildCenterApplication { store.applications.first { $0.id == initialApplication.id } ?? initialApplication }
     private var temporary: Bool { !store.applications.contains { $0.id == initialApplication.id } }
     private var state: BuildCenterSourceState { store.state(application, source) }
-    private var serviceState: BuildCenterSourceState { store.state(application, .service) }
     private var selectedGitHubBuild: BuildCenterGitHubState? {
         state.githubBuilds?.first { $0.id == selectedWorkflowID } ?? state.githubBuilds?.first
     }
@@ -60,7 +62,20 @@ struct BuildCenterApplicationView: View {
                 } else {
                     publication
                     if source == .github && application.githubWorkflows.count > 1 { workflowTabs }
-                    sectionTitle("当前构建")
+                    HStack {
+                        sectionTitle("当前构建")
+                        Spacer()
+                        if source == .service {
+                            Button {
+                                if store.configuration.connection.buildTriggerURL == nil { needsBuildService = true }
+                                else { submittingBuild = true }
+                            } label: { Label("发起构建", systemImage: "plus") }
+                            .buttonStyle(HakoActionButtonStyle())
+                            .frame(width: 118)
+                            .disabled(store.submitting.contains(application.bundleID) || (state.hasActiveBuilds && state.local?.isStale == false))
+                            .accessibilityLabel("为\(application.name)发起本机构建")
+                        }
+                    }
                     currentBuilds
                     sectionTitle("最近构建")
                     history
@@ -81,7 +96,7 @@ struct BuildCenterApplicationView: View {
         .navigationTitle(application.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { handledNotice = false; Task { await store.refresh(extra: application) } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await store.refresh(extra: application) } } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(store.refreshing).accessibilityLabel("刷新应用状态")
                 if !application.isBuiltin {
                     Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
@@ -89,10 +104,22 @@ struct BuildCenterApplicationView: View {
                 }
             }
         }
-        .refreshable { handledNotice = false; await store.refresh(extra: application) }
+        .refreshable { await store.refresh(extra: application) }
         .sheet(isPresented: $editing) {
             BuildCenterApplicationEditor(application: application, onRemoved: { dismiss() })
         }
+        .sheet(isPresented: $submittingBuild) {
+            BuildCenterSubmissionEditor(application: application) { _ in
+                Task { await store.refresh(extra: application) }
+            }
+        }
+        .sheet(isPresented: $configuringBuildService, onDismiss: {
+            if store.configuration.connection.buildTriggerURL != nil { submittingBuild = true }
+        }) { BuildCenterConnectionEditor() }
+        .alert("尚未配置构建触发地址", isPresented: $needsBuildService) {
+            Button("去配置") { configuringBuildService = true }
+            Button("取消", role: .cancel) { }
+        } message: { Text("请先在构建服务中配置，所有应用共用。") }
         .sheet(item: $selectedTask) { task in
             switch task {
             case .service(let task): BuildServiceTaskView(application: application, initialTask: task)
@@ -102,15 +129,11 @@ struct BuildCenterApplicationView: View {
         .onAppear { visible = true; if !application.sources.contains(source), let first = application.sources.first { source = first } }
         .onDisappear { visible = false }
         .onChange(of: application.sources) { _, sources in if !sources.contains(source), let first = sources.first { source = first } }
-        .modifier(BuildCenterPolling(visible: visible && !editing && selectedTask == nil, extra: temporary ? application : nil))
-        .task(id: serviceState.checkedAt) {
-            guard !handledNotice, let noticeTaskID, serviceState.checkedAt != nil else { return }
-            handledNotice = true
-            if let snapshot = serviceState.local, let task = (snapshot.active + snapshot.history).first(where: { $0.id == noticeTaskID }) {
-                selectedTask = .service(task)
-            } else {
-                alertMessage = serviceState.buildError == nil ? "这条任务记录已不在最近构建中，可能已过期。" : "暂时无法获取通知对应的任务，请刷新后重试。"
-            }
+        .modifier(BuildCenterPolling(visible: visible && !editing && !submittingBuild && !configuringBuildService && selectedTask == nil, extra: temporary ? application : nil))
+        .task(id: noticeTask?.id) {
+            guard let noticeTask, handledNoticeID != noticeTask.id else { return }
+            handledNoticeID = noticeTask.id
+            selectedTask = .service(noticeTask)
         }
         .alert("构建与更新", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
             Button("好", role: .cancel) { alertMessage = nil }
@@ -304,6 +327,63 @@ struct BuildCenterApplicationView: View {
         installation.queryItems = [URLQueryItem(name: "action", value: "download-manifest"), URLQueryItem(name: "url", value: manifest.url!.absoluteString)]
         guard let url = installation.url else { return }
         openURL(url) { accepted in if !accepted { alertMessage = "无法打开系统安装入口，请从下载页安装。" } }
+    }
+}
+
+struct BuildCenterSubmissionEditor: View {
+    let application: BuildCenterApplication
+    var onSubmitted: (ServiceBuildTask) -> Void
+    @ObservedObject private var store = BuildCenterStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var summary = ""
+    @State private var requestID = UUID()
+    @State private var errorMessage: String?
+
+    private var submitting: Bool { store.submitting.contains(application.bundleID) }
+    private var validSummary: Bool {
+        !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && summary.utf16.count <= 300
+    }
+
+    var body: some View {
+        SettingsSheet(title: "发起构建", hasChanges: !summary.isEmpty, isBusy: submitting,
+                      saveEnabled: validSummary && store.configuration.connection.buildTriggerURL != nil,
+                      onSave: submit, saveInProgress: submitting, saveAccessibilityLabel: "提交构建") {
+            Form {
+                Section("构建目标") {
+                    LabeledContent("应用", value: application.name).hakoFormRow()
+                    LabeledContent("Bundle ID", value: application.bundleID).hakoFormRow()
+                    LabeledContent("来源", value: store.configuration.connection.displayName).hakoFormRow()
+                }
+                Section {
+                    HakoFormTextInput(title: "本次改动", placeholder: "描述本次新增、调整或修复的内容",
+                                      text: $summary, lineLimit: 5...8)
+                    Text("\(summary.utf16.count) / 300").font(.caption).foregroundStyle(summary.utf16.count > 300 ? .red : .secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing).hakoFormRow()
+                } header: { Text("变更摘要（必填）") } footer: {
+                    Text("摘要会显示在构建记录和发布版本中，仅填写本次实际改动。")
+                }
+                if let errorMessage { Section { Text(errorMessage).font(.footnote).foregroundStyle(.red).hakoFormRow() } }
+            }
+            .disabled(submitting)
+            .background { HakoFormKeyboardDismissal().allowsHitTesting(false) }
+        }
+        .onChange(of: summary) { old, new in
+            if old.trimmingCharacters(in: .whitespacesAndNewlines) != new.trimmingCharacters(in: .whitespacesAndNewlines) { requestID = UUID() }
+            errorMessage = nil
+        }
+    }
+
+    private func submit() {
+        guard validSummary, !submitting else { return }
+        errorMessage = nil
+        let summary = summary, requestID = requestID
+        Task {
+            do {
+                let task = try await store.submit(application, summary: summary, requestID: requestID)
+                onSubmitted(task)
+                dismiss()
+            } catch { errorMessage = error.localizedDescription }
+        }
     }
 }
 

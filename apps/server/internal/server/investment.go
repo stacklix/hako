@@ -367,7 +367,7 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 	matched := 0
 	inputsChanged := false
 	outputsChanged := false
-	sharedFXFrom := ""
+	var marketImpact investmentMarketImpact
 	for _, table := range investmentTables {
 		rows, supplied := write.Tables[table.name]
 		if !supplied {
@@ -383,30 +383,26 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 				}
 			}
 		}
-		var beforeFX int64
-		if table.shared() {
-			beforeFX, err = investmentChangesCount(ctx, tx)
-			if err != nil {
-				return state, err
+		previous := map[string]investmentRow{}
+		if table.name == "market_daily_prices" || table.name == "market_daily_fx" {
+			old, readErr := table.read(ctx, tx, bookID)
+			if readErr != nil {
+				return state, readErr
+			}
+			for _, row := range old {
+				previous[investmentRowKey(row, strings.Fields(table.keys))] = row
 			}
 		}
 		if err := table.replace(ctx, tx, bookID, rows); err != nil {
 			return state, err
 		}
 		if table.shared() {
-			afterFX, err := investmentChangesCount(ctx, tx)
-			if err != nil {
-				return state, err
-			}
-			if afterFX != beforeFX {
-				day := earliestMarketDate(rows)
-				if day != "" && (sharedFXFrom == "" || day < sharedFXFrom) {
-					sharedFXFrom = day
-				}
-			}
 			state.Tables[table.name], err = table.read(ctx, tx, bookID)
 			if err != nil {
 				return state, err
+			}
+			for _, row := range state.Tables[table.name] {
+				marketImpact.record(table.name, previous[investmentRowKey(row, strings.Fields(table.keys))], row)
 			}
 		}
 	}
@@ -421,7 +417,7 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 	}
 	state.Generation++
 	state.DirtyFrom, state.Through = write.DirtyFrom, write.Through
-	if sharedFXFrom != "" {
+	if sharedFXFrom := marketImpact.from; sharedFXFrom != "" {
 		if state.DirtyFrom == nil || sharedFXFrom < *state.DirtyFrom {
 			state.DirtyFrom = &sharedFXFrom
 		}
@@ -433,7 +429,11 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 		state.Generation, state.Revision, state.DirtyFrom, state.Through, owner); err != nil {
 		return state, err
 	}
-	return state, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return state, err
+	}
+	marketImpact.log("book_replace", state.Revision)
+	return state, nil
 }
 
 func (t investmentTable) replace(ctx context.Context, tx *sql.Tx, owner string, rows []investmentRow) error {

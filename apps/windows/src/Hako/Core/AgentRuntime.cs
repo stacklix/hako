@@ -29,6 +29,7 @@ public sealed class AgentRuntime : IAsyncDisposable
     private readonly LocalRpcServer? rpc;
     private readonly AgentLanEndpoint lan;
     private WorkshopLocalServer? devices;
+    private readonly WorkshopBuilds? workshopBuilds;
 
     public AgentRuntime(AgentSettingsStore store, bool running)
     {
@@ -44,6 +45,8 @@ public sealed class AgentRuntime : IAsyncDisposable
         lan.OpenStream = (id, socket, token) => Android.Video.AcceptAsync(id, socket, token);
         dispatcher.LanSnapshot = lan.Snapshot;
         Workshop = new WorkshopService(store.DirectoryPath, codexUsage, prewarmWorkers: running);
+        if (running) workshopBuilds = new WorkshopBuilds(Path.Combine(store.DirectoryPath, "workshop-builds"),
+            Workshop.Dispatcher.ReadBuildQueueAsync);
         Connection.StatusChanged += text => StatusChanged?.Invoke(text);
         dispatcher.MetricsReceived += value => MetricsReceived?.Invoke(value);
         if (running) rpc = new LocalRpcServer(LocalRpc.MainPipe(store.DirectoryPath), HandleLocalAsync,
@@ -143,6 +146,20 @@ public sealed class AgentRuntime : IAsyncDisposable
         {
             CliParser.Validate(request);
             if (request.Command == "help") return CliHelp.Reply(request.Options.GetValueOrDefault("topic", ""));
+            if (request.Command.StartsWith("workshop ", StringComparison.Ordinal))
+            {
+                if (!running || workshopBuilds is null)
+                    return CommandReply.Failure(3, "instance_unavailable", "请先启动本机 Agent；未把离线状态当作空队列。");
+                if (request.Command == "workshop queue")
+                    return CommandReply.Success(await Workshop.Dispatcher.ReadBuildQueueAsync(request.Options["project"],
+                        request.Options.GetValueOrDefault("thread"), token));
+                if (request.Command == "workshop builds") return CommandReply.Success(workshopBuilds.Status(request.Options.GetValueOrDefault("id")));
+                var file = new FileInfo(request.Options["request"]);
+                if (file.Length > 32 * 1024) throw new ArgumentException("构建请求文件过大。");
+                var build = JsonSerializer.Deserialize<WorkshopBuildRequest>(await File.ReadAllBytesAsync(file.FullName, token), CliWire.Json)
+                    ?? throw new ArgumentException("构建请求为空。");
+                return CommandReply.Success(workshopBuilds.Request(build), "构建请求已保存，请查询 workshop builds 查看实际状态。");
+            }
             if (request.Command.StartsWith("server ", StringComparison.Ordinal))
                 return await AgentDataQuery.ExecuteAsync(Store.Load(), request, token);
             if (request.Command == "notifications import")
@@ -245,6 +262,7 @@ public sealed class AgentRuntime : IAsyncDisposable
     }
     public async ValueTask DisposeAsync()
     {
+        if (workshopBuilds is not null) await workshopBuilds.DisposeAsync();
         await resourceHistorySampler.DisposeAsync();
         if (rpc is not null) await rpc.DisposeAsync();
         await Connection.DisposeAsync();

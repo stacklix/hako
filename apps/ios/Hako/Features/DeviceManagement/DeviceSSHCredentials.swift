@@ -76,6 +76,27 @@ struct DeviceSSHAccountPassword: Codable, Equatable, Identifiable {
     }
 }
 
+// Coalesce character-at-a-time paste callbacks and bound queued bytes rather
+// than keystroke count. Admission is atomic so a rejected paste sends no prefix.
+struct DeviceSSHInputBuffer {
+    static let capacity = 262_144
+    private var bytes = Data()
+    var count: Int { bytes.count }
+    mutating func append(_ value: Data) -> Bool {
+        guard value.count <= Self.capacity - bytes.count else { return false }
+        bytes.append(value)
+        return true
+    }
+    mutating func next() -> Data? {
+        guard !bytes.isEmpty else { return nil }
+        let chunk = Data(bytes.prefix(4096))
+        bytes.removeFirst(chunk.count)
+        return chunk
+    }
+    mutating func reset() { bytes.removeAll(keepingCapacity: false) }
+}
+
+
 struct DeviceSSHConfiguration: Codable, Equatable {
     var connections: [DeviceSSHConnection] = []
     var defaultID: UUID?

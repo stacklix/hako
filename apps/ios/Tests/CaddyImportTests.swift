@@ -75,7 +75,7 @@ import Foundation
         let expectedTrust = [CaddyTrustedProxyServer(listen: ":6000", ranges: ["192.0.2.3/32"], strict: true, clientIPHeaders: ["X-Forwarded-For"])]
         precondition(trustDoc.configuration.trustedProxyServers == expectedTrust)
         var trustEdit = trustDoc.configuration
-        trustEdit.sites[0].rules[0].token = "changed-token"
+        trustEdit.sites[0].rules[0].name = "Renamed path"
         let checkedTrust78 = try CaddyProxyDocument(source: trustDoc.generated(trustEdit)).configuration.trustedProxyServers
         precondition(checkedTrust78 == expectedTrust)
         let mapTrustImport = try CaddyFileImporter.plan(source: CaddyProxyDocument.managed(trustEdit))
@@ -92,12 +92,14 @@ import Foundation
         precondition(plan.configuration.sites.count == 1 && plan.ruleCount == 2)
         let first = plan.configuration.sites[0].rules[0]
         precondition(first.match.pathMode == .prefix && first.match.path == "/api")
-        precondition(first.match.headers.count == 1 && first.match.headers[0].value == "fixture-secret")
+        precondition(first.match.headers.isEmpty && first.authorizes(headers: [:]))
+        precondition(plan.notices.contains { $0.contains("路径规则无需 Token") })
         precondition(first.stripPrefix && first.removeMatchHeaders)
         precondition(plan.configuration.sites[0].rules[1].match.pathMode == .any)
         precondition(plan.configuration.sites[0].rules[1].upstream.scheme == "https")
         precondition(plan.document.source == source, "Conflict baseline must remain the exact original file")
         let proposed = try plan.proposed
+        precondition(!proposed.contains("fixture-secret"), "Imported paths must not retain token credentials")
         precondition(proposed.contains(retained), "Unsupported blocks must retain original CRLF and quoted content")
         precondition(proposed.components(separatedBy: "(access_log)").count == 2, "No duplicate log snippets")
         precondition(!proposed.contains("import access_log original"))
@@ -113,7 +115,7 @@ import Foundation
         precondition(!mapFile.contains("# hako:config "))
         precondition(plan.retained.count == 1 && !plan.notices.isEmpty)
         let preview = try plan.document.preview(plan.configuration, scope: .full)
-        precondition(preview.contains("fixture-secret") && !preview.contains("# hako:config "))
+        precondition(!preview.contains("fixture-secret") && !preview.contains("# hako:config "))
         let diff = CaddyProxyDiff.text(old: source, new: preview)
         precondition(diff.contains("fixture-secret") && diff.contains("# hako:managed-begin"))
         rejects(proposed)
@@ -152,6 +154,7 @@ import Foundation
         let appPlan = try CaddyFileImporter.plan(source: appID)
         let appRule = appPlan.configuration.sites[0].rules[0]
         precondition(appRule.kind == .service && appRule.service == "qinglong" && appRule.removeMatchHeaders)
+        precondition(appRule.requiresToken && appRule.token == "fixture-app-token")
         let appSource = try appPlan.proposed
         precondition(appSource.contains("map {header.X-App-Id}") && !appSource.contains("X-Service"))
         let oldHeader = appID.replacingOccurrences(of: "X-App-Id", with: "X-Service")

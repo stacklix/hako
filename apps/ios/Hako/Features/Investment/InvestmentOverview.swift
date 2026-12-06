@@ -28,6 +28,7 @@ struct InvestmentOverview: View {
     var showsArchived = false
     var insuranceGainBasis: InvestmentInsuranceGainBasis = .cashValue
     var updateStatus: InvestmentRefreshStatus?
+    var isUpdating = false
     var isLoading = false
     var loadError: String?
     var retry: () -> Void = {}
@@ -105,7 +106,7 @@ struct InvestmentOverview: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("总资产 · CNY").font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
-                    InvestmentLoadingStatus(status: status, failed: isLoading && loadError != nil)
+                    InvestmentLoadingStatus(status: status, isUpdating: isUpdating, failed: isLoading && loadError != nil)
                 }
                 Text(InvestmentText.money(current?.value, .cny))
                     .font(.title2.weight(.semibold)).monospacedDigit()

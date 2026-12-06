@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -27,6 +26,9 @@ public sealed class AgentConnection : IAsyncDisposable
     private readonly SemaphoreSlim writing = new(1, 1);
     private CancellationTokenSource? lifetime;
     private Task? running;
+    private volatile ClientWebSocket? activeSocket;
+    private readonly LocalRpcLog? diagnostics;
+    private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
     private readonly Func<CancellationToken, Task>? openWorkshop;
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     public AgentConnection(SystemMetrics metrics, CodexUsage? codexUsage = null, string? dataDirectory = null)
@@ -34,9 +36,13 @@ public sealed class AgentConnection : IAsyncDisposable
         var local = new AgentDispatcher(metrics, codexUsage: codexUsage, dataDirectory: dataDirectory);
         local.MetricsReceived += value => MetricsReceived?.Invoke(value);
         dispatcher = local;
+        if (dataDirectory is not null) diagnostics = LocalRpcLog.ForProfile(dataDirectory, "connection");
     }
-    internal AgentConnection(IAgentDispatcher dispatcher, Func<CancellationToken, Task>? openWorkshop = null)
-    { this.dispatcher = dispatcher; this.openWorkshop = openWorkshop; }
+    internal AgentConnection(IAgentDispatcher dispatcher, Func<CancellationToken, Task>? openWorkshop = null, string? dataDirectory = null)
+    {
+        this.dispatcher = dispatcher; this.openWorkshop = openWorkshop;
+        if (dataDirectory is not null) diagnostics = LocalRpcLog.ForProfile(dataDirectory, "connection");
+    }
 
     internal static object ModuleManifest(object? workshop) => new { workshop };
 
@@ -45,16 +51,31 @@ public sealed class AgentConnection : IAsyncDisposable
         await StopAsync();
         settings.Validate();
         lifetime = new CancellationTokenSource();
-        running = RunAsync(settings, lifetime.Token);
+        var token = lifetime.Token;
+        SetStatus("connecting", "正在连接…");
+        running = Task.Run(() => RunAsync(settings, token));
     }
     public async Task StopAsync()
     {
-        if (lifetime is null) { CompatibilityWarning = null; SetStatus("disconnected", "未连接"); return; }
-        await lifetime.CancelAsync();
-        if (running is not null) { try { await running; } catch (OperationCanceledException) { } }
-        lifetime.Dispose(); lifetime = null;
-        CompatibilityWarning = null;
         SetStatus("disconnected", "未连接");
+        CompatibilityWarning = null;
+        var previous = lifetime;
+        if (previous is null) return;
+        var cancellation = CleanupAsync("stop_cancel_failed", previous.CancelAsync);
+        activeSocket?.Abort();
+        try
+        {
+            if (running is not null) await CleanupAsync("stop_worker_failed", () => running);
+            await WaitForCleanupAsync(cancellation);
+        }
+        finally
+        {
+            lifetime = null; running = null;
+            // A slow cancellation callback still owns this source until it ends.
+            _ = DisposeAfterCancellationAsync(previous, cancellation);
+            CompatibilityWarning = null;
+            SetStatus("disconnected", "未连接");
+        }
     }
     public async ValueTask DisposeAsync()
     {
@@ -64,11 +85,46 @@ public sealed class AgentConnection : IAsyncDisposable
 
     private void SetStatus(string state, string message, string? agentId = null)
     {
+        var previous = status.State;
         status = new ConnectionState(state, message, agentId);
+        if (previous != state) diagnostics?.Write("state_" + state);
         StatusChanged?.Invoke(message);
     }
 
+    private async Task CleanupAsync(string stage, Func<Task> cleanup)
+    {
+        try { await cleanup(); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { diagnostics?.Write(stage, error: error); }
+    }
+
+    private async Task WaitForCleanupAsync(Task cleanup)
+    {
+        try { await cleanup.WaitAsync(CleanupTimeout); }
+        catch (TimeoutException error) { diagnostics?.Write("cleanup_timeout", error: error); }
+        // CleanupAsync observes late failures; no operation is replayed.
+    }
+
+    private static async Task DisposeAfterCancellationAsync(CancellationTokenSource source, Task cancellation)
+    {
+        try { await cancellation; }
+        finally { source.Dispose(); }
+    }
+
     private async Task RunAsync(AgentSettings settings, CancellationToken token)
+    {
+        try { await RunLoopAsync(settings, token); }
+        finally
+        {
+            // Even an unexpected loop exit must never leave the last authenticated
+            // snapshot looking online to the main process and CLI.
+            if (status.State == "connected" || token.IsCancellationRequested)
+                SetStatus("disconnected", "未连接");
+        }
+    }
+
+    private async Task RunLoopAsync(AgentSettings settings, CancellationToken token)
     {
         var origin = settings.Origin();
         var uri = new UriBuilder(origin) { Scheme = origin.Scheme == "https" ? "wss" : "ws", Path = "/ws/agent" }.Uri;
@@ -85,6 +141,7 @@ public sealed class AgentConnection : IAsyncDisposable
                         warning is null ? "版本检查通过，正在连接…" : warning + "\n仅提示，正在继续连接…");
                 }, token);
                 using var socket = new ClientWebSocket();
+                activeSocket = socket;
                 using (var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))
                 {
                     authTimeout.CancelAfter(TimeSpan.FromSeconds(10));
@@ -104,13 +161,14 @@ public sealed class AgentConnection : IAsyncDisposable
                     await SendAsync(socket, new { type = "authenticate", signature }, authTimeout.Token);
                     using var ack = await ReceiveAsync(socket, authTimeout.Token);
                     if (ack.RootElement.GetProperty("type").GetString() != "authenticated") throw new AuthenticationException("认证失败。");
+                    token.ThrowIfCancellationRequested();
                     SetStatus("connected", "已连接 · 身份验证通过", ack.RootElement.GetProperty("agentId").GetString());
                 }
                 attempt = 0;
-                using var connection = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var connection = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var workers = new List<Task>();
                 var requestSlots = new AgentRequestSlots();
-                using var moduleSlots = new SemaphoreSlim(4, 4);
+                var moduleSlots = new SemaphoreSlim(4, 4);
                 CancellationTokenSource? telemetry = null;
                 Task? telemetryWorker = null;
                 string? telemetryId = null;
@@ -119,12 +177,31 @@ public sealed class AgentConnection : IAsyncDisposable
                 async Task StopTelemetryAsync()
                 {
                     if (telemetry is null) return;
-                    await telemetry.CancelAsync();
-                    if (telemetryWorker is not null) await telemetryWorker;
-                    telemetry.Dispose();
+                    var previous = telemetry;
+                    var worker = telemetryWorker;
                     telemetry = null;
                     telemetryWorker = null;
                     telemetryId = null;
+                    try
+                    {
+                        await CleanupAsync("telemetry_cancel_failed", previous.CancelAsync);
+                        if (worker is not null) await CleanupAsync("telemetry_worker_failed", () => worker);
+                    }
+                    finally { previous.Dispose(); }
+                }
+
+                async Task CleanupSessionAsync()
+                {
+                    try
+                    {
+                        var cleanup = new List<Task> { CleanupAsync("session_cancel_failed", connection.CancelAsync) };
+                        foreach (var terminal in ssh.Values)
+                            cleanup.Add(CleanupAsync("terminal_cleanup_failed", () => terminal.DisposeAsync().AsTask()));
+                        cleanup.Add(StopTelemetryAsync());
+                        cleanup.Add(CleanupAsync("request_cleanup_failed", () => Task.WhenAll(workers)));
+                        await Task.WhenAll(cleanup);
+                    }
+                    finally { connection.Dispose(); moduleSlots.Dispose(); }
                 }
 
                 try
@@ -161,7 +238,7 @@ public sealed class AgentConnection : IAsyncDisposable
                                 }));
                                 break;
                             case "telemetry_start":
-                                await StopTelemetryAsync();
+                                await WaitForCleanupAsync(StopTelemetryAsync());
                                 var id = root.GetProperty("id").GetString()!;
                                 telemetryId = id;
                                 telemetry = CancellationTokenSource.CreateLinkedTokenSource(connection.Token);
@@ -169,11 +246,14 @@ public sealed class AgentConnection : IAsyncDisposable
                                 telemetryWorker = Task.Run(() => RunTelemetryAsync(socket, id, telemetryToken, connection.Token));
                                 break;
                             case "telemetry_stop":
-                                if (root.GetProperty("id").GetString() == telemetryId) await StopTelemetryAsync();
+                                if (root.GetProperty("id").GetString() == telemetryId) await WaitForCleanupAsync(StopTelemetryAsync());
                                 break;
                             case "ssh_open":
                                 foreach (var ended in ssh.Where(pair => pair.Value.IsCompleted).Select(pair => pair.Key).ToArray())
-                                { await ssh[ended].DisposeAsync(); ssh.Remove(ended); }
+                                {
+                                    var terminal = ssh[ended]; ssh.Remove(ended);
+                                    await WaitForCleanupAsync(CleanupAsync("terminal_cleanup_failed", () => terminal.DisposeAsync().AsTask()));
+                                }
                                 var openingSshID = root.GetProperty("id").GetString()!;
                                 if (ssh.ContainsKey(openingSshID) || ssh.Count >= AgentSshTunnel.MaxSessions)
                                     await SendAsync(socket, new { type = "ssh_closed", id = openingSshID }, connection.Token);
@@ -186,14 +266,15 @@ public sealed class AgentConnection : IAsyncDisposable
                                     (!root.TryGetProperty("kind", out var frameKind) || !frameKind.TryGetInt32(out var kind) ||
                                      !inputSsh.TryWrite(kind, root.GetProperty("data").GetBytesFromBase64())))
                                 {
-                                    await inputSsh.DisposeAsync();
                                     ssh.Remove(inputSshID);
+                                    await WaitForCleanupAsync(CleanupAsync("terminal_cleanup_failed", () => inputSsh.DisposeAsync().AsTask()));
                                     await SendAsync(socket, new { type = "ssh_closed", id = inputSshID }, connection.Token);
                                 }
                                 break;
                             case "ssh_close":
                                 var closingSshID = root.GetProperty("id").GetString()!;
-                                if (ssh.Remove(closingSshID, out var closingSsh)) await closingSsh.DisposeAsync();
+                                if (ssh.Remove(closingSshID, out var closingSsh))
+                                    await WaitForCleanupAsync(CleanupAsync("terminal_cleanup_failed", () => closingSsh.DisposeAsync().AsTask()));
                                 break;
                             default: throw new InvalidDataException("未知的服务端消息。");
                         }
@@ -201,17 +282,23 @@ public sealed class AgentConnection : IAsyncDisposable
                 }
                 finally
                 {
-                    await connection.CancelAsync();
-                    foreach (var terminal in ssh.Values) await terminal.DisposeAsync();
-                    await StopTelemetryAsync();
-                    try { await Task.WhenAll(workers); } catch (OperationCanceledException) { }
+                    // Publish loss before callbacks, SSH disposal or request draining:
+                    // any of them can fail or take longer than the network teardown.
+                    SetStatus(token.IsCancellationRequested ? "disconnected" : "retrying",
+                        token.IsCancellationRequested ? "未连接" : "连接中断，等待重连…");
+                    socket.Abort();
+                    await WaitForCleanupAsync(CleanupSessionAsync());
                 }
             }
             catch (AuthenticationException)
             { SetStatus("authentication_failed", "身份验证失败，请检查账号、公钥配置和私钥后重新连接。"); return; }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
-            catch (Exception e) when (e is HttpRequestException or WebSocketException or IOException or OperationCanceledException or JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
-            { SetStatus("retrying", "连接中断，等待重连…"); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                SetStatus("retrying", "连接中断，等待重连…");
+                diagnostics?.Write("connection_failed", error: error);
+            }
+            finally { activeSocket = null; }
             attempt = Math.Min(attempt + 1, 5);
             try { await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt)) + Random.Shared.NextDouble()), token); }
             catch (OperationCanceledException) { return; }

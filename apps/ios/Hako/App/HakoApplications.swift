@@ -47,6 +47,10 @@ enum HakoApplications {
         return registration
     }()
     @MainActor static var credentialValidators: HakoCredentialValidatorRegistry { registration.credentialValidators }
+    @MainActor static func sharingRoutes() -> [HakoShareRoute] { registration.shareRoutes.flatMap { $0() } }
+    @MainActor static func processShareReceipts() async {
+        for receive in registration.shareReceipts { await receive() }
+    }
     @MainActor static func agentSettings() -> some View { registration.setting(.agents) }
     @MainActor static func webhookSettings() -> some View { registration.setting(.webhooks) }
 

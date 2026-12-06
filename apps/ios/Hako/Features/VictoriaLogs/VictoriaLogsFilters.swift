@@ -1,10 +1,20 @@
 import Foundation
 
+enum VLogsStatusCode {
+    static let classes = ["1xx", "2xx", "3xx", "4xx", "5xx"]
+    static func exact(_ input: String) throws -> String {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count == 3, value.utf8.allSatisfy({ (48...57).contains($0) }),
+              let code = Int(value), (100...599).contains(code) else {
+            throw VLogsFailure(message: "请输入 100–599 之间的三位状态码。")
+        }
+        return value
+    }
+}
+
 enum VLogsFilterKey: String, Codable, CaseIterable, Identifiable, Sendable {
     case groups, statuses, levels, methods, path, duration, clientIP, remoteIP, size, bytesRead, application, logger, proto, tls, streams
     var id: String { rawValue }
-    static let primary: [Self] = [.groups, .statuses, .levels, .methods, .path, .duration]
-    static let more: [Self] = [.clientIP, .remoteIP, .size, .bytesRead, .application, .logger, .proto, .tls, .streams]
     var title: String {
         switch self {
         case .groups: "服务 / 域名"; case .statuses: "状态码"; case .levels: "日志级别"; case .methods: "请求方法"
@@ -45,6 +55,13 @@ struct VLogsFilterValue: Codable, Hashable, Sendable {
     var operation: VLogsFilterOperator = .contains
     var text = ""
     var upper = ""
+    mutating func addStatus(_ input: String) throws {
+        let code = try VLogsStatusCode.exact(input)
+        var next = self
+        if !next.values.contains(code) { next.values.append(code) }
+        try next.validate(.statuses)
+        self = next
+    }
     func active(_ key: VLogsFilterKey) -> Bool {
         key.multiple ? !values.isEmpty : [.empty, .notEmpty].contains(operation) || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (operation == .between && !upper.isEmpty)
     }
@@ -58,18 +75,18 @@ struct VLogsFilterValue: Codable, Hashable, Sendable {
             }
         } else if key.text, !VLogsFilterOperator.text.contains(operation) { throw VLogsFailure(message: "文本匹配方式无效。") }
     }
-    func expression(_ key: VLogsFilterKey) throws -> String {
+    func expression(_ key: VLogsFilterKey, grouping: VLogsGrouping = VLogsGrouping()) throws -> String {
         try validate(key)
         guard active(key) else { return "*" }
         let quote = VLogsQuery.quote, field = quote(key.field)
         if key.multiple {
             let clauses = try Array(Set(values)).sorted().map { value -> String in
                 if key == .groups {
-                    if value.hasPrefix("domain:") { return "(server:=\"ecs\" \"request.host\":=" + quote(String(value.dropFirst(7))) + ")" }
-                    if value.hasPrefix("service:") { return "(NOT server:=\"ecs\" service:=" + quote(String(value.dropFirst(8))) + ")" }
+                    if value.hasPrefix("domain:") { return "(" + grouping.filter(kind: .domain, value: String(value.dropFirst(7))) + ")" }
+                    if value.hasPrefix("service:") { return "(" + grouping.filter(kind: .service, value: String(value.dropFirst(8))) + ")" }
                     throw VLogsFailure(message: "服务或域名筛选无效。")
                 }
-                if key == .statuses, ["1xx", "2xx", "3xx", "4xx", "5xx"].contains(value), let first = value.first?.wholeNumberValue {
+                if key == .statuses, VLogsStatusCode.classes.contains(value), let first = value.first?.wholeNumberValue {
                     return "status:range[\(first * 100),\((first + 1) * 100))"
                 }
                 return key == .streams ? VLogsQuery.streamExpression(value) : field + ":=" + quote(value)
@@ -94,7 +111,10 @@ struct VLogsFilterValue: Codable, Hashable, Sendable {
         guard active(key) else { return "不限" }
         if key.multiple {
             let labels = values.map { value -> String in
-                if key == .groups { return String(value.dropFirst(value.hasPrefix("domain:") ? 7 : 8)).isEmpty ? "（未标注）" : String(value.dropFirst(value.hasPrefix("domain:") ? 7 : 8)) }
+                if key == .groups {
+                    let label = value.hasPrefix("domain:") ? VLogsDomain.host(String(value.dropFirst(7))) : String(value.dropFirst(8))
+                    return label.isEmpty ? "（未标注）" : label
+                }
                 return value.isEmpty ? "（空）" : key == .levels ? value.uppercased() : value
             }
             return labels.prefix(2).joined(separator: "、") + (labels.count > 2 ? " 等 \(labels.count) 项" : "")
@@ -113,9 +133,9 @@ struct VLogsFilters: Codable, Hashable, Sendable {
     }
     var activeKeys: [VLogsFilterKey] { VLogsFilterKey.allCases.filter { self[$0].active($0) } }
     var normalized: Self { Self(items: items.filter { key, value in VLogsFilterKey(rawValue: key).map { value.active($0) } ?? true }) }
-    func expression() throws -> String {
+    func expression(grouping: VLogsGrouping = VLogsGrouping()) throws -> String {
         guard items.keys.allSatisfy({ VLogsFilterKey(rawValue: $0) != nil }) else { throw VLogsFailure(message: "筛选字段无效。") }
-        return try activeKeys.map { try self[$0].expression($0) }.joined(separator: " ")
+        return try activeKeys.map { try self[$0].expression($0, grouping: grouping) }.joined(separator: " ")
     }
 }
 
@@ -127,6 +147,9 @@ extension VLogsQuery {
         if let status { value[.statuses].values.append(status) }
         if let level { value[.levels].values.append(level) }
         if let streamID { value[.streams].values.append(streamID) }
+        if !value[.groups].values.isEmpty {
+            value[.groups].values = Array(Set(value[.groups].values.map { $0.hasPrefix("domain:") ? "domain:" + VLogsDomain.host(String($0.dropFirst(7))) : $0 })).sorted()
+        }
         return value
     }
     mutating func applyFilters(_ value: VLogsFilters) {

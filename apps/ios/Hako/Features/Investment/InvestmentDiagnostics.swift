@@ -3,6 +3,8 @@ import Foundation
 // Reuse the existing diagnostic events and redacted HTTP log. Each operation gets
 // a task-local identity, so overlapping app and Shortcut operations stay distinct.
 enum InvestmentDiagnostics {
+    static func snapshotTitle(_ action: String) -> String { "[快照追踪] " + action }
+
     @MainActor final class Operation {
         let id = UUID()
         let upstream: HakoExecutionDiagnostics.Sink?

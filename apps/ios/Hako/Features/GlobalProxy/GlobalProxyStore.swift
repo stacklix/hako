@@ -14,7 +14,7 @@ import NetworkExtension
     private var loaded = false
     private var readable = false
     private var networkSubscription: AnyCancellable?
-    private var reportedError: String?
+    private var errorReporter = ProxyTrafficErrorReporter()
     private var trafficRequest: UUID?
     private var trafficRequestStarted = Date.distantPast
     var connected: Bool { status == .connected && traffic.connected }
@@ -73,8 +73,7 @@ import NetworkExtension
 
     private func applyTraffic(_ value: ProxyTrafficLedger) {
         traffic = value
-        if let message = traffic.error, message != reportedError { reportedError = message; error = message }
-        if traffic.error == nil { reportedError = nil }
+        if let message = errorReporter.message(from: value, active: active) { error = message }
     }
 
     func save(_ input: ProxyConfiguration) throws {
@@ -108,6 +107,7 @@ import NetworkExtension
         if active { manager?.connection.stopVPNTunnel(); refresh(); return }
         busy = true; defer { busy = false }
         do {
+            await LocalNetworkService.shared.refresh()
             _ = try configuration.validatedEndpoint(for: selectedScope)
             try save(configuration)
             let value = manager ?? NETunnelProviderManager()
@@ -125,7 +125,12 @@ import NetworkExtension
             try await value.saveToPreferences()
             try await value.loadFromPreferences()
             manager = value
-            try value.connection.startVPNTunnel()
+            // Saving the VPN profile may show a system permission dialog. Take
+            // the host's current observation again after that asynchronous step.
+            await LocalNetworkService.shared.refresh()
+            let context = ProxyTunnelStartContext(trustedWiFi: LocalNetworkService.shared.isLocal)
+            _ = try configuration.validatedEndpoint(for: configuration.mode.scope(trusted: context.trustedWiFi))
+            try value.connection.startVPNTunnel(options: context.options)
             error = nil; refresh()
         } catch { self.error = error.localizedDescription }
     }

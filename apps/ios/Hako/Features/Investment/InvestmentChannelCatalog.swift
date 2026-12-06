@@ -31,11 +31,11 @@ enum InvestmentChannelCatalog {
     static let all: [InvestmentChannelDefinition] = [
         .init(provider: .tushare, summary: "A 股、境内 ETF、港股通、汇率、比较基准", host: "api.tushare.pro",
               coverage: "提供 A 股、境内 ETF、港股通行情与人民币汇率中间价，以及沪深 300、标普 500 两个指数比较基准；国内期货、期权历史行情可用于补查。",
-              policy: "股票、ETF、港股通和指数接口需具备相应权限。指数基准只使用已发布日线，按所属市场的次日查询；标普 500 的美东交易日按北京时间归属。基准按区间起点归零，不含分红与汇率。",
+              policy: "股票、ETF、港股通和指数接口需具备相应权限。A 股及境内 ETF 正式日线在实际收盘一小时后允许查询，港股通当天日线在北京时间18:00起查询，取得确认数据后计算快照。指数基准只使用已发布日线，按所属市场的次日查询；标普 500 的美东交易日按北京时间归属。基准按区间起点归零，不含分红与汇率。",
               endpoints: [
                 .init(name: "daily", purpose: "A 股历史日线", detail: "补齐股票历史收盘价，用于历史估值和日终快照。", method: "POST"),
                 .init(name: "fund_daily", purpose: "境内 ETF 历史日线", detail: "获取场内 ETF 的历史收盘价；不用于场外基金净值。", method: "POST"),
-                .init(name: "hk_daily", purpose: "港股通历史日线", detail: "获取港股通持仓的历史收盘价。", method: "POST"),
+                .init(name: "hk_daily", purpose: "港股通历史日线", detail: "获取港股通持仓的历史收盘价，当天数据从北京时间18:00起查询。", method: "POST"),
                 .init(name: "rt_k", purpose: "A 股最新价", detail: "返回带交易时间的股票报价，用于当前持仓暂估。", method: "POST"),
                 .init(name: "rt_etf_k", purpose: "境内 ETF 最新价", detail: "返回带交易时间的场内 ETF 报价，用于当前估值。", method: "POST"),
                 .init(name: "rt_hk_k", purpose: "港股通盘中报价", detail: "用于已确认的港股交易时段；响应不含报价日期，闭市后保留已有缓存，不将无日期报价记作新一天行情。", method: "POST"),
@@ -47,7 +47,7 @@ enum InvestmentChannelCatalog {
               ]),
         .init(provider: .twelveData, summary: "美股、美股 ETF、Binance Stock 报价", host: "api.twelvedata.com",
               coverage: "提供美股和美股 ETF 的搜索、最新报价及历史日线。Binance Stock 持仓的股票报价也使用此渠道。",
-              policy: "美股日线从交易日的下一个美东自然日开始查询；日线未到位时继续查询最新价作暂估，正式日线到位后优先使用日线。",
+              policy: "美股及 ETF 正式日线在交易日实际收盘一小时后允许查询，按交易日历处理休市、半日市和夏令时；最新价仅在开市时查询，收盘后不因缺少正式日线反复补查最新价。",
               endpoints: [
                 .init(name: "/symbol_search", purpose: "标的搜索", detail: "按代码或名称查找美股、ETF，核对币种和交易所，供添加持仓或关注时选择。", method: "GET"),
                 .init(name: "/quote", purpose: "最新价与暂估", detail: "获取最新可用报价。保留响应中的交易日期，闭市后也不将它直接标记为正式日线。", method: "GET"),
@@ -64,7 +64,7 @@ enum InvestmentChannelCatalog {
               ]),
         .init(provider: .tiantianFund, summary: "场外基金已公布的历史单位净值", host: "api.fund.eastmoney.com",
               coverage: "获取场外基金已公布的历史单位净值；使用东方财富旗下的基金数据接口。",
-              policy: "只保存真实公布的净值日期，不将旧净值改成当天。货币基金的每万份收益不当作单位净值；QDII 等基金可能延迟公布。",
+              policy: "场外基金在15:00收盘六小时后（北京时间21:00）允许查询当天净值；只保存真实公布的净值日期，不将旧净值改成当天。货币基金的每万份收益不当作单位净值；QDII 等基金可能延迟公布。",
               endpoints: [
                 .init(name: "/f10/lsjz", purpose: "公布净值与历史补数", detail: "使用基金代码和日期区间分页查询历史单位净值。最新净值只读取必要页；补齐历史时继续分页。", method: "GET")
               ]),

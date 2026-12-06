@@ -128,6 +128,7 @@ struct InvestmentQuoteSymbol {
 }
 
 struct InvestmentQuoteProvider {
+    @TaskLocal static var allowsTransientRetry = true
     typealias Transport = (URLRequest, [String]) async throws -> (Data, URLResponse)
     let send: Transport
     let calendars: [InvestmentTradingCalendar]
@@ -275,7 +276,7 @@ struct InvestmentQuoteProvider {
         guard asset.kind == .crypto else { throw InvestmentError.invalid("无效的现货币种") }
         try asset.validateMarket(settlingIn: .usd)
         if asset.code == "USDT" {
-            return InvestmentQuote(day: InvestmentBook.day(), price: 1, source: "USDT 固定估值（1:1）")
+            return InvestmentQuote(day: InvestmentBook.day(), price: 1, source: "USDT 固定估值（1:1）", isDailyClose: false)
         }
         let code = asset.code
         var url = URLComponents(string: "https://data-api.binance.vision/api/v3/ticker/price")!
@@ -288,7 +289,7 @@ struct InvestmentQuoteProvider {
         let ticker = try JSONDecoder().decode(BinanceSpotPrice.self, from: data)
         guard ticker.symbol == symbol, let price = Decimal(string: ticker.price, locale: Locale(identifier: "en_US_POSIX")),
               price > 0 else { throw InvestmentError.invalid("没有匹配的 Binance 现货报价") }
-        return InvestmentQuote(day: InvestmentBook.day(), price: price, source: "Binance 现货")
+        return InvestmentQuote(day: InvestmentBook.day(), price: price, source: "Binance 现货", isDailyClose: false)
     }
 
     func searchInstruments(_ search: InvestmentInstrumentSearch, keys: [InvestmentQuoteSource: String],
@@ -446,8 +447,18 @@ struct InvestmentQuoteProvider {
             return try await tushareLatest(asset: asset, key: Self.tushareEquityKey(keys), now: now)
         }
         if asset.usesEastmoneyMarketData {
-            let values = try await eastmoneyHistory(asset: asset, start: InvestmentBook.addDays(-30, to: today),
-                                                    through: asset.usesPublishedFundNAV ? min(today, asset.lastClosedMarketDay(at: now)) : today, latestOnly: true)
+            let end: Date
+            if asset.kind == .fund {
+                guard let available = asset.availableDailyQuoteDay(at: now, calendars: calendars) else {
+                    throw InvestmentError.noMarketData("基金净值尚未到获取时间。")
+                }
+                end = min(today, available)
+            } else { end = today }
+            let currentNAV = asset.kind == .fund && end == today
+            let values = try await Self.$allowsTransientRetry.withValue(!currentNAV) {
+                try await eastmoneyHistory(asset: asset, start: InvestmentBook.addDays(-30, to: today),
+                                           through: end, latestOnly: true)
+            }
             guard let quote = markDailyCloses(values, asset: asset, now: now).last else {
                 throw InvestmentError.invalid("未取得最新报价。")
             }
@@ -488,9 +499,9 @@ struct InvestmentQuoteProvider {
     func needsLatestQuote(for asset: InvestmentAsset, observations: [InvestmentQuote], now: Date) -> Bool {
         guard let market = InvestmentTradingCalendar.market(for: asset),
               asset.usesUSEquityClose || (asset.usesTushareEquityData && !asset.isStockConnect) else { return false }
-        if InvestmentTradingCalendar.isOpen(calendars, market: market, now: now) { return true }
-        guard let closed = InvestmentTradingCalendar.lastClosed(calendars, market: market, now: now) else { return false }
-        return !observations.contains { $0.day == closed && $0.price > 0 && $0.isDailyClose == true }
+        // A missing final bar after close must not cause repeated quote requests.
+        // Formal daily series are fetched later by the historical-data stage.
+        return InvestmentTradingCalendar.isOpen(calendars, market: market, now: now)
     }
 
     func watchQuotes(for asset: InvestmentAsset, keys: [InvestmentQuoteSource: String],
@@ -515,6 +526,41 @@ struct InvestmentQuoteProvider {
 
     func history(asset: InvestmentAsset, start: Date, through today: Date, cached: Date?,
                  keys: [InvestmentQuoteSource: String], now: Date = .now) async throws -> [InvestmentQuote] {
+        let localDay: Date
+        if let market = InvestmentTradingCalendar.market(for: asset) {
+            let date = InvestmentTradingCalendar.formatter(market: market).string(from: now)
+            guard let parsed = InvestmentBook.snapshotDateFormatter().date(from: date) else {
+                throw InvestmentError.invalid("无法确定行情所属市场日期。")
+            }
+            localDay = parsed
+        } else { localDay = InvestmentBook.day(now) }
+        guard !asset.kind.isManual, asset.kind != .crypto, start <= localDay, today >= localDay,
+              asset.availableDailyQuoteDay(at: now, calendars: calendars) == localDay else {
+            return try await readHistory(asset: asset, start: start, through: today, cached: cached, keys: keys, now: now)
+        }
+        // Keep historical failures visible even when a query also includes today.
+        var historical: [InvestmentQuote] = []
+        if start < localDay {
+            do {
+                historical = try await readHistory(asset: asset, start: start, through: InvestmentBook.addDays(-1, to: localDay), cached: cached, keys: keys, now: now)
+            } catch InvestmentError.noMarketData(_) {
+                // A newly listed asset may have no prior observations.
+            }
+        }
+        do {
+            let current = try await Self.$allowsTransientRetry.withValue(false) {
+                try await readHistory(asset: asset, start: localDay, through: localDay, cached: cached, keys: keys, now: now)
+            }
+            return InvestmentBook.merge(historical, current)
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            try Task.checkCancellation()
+            return historical
+        }
+    }
+
+    private func readHistory(asset: InvestmentAsset, start: Date, through today: Date, cached: Date?,
+                             keys: [InvestmentQuoteSource: String], now: Date) async throws -> [InvestmentQuote] {
         if asset.kind == .crypto {
             return try await cryptoPriceHistory(code: asset.code, from: start, through: today, now: now)
         }
@@ -525,6 +571,10 @@ struct InvestmentQuoteProvider {
             }
             today = min(today, closed)
             guard start <= today else { throw InvestmentError.noMarketData("该区间尚未到日线获取时间。") }
+        } else if asset.kind == .fund {
+            guard let available = asset.availableDailyQuoteDay(at: now, calendars: calendars) else { return [] }
+            today = min(today, available)
+            guard start <= today else { return [] }
         }
         let symbol = InvestmentQuoteSymbol(asset)
         if asset.usesTushareEquityData {
@@ -545,7 +595,7 @@ struct InvestmentQuoteProvider {
         if asset.usesEastmoneyMarketData {
             do {
                 let result = markDailyCloses(try await eastmoneyHistory(asset: asset, start: start,
-                    through: asset.usesPublishedFundNAV ? min(today, asset.lastClosedMarketDay(at: now)) : today), asset: asset, now: now)
+                    through: today), asset: asset, now: now)
                 // Published fund NAVs and closed historical windows can legitimately end before a weekend.
                 if !asset.kind.derivative || result.last!.day >= cutoff { return result }
                 best = result
@@ -607,11 +657,12 @@ struct InvestmentQuoteProvider {
             var quote = quote
             if let market = InvestmentTradingCalendar.market(for: asset) {
                 let day = InvestmentBook.snapshotDateFormatter().string(from: quote.day)
-                if let last = InvestmentTradingCalendar.sessions(calendars, market: market, date: day)?.last,
-                   let close = InvestmentTradingCalendar.instant(market: market, date: day, time: last.close) {
-                    quote.isDailyClose = close <= now
+                if let available = InvestmentTradingCalendar.dailyQuoteTime(calendars, market: market, date: day) {
+                    quote.isDailyClose = available <= now
                 } else { quote.isDailyClose = false }
-            } else { quote.isDailyClose = asset.kind == .fund || asset.marketClose(on: quote.day) <= now }
+            } else {
+                quote.isDailyClose = asset.marketClose(on: quote.day).addingTimeInterval(asset.kind == .fund ? 6 * 3600 : 0) <= now
+            }
             return quote
         }
     }

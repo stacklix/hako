@@ -108,7 +108,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 		return result, err
 	}
 	inputs, outputs, matched := false, false, 0
-	sharedFXFrom := ""
+	var marketImpact investmentMarketImpact
 	for _, table := range investmentTables {
 		change, ok := input.Changes[table.name]
 		if !ok {
@@ -123,13 +123,6 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 		seen := map[string]bool{}
 		keys := strings.Fields(table.keys)
 		confirmed := investmentChange{Upserts: []investmentRow{}, Deletes: []investmentRow{}}
-		var beforeFX int64
-		if table.shared() {
-			beforeFX, err = investmentChangesCount(ctx, tx)
-			if err != nil {
-				return result, err
-			}
-		}
 		for _, row := range change.Deletes {
 			if len(row) != len(keys) {
 				return result, errInvestmentInvalid
@@ -145,6 +138,13 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 				return result, errInvestmentInvalid
 			}
 			seen[key] = true
+			var previous investmentRow
+			if table.shared() {
+				previous, err = table.row(ctx, tx, bookID, row)
+				if err != nil {
+					return result, err
+				}
+			}
 			scope, args := table.scope(bookID)
 			where := []string{scope}
 			for _, column := range keys {
@@ -154,6 +154,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 			if _, err = tx.ExecContext(ctx, "DELETE FROM "+table.name+" WHERE "+strings.Join(where, " AND "), args...); err != nil {
 				return result, err
 			}
+			marketImpact.record(table.name, previous, nil)
 			confirmed.Deletes = append(confirmed.Deletes, row)
 		}
 		for _, row := range change.Upserts {
@@ -168,24 +169,20 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 			if table.name == "investment_daily_snapshots" && row["computed_revision"] != strconv.FormatInt(result.Revision, 10) {
 				return result, errInvestmentConflict
 			}
+			var previous investmentRow
+			if table.shared() {
+				previous, err = table.row(ctx, tx, bookID, row)
+				if err != nil {
+					return result, err
+				}
+			}
 			if err = table.upsert(ctx, tx, bookID, row); err != nil {
 				return result, err
 			}
+			marketImpact.record(table.name, previous, row)
 			confirmed.Upserts = append(confirmed.Upserts, row)
 		}
 		result.Changes[table.name] = confirmed
-		if table.shared() {
-			afterFX, err := investmentChangesCount(ctx, tx)
-			if err != nil {
-				return result, err
-			}
-			if afterFX != beforeFX {
-				day := earliestMarketDate(append(append([]investmentRow{}, change.Upserts...), change.Deletes...))
-				if day != "" && (sharedFXFrom == "" || day < sharedFXFrom) {
-					sharedFXFrom = day
-				}
-			}
-		}
 	}
 	if matched != len(input.Changes) || (inputs && outputs) {
 		return result, errInvestmentInvalid
@@ -201,7 +198,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 		return result, err
 	}
 	changed := after != before
-	if sharedFXFrom != "" {
+	if sharedFXFrom := marketImpact.from; sharedFXFrom != "" {
 		if input.DirtyFrom == nil || sharedFXFrom < *input.DirtyFrom {
 			input.DirtyFrom = &sharedFXFrom
 		}
@@ -230,7 +227,11 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 			return result, err
 		}
 	}
-	return result, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return result, err
+	}
+	marketImpact.log("book_changes", result.Revision)
+	return result, nil
 }
 
 func (t investmentTable) row(ctx context.Context, tx *sql.Tx, book string, key investmentRow) (investmentRow, error) {

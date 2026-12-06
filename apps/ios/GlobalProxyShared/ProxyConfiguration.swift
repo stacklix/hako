@@ -35,6 +35,38 @@ enum ProxyConnectionMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+// A one-shot observation from the host, sent with startVPNTunnel rather than
+// persisted in the profile. It only fills a missing initial Wi-Fi observation;
+// a known SSID or a non-Wi-Fi path always takes precedence.
+struct ProxyTunnelStartContext {
+    private static let trustedKey = "hako.proxy.start.trustedWiFi"
+    private static let dateKey = "hako.proxy.start.observedAt"
+    let trustedWiFi: Bool
+    let observedAt: Date
+
+    init(trustedWiFi: Bool, observedAt: Date = Date()) {
+        self.trustedWiFi = trustedWiFi; self.observedAt = observedAt
+    }
+
+    init?(options: [String: NSObject]?) {
+        guard let trusted = options?[Self.trustedKey] as? NSNumber,
+              trusted == 0 || trusted == 1,
+              let timestamp = options?[Self.dateKey] as? NSNumber,
+              timestamp.doubleValue.isFinite else { return nil }
+        self.init(trustedWiFi: trusted.boolValue, observedAt: Date(timeIntervalSince1970: timestamp.doubleValue))
+    }
+
+    var options: [String: NSObject] {
+        [Self.trustedKey: NSNumber(value: trustedWiFi),
+         Self.dateKey: NSNumber(value: observedAt.timeIntervalSince1970)]
+    }
+
+    func isCurrent(at date: Date) -> Bool {
+        let age = date.timeIntervalSince(observedAt)
+        return age >= 0 && age <= 30
+    }
+}
+
 struct ProxyEndpoint: Codable, Equatable {
     var host = ""
     var port = "7890"
@@ -94,8 +126,12 @@ struct ProxyConfiguration: Codable, Equatable {
         get { scope == .local ? local : publicServer }
         set { if scope == .local { local = newValue } else { publicServer = newValue } }
     }
-    func scope(ssid: String?, wifi: Bool) -> ProxyScope {
-        mode.scope(trusted: wifi && ssid.map { value in !value.isEmpty && trustedSSIDs.contains { $0.utf8.elementsEqual(value.utf8) } } == true)
+    func scope(ssid: String?, wifi: Bool, startContext: ProxyTunnelStartContext? = nil, at date: Date = Date()) -> ProxyScope {
+        if mode == .automatic, wifi, ssid?.isEmpty != false,
+           let startContext, startContext.isCurrent(at: date) {
+            return mode.scope(trusted: startContext.trustedWiFi)
+        }
+        return mode.scope(trusted: wifi && ssid.map { value in !value.isEmpty && trustedSSIDs.contains { $0.utf8.elementsEqual(value.utf8) } } == true)
     }
 
     func validatedEndpoint(for scope: ProxyScope) throws -> ProxyEndpoint {

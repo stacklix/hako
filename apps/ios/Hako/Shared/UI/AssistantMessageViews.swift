@@ -121,22 +121,30 @@ struct AssistantInputBar: View {
     let onPhotos: () -> Void
     let onSend: () -> Void
     let onStop: () -> Void
+    var showsPhotos = true
+    @Environment(\.isEnabled) private var inputEnabled
     var body: some View {
         HStack(alignment: .bottom, spacing: 2) {
-            Button(action: onPhotos) {
+            if showsPhotos { Button(action: onPhotos) {
                 Image(systemName: "plus").font(.system(size: 22, weight: .bold))
                     .foregroundStyle(HakoStyle.text).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("添加图片")
             .accessibilityValue("已添加 \(imageCount) 张，最多 \(maximumImages) 张")
-            .disabled(!allowsPhotos)
-            TextField(prompt, text: $text, axis: .vertical)
+            .disabled(!allowsPhotos) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("消息").font(.caption2).foregroundStyle(.secondary)
+                TextField(prompt, text: $text, axis: .vertical)
                 .font(.body).lineLimit(1...5)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("聊天消息")
                 .focused(focus)
+            }
+            .padding(.vertical, 8).padding(.leading, showsPhotos ? 0 : 10)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { if inputEnabled { focus.wrappedValue = true } })
             if working {
                 Button(action: onStop) {
                     Image(systemName: "square.fill").font(.system(size: 13, weight: .semibold))

@@ -592,6 +592,15 @@ struct WorkshopExecutionPlan: Identifiable, Equatable, Sendable {
         steps.first { $0.status == "inProgress" }?.step ?? steps.first { $0.status == "pending" }?.step ?? "全部步骤已完成"
     }
 
+    static func shouldFloat(cardTop: Double?, visibleTop: Double?, cardIndex: Int,
+                            firstVisibleIndex: Int?, cardVisible: Bool) -> Bool {
+        // Visibility remains authoritative after LazyVStack culls a row. Its
+        // last geometry must neither hide a plan above nor float one below.
+        if !cardVisible, let firstVisibleIndex { return cardIndex < firstVisibleIndex }
+        if let cardTop, let visibleTop { return cardTop <= visibleTop }
+        return false
+    }
+
     static func active(in entries: [WorkshopEntry], operation: WorkshopOperation?) -> Self? {
         guard operation?.active == true, let turn = operation?.turnId,
               !entries.contains(where: { $0.turn?.id == turn && ["completed", "failed", "interrupted"].contains($0.turn?.state ?? "") }),

@@ -4,7 +4,7 @@ struct VLogsSourceButton: View {
     let sources: [VLogsFacet]
     let selected: [String]?
     let title: String
-    let apply: ([String]?) -> Void
+    let apply: (String?) -> Void
 
     private var choices: [VLogsFacet] {
         var values = sources
@@ -16,18 +16,17 @@ struct VLogsSourceButton: View {
 
     var body: some View {
         Menu {
-            Toggle("全部来源", isOn: Binding(get: { selected == nil }, set: { if $0 { apply(nil) } }))
+            Button { apply(nil) } label: {
+                HStack { Text("全部来源"); if selected == nil { Image(systemName: "checkmark") } }
+            }
             if !choices.isEmpty { Divider() }
             ForEach(choices) { source in
-                Toggle(source.value.isEmpty ? "未标注来源" : source.value, isOn: Binding(
-                    get: { selected?.contains(source.value) == true },
-                    set: { included in
-                        var values = selected ?? []
-                        if included { if !values.contains(source.value) { values.append(source.value) } }
-                        else { values.removeAll { $0 == source.value } }
-                        apply(values.isEmpty ? nil : values.sorted())
+                Button { apply(source.value) } label: {
+                    HStack {
+                        Text(source.label)
+                        if selected == [source.value] { Image(systemName: "checkmark") }
                     }
-                ))
+                }
             }
         } label: {
             HStack(spacing: 4) {
@@ -37,8 +36,8 @@ struct VLogsSourceButton: View {
                 .frame(minHeight: 36).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .menuActionDismissBehavior(.disabled)
+        .tint(.primary)
         .accessibilityLabel("日志来源，" + title)
-        .accessibilityHint("勾选一个或多个来源，立即生效；取消最后一项恢复全部来源")
+        .accessibilityHint("选择一个来源后立即生效，选择全部来源取消限制")
     }
 }

@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension View {
+    /// Apply to the complete Form/List row, outside its button style or label.
+    func hakoFormRow(alignment: Alignment = .leading) -> some View {
+        frame(maxWidth: .infinity, alignment: alignment)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+    }
+}
+
 /// Shared style for prominent form actions, matching the access-key creation button.
 struct HakoActionButtonStyle: ButtonStyle {
     var primary = true

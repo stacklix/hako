@@ -33,7 +33,7 @@ struct InvestmentBookTests {
         try planPeriodsCatchUpOnceAndRoundTrip()
         try historicalPlansUseClosedPricesAndKeepCashFlows()
         try historicalShortcutRequestsStayWithinTenClosedDays()
-        try shortcutIncludesSessionsAsSoonAsTheyClose()
+        try shortcutDefersDailyQueriesUntilPublicationWindow()
         try currencyConversionRequiresQuote()
         try accountCurrencyRestrictsEntries()
         try stockConnectSettlesInRenminbi()
@@ -664,7 +664,7 @@ struct InvestmentBookTests {
         precondition(book.planRuns.isEmpty && book.accounts[0].events.count == 2, "Preparing data must not execute plans")
     }
 
-    static func shortcutIncludesSessionsAsSoonAsTheyClose() throws {
+    static func shortcutDefersDailyQueriesUntilPublicationWindow() throws {
         let format = ISO8601DateFormatter()
         func instant(_ text: String) -> Date { format.date(from: text)! }
         let mainland = InvestmentAsset(name: "沪深300", code: "510300.SH", market: "XSHG", kind: .etf, currency: .cny)
@@ -689,12 +689,18 @@ struct InvestmentBookTests {
         let before = requests("2026-11-25T14:59:59+08:00", book)
         precondition(before.assets[mainland.id] == [yesterday...yesterday])
         let closed = requests("2026-11-25T15:00:00+08:00", book)
-        precondition(closed.assets[mainland.id] == [today...today])
+        precondition(closed.assets[mainland.id] == [yesterday...yesterday], "Closing time alone does not open the daily API window")
         precondition(closed.assets[hongKong.id] == [yesterday...yesterday])
-        precondition(requests("2026-11-25T16:00:00+08:00", book).assets[hongKong.id] == [today...today])
+        precondition(requests("2026-11-25T16:00:00+08:00", book).assets[hongKong.id] == [yesterday...yesterday])
+        precondition(requests("2026-11-25T15:59:59+08:00", book).assets[mainland.id] == [yesterday...yesterday])
+        precondition(requests("2026-11-25T16:00:00+08:00", book).assets[mainland.id] == [today...today])
+        precondition(requests("2026-11-25T17:59:59+08:00", book).assets[hongKong.id] == [yesterday...yesterday])
+        precondition(requests("2026-11-25T18:00:00+08:00", book).assets[hongKong.id] == [today...today])
         precondition(closed.assets[crypto.id] == [yesterday...yesterday], "An unfinished crypto day is never a daily close")
         precondition(requests("2026-11-25T04:59:59+08:00", book).assets[us.id] == [InvestmentBook.addDays(-1, to: yesterday)...InvestmentBook.addDays(-1, to: yesterday)])
-        precondition(requests("2026-11-25T05:00:00+08:00", book).assets[us.id] == [yesterday...yesterday])
+        precondition(requests("2026-11-25T05:00:00+08:00", book).assets[us.id] == [InvestmentBook.addDays(-1, to: yesterday)...InvestmentBook.addDays(-1, to: yesterday)])
+        precondition(requests("2026-11-25T05:59:59+08:00", book).assets[us.id] == [InvestmentBook.addDays(-1, to: yesterday)...InvestmentBook.addDays(-1, to: yesterday)])
+        precondition(requests("2026-11-25T06:00:00+08:00", book).assets[us.id] == [yesterday...yesterday], "US daily bars wait one hour after New York close")
         precondition(us.lastClosedMarketDay(at: instant("2026-07-15T04:00:00+08:00"))
             == InvestmentBook.day(instant("2026-07-14T00:00:00+08:00")), "New York daylight time closes at Beijing 04:00")
         precondition(mainland.lastClosedMarketDay(at: instant("2026-11-28T17:00:00+08:00"))
@@ -703,18 +709,19 @@ struct InvestmentBookTests {
         held.plans = []
         held.accounts[0].events = [.init(day: first, kind: .opening, assetID: mainland.id, quantity: 1, price: 1)]
         held.addQuotes([.init(day: yesterday, price: 1, isDailyClose: true)], assetID: mainland.id)
-        precondition(requests("2026-11-25T15:00:00+08:00", held).assets[mainland.id]?.contains(today...today) == true,
-                     "Carrying yesterday's value must not suppress the held asset's newly closed session")
+        precondition((requests("2026-11-25T15:00:00+08:00", held).assets[mainland.id] ?? []).allSatisfy { $0.upperBound <= yesterday },
+                     "Historical gaps may be filled, but today's session must not be queried immediately after close")
+        precondition(requests("2026-11-25T16:00:00+08:00", held).assets[mainland.id]?.contains(today...today) == true)
         book.addQuotes([.init(day: today, price: 1, isDailyClose: false)], assetID: mainland.id)
-        precondition(requests("2026-11-25T15:00:00+08:00", book).assets[mainland.id] != nil,
+        precondition(requests("2026-11-25T16:00:00+08:00", book).assets[mainland.id] != nil,
                      "An intraday cached quote must be replaced by a closing quote")
         book.addQuotes([.init(day: today, price: 2, isDailyClose: true)], assetID: mainland.id)
-        precondition(requests("2026-11-25T15:00:00+08:00", book).assets[mainland.id] == nil)
+        precondition(requests("2026-11-25T16:00:00+08:00", book).assets[mainland.id] == nil)
         precondition(closed.rates.isEmpty && book.planRuns.isEmpty && book.dailySnapshots == nil,
                      "Closing-price preparation does not advance plans, snapshots or provisional daily FX")
         var archived = book
         archived.accounts[0].archivedAt = first
-        precondition(requests("2026-11-25T17:00:00+08:00", archived).assets.isEmpty)
+        precondition(requests("2026-11-25T16:00:00+08:00", archived).assets.isEmpty)
     }
 
     static func historicalPlansUseClosedPricesAndKeepCashFlows() throws {

@@ -29,6 +29,39 @@ import Foundation
         precondition(config.protectedRequestHeaders.filter { $0 == "X-App-Token" }.count == 1)
         precondition(!config.protectedRequestHeaders.contains("X-App-Id"), "Service is explicitly allowed in access logs")
 
+        var newPath = CaddyProxyRule.new(.path)
+        precondition(!newPath.requiresToken && newPath.token.isEmpty)
+        newPath.id = "new-path"; newPath.name = "Public path"
+        newPath.match.path = "/public"; newPath.upstream = .init(host: "backend", port: 8080)
+        try newPath.validate()
+        precondition(newPath.authorizes(headers: [:]))
+        precondition(newPath.authorizes(headers: ["X-App-Token": "irrelevant"]))
+        let pathSite = CaddyProxySite(id: "path-only", name: "Paths", listen: ":18084", rules: [newPath])
+        precondition(pathSite.selectedRule(path: "/public/a", headers: [:])?.id == newPath.id)
+        precondition(pathSite.selectedRule(path: "/public/a", headers: ["X-App-Token": "wrong"])?.authorizes(headers: [:]) == true)
+        let publicFile = try CaddyProxyDocument.managed(.init(sites: [pathSite]))
+        let publicReadback = try CaddyMapParser.configuration(publicFile)
+        precondition(publicReadback.sites[0].rules[0].requiresToken == false)
+
+        var protectedPaths = config
+        var disabledProtectedPath = api; disabledProtectedPath.id = "disabled-path"; disabledProtectedPath.enabled = false
+        disabledProtectedPath.match.path = "/disabled"
+        protectedPaths.sites[0].rules.append(disabledProtectedPath)
+        let publicPaths = protectedPaths.withoutPathAuthentication()
+        precondition(publicPaths.sites.flatMap(\.rules).filter { $0.kind == .path }.allSatisfy { !$0.requiresToken && $0.token.isEmpty && $0.authorizes(headers: [:]) })
+        precondition(publicPaths.sites[0].rules[1] == console, "Application authentication and tokens stay unchanged")
+        precondition(publicPaths.sites[0].rules[0].stripPrefix == api.stripPrefix)
+        precondition(publicPaths.sites[0].rules[0].upstream == api.upstream)
+        precondition(publicPaths.sites[0].rules.last?.enabled == false)
+        precondition(protectedPaths.sites[0].rules[0] == api, "Original server snapshot is retained for the preview diff")
+        let publicPathDocument = try CaddyProxyDocument(source: "# hako:caddy version=1\n# hako:managed-begin\n" + CaddyProxyDocument.managed(protectedPaths) + "# hako:managed-end\n")
+        let publicPathPreview = try publicPathDocument.preview(publicPaths, scope: .full)
+        precondition(!publicPathPreview.contains("fixture.a+b*value"))
+        let appliedPublicPaths = try CaddyProxyDocument(source: publicPathPreview).configuration
+        precondition(appliedPublicPaths.sites[0].rules.filter { $0.kind == .path }.allSatisfy { !$0.requiresToken })
+        precondition(appliedPublicPaths.sites[0].rules.first { $0.kind == .service }?.token == console.token)
+        precondition(publicPaths.withoutPathAuthentication() == publicPaths)
+
         var service = CaddyProxyRule.new(.service)
         service.id = "service"; service.name = "Qinglong"; service.service = "qinglong"; service.token = "fixture-token"
         service.upstream = .init(host: "qinglong", port: 5700)

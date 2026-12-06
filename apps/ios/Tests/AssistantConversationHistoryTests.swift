@@ -77,6 +77,16 @@ struct AssistantConversationHistoryTests {
         do { try corrupt.validate(conversation: Conversation.self, tool: Tool.self); fatalError("Corrupt history must be rejected before activating") }
         catch { }
         check(try files.load() == second, "Rejected history leaves the active conversation unchanged")
-        print("PASS: local history restart, photos, tools, unsent drafts, stable identities, new/switch, scope isolation and failed-save preservation")
+        let importedID = UUID()
+        let importedEntry = AssistantConversationHistory.Entry(id: importedID, title: "分享截图", preview: "已识别", updatedAt: .now)
+        let imported = AssistantConversationHistory.Snapshot(entry: importedEntry,
+            conversation: try PropertyListEncoder().encode(first), tools: nil, draft: nil)
+        try files.saveComposerDraft(draft)
+        try await reopened.importShared(imported, current: current)
+        try await reopened.importShared(imported, current: current)
+        check(try files.load() == second && files.loadComposerDraft() == draft, "Share import preserves the active conversation and its unsent draft")
+        check(try await reopened.list(current: current).filter { $0.id == importedID }.count == 1, "Repeated share imports keep a stable history identity")
+        check(try await reopened.load(importedID, current: current).conversation == imported.conversation, "The full shared conversation is retained")
+        print("PASS: local history, share import, active draft preservation and stable identities")
     }
 }

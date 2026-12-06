@@ -16,12 +16,12 @@ struct GoogleDriveSettingsSheet: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                        .hakoFormRow()
                     }
                     Button("添加 Google Drive 连接") { editing = GoogleDriveConnectionSettings() }
                         .buttonStyle(HakoActionButtonStyle()).disabled(drive.busy)
-                    if let issue = drive.storageIssue { Text(issue).foregroundStyle(.red) }
+                        .hakoFormRow()
+                    if let issue = drive.storageIssue { Text(issue).foregroundStyle(.red).hakoFormRow() }
                 }
                 Section("Google Cloud 配置步骤") {
                     Text("1. 创建项目，启用 Google Drive API。\n2. 在 Google Auth Platform → Branding 填应用名称和联系邮箱；Audience 选择 External，自用测试时加入自己的 Google 账号。\n3. 在 Data Access 添加 https://www.googleapis.com/auth/drive.file 权限。\n4. 在 Clients 创建 iOS 客户端，Bundle ID 填 me.stackli.hako，Team ID 如要求则填应用签名团队。\n5. 复制 Client ID，在本页添加连接并完成授权。不需要 client secret 或后端回调地址。")
@@ -56,13 +56,15 @@ private struct GoogleDriveConnectionEditor: View {
                     BackupTextField(title: "iOS OAuth Client ID", text: $draft.clientID, hint: "…apps.googleusercontent.com")
                         .disabled(connected || drive.busy)
                     LabeledContent("授权状态", value: connected ? "已连接" : "未连接")
+                        .hakoFormRow()
                     Button(drive.busy ? "正在授权…" : connected ? "重新选择账号并授权" : "连接 Google Drive") {
                         Task { do { try await drive.connect(draft) } catch { self.error = error.localizedDescription } }
                     }.buttonStyle(HakoActionButtonStyle()).disabled(drive.busy || (try? draft.validate()) == nil)
+                        .hakoFormRow()
                     if connected {
                         Button("断开此连接") {
                             do { try drive.disconnect(draft.id) } catch { self.error = error.localizedDescription }
-                        }.disabled(drive.busy)
+                        }.disabled(drive.busy).hakoFormRow()
                     }
                 }
                 Section {

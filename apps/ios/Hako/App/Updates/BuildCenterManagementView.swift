@@ -44,13 +44,13 @@ struct BuildCenterManagementView: View {
                             Image(systemName: "server.rack")
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(store.configuration.connection.displayName)
-                                Text(store.configuration.connection.isConfigured ? "服务地址与连接设置" : "未配置，点此填写服务连接").font(.caption).foregroundStyle(.secondary)
+                                Text(store.configuration.connection.isConfigured ? "服务连接与构建触发设置" : "未配置，点此填写服务连接").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }.buildCenterFullRow().contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                } header: { Text("构建服务") } footer: { Text("所有应用共用此服务连接。") }
+                } header: { Text("构建服务") } footer: { Text("所有应用共用此服务连接和构建触发地址。") }
                 Section("内置应用") {
                     HStack(spacing: 12) {
                         BuildCenterApplicationIcon(application: .hako)
@@ -100,14 +100,23 @@ struct BuildCenterConnectionEditor: View {
     @State private var checking = false
     @State private var feedback: String?
     @State private var testTask: Task<Void, Never>?
+    @State private var serviceToken = ""
+    @State private var savedToken = ""
+    @State private var credentialError: String?
 
     init() {
         let connection = BuildCenterStore.shared.configuration.connection
         original = connection; _draft = State(initialValue: connection)
+        if let endpoint = connection.buildTriggerURL {
+            do {
+                let token = try BuildServiceCredentials.read(for: endpoint)
+                _serviceToken = State(initialValue: token); _savedToken = State(initialValue: token)
+            } catch { _credentialError = State(initialValue: error.localizedDescription) }
+        }
     }
     var body: some View {
-        SettingsSheet(title: "构建服务", hasChanges: draft != original,
-                      saveEnabled: draft.isEmpty || draft.isConfigured, onSave: save) {
+        SettingsSheet(title: "构建服务", hasChanges: draft != original || serviceToken != savedToken,
+                      saveEnabled: (draft.isEmpty || draft.isConfigured) && credentialError == nil && !serviceToken.contains(where: { $0.isWhitespace || $0.isNewline }), onSave: save) {
             Form {
                 Section("服务连接") {
                     HakoFormTextInput(title: "显示名称", placeholder: "填写便于识别的服务名称", text: $draft.name)
@@ -117,6 +126,14 @@ struct BuildCenterConnectionEditor: View {
                 Section {
                     Text("可信局域网内优先使用局域网地址。公网地址用于远程查询和系统安装。")
                         .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    HakoFormTextInput(title: "构建触发地址", placeholder: "填写完整的构建接口地址", text: Binding(
+                        get: { draft.triggerURL ?? "" }, set: { draft.triggerURL = $0.isEmpty ? nil : $0 }), keyboard: .URL)
+                    HakoFormTextInput(title: "构建服务 Token", placeholder: "填写构建服务提供的 Token", text: $serviceToken, secure: true)
+                        .disabled(draft.buildTriggerURL == nil)
+                } header: { Text("发起构建") } footer: {
+                    Text("所有应用共用此地址，提交时自动携带当前应用的 Bundle ID 和变更摘要。Token 安全保存，仅发送到此触发地址，由构建服务校验。触发地址留空时仍可查询历史。")
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Button { testConnection() } label: {
@@ -130,18 +147,32 @@ struct BuildCenterConnectionEditor: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 if let error = errorMessage ?? (draft.isEmpty ? nil : draft.validationMessage) { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+                if let credentialError {
+                    Section {
+                        Text(credentialError).font(.footnote).foregroundStyle(.red)
+                        Button("重试读取构建服务 Token") { loadCredentials(draft.buildTriggerURL) }
+                    }
+                }
             }
             .background { HakoFormKeyboardDismissal().allowsHitTesting(false) }
         }
         .onChange(of: draft) { _, _ in testTask?.cancel(); checking = false; feedback = nil; errorMessage = nil }
+        .onChange(of: draft.buildTriggerURL) { _, endpoint in loadCredentials(endpoint) }
         .onDisappear { testTask?.cancel() }
     }
     private func save() {
         do {
+            if let endpoint = draft.buildTriggerURL { try BuildServiceCredentials.save(serviceToken, for: endpoint) }
             try store.saveConnection(draft)
             Task { await BuildPushSubscription.shared.syncBuildService() }
             dismiss()
         } catch { errorMessage = error.localizedDescription }
+    }
+    private func loadCredentials(_ endpoint: URL?) {
+        do {
+            serviceToken = try endpoint.map { try BuildServiceCredentials.read(for: $0) } ?? ""
+            savedToken = serviceToken; credentialError = nil
+        } catch { serviceToken = ""; savedToken = ""; credentialError = error.localizedDescription }
     }
     private func testConnection() {
         checking = true; feedback = nil
@@ -151,7 +182,7 @@ struct BuildCenterConnectionEditor: View {
                                                         connection: connection, preferLocal: AppNetworkService.shared.isLocal)
             guard !Task.isCancelled, draft == connection else { return }
             checking = false
-            feedback = [result.buildError ?? "构建接口可用。", result.releaseError ?? "发布版本可用。"].joined(separator: "\n")
+            feedback = [result.buildError ?? "构建查询接口可用。", result.releaseError ?? "发布版本可用。", "本次测试未提交构建。"].joined(separator: "\n")
         }
     }
 }

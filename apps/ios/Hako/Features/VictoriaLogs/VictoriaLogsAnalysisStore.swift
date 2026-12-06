@@ -23,7 +23,7 @@ import Combine
     func run(connection: VLogsConnection) {
         cancel(); error = nil
         let selected = request
-        do { _ = try selected.expression(); _ = try selected.window() }
+        do { _ = try selected.validatedQueries(); _ = try selected.queryWindow() }
         catch { self.error = error.localizedDescription; return }
         let token = requestID
         loading = true
@@ -45,9 +45,15 @@ import Combine
     }
     func cancel() { task?.cancel(); task = nil; requestID = UUID(); loading = false }
     func connectionChanged() { cancel(); result = nil; error = nil }
+    func show(_ result: VLogsAnalysisResult, presentation: VLogsAnalysisPresentation) {
+        cancel(); request = result.request; self.result = result; self.presentation = presentation; error = nil
+    }
     func saveFavorite(name: String) throws {
+        try saveFavorite(name: name, request: request, presentation: presentation)
+    }
+    func saveFavorite(name: String, request: VLogsAnalysisRequest, presentation: VLogsAnalysisPresentation) throws {
         guard loaded, configurationError == nil else { throw VLogsFailure(message: "请先成功读取分析收藏，避免覆盖。") }
-        _ = try request.expression(); _ = try request.window()
+        _ = try request.validatedQueries(); _ = try request.queryWindow()
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 100 else { throw VLogsFailure(message: "请填写 1–100 字的收藏名称。") }
         var next = favorites

@@ -44,8 +44,8 @@ import Combine
         } catch is CancellationError { }
         catch { if context == key, loadRequest == request { self.error = error.localizedDescription } }
     }
-    func create(branch: String, base: String, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async -> Bool {
-        guard !busy, matches(store: store, agent: agent, application: application) else { return false }
+    func create(branch: String, base: String, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async -> WorkshopWorktree? {
+        guard !busy, matches(store: store, agent: agent, application: application) else { return nil }
         let key = context
         mutating = true; error = nil
         if pendingCreate?.branch != branch || pendingCreate?.base != base {
@@ -53,16 +53,19 @@ import Combine
         }
         let request = pendingCreate!
         do {
-            let _: WorkshopWorktree = try await store.call(agent, "worktrees.create", ["applicationId": application.id,
+            let created: WorkshopWorktree = try await store.call(agent, "worktrees.create", ["applicationId": application.id,
                 "requestId": request.id, "branch": request.branch, "baseBranch": request.base])
-            guard key == context else { return false }
+            guard key == context else { return nil }
+            values.removeAll { $0.id == created.id }
+            values.append(created)
+            store.cacheSessionWorktrees(values, agent: agent, application: application)
             pendingCreate = nil; mutating = false
             await load(store: store, agent: agent, application: application)
             await store.refresh()
-            return true
+            return key == context ? created : nil
         } catch {
             if key == context { self.error = error.localizedDescription; mutating = false }
-            return false
+            return nil
         }
     }
     func delete(_ tree: WorkshopWorktree, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async {
@@ -169,11 +172,60 @@ struct WorkshopWorktreesSheet: View {
     }
 }
 
+// Session creation owns this binding; opening or cancelling the editor leaves it unchanged.
+struct WorkshopSessionWorktreePicker: View {
+    @ObservedObject var model: WorkshopWorktrees
+    let store: WorkshopStore
+    let agent: WorkshopAgent
+    let application: WorkshopApplication
+    @Binding var selection: String
+    @State private var creating = false
+
+    private var worktrees: [WorkshopWorktree] {
+        model.matches(store: store, agent: agent, application: application) ? model.values.filter { !$0.missing } : []
+    }
+    private var tree: WorkshopWorktree? { worktrees.first { $0.id == selection } }
+
+    var body: some View {
+        Menu {
+            Picker("工作区", selection: $selection) {
+                if tree == nil { Text("请选择工作区").tag("") }
+                ForEach(worktrees) { tree in
+                    Text(tree.name + (tree.isMain ? " · 主工作区" : "")).tag(tree.id)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("新建工作区", systemImage: "plus") { creating = true }
+        } label: {
+            HStack {
+                Text("工作区").foregroundStyle(.primary)
+                Spacer(minLength: 12)
+                Text(tree.map { $0.name + ($0.isMain ? " · 主工作区" : "") } ?? "请选择工作区")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(model.busy || !model.matches(store: store, agent: agent, application: application) || !agent.online)
+        .hakoFormRow()
+        .accessibilityLabel("工作区")
+        .accessibilityValue(tree?.name ?? "请选择工作区")
+        .sheet(isPresented: $creating) {
+            WorkshopCreateWorktreeSheet(model: model, store: store, agent: agent, application: application) { created in
+                selection = created.id
+            }
+        }
+    }
+}
+
 private struct WorkshopCreateWorktreeSheet: View {
     @ObservedObject var model: WorkshopWorktrees
     let store: WorkshopStore
     let agent: WorkshopAgent
     let application: WorkshopApplication
+    var onCreated: (WorkshopWorktree) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var branch = ""
     @State private var base = ""
@@ -182,30 +234,31 @@ private struct WorkshopCreateWorktreeSheet: View {
     }
     private func save() {
         Task {
-            if await model.create(branch: branch.trimmingCharacters(in: .whitespacesAndNewlines), base: base,
-                store: store, agent: agent, application: application) { dismiss() }
+            if let created = await model.create(branch: branch.trimmingCharacters(in: .whitespacesAndNewlines), base: base,
+                store: store, agent: agent, application: application) {
+                onCreated(created)
+                dismiss()
+            }
         }
     }
     var body: some View {
-        SettingsSheet(title: "创建 Worktree", hasChanges: !branch.isEmpty, isBusy: model.busy,
-            saveEnabled: valid, onSave: save, saveInProgress: model.busy, saveAccessibilityLabel: "创建 Worktree") {
+        SettingsSheet(title: "新建工作区", hasChanges: !branch.isEmpty, isBusy: model.busy,
+            saveEnabled: valid, onSave: save, saveInProgress: model.busy, saveAccessibilityLabel: "新建工作区") {
             Form {
                 Section(application.name) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("新分支名称").font(.subheadline).foregroundStyle(.secondary)
-                        TextField("例如 feat/session-search", text: $branch).textInputAutocapitalization(.never)
-                            .autocorrectionDisabled().accessibilityLabel("新分支名称")
-                    }
+                    HakoFormTextInput(title: "新分支名称", placeholder: "例如 feat/session-search", text: $branch, lineLimit: 1...1)
+                        .disabled(model.busy)
                     Picker("起始分支", selection: $base) {
                         ForEach(model.branches, id: \.self) { Text($0).tag($0) }
-                    }
+                    }.disabled(model.busy)
                 }
                 Section {
-                    Button("创建 Worktree", action: save).buttonStyle(HakoActionButtonStyle()).disabled(!valid)
+                    Button("新建工作区", action: save).buttonStyle(HakoActionButtonStyle()).disabled(!valid)
                 } footer: { Text("从选定分支创建新分支和独立工作区，之后可为它创建会话。") }
                 if let error = model.error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
             }
-            .onAppear {
+            .task {
+                await model.load(store: store, agent: agent, application: application)
                 let main = model.values.first(where: \.isMain)?.branch ?? ""
                 base = model.branches.contains(main) ? main : model.branches.first ?? ""
             }

@@ -100,11 +100,38 @@ private final class InvestmentHTTPMock: URLProtocol, @unchecked Sendable {
         precondition(store.snapshot().entries.map(\.message) == ["其他模块保留"])
         precondition(HakoLogStore(fileURL: file).snapshot().entries.map(\.message) == ["其他模块保留"])
 
+        try await checkSnapshotSearchKeywords()
+
         try await checkHTTPContext()
         print("Investment diagnostics: persistence, redaction, nested and concurrent scopes, Shortcut forwarding, HTTP status/size and scoped clear passed")
     }
 
     private static func runID(_ entry: HakoLogEntry) -> Substring { entry.detail.split(separator: "\n").first! }
+
+    @MainActor private static func checkSnapshotSearchKeywords() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HakoLogStore(fileURL: directory.appendingPathComponent("snapshots.json"))
+        do {
+            try await InvestmentDiagnostics.run(InvestmentDiagnostics.snapshotTitle("快照补算"), store: store) {
+                for action in ["快照失效", "快照提交", "快照确认", "补算开始", "补算结果", "快照跳过", "最新价后补算"] {
+                    HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle(action),
+                        detail: "提交 ID：one-write；输入版本：1099 → 1100；待重算起点：2026-12-02；token=snapshot-secret")
+                }
+                throw NSError(domain: "snapshot", code: 1, userInfo: [NSLocalizedDescriptionKey: "缺少正式收盘价"])
+            }
+        } catch { }
+        store.flush()
+        let rows = HakoLogStore(fileURL: directory.appendingPathComponent("snapshots.json")).snapshot().entries
+            .filter { $0.message.contains("[快照追踪]") }
+        precondition(rows.count == 9, "Searching the common keyword must retain the complete snapshot chain")
+        precondition(rows.contains { $0.message.contains("快照失效") && $0.detail.contains("1099 → 1100") })
+        precondition(rows.contains { $0.message.contains("快照补算") && $0.level == .error && $0.detail.contains("缺少正式收盘价") })
+        precondition(Set(rows.map(runID)).count == 1, "The trace must retain one run identity across submission and failure")
+        precondition(!rows.map(\.text).joined().contains("snapshot-secret"))
+        let export = HakoLogExport.text(title: "投资运行日志", entries: rows, version: "test")
+        precondition(export.contains("[快照追踪]") && export.contains("提交 ID：one-write"))
+    }
 
     @MainActor private static func checkHTTPContext() async throws {
         let config = URLSessionConfiguration.ephemeral

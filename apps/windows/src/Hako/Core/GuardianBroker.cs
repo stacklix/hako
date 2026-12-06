@@ -26,7 +26,7 @@ internal sealed class GuardianBroker : IAsyncDisposable
     {
         this.profile = profile; store = new AgentSettingsStore(profile);
         dispatcher = new GuardianDispatcher(profile);
-        connection = new AgentConnection(dispatcher);
+        connection = new AgentConnection(dispatcher, dataDirectory: profile);
         if (start) Start();
     }
     internal void Prepare()

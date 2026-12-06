@@ -17,6 +17,30 @@ import Foundation
         precondition(validated.host == "mihomo.example.com")
         config.mode = .automatic
         precondition(config.scope(ssid: "e\u{301}", wifi: true) == .publicServer)
+        // The host has identified Home but the extension's first SSID lookup is
+        // nil. Starting the tunnel must use the same local endpoint as the UI.
+        let observationTime = Date(timeIntervalSince1970: 1_800_000_000)
+        let hostContext = ProxyTunnelStartContext(trustedWiFi: true, observedAt: observationTime)
+        let startContext = ProxyTunnelStartContext(options: hostContext.options)!
+        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime) == .local)
+        precondition(config.scope(ssid: "", wifi: true, startContext: startContext, at: observationTime) == .local)
+        precondition(config.scope(ssid: "Home", wifi: true, startContext: startContext, at: observationTime) == .local)
+        // A real network change overrides the startup observation, even if it
+        // is still fresh; expired observations cannot survive a delayed start.
+        precondition(config.scope(ssid: "Guest", wifi: true, startContext: startContext, at: observationTime) == .publicServer)
+        precondition(config.scope(ssid: nil, wifi: false, startContext: startContext, at: observationTime) == .publicServer)
+        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime.addingTimeInterval(31)) == .publicServer)
+        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime.addingTimeInterval(-1)) == .publicServer)
+        let untrustedContext = ProxyTunnelStartContext(trustedWiFi: false, observedAt: observationTime)
+        precondition(config.scope(ssid: nil, wifi: true, startContext: untrustedContext, at: observationTime) == .publicServer)
+        precondition(config.scope(ssid: "Home", wifi: true, startContext: untrustedContext, at: observationTime) == .local)
+        precondition(ProxyTunnelStartContext(options: nil) == nil)
+        precondition(ProxyTunnelStartContext(options: [:]) == nil)
+        config.mode = .publicServer
+        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime) == .publicServer)
+        config.mode = .local
+        precondition(config.scope(ssid: nil, wifi: false, startContext: untrustedContext, at: observationTime) == .local)
+        config.mode = .automatic
         let yaml = try endpoint.tunnelConfiguration(resolvedHost: "203.0.113.2")
         precondition(yaml.contains("udp: 'udp'") && !yaml.contains("udp-address"))
         precondition(yaml.contains(ProxyDNSConfiguration.tunnelConfiguration))
@@ -54,6 +78,9 @@ import Foundation
         let trustedScope = localOnly.scope(ssid: "Home", wifi: true)
         let trustedEndpoint = try localOnly.validatedEndpoint(for: trustedScope)
         precondition(trustedEndpoint == localOnly.local)
+        let startupScope = localOnly.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime)
+        let startupEndpoint = try localOnly.validatedEndpoint(for: startupScope)
+        precondition(startupEndpoint == localOnly.local)
         localOnly.mode = .local
         let manualScope = localOnly.scope(ssid: nil, wifi: false)
         let manualEndpoint = try localOnly.validatedEndpoint(for: manualScope)
@@ -95,6 +122,17 @@ import Foundation
         precondition(ProxyTrafficLedger.duration(3601) == "01:00:01")
         let roundTrip = try JSONDecoder().decode(ProxyTrafficLedger.self, from: JSONEncoder().encode(ledger))
         precondition(roundTrip.session == ledger.session && roundTrip.buckets.count == ledger.buckets.count)
+        var errors = ProxyTrafficErrorReporter()
+        var failedSession = ProxyTrafficLedger()
+        failedSession.error = "未识别到可信 Wi-Fi"
+        precondition(errors.message(from: failedSession, active: false) == nil, "Opening a disconnected screen must not replay a saved error")
+        precondition(errors.message(from: failedSession, active: true) == nil, "Starting again must not replay the previous session's error")
+        failedSession.beginSession()
+        failedSession.error = "未识别到可信 Wi-Fi"
+        precondition(errors.message(from: failedSession, active: false) == failedSession.error, "A new failed attempt must still report its error")
+        precondition(errors.message(from: failedSession, active: false) == nil)
+        var attachedErrors = ProxyTrafficErrorReporter()
+        precondition(attachedErrors.message(from: failedSession, active: true) == failedSession.error)
         print("Global proxy routing, validation, YAML escaping, hourly/monthly accounting, reconnect continuity and persistence checks passed")
     }
 }

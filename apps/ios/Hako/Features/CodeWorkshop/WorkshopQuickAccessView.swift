@@ -74,14 +74,13 @@ private struct WorkshopQuickSessionView: View {
                         Text("请选择项目").tag("")
                         ForEach(applications) { Text($0.name).tag($0.id) }
                     }.disabled(loading || agent == nil)
-                    Picker("工作区", selection: Binding(
-                        get: { tree?.id ?? "" }, set: { worktrees.selectedID = $0 }
-                    )) {
-                        if availableWorktrees.isEmpty { Text("未选择工作区").tag("") }
-                        ForEach(availableWorktrees) { tree in
-                            Text(tree.name + (tree.isMain ? " · 主工作区" : "")).tag(tree.id)
-                        }
-                    }.disabled(loading || worktrees.busy || availableWorktrees.isEmpty)
+                    if let agent, let application {
+                        WorkshopSessionWorktreePicker(model: worktrees, store: store, agent: agent, application: application,
+                            selection: Binding(get: { tree?.id ?? "" }, set: { worktrees.selectedID = $0 }))
+                            .disabled(loading)
+                    } else {
+                        LabeledContent("工作区", value: "未选择工作区")
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("工作目录").font(.subheadline).foregroundStyle(.secondary)
                         Text(tree?.path ?? "未选择工作区").font(.caption.monospaced()).textSelection(.enabled)

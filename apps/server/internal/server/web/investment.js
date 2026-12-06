@@ -16,7 +16,6 @@ const investmentEventTypes = {
 };
 const investmentCategories = {cash: '流动资金', investments: '投资理财', fixed: '固定资产', receivables: '应收款', liabilities: '负债'};
 const investmentPeriods = [['近1周', 0, 7], ['近1月', 1], ['近3月', 3], ['近半年', 6], ['近1年', 12]];
-const investmentSnapshotStatus = {complete: '已保存', partial: '部分数据缺失', missing: '缺少估值数据'};
 function investmentPlanPeriod(plan) {
   if (plan.frequency === 'daily') return '每日';
   if (plan.frequency === 'monthly') return `每月 ${plan.schedule_day} 日`;
@@ -143,6 +142,16 @@ function investmentByDate(rows = [], field = 'snapshot_date') {
   return [...rows].sort((a, b) => a[field].localeCompare(b[field]));
 }
 
+function investmentLatestComplete(rows, fields) {
+  return investmentByDate(rows).findLast(row => row.status === 'complete' && fields.every(field => row[field] != null));
+}
+
+function investmentSnapshotCaption(snapshot, latest) {
+  const saved = snapshot ? `日终快照 ${snapshot.snapshot_date} · 已保存` : '暂无完整的日终快照';
+  return latest && (!snapshot || latest.snapshot_date > snapshot.snapshot_date)
+    ? `${saved} · ${latest.snapshot_date} 尚未完成` : saved;
+}
+
 const investmentSVG = 'http://www.w3.org/2000/svg';
 function investmentGraphic(tag, attributes) {
   const element = document.createElementNS(investmentSVG, tag);
@@ -176,11 +185,11 @@ function investmentLineChart(points, series, label, includesZero = false) {
 
 function investmentOverview(tables) {
   const days = investmentByDate(tables.investment_daily_snapshots);
-  const latest = days.at(-1);
+  const latest = investmentLatestComplete(days, ['total_cny', 'cumulative_gain_cny']);
   const accounts = investmentByOrder(tables.investment_accounts);
   const snapshots = new Map((tables.investment_account_daily_snapshots ?? [])
-    .filter(row => row.snapshot_date === latest?.snapshot_date).map(row => [row.account_id, row]));
-  const summary = investmentCard('日终总览', node('p', latest ? `${latest.snapshot_date} · ${investmentSnapshotStatus[latest.status] ?? '已同步'}` : '暂无已同步的日终快照。', 'muted'),
+    .filter(row => row.status === 'complete' && row.snapshot_date === latest?.snapshot_date).map(row => [row.account_id, row]));
+  const summary = investmentCard('日终总览', node('p', investmentSnapshotCaption(latest, days.at(-1)), 'muted'),
     investmentMetrics([['总资产 · CNY', investmentMoney(latest?.total_cny)], ['折合美元', investmentMoney(latest?.total_usd, 'USD')],
       ['当日盈亏', investmentMoney(latest?.daily_gain_cny)], ['历史总盈亏', investmentMoney(latest?.cumulative_gain_cny)]]));
   const accountRows = accounts.filter(account => !account.archived_at).map(account => {
@@ -263,7 +272,8 @@ function investmentAccounts(tables) {
     investmentSelectedAccount = select.value;
     const account = accounts.find(account => account.id === select.value);
     const {id, currency} = account;
-    const snapshot = investmentByDate(tables.investment_account_daily_snapshots).findLast(row => row.account_id === id);
+    const snapshots = investmentByDate(tables.investment_account_daily_snapshots).filter(row => row.account_id === id);
+    const snapshot = investmentLatestComplete(snapshots, ['cash_native', 'holdings_native', 'gain_native']);
     const accountTotal = snapshot?.cash_native != null && snapshot.holdings_native != null ?
       investmentSum(snapshot.cash_native, snapshot.holdings_native) : undefined;
     const events = (tables.investment_events ?? []).filter(row => row.account_id === id && !row.deleted_at)
@@ -290,7 +300,7 @@ function investmentAccounts(tables) {
         plan.enabled === '1' ? '启用' : '停用', plan.last_result]);
     content.replaceChildren(
       investmentCard(account.name, node('p', `${investmentAccountTypes[account.account_type] ?? account.account_type} · ${currency} · ` +
-        (snapshot ? `日终快照 ${snapshot.snapshot_date}` : '暂无日终快照'), 'muted'),
+        investmentSnapshotCaption(snapshot, snapshots.at(-1)), 'muted'),
       investmentMetrics([['账户总资产', investmentMoney(accountTotal, currency)], ['现金余额', investmentMoney(snapshot?.cash_native, currency)],
         ['持仓估值', investmentMoney(snapshot?.holdings_native, currency)], ['累计盈亏', investmentMoney(snapshot?.gain_native, currency)]])),
       investmentCard('账本标的', investmentTable(['名称', '代码', '类型', '报价币种'], tracked, '暂无资产标的。')),
@@ -549,8 +559,7 @@ function investmentBalanceSheet(tables) {
   const manual = accounts.filter(account => latestByAccount.has(account.id));
   const days = investmentByDate(tables.investment_daily_snapshots);
   const months = days.filter(row => row.snapshot_date === investmentMonthEnd(Number(row.snapshot_date.slice(0, 4)), Number(row.snapshot_date.slice(5, 7))));
-  const investment = [days.findLast(row => row.total_cny != null), months.at(-1)].filter(Boolean)
-    .sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date)).at(-1);
+  const investment = investmentLatestComplete(days, ['total_cny', 'cumulative_gain_cny']);
   const hasInvestment = days.length > 0 || months.length > 0 || (tables.investment_accounts ?? []).some(account => !account.archived_at);
   const invested = investment?.total_cny ?? (hasInvestment ? undefined : '0');
   const balances = Object.fromEntries(Object.keys(investmentCategories).map(category => [category,

@@ -30,3 +30,23 @@ def validate_proxy_profiles(app, extension, now=None):
         raise ValueError("App and PacketTunnel profiles must use the same signing type")
     if not set(app.get("DeveloperCertificates", [])).intersection(extension.get("DeveloperCertificates", [])):
         raise ValueError("App and PacketTunnel profiles must allow the same signing certificate")
+
+
+def validate_share_profile(app, extension, now=None):
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    team = app["TeamIdentifier"][0]
+    entitlements = extension["Entitlements"]
+    if extension["ExpirationDate"] <= now:
+        raise ValueError("ShareExtension provisioning profile expired")
+    if extension["TeamIdentifier"][0] != team:
+        raise ValueError("App and ShareExtension must use the same team")
+    if entitlements.get("application-identifier") != team + ".me.stackli.hako.ShareExtension":
+        raise ValueError("Incorrect ShareExtension profile Bundle ID")
+    if GROUP not in entitlements.get("com.apple.security.application-groups", []):
+        raise ValueError("ShareExtension profile missing App Group")
+    if not app.get("ProvisionedDevices") or not set(app["ProvisionedDevices"]).issubset(extension.get("ProvisionedDevices", [])):
+        raise ValueError("ShareExtension profile must contain every App device")
+    if app["Entitlements"].get("get-task-allow", False) != entitlements.get("get-task-allow", False):
+        raise ValueError("App and ShareExtension must use the same signing type")
+    if not set(app.get("DeveloperCertificates", [])).intersection(extension.get("DeveloperCertificates", [])):
+        raise ValueError("App and ShareExtension must allow the same signing certificate")

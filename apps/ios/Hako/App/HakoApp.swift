@@ -19,7 +19,10 @@ import SwiftUI
                 .preferredColorScheme(appearance.colorScheme)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     HakoHangDiagnostics.shared.setActive(phase == .active)
-                    if phase == .background { FRPService.shared.enteredBackground() }
+                    if phase == .background {
+                        FRPService.shared.enteredBackground()
+                        HakoShareBridge.publish()
+                    }
                     if phase == .active { FRPService.shared.enteredForeground() }
                     if phase == .active {
                         Task {
@@ -100,8 +103,17 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: Destination.builds) {
                         Image(systemName: "hammer")
-                    }.accessibilityLabel("构建与更新")
+                            .font(.system(size: 18, weight: .regular))
+                            .frame(width: 44, height: 44)
+                            .background {
+                                Color.clear.glassEffect(.regular, in: Circle()).opacity(0.55)
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("构建与更新")
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 0) {
@@ -120,8 +132,13 @@ struct HomeView: View {
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                             .accessibilityLabel("设置")
                     }
+                    .font(.system(size: 20, weight: .regular))
                     .buttonStyle(.plain)
+                    .background {
+                        Color.clear.glassEffect(.regular, in: Capsule()).opacity(0.55)
+                    }
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         }
             // Reset the stack owner, including an already-pushed conversation.
@@ -191,6 +208,8 @@ struct HomeView: View {
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 await ConsoleClient.shared.restore()
+                HakoShareBridge.publish()
+                await HakoShareBridge.importWorkshopImages()
                 await BuildPushSubscription.shared.syncHako()
             }
             .task(id: "\(scenePhase)-\(console.requestContext)") {

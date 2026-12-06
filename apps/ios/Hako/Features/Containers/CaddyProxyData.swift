@@ -96,7 +96,7 @@ import Combine
     func saveConfiguration(_ next: CaddyProxyConfiguration) async throws {
         guard editable else { throw CaddyProxyError("当前配置不可编辑，请重新读取后重试。") }
         let previous = configuration
-        _ = try next.validated()
+        let next = try next.withoutPathAuthentication().validated()
         configuration = try CaddyRouteTokenPlan.mergingEdit(previous: previous, next: next)
         do { try await flushDraft() }
         catch { configuration = previous; throw error }
@@ -174,6 +174,11 @@ import Combine
                 try await drafts.write(nil, scope: scope).value
                 guard ticket == current else { return }
                 draftConflict = false; draftReadFailed = false; draftMessage = nil; draftError = nil
+            }
+            // Do not alter a journaled transaction while recovering it. Ordinary
+            // edits remove path authentication as a visible, unapplied draft.
+            if pendingRouteUpdate?.scope != scope {
+                configuration = configuration.withoutPathAuthentication()
             }
             projectID = loaded.0.id
             workingDirectory = loaded.1
@@ -281,7 +286,7 @@ import Combine
                     try routeTokens.commit(operation.id)
                 }
                 self.document = parsed
-                self.configuration = self.document!.configuration
+                self.configuration = self.document!.configuration.withoutPathAuthentication()
                 available = true; pendingImport = false; importPlan = nil
                 draftConflict = false; uncertain = false
                 message = "配置已校验、备份并写入，Caddy 重载成功。" + (operation == nil ? "" : "主应用路由 Token 已同步。") + "\n备份：\(CaddyProxyApply.backupRoot)/\(token).Caddyfile"

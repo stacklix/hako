@@ -6,13 +6,15 @@ struct VLogsSettingsView: View {
     @State private var editing = false
     @State private var range: VLogsRange
     @State private var pageSize: Int
+    @State private var grouping: VLogsGrouping
     @State private var error: String?
     init(store: VLogsStore) {
         self.store = store; _range = State(initialValue: store.configuration.defaultRange); _pageSize = State(initialValue: store.configuration.pageSize)
+        _grouping = State(initialValue: store.grouping)
     }
     var body: some View {
-        SettingsSheet(title: "日志设置", hasChanges: range != store.configuration.defaultRange || pageSize != store.configuration.pageSize,
-                      onSave: { do { try store.preferences(range: range, pageSize: pageSize); dismiss() } catch { self.error = error.localizedDescription } }) {
+        SettingsSheet(title: "日志设置", hasChanges: range != store.configuration.defaultRange || pageSize != store.configuration.pageSize || grouping != store.grouping,
+                      onSave: { do { try store.preferences(range: range, pageSize: pageSize, grouping: grouping); dismiss() } catch { self.error = error.localizedDescription } }) {
             Form {
                 Section("连接") {
                     Button { editing = true } label: {
@@ -27,6 +29,20 @@ struct VLogsSettingsView: View {
                                    options: [100, 200, 500].map { .init(value: $0, title: "\($0) 条") },
                                    selection: $pageSize, showsTitle: true).vlogsSeparator()
                 }
+                Section {
+                    VLogsDropdown(title: "默认展示", valueText: grouping.defaultKind.title,
+                                   options: VLogsGroup.Kind.allCases.map { .init(value: $0, title: $0.title) },
+                                   selection: $grouping.defaultKind, showsTitle: true).vlogsSeparator()
+                    ForEach(sourceNames, id: \.self) { source in
+                        VLogsDropdown<VLogsGroup.Kind?>(title: source.isEmpty ? "未标注来源" : source,
+                            valueText: grouping.sources[source]?.title ?? "默认（\(grouping.defaultKind.title)）",
+                            options: [.init(value: nil, title: "使用默认（\(grouping.defaultKind.title)）")] + VLogsGroup.Kind.allCases.map { .init(value: Optional($0), title: $0.title) },
+                            selection: Binding(get: { grouping.sources[source] }, set: { grouping.sources[source] = $0 }),
+                            showsTitle: true).vlogsSeparator()
+                    }
+                } header: { Text("来源展示") } footer: {
+                    Text("服务使用 service 字段，请求域名使用 request.host 字段。未单独配置的来源使用默认展示；缺少对应字段时显示未标注。保存后同步用于概览、日志详情和筛选。")
+                }
                 Section("数据访问") {
                     LabeledContent("访问模式", value: "只读查询").vlogsSeparator()
                     Text("来源从平台 server 字段动态读取。全部来源会包含后续新接入的来源；缺少标签的日志仍可查看。")
@@ -36,6 +52,7 @@ struct VLogsSettingsView: View {
             }
         }.sheet(isPresented: $editing) { VLogsConnectionEditor(store: store, initial: store.connection ?? VLogsConnection()) }
     }
+    private var sourceNames: [String] { Set(store.sources.map(\.value) + Array(grouping.sources.keys)).sorted() }
 }
 
 private struct VLogsConnectionEditor: View {

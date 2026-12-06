@@ -55,7 +55,9 @@ struct InvestmentRefreshCoordinatorTests {
         automaticRefreshCompletionPersistsAndExpires()
         try await coalescesPendingRequests()
         try await failedHistoryStillUpdatesLatest()
+        try await lateHistoryGetsOneSnapshotFollowup()
         try await cancelledStagesDoNotAdvanceFreshness()
+        try await completionWaitsForWholeRefresh()
         print("Investment refresh coordination: queued latest prices, cancellation and login-scope isolation passed")
     }
 
@@ -83,24 +85,62 @@ struct InvestmentRefreshCoordinatorTests {
         var text: String?
         let progress = InvestmentRefreshProgress { text = $0?.text }
         progress.setStage("检查历史行情")
-        precondition(text == "检查历史行情中..", "Checking cached gaps must not imply an external history request")
+        precondition(text == nil, "Checking cached gaps without missing data must not show history progress")
         let first = progress.begin("SPYM")
         let second = progress.begin("QQQM")
         precondition(text == "补充历史行情 QQQM、SPYM中..")
         progress.end(second)
         precondition(text == "补充历史行情 SPYM中..")
         progress.end(first)
-        precondition(text == "检查历史行情中..", "The fetching label must end when the last actual request finishes")
+        precondition(text == nil, "The history label must disappear when the last actual request finishes")
         let late = progress.begin("SPYM")
         progress.setStage("处理定投")
+        precondition(text == nil, "No due plans or an unchanged waiting plan must not show processing progress")
+        let plan = progress.begin("到期计划")
         progress.end(late)
-        precondition(text == "处理定投中..", "A late completion must not overwrite the next stage")
+        precondition(text == "处理定投 到期计划中..", "A late completion must not overwrite the next stage")
+        progress.end(plan)
+        precondition(text == nil, "The plan label must end when processing finishes")
         progress.setStage(nil)
         precondition(text == nil)
         progress.setStage("计算历史快照")
+        precondition(text == nil, "Existing snapshots must not show a calculation while the stage only checks whether work is needed")
         let range = progress.begin("2026-11-01 至 2026-11-30")
         precondition(text == "计算历史快照 2026-11-01 至 2026-11-30中..")
         progress.end(range)
+        precondition(text == nil, "The calculation label must end when the actual batch finishes")
+        progress.setStage("更新最新报价")
+        precondition(text == nil, "A cached or closed-market latest-price pass must stay silent")
+        let quote = progress.begin("SPYM")
+        let currency = progress.begin("USD/CNY 汇率")
+        precondition(text == "更新最新报价 SPYM、USD/CNY 汇率中..")
+        progress.end(quote)
+        precondition(text == "更新最新报价 USD/CNY 汇率中..", "Other active requests must keep their own progress")
+        progress.end(currency)
+        precondition(text == nil, "A completed request must not leave a fetching label during cache persistence")
+        progress.setStage("更新今日暂估盈亏")
+        precondition(text == nil, "Already prepared summaries must not display another valuation update")
+        let summary = progress.begin("当日汇总")
+        precondition(text == "更新今日暂估盈亏 当日汇总中..")
+        progress.end(summary)
+        precondition(text == nil)
+    }
+
+    @MainActor
+    static func completionWaitsForWholeRefresh() async throws {
+        var status: InvestmentRefreshStatus?
+        let progress = InvestmentRefreshProgress { status = $0 }
+        var active = true
+        try await InvestmentUpdatePipeline.runStages(synchronize: true, isCurrent: { true },
+            progress: { progress.setStage($0) }, failure: { _, _ in preconditionFailure("Unexpected refresh failure") }) { _ in
+                precondition(InvestmentRefreshStatus.displayText(status, isUpdating: active, failed: false) != "更新完成",
+                             "An idle/skipped stage between synchronization and prices cannot complete the whole refresh")
+            }
+        progress.setStage(nil)
+        precondition(InvestmentRefreshStatus.displayText(status, isUpdating: active, failed: false) == "更新中..")
+        active = false
+        precondition(InvestmentRefreshStatus.displayText(status, isUpdating: active, failed: false) == "更新完成")
+        precondition(InvestmentRefreshStatus.displayText(nil, isUpdating: false, failed: true) == "读取未完成")
     }
 
     @MainActor
@@ -149,6 +189,52 @@ struct InvestmentRefreshCoordinatorTests {
         precondition(failed == [.history, .snapshots] && freshnessRecorded,
                      "History/provider/snapshot failures must not prevent current prices and today's presentation")
         precondition(progress == ["同步账本", "检查历史行情", "处理定投", "计算历史快照", "更新最新报价", "更新今日暂估盈亏"])
+    }
+
+    @MainActor
+    static func lateHistoryGetsOneSnapshotFollowup() async throws {
+        enum Failure: Error { case missing }
+        let today = Date(timeIntervalSince1970: 1_796_500_000)
+        precondition(InvestmentUpdatePipeline.needsSnapshotFollowup(attemptedRevision: 1099, currentRevision: 1100,
+            dirtyFrom: today.addingTimeInterval(-86400), today: today))
+        precondition(InvestmentUpdatePipeline.needsSnapshotFollowup(attemptedRevision: 1099, currentRevision: 1100,
+            dirtyFrom: today, today: today), "Newly confirmed closes can complete today's snapshots")
+        for dirty in [nil, today.addingTimeInterval(86400)] as [Date?] {
+            precondition(!InvestmentUpdatePipeline.needsSnapshotFollowup(attemptedRevision: 1099, currentRevision: 1100,
+                dirtyFrom: dirty, today: today), "Unchanged or future inputs must not schedule snapshot work")
+        }
+        precondition(!InvestmentUpdatePipeline.needsSnapshotFollowup(attemptedRevision: 1100, currentRevision: 1100,
+            dirtyFrom: today.addingTimeInterval(-86400), today: today), "Unpublished gaps at the same revision must not loop")
+        for changed in [false, true] {
+            var revision = 1099
+            var attempted = 0
+            var stages: [InvestmentUpdatePipeline.Stage] = []
+            var failures = 0
+            try await InvestmentUpdatePipeline.runStages(synchronize: true, isCurrent: { true },
+                progress: { _ in }, failure: { _, _ in failures += 1 },
+                snapshotsChangedAfterLatest: { attempted != revision }) { stage in
+                    stages.append(stage)
+                    if stage == .snapshots {
+                        attempted = revision
+                        if !changed { throw Failure.missing }
+                    }
+                    if stage == .latest && changed { revision += 1 }
+                }
+            let expected: [InvestmentUpdatePipeline.Stage] = changed
+                ? [.synchronize, .history, .plans, .snapshots, .latest, .snapshots, .presentation]
+                : InvestmentUpdatePipeline.Stage.allCases
+            precondition(stages == expected,
+                         "A late input revision needs only a snapshot followup; unchanged missing data must not loop")
+            precondition(failures == (changed ? 0 : 1))
+        }
+        var snapshots = 0, presentations = 0
+        try await InvestmentUpdatePipeline.runStages(synchronize: false, isCurrent: { true },
+            progress: { _ in }, failure: { _, _ in }, snapshotsChangedAfterLatest: { true }) { stage in
+                if stage == .snapshots { snapshots += 1; throw Failure.missing }
+                if stage == .presentation { presentations += 1 }
+            }
+        precondition(snapshots == 2 && presentations == 1,
+                     "An unsuccessful followup must preserve the gap and still publish today's estimate")
     }
 
     @MainActor

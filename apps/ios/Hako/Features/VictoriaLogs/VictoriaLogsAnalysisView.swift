@@ -1,11 +1,12 @@
 import SwiftUI
+import UIKit
 
 struct VLogsAnalysisView: View {
     @ObservedObject var store: VLogsAnalysisStore
     let connection: VLogsConnection
-    @FocusState private var queryFocused: Bool
     @State private var configuring = false
     @State private var selectingWindow = false
+    @State private var editingQueryID = "primary"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -13,10 +14,25 @@ struct VLogsAnalysisView: View {
                 HStack { rangePicker; Spacer(minLength: 12); comparisonPicker }
                 VStack(alignment: .leading, spacing: 6) { rangePicker; comparisonPicker }
             }
-            if let window = store.request.fixedWindow {
+            if let window = store.request.fixedWindow, !store.request.usesQueryTime {
                 Text(window.title).font(.caption2).foregroundStyle(.secondary)
             }
-            queryEditor
+            queryTabs
+            if let query = store.request.queries.first(where: { $0.id == editingQueryID }) {
+                VLogsAnalysisQueryEditor(name: queryBinding(query.id, \.name), logsQL: queryBinding(query.id, \.logsQL),
+                                         title: query.name, removable: store.request.queries.count > 1,
+                                         remove: { store.request.removeQuery(query.id); editingQueryID = "primary" })
+                    .id(query.id)
+            }
+            HStack {
+                Text(timeHint).font(.caption2).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("查询", action: run).font(.caption).padding(12).disabled(!canRun).accessibilityLabel("运行全部 LogsQL 查询")
+            }
+            if store.request.queries.count > 1 {
+                Text("共用横轴 · 数值字段可分别配置")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             if let error = store.configurationError {
                 Text(error).font(.footnote).foregroundStyle(.orange)
                 Button("重新读取分析收藏") { store.load() }.font(.caption)
@@ -46,73 +62,88 @@ struct VLogsAnalysisView: View {
             if let result = store.result { VLogsAnalysisConfigurationView(result: result, initial: store.presentation) { store.presentation = $0 } }
         }
         .sheet(isPresented: $selectingWindow) {
-            VLogsAnalysisWindowView(initial: store.request.fixedWindow ?? VLogsWindow(range: store.request.range)) { store.request.fixedWindow = $0 }
+            VLogsAnalysisWindowView(initial: store.request.fixedWindow ?? VLogsWindow(range: store.request.range)) { store.request.fixedWindow = $0; store.request.queryTime = false }
+        }
+        .onChange(of: store.request.additionalQueries) { _, _ in
+            if !store.request.queries.contains(where: { $0.id == editingQueryID }) { editingQueryID = "primary" }
         }
     }
     private var rangePicker: some View {
         Menu {
+            Button("由 QL 指定时间") { store.request.queryTime = true; store.request.comparison = .none }
+            Divider()
             ForEach(VLogsRange.allCases) { range in
-                Button(range.title) { store.request.range = range; store.request.fixedWindow = nil }
+                Button(range.title) { store.request.range = range; store.request.fixedWindow = nil; store.request.queryTime = false }
             }
             Divider()
             Button("今天") {
                 let now = Date.now
+                store.request.queryTime = false
                 store.request.fixedWindow = VLogsWindow(start: Calendar.current.startOfDay(for: now), end: now)
             }
             Button("昨天") {
                 let end = Calendar.current.startOfDay(for: .now)
+                store.request.queryTime = false
                 if let start = Calendar.current.date(byAdding: .day, value: -1, to: end) { store.request.fixedWindow = VLogsWindow(start: start, end: end) }
             }
             Button("自定义时间…") { selectingWindow = true }
         } label: {
-            HStack(spacing: 5) { Text("时间范围").foregroundStyle(.secondary); Text(store.request.fixedWindow == nil ? store.request.range.title : "自定义"); Image(systemName: "chevron.up.chevron.down").font(.system(size: 8)) }
+            HStack(spacing: 5) { Text("时间范围").foregroundStyle(.secondary); Text(store.request.usesQueryTime ? "由 QL 指定" : store.request.fixedWindow == nil ? store.request.range.title : "自定义"); Image(systemName: "chevron.up.chevron.down").font(.system(size: 8)) }
                 .font(.caption).foregroundStyle(.primary).padding(.vertical, 6)
         }.accessibilityLabel("分析时间范围")
     }
     private var comparisonPicker: some View {
-        VLogsDropdown(title: "对比", valueText: store.request.comparison.title,
+        VLogsDropdown(title: "时段对比", valueText: "时段 · " + store.request.comparison.title,
                       options: VLogsAnalysisComparison.allCases.map { .init(value: $0, title: $0.title) },
-                      selection: $store.request.comparison, showsTitle: true)
+                      selection: $store.request.comparison).disabled(store.request.usesQueryTime)
     }
-    private var queryEditor: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("LogsQL 查询").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    Menu("示例") {
-                        ForEach(VLogsAnalysisExample.allCases) { example in
-                            Button(example.rawValue) {
-                                store.request.logsQL = example.query
-                                store.request.comparison = example == .days ? .previousDay : .none
-                                run()
-                            }
+    private var canRun: Bool { !store.loading && (try? store.request.validatedQueries()) != nil }
+    private var queryTabs: some View {
+        HStack(spacing: 8) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(store.request.queries.enumerated()), id: \.element.id) { index, query in
+                            Button { editingQueryID = query.id } label: {
+                                Text(String(UnicodeScalar(65 + index)!) + " · " + query.name).font(.caption).lineLimit(1)
+                                    .padding(.horizontal, 12).frame(minHeight: 44)
+                                    .background(editingQueryID == query.id ? Color.primary : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                                    .foregroundStyle(editingQueryID == query.id ? Color(.systemBackground) : Color.primary)
+                            }.buttonStyle(.plain).id(query.id).accessibilityAddTraits(editingQueryID == query.id ? .isSelected : [])
                         }
-                    }.font(.caption)
-                }
-                TextField("输入 LogsQL 查询…", text: $store.request.logsQL, axis: .vertical)
-                    .font(.subheadline.monospaced()).lineLimit(1...).focused($queryFocused)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("LogsQL 查询语句")
-                    .padding(.vertical, 3)
+                    }
+                }.scrollIndicators(.hidden)
+                    .onChange(of: editingQueryID) { _, value in proxy.scrollTo(value) }
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background { Color.clear.contentShape(Rectangle()).onTapGesture { queryFocused = true } }
-            HStack(spacing: 10) {
-                Text("时间范围随上方选择生效").font(.caption2).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button(action: run) { Label("查询", systemImage: "play") }
-                    .buttonStyle(HakoActionButtonStyle()).fixedSize(horizontal: true, vertical: false)
-                    .disabled(store.loading || store.request.logsQL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("运行 LogsQL 分析查询")
-            }.padding(.horizontal, 16).padding(.bottom, 12)
-        }.background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            Button {
+                if let id = store.request.addQuery(copying: editingQueryID) { editingQueryID = id }
+            } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
+                .disabled(store.request.queries.count >= VLogsAnalysisRequest.queryLimit).accessibilityLabel("添加查询对比")
+        }
     }
-    private func run() { queryFocused = false; store.run(connection: connection) }
+    private var timeHint: String { store.request.usesQueryTime ? "由 QL 指定时间；无 _time 条件则查询全部时间" : "共用上方选择的时间范围" }
+    private func queryBinding(_ id: String, _ key: WritableKeyPath<VLogsAnalysisQuery, String>) -> Binding<String> {
+        Binding(get: {
+            if id == "primary" { return key == \.name ? store.request.queryName ?? "" : store.request.logsQL }
+            return (store.request.additionalQueries ?? []).first { $0.id == id }?[keyPath: key] ?? ""
+        }, set: { value in
+            if id == "primary" {
+                if key == \.name { store.request.queryName = value } else { store.request.logsQL = value }
+                return
+            }
+            guard let index = store.request.additionalQueries?.firstIndex(where: { $0.id == id }) else { return }
+            store.request.additionalQueries?[index][keyPath: key] = value
+        })
+    }
+    private func run() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil); store.run(connection: connection) }
     private func resultPanel(_ result: VLogsAnalysisResult) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(store.displayTitle).font(.headline)
-                    if let y = store.presentation.y {
+                    if result.queries.count > 1 {
+                        Text("\(result.queries.count) 组查询 · " + (store.presentation.x ?? "单值") + " 共用横轴").font(.caption2).foregroundStyle(.secondary)
+                    } else if let y = store.presentation.y {
                         Text(y + (store.presentation.groups.isEmpty ? "" : " · 按 " + store.presentation.groups.joined(separator: ", ") + " 分组"))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
@@ -133,12 +164,47 @@ struct VLogsAnalysisView: View {
             }
             if result.comparisonWindow != nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("当前：" + result.window.title)
+                    if let window = result.window { Text("当前：" + window.title) }
                     Text(result.request.comparison.title + "：" + result.comparisonWindow!.title)
                     Text("时间轴按相同时刻对齐；表格保留原始时间。")
                 }.font(.caption2).foregroundStyle(.secondary)
             }
         }.vlogsPanel()
+    }
+}
+
+private struct VLogsAnalysisQueryEditor: View {
+    @Binding var name: String
+    @Binding var logsQL: String
+    let title: String
+    let removable: Bool
+    let remove: () -> Void
+    @FocusState private var focused: Bool
+    @FocusState private var nameFocused: Bool
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("名称").font(.caption2).foregroundStyle(.secondary)
+                    TextField(title, text: $name).font(.caption).focused($nameFocused).accessibilityLabel(title + "名称").textInputAutocapitalization(.never).autocorrectionDisabled()
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded { nameFocused = true })
+                Menu {
+                    ForEach(VLogsAnalysisExample.allCases) { example in
+                        Button(example.rawValue) { logsQL = example.query }
+                    }
+                } label: { Text("示例").font(.caption).frame(minWidth: 44, minHeight: 44) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).buttonStyle(.borderless).accessibilityLabel("选择 LogsQL 查询示例")
+                if removable {
+                    Button(role: .destructive, action: remove) { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("移除" + title)
+                }
+            }.padding(.horizontal, 16).padding(.top, 12)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("LogsQL 查询").font(.caption2).foregroundStyle(.secondary)
+                TextField("输入 LogsQL 查询…", text: $logsQL, axis: .vertical).font(.subheadline.monospaced()).lineLimit(2...6)
+                    .focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel(title + " LogsQL 查询")
+            }.padding(.horizontal, 16).padding(.bottom, 16).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { focused = true })
+        }.background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -195,14 +261,26 @@ private struct VLogsAnalysisConfigurationView: View {
                     HakoFormTextInput(title: "图表标题", placeholder: "查询结果", text: $draft.title)
                     Picker("横轴 / 分类字段", selection: $draft.x) {
                         Text("无（单值）").tag(String?.none)
-                        ForEach(result.columns.filter { $0.name != draft.y }) { column in Text(column.name).tag(Optional(column.name)) }
+                        ForEach(result.commonColumns.filter { $0.name != draft.y }) { column in Text(column.name).tag(Optional(column.name)) }
                     }.vlogsSeparator()
-                    Picker("数值字段", selection: $draft.y) {
+                    if result.queries.count == 1 { Picker("数值字段", selection: $draft.y) {
                         Text("未选择").tag(String?.none)
                         ForEach(result.numericFields, id: \.self) { name in Text(name).tag(Optional(name)) }
-                    }.vlogsSeparator()
+                    }.vlogsSeparator() }
                     Picker("数值单位", selection: $draft.unit) { ForEach(VLogsAnalysisUnit.allCases) { Text($0.rawValue).tag($0) } }.vlogsSeparator()
                 } footer: { Text("横轴、数值和分组来自本次查询结果。修改显示方式无需重新查询。百分比单位使用 0–100 数值，不自动乘以 100。") }
+                if result.queries.count > 1 {
+                    Section("每组查询的数值字段") {
+                        ForEach(result.queries) { query in
+                            Picker(query.name, selection: Binding(get: { draft.metrics?[query.id] }, set: { value in
+                                var metrics = draft.metrics ?? [:]; metrics[query.id] = value; draft.metrics = metrics
+                            })) {
+                                Text("自动识别").tag(String?.none)
+                                ForEach(result.numericFields(queryID: query.id), id: \.self) { Text($0).tag(Optional($0)) }
+                            }.vlogsSeparator()
+                        }
+                    }
+                }
                 Section("系列分组") {
                     ForEach(result.columns.filter { $0.name != draft.x && $0.name != draft.y }) { column in
                         Toggle(column.name, isOn: Binding(get: { draft.groups.contains(column.name) }, set: { enabled in
@@ -218,10 +296,11 @@ private struct VLogsAnalysisConfigurationView: View {
         }
         .onChange(of: draft.x) { _, _ in removeConflicts() }
         .onChange(of: draft.y) { _, _ in if draft.x == draft.y { draft.x = nil }; removeConflicts() }
+        .onChange(of: draft.metrics) { _, _ in removeConflicts() }
     }
     private func removeConflicts() {
         let x = draft.x, y = draft.y
-        draft.groups.removeAll { $0 == x || $0 == y }
+        draft.groups.removeAll { $0 == x || $0 == y || (draft.metrics ?? [:]).values.contains($0) }
     }
 }
 
@@ -267,6 +346,7 @@ struct VLogsAnalysisTableView: View {
             ScrollView(.horizontal) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top, spacing: 12) {
+                        if result.queries.count > 1 { cell("查询", secondary: true) }
                         if result.comparisonWindow != nil { cell("时段", secondary: true) }
                         ForEach(fields, id: \.self) { cell($0, secondary: true) }
                     }.padding(.vertical, 8)
@@ -274,6 +354,7 @@ struct VLogsAnalysisTableView: View {
                     ForEach(result.rows.prefix(limit)) { row in
                         Button { selected = row } label: {
                             HStack(alignment: .top, spacing: 12) {
+                                if result.queries.count > 1 { cell(result.queryLabel(row.queryID), secondary: true) }
                                 if result.comparisonWindow != nil { cell(row.previous ? result.request.comparison.title : "当前时段", secondary: true) }
                                 ForEach(fields, id: \.self) { cell(row.fields[$0] ?? "—") }
                             }.padding(.vertical, 10).contentShape(Rectangle())
@@ -289,6 +370,7 @@ struct VLogsAnalysisTableView: View {
         .sheet(item: $selected) { row in
             SettingsSheet(title: "查询结果") {
                 Form {
+                    if result.queries.count > 1 { Section { LabeledContent("查询", value: result.queryLabel(row.queryID)) } }
                     if result.comparisonWindow != nil { Section { LabeledContent("时段", value: row.previous ? result.request.comparison.title : "当前时段") } }
                     ForEach(fields, id: \.self) { field in
                         Section(field) { Text(row.fields[field] ?? "（缺失）").font(.callout.monospaced()).textSelection(.enabled) }

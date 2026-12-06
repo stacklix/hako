@@ -5,6 +5,25 @@ import FoundationNetworking
 
 extension VictoriaLogsTests {
     static func composedFilters() throws {
+        precondition(VLogsStatusCode.classes == ["1xx", "2xx", "3xx", "4xx", "5xx"])
+        var statuses = VLogsFilterValue(values: ["5xx"])
+        try statuses.addStatus(" 401 ")
+        try statuses.addStatus("404")
+        try statuses.addStatus("401")
+        precondition(statuses.values == ["5xx", "401", "404"])
+        let statusExpression = try statuses.expression(.statuses)
+        precondition(statusExpression == "(\"status\":=\"401\" OR \"status\":=\"404\" OR status:range[500,600))")
+        for value in ["100", "199", "200", "499", "599"] { precondition(try! VLogsStatusCode.exact(value) == value) }
+        let selectedStatuses = statuses
+        for value in ["", "99", "600", "0401", "4xx", "４０１", "401,404", "401 | limit 1"] {
+            requireFailure { try statuses.addStatus(value) }
+            precondition(statuses == selectedStatuses)
+        }
+        var full = VLogsFilterValue(values: (100...199).map(String.init))
+        requireFailure { try full.addStatus("200") }
+        precondition(full.values.count == 100)
+        try full.addStatus("100")
+        precondition(full.values.count == 100)
         precondition(VLogsQuery.quote("/api/") == "\"/api/\"")
         precondition(tryPrefix() == "\"request.uri\":=\"/api/\"*")
         var filters = VLogsFilters()
@@ -16,10 +35,11 @@ extension VictoriaLogsTests {
         filters[.path] = VLogsFilterValue(operation: .contains, text: "a+b\" | stats count()")
         filters[.clientIP] = VLogsFilterValue(operation: .empty)
         filters[.streams].values = ["a\" | limit 1"]
-        var query = VLogsQuery(sources: ["ecs", "nas"], keyword: "request")
+        let grouping = VLogsGrouping(defaultKind: .domain, sources: ["nas": .service])
+        var query = VLogsQuery(sources: ["ecs", "nas"], keyword: "request", grouping: grouping)
         query.applyFilters(filters)
         let expression = try query.validatedExpression()
-        precondition(expression.contains("server:=\"ecs\"") && expression.contains("NOT server:=\"ecs\" service:=\"backup\""))
+        precondition(expression.contains("NOT server:in(\"nas\") \"request.host\":~") && expression.contains("server:in(\"nas\") service:=\"backup\""))
         precondition(expression.contains("\"status\":=\"401\" OR status:range[500,600)"))
         precondition(expression.contains("\"duration\":>=0.5") && expression.contains("\"size\":range[102400.0,1048576.0]"))
         precondition(expression.contains("\"request.client_ip\":\"\"") && expression.contains("_stream_id:\"a\\\""))
@@ -30,7 +50,8 @@ extension VictoriaLogsTests {
         let simple = VLogsQuery(domain: "api.example.test", level: "error", status: "5xx", streamID: "stream")
         var edited = simple; edited.applyFilters(simple.editableFilters)
         precondition(edited.service == nil && edited.domain == nil && edited.status == nil && edited.streamID == nil)
-        precondition(edited.editableFilters.activeKeys.count == 4 && edited.expression.contains("api.example.test"))
+        precondition(edited.editableFilters.activeKeys.count == 4 && edited.editableFilters[.groups].values == ["domain:api.example.test"])
+        precondition(edited.expression.contains("\"request.host\":~"))
         let narrowed = VLogsSearchSnapshot(query: query, window: .init(range: .day), rows: []).narrowing(to: .init(range: .hour))!
         precondition(narrowed.filters == query.filters && narrowed.expression == query.expression)
         for value in ["-1", "nan", "inf", "1e309"] {

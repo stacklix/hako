@@ -17,6 +17,7 @@ struct BuildStatusClient {
         let status: String
         let conclusion: String?
         let createdAt: Date
+        var completedAt: Date?
 
         var isActive: Bool {
             conclusion == nil && ["queued", "in_progress", "waiting", "pending", "requested"].contains(status)
@@ -32,6 +33,7 @@ struct BuildStatusClient {
         let status: String
         let conclusion: String?
         let steps: [Step]?
+        let completedAt: Date?
 
         var activeStep: String? {
             steps?.first { $0.status == "in_progress" }?.name
@@ -80,8 +82,13 @@ struct BuildStatusClient {
 
     func jobs(for run: Run) async throws -> [Job] {
         struct Jobs: Decodable { let jobs: [Job] }
-        let result = try await get("actions/runs/\(run.id)/attempts/\(run.runAttempt)/jobs?per_page=100", as: Jobs.self)
-        return result.jobs
+        var jobs: [Job] = [], page = 1
+        while true {
+            let result = try await get("actions/runs/\(run.id)/attempts/\(run.runAttempt)/jobs?per_page=100&page=\(page)", as: Jobs.self)
+            jobs += result.jobs
+            if result.jobs.count < 100 { return jobs }
+            page += 1
+        }
     }
 
     static func statusText(_ status: String, conclusion: String?) -> String {

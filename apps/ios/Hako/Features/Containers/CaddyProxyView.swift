@@ -98,26 +98,26 @@ struct CaddyProxySection: View {
                         }
                         Button { openSite(.init()) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
                             .buttonStyle(.plain).accessibilityLabel("添加监听入口").disabled(data.configuration.sites.count >= 20)
-                    }.arcaneRowSeparators().listRowBackground(Color.clear)
+                    }.arcaneRowSeparators().listRowSeparator(.hidden).listRowBackground(Color.clear)
                     if let site {
                         Button { openSite(site) } label: {
                             HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(site.name).foregroundStyle(.primary)
-                                    Text("修改名称与监听地址").font(.caption).foregroundStyle(.secondary)
-                                }
+                                Text(site.name).foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                                 Spacer()
-                                Text(site.listen).font(.subheadline.monospaced()).foregroundStyle(.secondary)
+                                Text(site.listen).font(.subheadline.monospaced()).foregroundStyle(.secondary).fixedSize()
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                             }
-                        }.arcaneRowSeparators()
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).padding(16)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
                     } else { Text("添加域名或端口，创建第一个监听入口。").foregroundStyle(.secondary).arcaneRowSeparators() }
                 } header: { Text("监听入口") }
                 .disabled(!data.editable)
                 if let site, let index {
-                    Section {
-                        LabeledContent("当前入口的路由规则", value: site.listen).font(.caption).foregroundStyle(.secondary).arcaneRowSeparators()
-                    }.listRowBackground(Color.clear)
                     rulesSection(.service, site: site, index: index)
                     rulesSection(.path, site: site, index: index)
                     Section("默认行为") {
@@ -165,7 +165,7 @@ struct CaddyProxySection: View {
                 Button { openRule(.init(site: site.id, rule: .new(kind))) } label: { Image(systemName: "plus") }.accessibilityLabel("添加" + kind.title)
             }
         } footer: {
-            if kind == .path { Text(sorting ? "拖动把手调整路径规则优先级。" : "按顺序选择第一条命中的路径，再检查 Token；认证失败不继续匹配。") }
+            if kind == .path { Text(sorting ? "拖动把手调整路径规则优先级。" : "按顺序选择第一条命中的路径，直接转发，无需 Token。") }
         }
         .disabled(!data.editable).environment(\.editMode, .constant(sorting && kind == .path ? .active : .inactive))
     }
@@ -197,7 +197,9 @@ struct CaddyProxySection: View {
                         Text(rule.upstream.address).font(.subheadline.monospaced())
                             .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                     }
-                    detail("认证") { Text(rule.requiresToken ? "需要 Token · 已设置" : "无需 Token · 公开访问").font(.caption).foregroundStyle(.secondary) }
+                    if rule.kind == .service {
+                        detail("认证") { Text(rule.requiresToken ? "需要 Token · 已设置" : "无需 Token · 公开访问").font(.caption).foregroundStyle(.secondary) }
+                    }
                     if rule.kind == .path { detail("传路径") { Text(rule.stripPrefix ? "移除匹配前缀" : "保留完整路径").font(.caption).foregroundStyle(.secondary) } }
                 }.foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.borderless)
@@ -367,6 +369,8 @@ struct CaddyProxyRuleSheet: View {
                 proposed.upstream.port = number
                 if proposed.kind == .service {
                     try HakoRouteTokenVault.validateAppID(proposed.service)
+                } else {
+                    proposed.requiresToken = false
                 }
                 _ = try CaddyProxyConfiguration(sites: [.init(name: "规则校验", listen: ":6000", rules: existing.filter { $0.id != proposed.id } + [proposed])]).validated()
                 try await save(proposed)
@@ -390,18 +394,20 @@ struct CaddyProxyRuleSheet: View {
                 } header: { Text("匹配条件") } footer: {
                     Text(rule.kind == .service ? "可选择已有 App ID 或手动填写 1～128 位字母、数字、下划线及短横线。X-App-Id 精确匹配，优先于路径规则，不限制请求路径。" : "仅未提供 X-App-Id 时参与匹配。目录前缀 /foo 匹配 /foo、/foo/*，不匹配 /foobar。")
                 }
-                Section {
-                    Toggle("需要 Token 认证", isOn: $rule.requiresToken).arcaneRowSeparators()
-                    if rule.requiresToken {
-                        HakoConnectionSecretInput(text: tokenBinding, label: rule.kind == .service ? "App Token" : "Token 值",
-                                                  wholeRowFocus: true, copySource: tokenCopySource)
-                            .listRowInsets(EdgeInsets()).arcaneRowSeparators()
-                        Button(rule.token.isEmpty ? "生成随机 Token" : "重新生成 Token") {
-                            tokenBinding.wrappedValue = CaddyProxyToken.generate()
-                        }.buttonStyle(.borderless).tint(.blue).arcaneRowSeparators()
+                if rule.kind == .service {
+                    Section {
+                        Toggle("需要 Token 认证", isOn: $rule.requiresToken).arcaneRowSeparators()
+                        if rule.requiresToken {
+                            HakoConnectionSecretInput(text: tokenBinding, label: "App Token",
+                                                      wholeRowFocus: true, copySource: tokenCopySource)
+                                .listRowInsets(EdgeInsets()).arcaneRowSeparators()
+                            Button(rule.token.isEmpty ? "生成随机 Token" : "重新生成 Token") {
+                                tokenBinding.wrappedValue = CaddyProxyToken.generate()
+                            }.buttonStyle(.borderless).tint(.blue).arcaneRowSeparators()
+                        }
+                    } header: { Text("认证") } footer: {
+                        Text(rule.requiresToken ? "可手动填写或随机生成 Token。同一 App ID 的认证规则会统一更新；仅保存草稿不会同步，配置应用并重载成功后才更新主应用。批量轮换请使用反向代理页的轮换按钮。" : "此规则公开访问，无需 Token。")
                     }
-                } header: { Text("认证") } footer: {
-                    Text(rule.requiresToken ? (rule.kind == .service ? "可手动填写或随机生成 Token。同一 App ID 的认证规则会统一更新；仅保存草稿不会同步，配置应用并重载成功后才更新主应用。批量轮换请使用反向代理页的轮换按钮。" : "路径规则独立保存 Token。生成和保存只更新本地草稿，预览并应用后生效。") : "此规则公开访问，无需 Token。")
                 }
                 Section("上游") {
                     Picker("协议", selection: $rule.upstream.scheme) { Text("HTTP").tag("http"); Text("HTTPS").tag("https") }.arcaneRowSeparators()
@@ -452,8 +458,7 @@ struct CaddyProxyRuleSheet: View {
     }
     private var tokenCopySource: String {
         let appID = rule.service.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "反向代理 Token · " + (rule.kind == .service ?
-            (appID.isEmpty ? "未填写 App ID" : appID) : "路径 " + rule.match.path)
+        return "反向代理 Token · " + (appID.isEmpty ? "未填写 App ID" : appID)
     }
 }
 

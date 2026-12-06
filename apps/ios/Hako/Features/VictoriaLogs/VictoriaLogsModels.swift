@@ -123,6 +123,8 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
     var fixedWindow: VLogsWindow? = nil
     var streamID: String? = nil
     var filters: VLogsFilters? = nil
+    var grouping: VLogsGrouping? = nil
+    var displayGrouping: VLogsGrouping { grouping ?? VLogsGrouping() }
     var usesLogsQL: Bool { logsQL != nil }
     var input: String { logsQL ?? keyword }
     var scopeLabel: String { usesLogsQL ? "LogsQL" : sourceLabel }
@@ -144,10 +146,10 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
     var expression: String {
         if let logsQL { return logsQL.trimmingCharacters(in: .whitespacesAndNewlines) }
         var terms = [sourceExpression]
-        if let filters, !filters.activeKeys.isEmpty { terms.append((try? filters.expression()) ?? "(* AND NOT *)") }
+        if let filters, !filters.activeKeys.isEmpty { terms.append((try? filters.expression(grouping: displayGrouping)) ?? "(* AND NOT *)") }
         if let streamID { terms.append(Self.streamExpression(streamID)) }
-        if let domain { terms.append("server:=\"ecs\" \"request.host\":=" + Self.quote(domain)) }
-        if let service { terms.append("NOT server:=\"ecs\" service:=" + Self.quote(service)) }
+        if let domain { terms.append(displayGrouping.filter(kind: .domain, value: domain)) }
+        if let service { terms.append(displayGrouping.filter(kind: .service, value: service)) }
         if let level { terms.append("level:=" + Self.quote(level)) }
         if let status { terms.append(status == "5xx" ? "status:range[500,600)" : "status:=" + Self.quote(status)) }
         let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -158,19 +160,19 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
         return terms.joined(separator: " ")
     }
     func validatedExpression() throws -> String {
-        if !usesLogsQL { _ = try filters?.expression() }
+        if !usesLogsQL { _ = try filters?.expression(grouping: displayGrouping) }
         let value = expression
         guard !value.isEmpty else { throw VLogsFailure(message: "请输入 LogsQL 查询语句；查询全部日志可输入 *。") }
         return value
     }
     var groupSelection: String? {
-        if let domain { return VLogsGroup.Kind.domain.rawValue + ":" + domain }
+        if let domain { return VLogsGroup.Kind.domain.rawValue + ":" + VLogsDomain.host(domain) }
         return service.map { VLogsGroup.Kind.service.rawValue + ":" + $0 }
     }
     var groupTitle: String {
-        guard let sources else { return "服务与域名" }
-        if sources == ["ecs"] { return "域名" }
-        return sources.contains("ecs") ? "服务与域名" : "服务"
+        let kinds = sources.map { Set($0.map { displayGrouping.kind(source: $0) }) }
+            ?? Set([displayGrouping.defaultKind] + Array(displayGrouping.sources.values))
+        return kinds.count == 1 ? (kinds.first == .service ? "服务" : "域名") : "服务与域名"
     }
 }
 
@@ -181,20 +183,61 @@ struct VLogsFacet: Identifiable, Equatable, Sendable {
     var label: String { value.isEmpty ? "未标注" : value }
 }
 
+enum VLogsDomain {
+    static func host(_ authority: String) -> String {
+        let value = authority.lowercased()
+        if value.hasPrefix("[") {
+            guard let end = value.firstIndex(of: "]") else { return value }
+            let tail = value[value.index(after: end)...]
+            if tail.isEmpty || tail.first == ":" && port(tail.dropFirst()) { return String(value[...end]) }
+            return value
+        }
+        guard let separator = value.lastIndex(of: ":"), separator != value.startIndex,
+              !value[..<separator].contains(":"), port(value[value.index(after: separator)...]) else { return value }
+        return String(value[..<separator])
+    }
+    private static func port(_ value: Substring) -> Bool { !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) } }
+    static func expression(_ authority: String) -> String {
+        let value = host(authority)
+        guard !value.isEmpty else { return "\"request.host\":=\"\"" }
+        let suffix = !value.contains(":") || value.hasPrefix("[") && value.hasSuffix("]") ? "(?::[0-9]+)?" : ""
+        let pattern = "(?i)^" + NSRegularExpression.escapedPattern(for: value) + suffix + "$"
+        return "\"request.host\":~" + VLogsQuery.quote(pattern)
+    }
+}
+
+struct VLogsGrouping: Codable, Equatable, Hashable, Sendable {
+    var defaultKind = VLogsGroup.Kind.domain
+    var sources: [String: VLogsGroup.Kind] = [:]
+    func kind(source: String?) -> VLogsGroup.Kind { sources[source ?? ""] ?? defaultKind }
+    func filter(kind: VLogsGroup.Kind, value: String) -> String {
+        let exceptions = sources.filter { $0.value != defaultKind }.keys.sorted()
+        let scope: String
+        if exceptions.isEmpty { scope = kind == defaultKind ? "*" : "(* AND NOT *)" }
+        else { scope = (kind == defaultKind ? "NOT " : "") + "server:in(" + exceptions.map(VLogsQuery.quote).joined(separator: ", ") + ")" }
+        let filter = kind == .service ? "service:=" + VLogsQuery.quote(value) : VLogsDomain.expression(value)
+        return scope + " " + filter
+    }
+}
+
 struct VLogsGroup: Identifiable, Equatable, Sendable {
-    enum Kind: String, Sendable { case service, domain }
+    enum Kind: String, Codable, CaseIterable, Sendable {
+        case service, domain
+        var title: String { self == .service ? "服务" : "请求域名" }
+    }
     let kind: Kind
     let value: String
     let count: Int64
     var id: String { kind.rawValue + ":" + value }
     var field: String { kind == .domain ? "request.host" : "service" }
     var label: String { value.isEmpty ? (kind == .domain ? "未标注域名" : "未标注服务") : value }
-    static func grouped(_ rows: [[String: String]]) throws -> [Self] {
+    static func grouped(_ rows: [[String: String]], grouping: VLogsGrouping = VLogsGrouping()) throws -> [Self] {
         var groups: [String: Self] = [:]
         for row in rows {
             guard let raw = row["hits"], let count = Int64(raw), count >= 0 else { throw VLogsFailure(message: "服务与域名统计格式错误。") }
-            let kind: Kind = row["server"] == "ecs" ? .domain : .service
-            let value = row[kind == .domain ? "request.host" : "service"] ?? ""
+            let kind = grouping.kind(source: row["server"])
+            let rawValue = row[kind == .domain ? "request.host" : "service"] ?? ""
+            let value = kind == .domain ? VLogsDomain.host(rawValue) : rawValue
             let id = kind.rawValue + ":" + value
             let (total, overflow) = (groups[id]?.count ?? 0).addingReportingOverflow(count)
             guard !overflow else { throw VLogsFailure(message: "统计数量超出可显示范围。") }
@@ -227,9 +270,10 @@ struct VLogsRecord: Identifiable, Equatable, Sendable {
     subscript(_ key: String) -> String { fields[key] ?? "" }
     var source: String { self["server"].isEmpty ? "未标注来源" : self["server"] }
     var message: String { self["_msg"] }
-    var group: VLogsGroup {
-        let kind: VLogsGroup.Kind = self["server"] == "ecs" ? .domain : .service
-        return VLogsGroup(kind: kind, value: self[kind == .domain ? "request.host" : "service"], count: 1)
+    func group(using grouping: VLogsGrouping) -> VLogsGroup {
+        let kind = grouping.kind(source: fields["server"])
+        let raw = self[kind == .domain ? "request.host" : "service"]
+        return VLogsGroup(kind: kind, value: kind == .domain ? VLogsDomain.host(raw) : raw, count: 1)
     }
     var prettyJSON: String {
         guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return "{}" }
@@ -263,4 +307,5 @@ struct VLogsConfiguration: Codable, Equatable {
     var favorites: [VLogsFavorite] = []
     var defaultRange = VLogsRange.day
     var pageSize = 200
+    var grouping: VLogsGrouping?
 }
