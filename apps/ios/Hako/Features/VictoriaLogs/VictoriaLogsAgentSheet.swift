@@ -114,7 +114,7 @@ struct VLogsAgentSheet: View {
                 Button { send(text) } label: { HStack { Text(text); Spacer(minLength: 6); Image(systemName: "arrow.up.right") }.font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 12)) }
                     .buttonStyle(.plain).disabled(!agent.configured || agent.working || agent.storageIssue != nil)
             }
-            Text("当前连接：" + (store.connection?.name ?? "尚未配置") + "。查询结果将提供给当前模型用于分析。")
+            Text("当前连接：" + (store.connection?.name ?? "尚未配置") + "。仅统计结果与字段名提供给模型，日志原文仅在本机展示。")
                 .font(.footnote).foregroundStyle(.secondary)
             if !agent.configured { Button("打开大模型配置") { showsModelSettings = true }.buttonStyle(HakoActionButtonStyle(primary: false)) }
         }.padding(.vertical, 18)
@@ -191,6 +191,8 @@ private struct VLogsAgentResultCard: View {
             if let window = result.query.fixedWindow { Text(window.title).font(.caption2).foregroundStyle(.secondary) }
             if let total = result.total { Text(total.formatted() + " 条匹配").font(.title2.weight(.semibold)).monospacedDigit() }
             if let notice = result.notice { Text(notice).font(.footnote).foregroundStyle(.orange) }
+            Text("日志原文与文本取值仅本机展示，模型只接收统计结果。")
+                .font(.caption2).foregroundStyle(.secondary)
             if let error = chartError { Text(error).font(.footnote).foregroundStyle(.orange) }
             if let chart {
                 if result.kind == .analysis {
@@ -223,6 +225,14 @@ private struct VLogsAgentResultCard: View {
                     Text(result.updated.formatted(date: .abbreviated, time: .standard) + " · " + result.routeTitle + " · " + String(format: "%.2f 秒", result.duration)).font(.caption2).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.font(.caption).foregroundStyle(.secondary)
+            if !result.modelCategoryLabels.isEmpty {
+                DisclosureGroup("模型分组编号对应值（仅本机）") {
+                    ForEach(result.modelCategoryLabels, id: \.id) { label in
+                        Text(label.id + " · " + label.field + " = " + label.value)
+                            .font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Button(result.kind == .analysis ? "在分析中打开 ↗" : "在检索中打开 ↗") { var value = result; value.presentation = presentation; open(value) }.font(.caption)
                 Spacer(minLength: 4)

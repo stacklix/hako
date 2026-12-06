@@ -9,7 +9,7 @@ struct AssistantHTML: Codable {
     private static let hiddenContent: Set<String> = ["head", "script", "style", "iframe", "object", "svg", "math",
                                                       "template", "noscript", "textarea", "select"]
     private static let tokens = try! NSRegularExpression(pattern:
-        #"(?s)<!--.*?(?:-->|$)|</?([A-Za-z][A-Za-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|<![^<>]*>|<\?[^<>]*\?>"#)
+        #"(?s)<!--.*?(?:-->|$)|<\s*/?\s*([A-Za-z][A-Za-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|<![^<>]*>|<\?[^<>]*\?>"#)
     private static let listNumber = try! NSRegularExpression(pattern: #"(?i)\bstart\s*=\s*["']?([0-9]{1,9})(?=["'\s>])"#)
 
     private static func listStart(_ tag: String) -> Int {
@@ -94,7 +94,12 @@ struct AssistantHTML: Codable {
             cursor = range.upperBound
             guard let nameRange = Range(token.range(at: 1), in: source) else { continue }
             let name = source[nameRange].lowercased()
-            let closing = source[range].hasPrefix("</")
+            let prefix = source[range.lowerBound..<nameRange.lowerBound]
+            let closing = prefix.contains("/")
+            if verbatimDepth > 0, prefix.contains(where: \.isWhitespace) {
+                if hidden.isEmpty { appendText(source[range]) }
+                continue
+            }
             let selfClosing = source[range].hasSuffix("/>")
             if let active = hidden.last {
                 if closing, name == active { hidden.removeLast() }

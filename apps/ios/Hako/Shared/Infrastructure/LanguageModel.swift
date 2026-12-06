@@ -172,10 +172,12 @@ struct LanguageModelTool {
     let description: String
     let properties: [String: [String: Any]]
     let required: [String]
+    var parameterVariants: [[String: Any]] = []
 
     func definition(for format: LanguageModelFormat) -> [String: Any] {
-        let schema: [String: Any] = ["type": "object", "properties": properties, "required": required,
+        var schema: [String: Any] = ["type": "object", "properties": properties, "required": required,
                                      "additionalProperties": false]
+        if !parameterVariants.isEmpty { schema["oneOf"] = parameterVariants }
         switch format {
         case .openAI:
             return ["type": "function", "function": ["name": name, "description": description, "parameters": schema]]

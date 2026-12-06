@@ -6,6 +6,43 @@ import FoundationNetworking
 /// Redact content without modifying Codable keys, UUIDs, model protocol roles,
 /// or numeric/time values that the native chart needs to interpret.
 struct VLogsAgentPrivacy {
+    /// Only numeric aggregate functions may contribute values to model input.
+    /// Quoted strings and comments cannot masquerade as a stats pipe.
+    static func isNumericAggregation(_ query: String) -> Bool {
+        var plain = "", quote: Character?, escaped = false, comment = false
+        for character in query {
+            if comment {
+                if character == "\n" { comment = false; plain.append(character) }
+                continue
+            }
+            if let current = quote {
+                if escaped { escaped = false }
+                else if character == "\\" { escaped = true }
+                else if character == current { quote = nil }
+                plain.append(" "); continue
+            }
+            if character == "\"" || character == "'" || character == "`" { quote = character; plain.append(" ") }
+            else if character == "#" { comment = true }
+            else { plain.append(character) }
+        }
+        guard quote == nil, let last = plain.components(separatedBy: "|").last?.trimmingCharacters(in: .whitespacesAndNewlines),
+              last.lowercased().hasPrefix("stats ") else { return false }
+        let allowed: Set<String> = ["count", "count_empty", "count_uniq", "count_uniq_hash", "sum", "avg", "min", "max", "median", "quantile", "stddev", "stdvar", "rate", "count_rate", "sum_rate"]
+        let pattern = try! NSRegularExpression(pattern: "([A-Za-z_][A-Za-z_0-9]*)\\s*\\(")
+        let functions = pattern.matches(in: last, range: NSRange(last.startIndex..., in: last)).compactMap { match in
+            Range(match.range(at: 1), in: last).map { String(last[$0]).lowercased() }
+        }.filter { $0 != "by" }
+        return !functions.isEmpty && functions.allSatisfy { allowed.contains($0) }
+    }
+    static func modelToolOutput(_ output: String) throws -> String {
+        if let payload = AssistantToolJSON.decode(output) as? [String: Any], payload["error"] != nil {
+            if let code = payload["code"] as? String, let error = VLogsAgentTimeError(rawValue: code) {
+                return try VLogsAgentTools.json(error.payload)
+            }
+            return try VLogsAgentTools.json(["error": "日志查询失败，具体错误仅在本机工具详情展示。"])
+        }
+        return output
+    }
     let secrets: [String]
     init(request: URLRequest, secrets: [String]) {
         let headers = (request.allHTTPHeaderFields ?? [:]).filter { !["content-type", "accept"].contains($0.key.lowercased()) }.values

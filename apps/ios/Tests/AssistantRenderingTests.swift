@@ -38,8 +38,16 @@ struct AssistantRenderingTests {
         precondition(!links.contains("https://") && !links.contains("<a") && !links.contains("<img"))
         precondition(AssistantHTML("<script>attack()</script><p> </p>") == nil)
         precondition(AssistantHTML("<p onclick='bad()'>安全</p><img src='https://example.test'>")?.fragment == "<p>安全</p>")
+        let spaced = AssistantHTML("< p>已按< strong onclick='bad()'>最近一小时< / strong>查询。< / p>")!.fragment
+        precondition(spaced == "<p>已按<strong>最近一小时</strong>查询。</p>")
+        precondition(AssistantHTML.streamingText("<p>已按< strong>最近一小时</ strong>查询。</p>") == "已按最近一小时查询。")
+        let spacedCode = AssistantHTML("```text\n< strong>代码原文</ strong>\n```")!.fragment
+        precondition(!spacedCode.contains("<strong>") && AssistantHTML.streamingText(spacedCode).contains("< strong>代码原文</ strong>"))
+        let inlineCode = AssistantHTML("<p>说明</p><code>< strong>原样</ strong></code>")!.fragment
+        precondition(inlineCode.contains("&lt; strong&gt;原样&lt;/ strong&gt;"))
+        precondition(AssistantHTML("< script>alert('bad')</ script>< p>安全</ p>")?.fragment == "<p>安全</p>")
         precondition(AssistantHTML(String(repeating: "a", count: 128_001)) == nil)
-        for fragment in [html, nested, code, mixed, escaped, links] {
+        for fragment in [html, nested, code, mixed, escaped, links, spaced, spacedCode, inlineCode] {
             precondition(AssistantHTML(fragment)?.fragment == fragment, "Formatting must be stable after saving and reopening")
             let saved = try PropertyListEncoder().encode([AssistantHTML(fragment)!])
             let restored = try PropertyListDecoder().decode([AssistantHTML].self, from: saved)

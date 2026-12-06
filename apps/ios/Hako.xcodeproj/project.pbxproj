@@ -305,7 +305,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				MARKETING_VERSION = 0.13.38;
+				MARKETING_VERSION = 0.13.41;
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -337,7 +337,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				MARKETING_VERSION = 0.13.38;
+				MARKETING_VERSION = 0.13.41;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -357,7 +357,7 @@
 				DEVELOPMENT_TEAM = A23G28RL2L;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Configuration/PacketTunnel-Info.plist";
-				MARKETING_VERSION = 0.13.38;
+				MARKETING_VERSION = 0.13.41;
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.PacketTunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -384,7 +384,7 @@
 				HAKO_SIGN_TEAM = A23G28RL2L;
 				HAKO_TUNNEL_SIGN_PROFILE = "";
 				INFOPLIST_FILE = "Configuration/PacketTunnel-Info.plist";
-				MARKETING_VERSION = 0.13.38;
+				MARKETING_VERSION = 0.13.41;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.PacketTunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -408,7 +408,7 @@
                 CURRENT_PROJECT_VERSION = 1;
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_FILE = "Configuration/ShareExtension-Info.plist";
-                MARKETING_VERSION = 0.13.38;
+                MARKETING_VERSION = 0.13.41;
                 PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.ShareExtension;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SKIP_INSTALL = YES; SWIFT_VERSION = 5.0;
@@ -428,7 +428,7 @@
                 OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
                 GENERATE_INFOPLIST_FILE = YES;
                 INFOPLIST_FILE = "Configuration/ShareExtension-Info.plist";
-                MARKETING_VERSION = 0.13.38;
+                MARKETING_VERSION = 0.13.41;
                 PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.ShareExtension;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SKIP_INSTALL = YES; SWIFT_VERSION = 5.0;
