@@ -248,6 +248,56 @@ struct CaddyProxyDocument {
     }
 }
 
+// An immutable, target-formatted preview. Apply must use proposed verbatim;
+// baseline remains the exact server file used for conflict detection.
+struct CaddyProxyPreparedPreview {
+    let baseline: String
+    let configuration: CaddyProxyConfiguration
+    let proposed: String
+    private let originalFull: String
+    private let originalManaged: String
+    private let proposedManaged: String
+    var hasChanges: Bool { originalFull != proposed }
+
+    init(document: CaddyProxyDocument, configuration: CaddyProxyConfiguration,
+         formattedOriginal: String, formattedProposed: String) throws {
+        let proposed = document.prefix + formattedProposed + document.suffix
+        let parsed = try CaddyProxyDocument(source: proposed)
+        guard try CaddyProxyDocument.sameConfiguration(parsed.configuration, configuration) else {
+            throw CaddyProxyError("格式化后的配置与当前草稿不一致，请重新生成预览。")
+        }
+        if let original = try? CaddyProxyDocument(source: document.source) {
+            let formatted = try CaddyProxyDocument(source: original.prefix + formattedOriginal + original.suffix)
+            guard try CaddyProxyDocument.sameConfiguration(formatted.configuration, original.configuration) else {
+                throw CaddyProxyError("格式化后的原配置不一致，请重新读取后重试。")
+            }
+            originalFull = formatted.source
+        } else {
+            // Import has no managed baseline. Its handwritten source is shown
+            // unchanged, including blocks outside Hako's ownership.
+            guard formattedOriginal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw CaddyProxyError("导入预览的原配置不一致，请重新读取后重试。")
+            }
+            originalFull = document.source
+        }
+        baseline = document.source
+        self.configuration = configuration
+        self.proposed = proposed
+        originalManaged = formattedOriginal
+        proposedManaged = formattedProposed
+    }
+
+    func content(scope: CaddyProxyDocument.PreviewScope, difference: Bool) -> String {
+        let before = scope == .managed ? originalManaged : originalFull
+        let after = scope == .managed ? proposedManaged : proposed
+        return difference ? CaddyProxyDiff.text(old: before, new: after) : after
+    }
+
+    func matches(document: CaddyProxyDocument, configuration: CaddyProxyConfiguration) -> Bool {
+        baseline == document.source && self.configuration == configuration
+    }
+}
+
 enum CaddyProxyDiff {
     struct Line: Identifiable, Equatable {
         enum Kind: Equatable { case context, added, removed }

@@ -268,6 +268,7 @@ struct DeviceSSHConnectionsView: View {
 
     private func connectionRow(_ connection: DeviceSSHConnection) -> some View {
         let live = store.liveSessions.filter { $0.connection.id == connection.id && $0.terminal.connected }
+        let pending = store.liveSessions.first { $0.connection.id == connection.id && !$0.terminal.connected }
         let isDefault = store.configuration.defaultID == connection.id
         return HStack(spacing: 0) {
             Button { start(connection, newSession: false) } label: {
@@ -289,6 +290,13 @@ struct DeviceSSHConnectionsView: View {
                             }
                         }
                         address(connection.credentials.address)
+                        if let pending {
+                            HStack(spacing: 6) {
+                                if pending.terminal.connecting { ProgressView().controlSize(.small) }
+                                Text(pending.terminal.connecting ? "正在连接…" : "等待确认主机")
+                                    .font(.caption2).foregroundStyle(DeviceSSHSheetStyle.accent)
+                            }.padding(.top, 2)
+                        }
                         if !live.isEmpty {
                             HStack(spacing: 5) {
                                 status(live.count > 1 ? "已连接 · \(live.count) 个会话" : "已连接", online: true)
@@ -300,7 +308,10 @@ struct DeviceSSHConnectionsView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                 }.padding(.leading, 14).padding(.vertical, 14)
                     .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(!agent.online && live.isEmpty)
+            }.buttonStyle(DeviceSSHConnectionButtonStyle())
+                .disabled(openingID != nil || pending != nil || (!agent.online && live.isEmpty))
+                .accessibilityValue(pending?.stateTitle ?? (live.isEmpty ? "未连接" : "已连接"))
+                .opacity(openingID != nil && pending == nil ? 0.55 : 1)
             moreButton("管理连接 " + connection.name) {
                 actionSession = nil; actionConnection = connection; confirmingDelete = false; actions = true
             }
@@ -415,22 +426,35 @@ struct DeviceSSHConnectionsView: View {
         else { openingID = session.id; handleOpening() }
     }
     private func start(_ connection: DeviceSSHConnection, newSession: Bool) {
+        guard openingID == nil else { return }
+        error = nil
         guard let session = store.open(connection, newSession: newSession) else { return }
         choose(session)
     }
     private func handleOpening() {
-        guard let openingID, let session = store.sessions.first(where: { $0.id == openingID }) else { return }
+        guard let openingID else { return }
+        guard let session = store.sessions.first(where: { $0.id == openingID }) else { self.openingID = nil; return }
         if session.terminal.connected {
             guard !confirmingTrust else { return }
             self.openingID = nil; onOpen()
         } else if let fingerprint = session.terminal.pendingHostKey, trusting == nil, !confirmingTrust {
             confirmingTrust = true
             trusting = .init(sessionID: session.id, fingerprint: fingerprint)
+        } else if !session.isLive {
+            self.openingID = nil
         }
     }
 }
 
 private struct DeviceSSHHostTrust: Identifiable { let id = UUID(); let sessionID: UUID; let fingerprint: String }
+
+private struct DeviceSSHConnectionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? DeviceSSHSheetStyle.soft : .clear,
+                        in: RoundedRectangle(cornerRadius: 12))
+    }
+}
 
 // The confirmed prototype uses compact, content-sized bottom sheets instead of
 // a navigation bar or the system's floating confirmation dialog.

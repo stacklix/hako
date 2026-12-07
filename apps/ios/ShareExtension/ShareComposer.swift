@@ -18,7 +18,6 @@ final class ShareComposer: ObservableObject {
     @Published private(set) var sending = false
     @Published private(set) var completed = false
     @Published private(set) var progress = "正在读取截图…"
-    @Published private(set) var reply = ""
     @Published private(set) var issue: String?
     @Published private(set) var pending: [HakoShareItem] = []
     @Published private(set) var unreadableIDs: [UUID] = []
@@ -199,10 +198,8 @@ final class ShareComposer: ObservableObject {
                     client?.close()
                     let connection = HakoShareWorkshopClient(route: route); client = connection
                     _ = try await connection.send(item: saved, images: photos, target: target, inbox: inbox) { [weak self] in self?.progress = $0 }
-                    reply = target.operationID == nil ? "图片和说明已发送到「\(target.title)」。" : "图片和说明已加入「\(target.title)」的消息队列。"
                 } else {
-                    let result = try await ShareInvestmentAssistant.send(item: saved, images: photos, inbox: inbox) { [weak self] in self?.progress = $0 }
-                    reply = result.text
+                    _ = try await ShareInvestmentAssistant.send(item: saved, images: photos, inbox: inbox) { [weak self] in self?.progress = $0 }
                 }
                 completed = true
                 UserDefaults(suiteName: HakoShareInbox.group)?.set(destination.rawValue, forKey: "share.destination")

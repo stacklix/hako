@@ -40,7 +40,7 @@ import Foundation
     }
 
     private static func open(_ request: URLRequest, local: Bool) async throws -> (any WorkshopSocketConnection, Data) {
-        let socket = session.webSocketTask(with: request)
+        let socket = session.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
         let started = ContinuousClock.now
         var stage = "welcome"
         socket.resume()

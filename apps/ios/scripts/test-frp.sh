@@ -11,7 +11,7 @@ if [[ "$(uname -s)" == Linux ]]; then
     flags+=(-Xcc "-I$FRP_OPENSSL_ROOT/usr/include" -Xcc "-I$FRP_OPENSSL_ROOT/usr/include/x86_64-linux-gnu" -L "$FRP_OPENSSL_ROOT/usr/lib/x86_64-linux-gnu")
   fi
 fi
-sources=(Hako/Shared/FRP/FRPProtocol.swift Hako/Shared/FRP/FRPCrypto.swift Hako/Shared/FRP/FRPYamux.swift Hako/Shared/FRP/FRPConnectionTimings.swift Hako/Shared/FRP/FRPVisitor.swift Hako/Shared/FRP/FRPHTTPAccess.swift)
+sources=(ShareShared/HakoHTTPUserAgent.swift Hako/Shared/FRP/FRPProtocol.swift Hako/Shared/FRP/FRPCrypto.swift Hako/Shared/FRP/FRPYamux.swift Hako/Shared/FRP/FRPConnectionTimings.swift Hako/Shared/FRP/FRPVisitor.swift Hako/Shared/FRP/FRPHTTPAccess.swift)
 "$compiler" "${flags[@]}" "${sources[@]}" Tests/FRPSupport/DuplexStream.swift Tests/FRPProtocolTests.swift -o "$out/protocol"
 "$out/protocol"
 "$compiler" "${flags[@]}" "${sources[@]}" Tests/FRPSupport/DuplexStream.swift Tests/FRPYamuxTests.swift -o "$out/yamux"

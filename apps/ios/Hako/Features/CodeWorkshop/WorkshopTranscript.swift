@@ -1,5 +1,14 @@
 import Foundation
 
+// Keep the raw scroll offsets in the observation value. The coarser following
+// flags can stay equal while a reader crosses the same plan many times.
+struct WorkshopTranscriptGeometry: Equatable {
+    let contentHeight: Double
+    let viewportHeight: Double
+    let visibleTop: Double
+    let visibleBottom: Double
+}
+
 struct WorkshopTranscriptKey: Codable, Equatable, Sendable {
     let agentId: String
     let applicationId: String

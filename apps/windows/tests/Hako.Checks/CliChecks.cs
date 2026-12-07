@@ -16,8 +16,49 @@ internal static class CliChecks
         return new AgentCommand(command, values);
     }
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+    private static async Task CheckClipboardAsync()
+    {
+        foreach (var arguments in new[] { new[] { "pbcopy" }, new[] { "pbcopy", "--trim" }, new[] { "pbcopy", "--encoding", "gbk" } })
+            Check(CliParser.Parse(arguments).Request?.Command == "pbcopy", "Clipboard command options were rejected");
+        foreach (var arguments in new[] { new[] { "pbcopy", "--json" }, new[] { "pbcopy", "--trim", "false" },
+            new[] { "pbcopy", "--trim", "--trim" }, new[] { "status", "--trim" } })
+        {
+            try { CliParser.Parse(arguments); throw new Exception("Invalid clipboard options were accepted"); }
+            catch (CliUsageException) { }
+        }
+        async Task Verify(byte[] inputBytes, string expected, params string[] options)
+        {
+            using var input = new MemoryStream(inputBytes);
+            using var output = new MemoryStream();
+            var result = await ClipboardPipe.CopyAsync(Command("pbcopy", options), input, output, true);
+            var sequence = "\u001b]52;c;" + Convert.ToBase64String(Encoding.UTF8.GetBytes(expected)) + "\u0007";
+            Check(result.ExitCode == 0 && Encoding.ASCII.GetString(output.ToArray()) == sequence,
+                "Clipboard text, whitespace, encoding or raw framing changed");
+            Check(!result.ToJson().Contains("clipboard-test", StringComparison.Ordinal), "Clipboard content leaked into a command reply");
+        }
+        await Verify(Encoding.UTF8.GetBytes("clipboard-test\r\n"), "clipboard-test\r\n");
+        await Verify(Encoding.UTF8.GetBytes("  clipboard-test\r\n"), "clipboard-test", "trim", "true");
+        await Verify(Encoding.UTF8.GetBytes("中文\n第二行\n"), "中文\n第二行\n");
+        await Verify([], "");
+        await Verify(Encoding.UTF8.GetBytes("\u001b]52;c;embedded\u0007"), "\u001b]52;c;embedded\u0007");
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        await Verify(Encoding.GetEncoding("gbk").GetBytes("中文"), "中文", "encoding", "gbk");
+        foreach (var (bytes, options, redirected, expectedCode) in new[] {
+            (new byte[] { 255 }, Array.Empty<string>(), true, 1),
+            (Array.Empty<byte>(), new[] { "encoding", "not-a-codec" }, true, 2),
+            (Array.Empty<byte>(), Array.Empty<string>(), false, 2) })
+        {
+            using var input = new MemoryStream(bytes);
+            using var output = new MemoryStream();
+            var result = await ClipboardPipe.CopyAsync(Command("pbcopy", options), input, output, redirected);
+            Check(result.ExitCode == expectedCode && output.Length == 0, "Invalid clipboard input produced terminal output");
+        }
+        Check(CliHelp.Get("pbcopy").Length == 1, "Clipboard command help is missing");
+        Console.WriteLine("PASS: pbcopy raw OSC 52, pipe-only input, Unicode, trim, encodings, safe errors and CLI validation");
+    }
     public static async Task RunAsync()
     {
+        await CheckClipboardAsync();
         await AgentDataQueryChecks.RunAsync();
         foreach (var args in new[] { new[] { "help" }, new[] { "--help" }, new[] { "-h" }, new[] { "config", "set", "--help" }, new[] { "help", "key" } })
             Check(CliParser.Parse(args).Request?.Command == "help", "Help aliases or subcommand help failed");

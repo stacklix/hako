@@ -155,6 +155,14 @@ public partial class App : Application
         if (invocation.Request is not null)
         {
             CliConsole.Initialize();
+            if (invocation.Request.Command == "pbcopy")
+            {
+                var copied = await ClipboardPipe.CopyAsync(invocation.Request, Console.OpenStandardInput(),
+                    Console.OpenStandardOutput(), Console.IsInputRedirected);
+                if (copied.ExitCode != 0) FinishCommand(copied, false);
+                else Shutdown(0);
+                return;
+            }
             CommandReply reply;
             try { reply = await RunCommandAsync(invocation); }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException)

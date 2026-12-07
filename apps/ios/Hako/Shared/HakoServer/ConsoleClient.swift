@@ -153,7 +153,7 @@ struct ConsoleRemoteSession: Decodable, Identifiable {
         request.setValue("DPoP " + token, forHTTPHeaderField: "Authorization")
         request.setValue(proof, forHTTPHeaderField: "DPoP")
         request.setValue(deviceID, forHTTPHeaderField: "X-Hako-Device")
-        let socket = transport.webSocketTask(with: request)
+        let socket = transport.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
         socket.maximumMessageSize = 2_097_152
         socket.resume()
         return socket

@@ -11,6 +11,17 @@ struct BuildCenterGitHubWorkflow: Identifiable, Sendable {
     var id: String { file }
 }
 
+enum BuildServiceToken {
+    static func normalized(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func validationMessage(_ value: String) -> String? {
+        normalized(value).contains(where: { $0.isWhitespace || $0.isNewline })
+            ? "构建服务 Token 中间不能包含空格或换行，请检查粘贴的内容。" : nil
+    }
+}
+
 struct BuildServiceConnection: Codable, Hashable, Sendable {
     var name = ""
     var publicURL = ""

@@ -18,6 +18,13 @@ struct CaddyProxyImportSheet: View {
                     Text("项目根目录 / Caddyfile").font(.caption).foregroundStyle(.secondary).arcaneRowSeparators()
                 }
                 if data.loading { Section { ProgressView("正在读取并识别现有配置…") } }
+                if data.formatting { Section { ProgressView("正在使用目标 Caddy 格式化…") } }
+                if let error = data.previewError {
+                    Section {
+                        Text(error).font(.footnote).foregroundStyle(.orange).arcaneRowSeparators()
+                        Button("重新生成预览") { Task { await data.preparePreview(store: store, agent: agent, details: details) } }.arcaneRowSeparators()
+                    }
+                }
                 if let error = data.error { Section { Text(error).font(.footnote).foregroundStyle(.orange).arcaneRowSeparators() } }
                 if let plan = data.importPlan {
                     Section("识别结果") {
@@ -33,7 +40,7 @@ struct CaddyProxyImportSheet: View {
                     Section("需要核对的变化") { ForEach(plan.notices, id: \.self) { Text($0).font(.footnote).arcaneRowSeparators() } }
                     Section {
                         Toggle("显示完整变更差异", isOn: $difference).arcaneRowSeparators()
-                        Text(preview(plan)).font(.system(.caption, design: .monospaced)).textSelection(.enabled).arcaneRowSeparators()
+                        Text(preview()).font(.system(.caption, design: .monospaced)).textSelection(.enabled).arcaneRowSeparators()
                     } header: { Text(difference ? "完整 Caddyfile 差异" : "生成后的完整 Caddyfile") } footer: {
                         Text("这里直接显示 Header 真实值，仅用于核对；不会记录到 Hako 应用日志。")
                     }
@@ -43,7 +50,7 @@ struct CaddyProxyImportSheet: View {
                             if data.applying { ProgressView().frame(maxWidth: .infinity) }
                             else { Text("校验、备份并应用导入").frame(maxWidth: .infinity) }
                         }.buttonStyle(HakoActionButtonStyle())
-                            .disabled(!acknowledged || !data.editable || store.fileSaveBlockReason != nil).arcaneRowSeparators()
+                            .disabled(!acknowledged || !data.canApply || store.fileSaveBlockReason != nil).arcaneRowSeparators()
                     }
                 }
                 if let message = data.message { Section { Text(message).font(.footnote).textSelection(.enabled).arcaneRowSeparators() } }
@@ -68,13 +75,14 @@ struct CaddyProxyImportSheet: View {
         acknowledged = false
         guard let client = try? store.client() else { return }
         await data.load(client: client, agent: agent, details: details, discard: true, importExisting: true)
+        if data.pendingImport { await data.preparePreview(store: store, agent: agent, details: details) }
     }
 
-    private func preview(_ plan: CaddyImportPlan) -> String {
-        do {
-            let next = try plan.document.preview(plan.configuration, scope: .full)
-            return difference ? CaddyProxyDiff.text(old: plan.document.source, new: next) : next
-        } catch { return (error as? CaddyProxyError)?.message ?? "无法生成导入预览。" }
+    private func preview() -> String {
+        guard data.previewReady, let preview = data.preparedPreview else {
+            return data.formatting ? "正在格式化…" : "尚无可应用的格式化预览。"
+        }
+        return preview.content(scope: .full, difference: difference)
     }
 
 }

@@ -280,7 +280,7 @@ final class ArcaneClient: @unchecked Sendable {
     private func consumeSocket(_ request: URLRequest, consume: @escaping @Sendable (Data) async throws -> Void) async throws {
         HakoLog.record(.containers, "开始实时连接", detail: HakoLog.safeURL(request.url?.absoluteString ?? ""), secrets: [connection.apiKey])
         defer { HakoLog.record(.containers, "实时连接结束") }
-        let socket = session.webSocketTask(with: request)
+        let socket = session.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
         socket.maximumMessageSize = 1_048_576
         try await withTaskCancellationHandler {
             socket.resume()

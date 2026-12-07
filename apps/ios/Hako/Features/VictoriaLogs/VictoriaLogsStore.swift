@@ -36,8 +36,8 @@ import Combine
     @Published private(set) var timeline: VLogsTimeline?
     @Published private(set) var timelineLoading = false
     @Published private(set) var timelineError: String?
-    @Published private(set) var overviewFields: [VLogsFacet]?
     @Published private(set) var overviewStreams: [VLogsStream]?
+    @Published private(set) var overviewUserAgents: [VLogsFacet]?
     @Published private(set) var inventoryLoading = false
     @Published private(set) var inventoryError: String?
     @Published private(set) var sources: [VLogsFacet] = []
@@ -100,7 +100,7 @@ import Combine
             revision = UUID(); requestID = UUID(); live = false
             query = VLogsQuery(range: configuration.defaultRange)
             summary = nil; summaryScope = nil; sources = []; levels = []; statuses = []; groups = []; records = []; updated = nil; resultsUpdated = nil
-            overviewMetrics = nil; searchSnapshot = nil; timeline = nil; overviewFields = nil; overviewStreams = nil
+            overviewMetrics = nil; searchSnapshot = nil; timeline = nil; overviewStreams = nil; overviewUserAgents = nil
             timelineID = UUID(); inventoryID = UUID(); timelineError = nil; inventoryError = nil; timelineLoading = false; inventoryLoading = false
             loading = false; loadingMore = false; hasMore = false; appliedQuery = nil; window = nil; error = nil; routeTitle = "尚未连接"
         }
@@ -184,7 +184,7 @@ import Combine
         let requestedWindow = search ? selected.fixedWindow ?? VLogsWindow(range: selected.range) : VLogsWindow(range: selected.range)
         if search && appliedQuery != selected { records = []; resultsUpdated = nil; hasMore = false }
         if !search {
-            summary = nil; updated = nil; overviewMetrics = nil; overviewFields = nil; overviewStreams = nil
+            summary = nil; updated = nil; overviewMetrics = nil; overviewStreams = nil; overviewUserAgents = nil
             invalidateTimeline(); inventoryID = UUID(); inventoryError = nil; inventoryLoading = false
         }
         defer { if requestID == token { loading = false; timelineLoading = false } }
@@ -221,17 +221,17 @@ import Combine
         }
     }
     func loadInventory(_ inventory: VLogsOverviewInventory, window: VLogsWindow) async {
-        guard inventory != .groups, let connection, summaryIsCurrent, overviewMetrics?.window == window else { return }
+        guard inventory == .streams || inventory == .userAgents, let connection, summaryIsCurrent, overviewMetrics?.window == window else { return }
         let token = UUID(), generation = revision, selected = query
         inventoryID = token; inventoryLoading = true; inventoryError = nil
         defer { if inventoryID == token { inventoryLoading = false } }
         do {
             let operation = try await Self.client(connection).operation()
-            if inventory == .fields {
-                let result = try await operation.overviewFields(query: selected.sourceExpression, window: window)
+            if inventory == .userAgents {
+                let result = try await operation.overviewValues(field: "user_agent", query: selected.sourceExpression, window: window)
                 try Task.checkCancellation()
                 guard token == inventoryID, generation == revision, selected.sources == query.sources, selected.range == query.range, overviewMetrics?.window == window else { return }
-                overviewFields = result
+                overviewUserAgents = result
             } else {
                 let result = try await operation.overviewStreams(query: selected.sourceExpression, window: window)
                 try Task.checkCancellation()

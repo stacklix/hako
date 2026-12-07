@@ -47,7 +47,7 @@ private final class WorkshopHTTPUploadProgress: NSObject, URLSessionTaskDelegate
         let delegate = WorkshopHTTPUploadProgress(report: progress)
         defer { delegate.finish() }
         let (data, response) = try await HTTPTransport.metadataOnly.withValue(true) {
-            try await HTTPTransport.routedData(for: prepared, source: .codeWorkshop) {
+            try await HTTPTransport.routedData(for: prepared, source: .codeWorkshop) { prepared in
                 try await session.upload(for: prepared, fromFile: file, delegate: delegate)
             }
         }

@@ -74,6 +74,7 @@ struct WorkshopBrowserView: View {
     private let initialURL: URL
     private var started = false
     private var observations: [NSKeyValueObservation] = []
+    private var userAgentObserver: NSObjectProtocol?
     @Published private(set) var url: URL
     @Published private(set) var title = ""
     @Published private(set) var loading = false
@@ -94,6 +95,13 @@ struct WorkshopBrowserView: View {
         super.init()
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.keyboardDismissMode = .interactive
+        userAgentObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+            object: HakoHTTPUserAgent.defaults, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    HakoHTTPUserAgent.apply(to: self.webView, mainRequest: URLRequest(url: self.webView.url ?? self.initialURL))
+                }
+            }
     }
 
     func start() {
@@ -109,7 +117,9 @@ struct WorkshopBrowserView: View {
             webView.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.scheduleUpdate() },
             webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in self?.scheduleUpdate() }
         ]
-        webView.load(URLRequest(url: initialURL))
+        let request = URLRequest(url: initialURL)
+        HakoHTTPUserAgent.apply(to: webView, mainRequest: request)
+        webView.load(request)
     }
 
     nonisolated private func scheduleUpdate() {
@@ -136,6 +146,7 @@ struct WorkshopBrowserView: View {
     }
 
     func close() {
+        if let userAgentObserver { NotificationCenter.default.removeObserver(userAgentObserver); self.userAgentObserver = nil }
         observations.forEach { $0.invalidate() }
         observations.removeAll()
         webView.stopLoading()
@@ -150,6 +161,9 @@ struct WorkshopBrowserView: View {
             return
         }
         // Links targeting a new window stay in this browser and its history.
+        if navigationAction.targetFrame?.isMainFrame != false {
+            HakoHTTPUserAgent.apply(to: webView, mainRequest: navigationAction.request)
+        }
         if navigationAction.targetFrame == nil {
             decisionHandler(.cancel)
             webView.load(navigationAction.request)
@@ -159,6 +173,7 @@ struct WorkshopBrowserView: View {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let target = navigationAction.request.url, WorkshopBrowserLink.allows(target) {
+            HakoHTTPUserAgent.apply(to: webView, mainRequest: navigationAction.request)
             webView.load(navigationAction.request)
         }
         return nil

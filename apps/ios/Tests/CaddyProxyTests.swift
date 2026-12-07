@@ -312,6 +312,32 @@ import Foundation
         invalid = api; invalid.match.headers[0].value = "{$ENV}"; rejects { try invalid.validate() }
         invalid = api; invalid.match.headers.append(.init(name: "X-App-Token", value: "duplicate")); rejects { try invalid.validate() }
 
+        let compactSource = generated.replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression)
+        let compactDocument = try CaddyProxyDocument(source: compactSource)
+        let canonicalManaged = document.original(scope: .managed)
+        let samePreview = try CaddyProxyPreparedPreview(document: compactDocument, configuration: compactDocument.configuration,
+            formattedOriginal: canonicalManaged, formattedProposed: canonicalManaged)
+        precondition(!samePreview.hasChanges && samePreview.baseline == compactSource)
+        precondition(samePreview.content(scope: .managed, difference: true) == "此范围内没有配置变化。", "Column padding must not appear as a rule change after both sides use the target formatter")
+        var previewEdit = compactDocument.configuration
+        let appIndex = previewEdit.sites[0].rules.firstIndex { $0.kind == .service }!
+        previewEdit.sites[0].rules[appIndex].token = "literal  double  spaces"
+        let canonicalEdit = try CaddyProxyDocument.managed(previewEdit)
+        let editedPreview = try CaddyProxyPreparedPreview(document: compactDocument, configuration: previewEdit,
+            formattedOriginal: canonicalManaged, formattedProposed: canonicalEdit)
+        precondition(editedPreview.hasChanges)
+        precondition(editedPreview.content(scope: .full, difference: false) == editedPreview.proposed)
+        precondition(editedPreview.content(scope: .full, difference: true).contains("literal  double  spaces"))
+        precondition(editedPreview.proposed.hasPrefix(compactDocument.prefix) && editedPreview.proposed.hasSuffix(compactDocument.suffix))
+        precondition(editedPreview.matches(document: compactDocument, configuration: previewEdit))
+        precondition(!editedPreview.matches(document: compactDocument, configuration: compactDocument.configuration))
+        let externalDocument = try CaddyProxyDocument(source: compactSource + "\n# external change\n")
+        precondition(!editedPreview.matches(document: externalDocument, configuration: previewEdit))
+        rejects { _ = try CaddyProxyPreparedPreview(document: compactDocument, configuration: previewEdit,
+            formattedOriginal: canonicalManaged, formattedProposed: canonicalEdit.replacingOccurrences(of: "literal  double  spaces", with: "literal double spaces")) }
+        rejects { _ = try CaddyProxyPreparedPreview(document: compactDocument, configuration: previewEdit,
+            formattedOriginal: canonicalManaged.replacingOccurrences(of: "fixture.a+b*value", with: "changed"), formattedProposed: canonicalEdit) }
+
         let details = try JSONDecoder().decode(ArcaneContainerDetails.self, from: Data(#"{"id":"caddy","mounts":[{"type":"bind","source":"/opt/docker/caddy/Caddyfile","destination":"/etc/caddy/Caddyfile","rw":true},{"type":"volume","destination":"/data","rw":true}]}"#.utf8))
         try CaddyProxyApply.checkMounts(details, workingDirectory: "/opt/docker/caddy")
         rejects { try CaddyProxyApply.checkMounts(details, workingDirectory: "/another/project") }
@@ -337,13 +363,14 @@ import Foundation
         """
         try Data(fakeCaddy.utf8).write(to: fake)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
-        for (name, failure, external, expected) in [("success", "", false, 0), ("conflict", "", true, 41), ("adapt", "adapt", false, 43), ("format", "format", false, 42), ("changed", "changed", false, 42), ("validate", "validate", false, 43), ("reload", "reload", false, 47)] {
+        for (name, failure, external, expected) in [("success", "", false, 0), ("conflict", "", true, 41), ("adapt", "adapt", false, 43), ("format-not-run", "format", false, 0), ("validate", "validate", false, 43), ("reload", "reload", false, 47)] {
             let dir = fixture.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let file = dir.appendingPathComponent("Caddyfile")
             try Data((external ? "external content" : original).utf8).write(to: file)
             let script = try CaddyProxyApply.script(baseline: original, proposed: generated, token: "test-" + name,
                 config: file.path, backups: dir.appendingPathComponent("backups").path, lock: dir.appendingPathComponent("lock").path)
+            precondition(!script.contains("caddy fmt"), "Apply must write the confirmed preview verbatim")
             _ = try ArcaneCommandExecutor.script(script, token: "test", maxBytes: 900_000)
             let task = Process(); task.executableURL = URL(fileURLWithPath: "/bin/sh"); task.arguments = ["-c", script]
             var env = ProcessInfo.processInfo.environment; env["PATH"] = fixture.path + ":" + (env["PATH"] ?? "/usr/bin:/bin"); env["CADDY_TEST_FAIL"] = failure
@@ -356,6 +383,26 @@ import Foundation
             if [0, 47].contains(expected) { let saved = try String(contentsOf: backup, encoding: .utf8); precondition(saved == original) }
             precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("lock").path))
         }
+        for (name, expected) in [("", 0), ("format", 42)] {
+            let command = try CaddyProxyFormatting.script(original: canonicalManaged, proposed: canonicalEdit)
+            _ = try ArcaneCommandExecutor.script(command, token: "format-test", maxBytes: 900_000)
+            precondition(!command.contains("reload") && !command.contains(CaddyProxyApply.configPath) && !command.contains(CaddyProxyApply.backupRoot))
+            let task = Process(); task.executableURL = URL(fileURLWithPath: "/bin/sh"); task.arguments = ["-c", command]
+            var env = ProcessInfo.processInfo.environment; env["PATH"] = fixture.path + ":" + (env["PATH"] ?? "/usr/bin:/bin"); env["CADDY_TEST_FAIL"] = name
+            let output = Pipe(); task.standardOutput = output; task.environment = env
+            try task.run(); let bytes = output.fileHandleForReading.readDataToEndOfFile(); task.waitUntilExit()
+            precondition(task.terminationStatus == expected)
+            if expected == 0 {
+                let values = try CaddyProxyFormatting.decode(bytes)
+                precondition(values.original == canonicalManaged && values.proposed == canonicalEdit, "Formatting transport must preserve whitespace inside credentials and Unicode")
+                let preview = try CaddyProxyPreparedPreview(document: compactDocument, configuration: previewEdit,
+                    formattedOriginal: values.original, formattedProposed: values.proposed)
+                precondition(preview.proposed == editedPreview.proposed)
+            } else { rejects { _ = try CaddyProxyFormatting.decode(bytes) } }
+        }
+        rejects { _ = try CaddyProxyFormatting.decode(Data(repeating: 65, count: CaddyProxyFormatting.maximumOutput + 1)) }
+        rejects { _ = try CaddyProxyFormatting.decode(Data("HAKO_CADDY_FORMAT_BEGIN:\n!bad\nHAKO_CADDY_FORMAT_NEXT:\n\nHAKO_CADDY_FORMAT_END:".utf8)) }
+        rejects { _ = try CaddyProxyFormatting.script(original: "", proposed: String(repeating: "x", count: 131_073)) }
         precondition(CaddyProxyApply.failure(47, token: "test").outcomeUnknown == true)
         precondition(CaddyProxyApply.failure(43, token: "test").outcomeUnknown != true)
         precondition(CaddyProxyApply.failure(42, token: "test").outcomeUnknown != true)

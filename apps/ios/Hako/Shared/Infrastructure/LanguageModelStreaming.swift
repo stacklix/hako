@@ -34,7 +34,7 @@ final class LanguageModelStreamDelegate: NSObject, URLSessionDataDelegate, @unch
         // Do not impose a short total deadline on a stream that is still delivering data.
         let session = HTTPTransport.makeSession(requestTimeout: LanguageModelTimeout.idle, delegate: delegate)
         continuation.onTermination = { _ in session.invalidateAndCancel() }
-        session.dataTask(with: request).resume()
+        session.dataTask(with: HakoHTTPUserAgent.applying(to: request)).resume()
         return .init(events: events, cancel: { session.invalidateAndCancel() })
     }
 

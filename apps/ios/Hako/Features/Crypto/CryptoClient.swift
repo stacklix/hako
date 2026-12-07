@@ -30,6 +30,7 @@ struct CryptoClient {
         return (request.httpMethod ?? "GET") + " " + (request.url?.host ?? "未知主机") + path
     }
     func json(_ request: URLRequest, secrets: [String] = [], allowEmptyResponse: Bool = false) async throws -> Any {
+        let request = HakoHTTPUserAgent.applying(to: request)
         let requestID=String(UUID().uuidString.prefix(8))
         let started=ContinuousClock.now
         let path=request.url?.path ?? "[未知接口]"

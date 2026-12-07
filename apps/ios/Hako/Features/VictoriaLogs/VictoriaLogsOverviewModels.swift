@@ -1,7 +1,7 @@
 import Foundation
 
 enum VLogsOverviewInventory: String, CaseIterable, Identifiable {
-    case groups = "服务与域名", fields = "字段", streams = "日志流"
+    case domains = "域名", services = "服务", streams = "日志流", userAgents = "UA"
     var id: Self { self }
 }
 

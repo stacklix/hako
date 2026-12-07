@@ -28,7 +28,7 @@ internal sealed record WorkshopBuildAttempt(WorkshopBuildRequest Request, string
 internal sealed class WorkshopBuilds : IAsyncDisposable
 {
     private readonly string directory;
-    private readonly Func<string, string?, CancellationToken, Task<WorkshopBuildQueue>> queue;
+    private readonly Func<string, string, string?, CancellationToken, Task<WorkshopBuildQueue>> queue;
     private readonly Func<WorkshopBuildAttempt, CancellationToken, Task<int>> execute;
     private readonly Dictionary<string, WorkshopBuildRecord> records = new();
     private readonly object gate = new();
@@ -37,7 +37,7 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
     private readonly TimeSpan interval;
     private string? recoveryError;
 
-    internal WorkshopBuilds(string directory, Func<string, string?, CancellationToken, Task<WorkshopBuildQueue>> queue,
+    internal WorkshopBuilds(string directory, Func<string, string, string?, CancellationToken, Task<WorkshopBuildQueue>> queue,
         Func<WorkshopBuildAttempt, CancellationToken, Task<int>>? execute = null, TimeSpan? interval = null)
     {
         this.directory = directory; this.queue = queue; this.execute = execute ?? ExecuteAsync;
@@ -54,7 +54,7 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
                 if (record.State == "submitting")
                 {
                     record.State = "unknown";
-                    record.Message = "Agent 在提交期间退出，请先核对 xkode 任务和提交日志；未自动重复提交。";
+                    record.Message = "Agent 在提交期间退出，请先核对外部任务和提交日志；未自动重复提交。";
                     Save(record);
                 }
                 records.Add(record.Request.Id, record);
@@ -114,10 +114,11 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
         File.Move(temporary, path, true);
     }
 
-    private static string Key(WorkshopBuildRecord record) => record.Request.BuildKey + "\n" + record.Request.Target;
+    private static string Key(WorkshopBuildRecord record) => record.Request.ThreadId + "\n" + record.Request.BuildKey + "\n" + record.Request.Target;
 
     private async Task RunAsync()
     {
+        var submissions = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
         try
         {
             while (true)
@@ -126,29 +127,40 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
                 string[] keys;
                 lock (gate) keys = recoveryError is null ? records.Values.Where(record => record.State == "pending")
                     .Select(Key).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+                foreach (var key in submissions.Where(pair => pair.Value.IsCompleted).Select(pair => pair.Key).ToArray())
+                    submissions.Remove(key);
                 foreach (var key in keys)
-                {
-                    try { await SubmitAsync(key, stopping.Token); }
-                    catch (OperationCanceledException) when (stopping.IsCancellationRequested) { throw; }
-                    catch (Exception)
-                    {
-                        // Failure to read current state never turns into an empty queue.
-                        lock (gate)
-                        {
-                          try
-                          {
-                            foreach (var record in records.Values.Where(record => record.State == "pending" &&
-                                StringComparer.OrdinalIgnoreCase.Equals(Key(record), key)))
-                            { record.Deferred = true; record.Message = "暂时无法确认构建条件，待恢复后重新检查。"; Save(record); }
-                          }
-                          catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                          { recoveryError = "无法保存构建状态，自动提交已暂停，请检查本机 workshop-builds 目录。"; }
-                        }
-                    }
-                }
+                    if (!submissions.ContainsKey(key)) submissions[key] = SubmitGuardedAsync(key, stopping.Token);
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        finally
+        {
+            // An external submission already running must finish or leave its
+            // persisted uncertain state; stopping another callback cannot erase it.
+            try { await Task.WhenAll(submissions.Values); }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task SubmitGuardedAsync(string key, CancellationToken token)
+    {
+        try { await SubmitAsync(key, token); }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            lock (gate)
+            {
+                try
+                {
+                    foreach (var record in records.Values.Where(record => record.State == "pending" &&
+                        StringComparer.OrdinalIgnoreCase.Equals(Key(record), key)))
+                    { record.Deferred = true; record.Message = "暂时无法确认本会话的执行条件，待恢复后重新检查。"; Save(record); }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { recoveryError = "无法保存延迟执行状态，自动提交已暂停，请检查本机 workshop-builds 目录。"; }
+            }
+        }
     }
 
     private async Task SubmitAsync(string key, CancellationToken token)
@@ -162,11 +174,11 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
             pending = group.Where(record => record.State == "pending").OrderBy(record => record.UpdatedAt).ToArray();
             if (pending.Length == 0) return;
             // An immediately eligible request can build from its current turn.
-            // Once deferred, wait for every turn (including the requester) to finish.
-            excluded = pending.Length == 1 && !pending[0].Deferred ? pending[0].Request.ThreadId : null;
+            // Once deferred, wait for this conversation to finish its current turn.
+            excluded = !pending[^1].Deferred ? pending[^1].Request.ThreadId : null;
         }
         var latest = pending[^1].Request;
-        var snapshot = await queue(latest.Project, excluded, token);
+        var snapshot = await queue(latest.Project, latest.ThreadId, excluded, token);
         lock (gate)
         {
             // A new request arrived while querying; coalesce it on the next pass.
@@ -177,7 +189,7 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
                 foreach (var record in pending)
                 {
                     record.Deferred = true;
-                    record.Message = $"等待同项目任务结束：执行 {snapshot.Running.Length}，排队 {snapshot.Queued.Length}，未知 {snapshot.Unknown.Length}。";
+                    record.Message = $"等待本会话任务结束：执行 {snapshot.Running.Length}，排队 {snapshot.Queued.Length}，未知 {snapshot.Unknown.Length}。";
                     Save(record);
                 }
                 return;
@@ -199,7 +211,7 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
             state = exit == 0 ? "submitted" : exit == 75 ? "pending" : exit == 76 ? "unknown" : "failed";
             message = exit == 75 ? "构建入口检查要求暂缓，保留请求并等待下一次检查。" : exit == 0
                 ? "已提交后台构建，实际任务标识和结果见提交日志。" : exit == 76
-                ? "提交结果未知，请核对日志和 xkode 队列；未自动重复提交。" : "提交入口失败，请检查日志；未自动重试。";
+                ? "提交结果未知，请核对日志和构建工具队列；未自动重复提交。" : "提交入口失败，请检查日志；未自动重试。";
         }
         finally
         {
@@ -207,7 +219,7 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
                 foreach (var record in pending)
                 {
                     record.State = state; record.Deferred = true;
-                    record.Message = message ?? "提交结果未知，请核对日志和 xkode 队列；未自动重复提交。";
+                    record.Message = message ?? "提交结果未知，请核对日志和构建工具队列；未自动重复提交。";
                     Save(record);
                 }
         }
@@ -220,9 +232,7 @@ internal sealed class WorkshopBuilds : IAsyncDisposable
         foreach (var argument in attempt.Request.Arguments) start.ArgumentList.Add(argument);
         start.Environment["HAKO_BUILD_ATTEMPT"] = Path.Combine(attempt.Directory, "request.json");
         start.Environment["HAKO_BUILD_PROFILE"] = Path.GetDirectoryName(directory);
-        start.Environment["PYTHONUTF8"] = "1";
-        start.Environment["PYTHONIOENCODING"] = "utf-8";
-        // The runner must perform its own final host/session and build-queue checks.
+        // The external runner owns tool-specific checks and build-queue coordination.
         // No shell concatenation, credentials, or change summary is passed as code.
         using var process = Process.Start(start) ?? throw new IOException("无法启动构建提交入口。");
         await using var output = File.Create(Path.Combine(attempt.Directory, "stdout.json"));

@@ -30,13 +30,14 @@ enum HTTPTransport {
 
     // Explicitly selected transports keep common redaction/logging without invoking route selection.
     static func routedData(for request: URLRequest, source: HakoLogSource = .hako, secrets: [String] = [],
-                           send: @Sendable () async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
+                           send: @Sendable (URLRequest) async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
+        let request = HakoHTTPUserAgent.applying(to: request)
         var logRequest = request
         logRequest.httpBody = nil
         return try await perform(logRequest, source: source, secrets: secrets, requestBodyBytes: request.httpBody?.count,
                                  body: { _, _ in nil }) {
             try Task.checkCancellation()
-            return try await send()
+            return try await send(request)
         }
     }
 
@@ -44,6 +45,7 @@ enum HTTPTransport {
                      source: HakoLogSource = .hako, secrets: [String] = [],
                      logBody: Bool = true, logErrorBody: Bool = false, marketUsage: MarketAPIUsage? = .shared,
                      marketGate: MarketAPIRequestGate? = .shared) async throws -> (Data, URLResponse) {
+        let request = HakoHTTPUserAgent.applying(to: request)
         try requireSupportedTransport(request)
         var preparedLogRequest = request
         if !logBody { preparedLogRequest.httpBody = nil }
@@ -86,6 +88,7 @@ enum HTTPTransport {
 
     static func download(for request: URLRequest, using session: URLSession,
                          source: HakoLogSource, secrets: [String] = []) async throws -> (URL, URLResponse) {
+        let request = HakoHTTPUserAgent.applying(to: request)
         try requireSupportedTransport(request)
         return try await perform(request, source: source, secrets: secrets, body: { file, _ in
             guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,

@@ -82,7 +82,7 @@ import Foundation
 
     private static func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         // Bypass body logging; the shared session still rejects redirects and uses the common network policy.
-        let (data, response) = try await HTTPTransport.shared.data(for: request)
+        let (data, response) = try await HTTPTransport.shared.data(for: HakoHTTPUserAgent.applying(to: request))
         guard let response = response as? HTTPURLResponse else { throw HakoBackupError(message: "备份目的地未返回有效响应。") }
         return (data, response)
     }

@@ -77,10 +77,11 @@ struct BuildCenterClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(requestID.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
+        let serviceToken = BuildServiceToken.normalized(serviceToken)
+        if let message = BuildServiceToken.validationMessage(serviceToken) {
+            throw BuildServiceSubmissionFailure(message: message)
+        }
         if !serviceToken.isEmpty {
-            guard !serviceToken.contains(where: { $0.isWhitespace || $0.isNewline }) else {
-                throw BuildServiceSubmissionFailure(message: "构建服务 Token 不能包含空白字符。")
-            }
             request.setValue("Bearer " + serviceToken, forHTTPHeaderField: "Authorization")
         }
         let data: Data

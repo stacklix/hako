@@ -584,6 +584,12 @@ struct WorkshopAgentGroup: Identifiable, Equatable, Sendable {
 }
 
 struct WorkshopExecutionPlan: Identifiable, Equatable, Sendable {
+    struct Position: Equatable, Sendable {
+        let id: String
+        let contentTop: Double
+        func top(for planID: String) -> Double? { id == planID ? contentTop : nil }
+    }
+
     let entry: WorkshopEntry
     var id: String { entry.id }
     var steps: [WorkshopPlanStep] { entry.plan ?? [] }
@@ -603,7 +609,10 @@ struct WorkshopExecutionPlan: Identifiable, Equatable, Sendable {
 
     static func active(in entries: [WorkshopEntry], operation: WorkshopOperation?) -> Self? {
         guard operation?.active == true, let turn = operation?.turnId,
-              !entries.contains(where: { $0.turn?.id == turn && ["completed", "failed", "interrupted"].contains($0.turn?.state ?? "") }),
+              // History decorates individual messages with cached turn snapshots.
+              // A Steer refresh must not let those snapshots finish a live task.
+              !entries.contains(where: { $0.kind == "turn" && $0.turn?.id == turn &&
+                  ["completed", "failed", "interrupted"].contains($0.turn?.state ?? "") }),
               let entry = entries.last(where: { $0.kind == "plan" && $0.turnId == turn && $0.plan != nil }),
               entry.plan?.isEmpty == false else { return nil }
         return Self(entry: entry)

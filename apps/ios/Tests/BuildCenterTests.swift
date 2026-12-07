@@ -117,7 +117,23 @@ private final class BuildCenterMockProtocol: URLProtocol {
         }
         _ = try await client.submit(app, summary: "改进构建界面", requestID: submitID, connection: submitConnection,
                                     serviceToken: "fixture-build-service-token")
+        for token in ["fixture-build-service-token", " \tfixture-build-service-token\r\n", "\u{00A0}fixture-build-service-token\u{3000}"] {
+            precondition(BuildServiceToken.normalized(token) == "fixture-build-service-token")
+            precondition(BuildServiceToken.validationMessage(token) == nil, "Pasted surrounding whitespace must not disable saving a valid Token")
+            _ = try await client.submit(app, summary: "改进构建界面", requestID: submitID, connection: submitConnection, serviceToken: token)
+        }
+        precondition(BuildServiceToken.normalized(" \r\n\t").isEmpty && BuildServiceToken.validationMessage("") == nil,
+                     "Clearing a saved Token must remain possible")
         BuildCenterMockProtocol.handler = { _ in preconditionFailure("Invalid build submission made a network request") }
+        for token in ["fixture token", "fixture\ntoken", "fixture\ttoken", "fixture\u{3000}token"] {
+            precondition(BuildServiceToken.validationMessage(token) != nil, "Invalid Token must have a visible validation reason")
+            do {
+                _ = try await client.submit(app, summary: "摘要", requestID: submitID, connection: submitConnection, serviceToken: token)
+                preconditionFailure("Sent a Token with internal whitespace")
+            } catch let error as BuildServiceSubmissionFailure {
+                precondition(error.message == BuildServiceToken.validationMessage(token))
+            }
+        }
         for summary in ["", " \n", String(repeating: "字", count: 301)] {
             do { _ = try await client.submit(app, summary: summary, requestID: submitID, connection: submitConnection); preconditionFailure("Accepted invalid summary") }
             catch is BuildServiceSubmissionFailure {}

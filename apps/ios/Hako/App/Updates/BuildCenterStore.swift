@@ -9,7 +9,8 @@ import Foundation
         return value
     }
     static func save(_ token: String, for endpoint: URL) throws {
-        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = BuildServiceToken.normalized(token)
+        if let message = BuildServiceToken.validationMessage(token) { throw HakoError(message: message) }
         if token.isEmpty { try storage.delete(account: endpoint.absoluteString) }
         else { try storage.save(Data(token.utf8), account: endpoint.absoluteString, accessibility: .afterFirstUnlock) }
     }

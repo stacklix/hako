@@ -113,6 +113,22 @@ import Foundation
         let operation = WorkshopOperation(id: "o", applicationId: "a", threadId: "t", turnId: "round", state: "running", message: nil, startedAt: 100)
         let plan = WorkshopExecutionPlan.active(in: [entry], operation: operation)
         precondition(plan?.completedCount == 1 && plan?.summary == "测试")
+        let position = WorkshopExecutionPlan.Position(id: entry.id, contentTop: 160)
+        precondition(WorkshopExecutionPlan.shouldFloat(cardTop: position.top(for: entry.id), visibleTop: 161,
+            cardIndex: 1, firstVisibleIndex: 1, cardVisible: true),
+            "Compare the visible edge and plan anchor in the same scroll-content coordinates")
+        precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: position.top(for: "next-plan"), visibleTop: 161,
+            cardIndex: 1, firstVisibleIndex: 1, cardVisible: true),
+            "A previous plan's geometry cannot pin the latest plan before its position is measured")
+        // A lazy row need not produce another measurement when revisited.
+        // Moving the viewport must still pin/unpin the same retained anchor.
+        for _ in 0..<3 {
+            for (top, floats) in [(159.0, false), (160.0, true), (320.0, true), (159.0, false)] {
+                precondition(WorkshopExecutionPlan.shouldFloat(cardTop: position.top(for: entry.id), visibleTop: top,
+                    cardIndex: 1, firstVisibleIndex: 1, cardVisible: true) == floats,
+                    "Each repeated scroll past the same plan must update floating without a new row measurement")
+            }
+        }
         precondition(WorkshopExecutionPlan.shouldFloat(cardTop: 99, visibleTop: 100, cardIndex: 1,
             firstVisibleIndex: 1, cardVisible: true), "A partially visible plan must float as soon as its header is covered")
         precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: 101, visibleTop: 100, cardIndex: 1,
@@ -132,6 +148,28 @@ import Foundation
         precondition(!WorkshopExecutionPlan.shouldFloat(cardTop: nil, visibleTop: nil, cardIndex: 1,
             firstVisibleIndex: nil, cardVisible: false), "An unmeasured plan must not create a floating summary")
         precondition(WorkshopExecutionPlan.active(in: [entry], operation: nil) == nil)
+        var updated = entry; updated.plan = [WorkshopPlanStep(step: "最终检查", status: "inProgress")]
+        precondition(WorkshopExecutionPlan.active(in: [entry, updated], operation: operation)?.summary == "最终检查",
+            "Only the current turn's latest execution plan participates in floating")
+        let steered = WorkshopEntry(kind: "followup", id: "steer", text: "补充要求", role: "user", state: "steered", truncated: false)
+        let canonicalSteer = WorkshopEntry(kind: "item", id: steered.id, text: steered.text, role: "user", state: "completed",
+            truncated: false, turnId: "round", turn: WorkshopTurn(id: "round", state: "inProgress", startedAt: 100, completedAt: nil, durationMs: nil))
+        for status in ["completed", "failed", "interrupted"] {
+            let historySnapshot = WorkshopEntry(kind: "item", id: "old-message", text: "先前的消息", role: "assistant", state: "completed",
+                truncated: false, turnId: "round", turn: WorkshopTurn(id: "round", state: status, startedAt: 100, completedAt: 150, durationMs: nil))
+            for input in [steered, canonicalSteer] {
+                precondition(WorkshopExecutionPlan.active(in: [entry, historySnapshot, input], operation: operation)?.id == entry.id,
+                    "Steer acknowledgement and canonical history must preserve the running turn's plan despite cached message turn snapshots")
+                precondition(WorkshopExecutionPlan.active(in: [entry, historySnapshot, input, updated], operation: operation)?.summary == "最终检查",
+                    "A same-turn plan update after Steer must replace its previous summary")
+            }
+        }
+        for state in ["completed", "failed", "interrupted", "cancelled", "unknown"] {
+            let ended = WorkshopOperation(id: operation.id, applicationId: "a", threadId: "t", turnId: "round",
+                state: state, message: nil, startedAt: 100)
+            precondition(WorkshopExecutionPlan.active(in: [entry, steered], operation: ended) == nil,
+                "An old Steer receipt must not keep a terminal or uncertain operation floating")
+        }
         var next = entry; next.turnId = "another"
         precondition(WorkshopExecutionPlan.active(in: [next], operation: operation) == nil, "Prior-turn plans cannot float in a new round")
         var empty = entry; empty.plan = []
@@ -139,6 +177,8 @@ import Foundation
         let terminal = WorkshopEntry(kind: "turn", id: "turn-round", text: "", role: "", state: "", truncated: false, turnId: "round",
             turn: WorkshopTurn(id: "round", state: "completed", startedAt: 100, completedAt: 200, durationMs: nil))
         precondition(WorkshopExecutionPlan.active(in: [entry, terminal], operation: operation) == nil, "A completed native turn hides its floating plan before polling catches up")
+        precondition(WorkshopExecutionPlan.active(in: [entry, steered, terminal, canonicalSteer], operation: operation) == nil,
+            "A late Steer acknowledgement cannot revive a genuinely completed native turn")
         let restored = try JSONDecoder().decode(WorkshopEntry.self, from: JSONEncoder().encode(entry))
         precondition(restored == entry)
     }

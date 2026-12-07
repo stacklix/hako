@@ -118,7 +118,7 @@ final class ArcaneSocketTerminal: ArcaneTerminalChannel, @unchecked Sendable {
     private let socket: URLSessionWebSocketTask
     deinit { socket.cancel(with: .goingAway, reason: nil) }
     init(client: ArcaneClient, environment: String, container: String, shell: String = "/bin/sh", columns: Int = 80, rows: Int = 24) throws {
-        socket = client.session.webSocketTask(with: try Self.request(client.connection, environment: environment, container: container, shell: shell, columns: columns, rows: rows))
+        socket = client.session.webSocketTask(with: HakoHTTPUserAgent.applying(to: try Self.request(client.connection, environment: environment, container: container, shell: shell, columns: columns, rows: rows)))
         socket.maximumMessageSize = 1_048_576
     }
     static func request(_ connection: ArcaneConnection, environment: String, container: String, shell: String, columns: Int, rows: Int) throws -> URLRequest {

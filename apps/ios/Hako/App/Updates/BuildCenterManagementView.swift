@@ -116,7 +116,7 @@ struct BuildCenterConnectionEditor: View {
     }
     var body: some View {
         SettingsSheet(title: "构建服务", hasChanges: draft != original || serviceToken != savedToken,
-                      saveEnabled: (draft.isEmpty || draft.isConfigured) && credentialError == nil && !serviceToken.contains(where: { $0.isWhitespace || $0.isNewline }), onSave: save) {
+                      saveEnabled: (draft.isEmpty || draft.isConfigured) && credentialError == nil && BuildServiceToken.validationMessage(serviceToken) == nil, onSave: save) {
             Form {
                 Section("服务连接") {
                     HakoFormTextInput(title: "显示名称", placeholder: "填写便于识别的服务名称", text: $draft.name)
@@ -132,6 +132,9 @@ struct BuildCenterConnectionEditor: View {
                         get: { draft.triggerURL ?? "" }, set: { draft.triggerURL = $0.isEmpty ? nil : $0 }), keyboard: .URL)
                     HakoFormTextInput(title: "构建服务 Token", placeholder: "填写构建服务提供的 Token", text: $serviceToken, secure: true)
                         .disabled(draft.buildTriggerURL == nil)
+                    if let message = BuildServiceToken.validationMessage(serviceToken) {
+                        Text(message).font(.footnote).foregroundStyle(.red).buildCenterFullRow()
+                    }
                 } header: { Text("发起构建") } footer: {
                     Text("所有应用共用此地址，提交时自动携带当前应用的 Bundle ID 和变更摘要。Token 安全保存，仅发送到此触发地址，由构建服务校验。触发地址留空时仍可查询历史。")
                 }

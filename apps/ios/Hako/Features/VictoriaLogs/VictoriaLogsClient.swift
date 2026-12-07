@@ -63,11 +63,15 @@ struct VLogsOperation: Sendable {
         if authentication == "basic" { request.setValue("Basic " + Data((username + ":" + password).utf8).base64EncodedString(), forHTTPHeaderField: "Authorization") }
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/stream+json", forHTTPHeaderField: "Accept")
-        var form = URLComponents()
-        form.queryItems = parameters.merging(["allow_partial_response": "0"], uniquingKeysWith: { _, mandatory in mandatory })
-            .sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        // URLComponents allows literal '+', while form encoding interprets it as a space.
-        request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
+        // Encode form components, not URL query components: literal semicolons
+        // are invalid in Go's form parser, and '+' would be decoded as a space.
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let form = parameters.merging(["allow_partial_response": "0"], uniquingKeysWith: { _, mandatory in mandatory })
+            .sorted { $0.key < $1.key }.map {
+                $0.key.addingPercentEncoding(withAllowedCharacters: allowed)! + "="
+                    + $0.value.addingPercentEncoding(withAllowedCharacters: allowed)!
+            }.joined(separator: "&")
+        request.httpBody = Data(form.utf8)
         return request
     }
     func rows(query: String, window: VLogsWindow?, limit: Int, offset: Int = 0) async throws -> [[String: String]] {

@@ -2,11 +2,12 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum SheetRoute: String, Identifiable {
-        case server, scanner, applications, github, languageModel, cloud, dataBackup, agents, webhooks, tokens, routeTokens, storage
+        case server, scanner, applications, github, languageModel, cloud, dataBackup, agents, webhooks, tokens, routeTokens, storage, userAgent
         var id: String { rawValue }
     }
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(HakoAppearance.storageKey) private var appearance = HakoAppearance.system
+    @AppStorage(HakoHTTPUserAgent.storageKey, store: HakoHTTPUserAgent.defaults) private var userAgentRules = Data()
     @ObservedObject private var network = AppNetworkService.shared
     @State private var sheet: SheetRoute?
     @State private var isVisible = false
@@ -91,6 +92,16 @@ struct SettingsView: View {
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
             Section("网络配置") {
+                Button { sheet = .userAgent } label: {
+                    HStack(spacing: 12) {
+                        LabeledContent("User-Agent", value: userAgentRules.isEmpty ? "默认" : "已配置")
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }.hakoFormRow()
                 LabeledContent("网络检测", value: network.isLocal ? "当前在局域网" : "当前在外网或未识别 Wi-Fi")
                 NavigationLink { TrustedWiFiSettingsView() } label: {
                     LabeledContent("可信 Wi-Fi 登记", value: network.currentSSID ?? "Wi-Fi 与网络环境")
@@ -156,6 +167,7 @@ struct SettingsView: View {
                 case .applications: ConsoleApplicationsView()
                 case .github: GitHubSettingsSheet()
                 case .languageModel: LanguageModelSettingsSheet()
+                case .userAgent: UserAgentSettingsView()
                 case .tokens: HakoTokensView()
                 case .routeTokens: HakoRouteTokensView()
                 case .storage: HakoStorageView()

@@ -42,7 +42,7 @@ import Combine
                     creating = false
                     guard generation == ticket else { await end(client, id: lease.id); cleaning = false; return }
                     sessionID = lease.id
-                    let socket = client.session.webSocketTask(with: lease.url)
+                    let socket = client.session.webSocketTask(with: HakoHTTPUserAgent.applying(to: URLRequest(url: lease.url)))
                     socket.maximumMessageSize = 1_048_576
                     self.socket = socket; socket.resume()
                     deadline = Task {

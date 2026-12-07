@@ -92,7 +92,7 @@ final class HakoShareWorkshopClient {
         guard var parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
         request.url = parts.url
-        let socket = session.webSocketTask(with: request)
+        let socket = session.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
         socket.maximumMessageSize = 2_097_152
         socket.resume()
         do {
@@ -154,7 +154,7 @@ final class HakoShareWorkshopClient {
         request.httpMethod = "PUT"
         request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         request.setValue(hash, forHTTPHeaderField: "X-Content-SHA256")
-        let (data, response) = try await session.upload(for: request, from: image.data)
+        let (data, response) = try await session.upload(for: HakoHTTPUserAgent.applying(to: request), from: image.data)
         struct Receipt: Decodable { let id: String; let total: Int; let sha256: String }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw HakoShareError("图片上传未成功，请检查电脑连接和工坊认证配置。")

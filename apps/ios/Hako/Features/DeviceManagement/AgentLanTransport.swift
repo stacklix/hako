@@ -124,7 +124,7 @@ struct AgentLanDescriptor: Decodable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["version": 1, "payload": combined.base64EncodedString()])
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: HakoHTTPUserAgent.applying(to: request))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         var body = Data()
         for try await byte in bytes {

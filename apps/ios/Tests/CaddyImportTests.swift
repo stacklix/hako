@@ -99,6 +99,11 @@ import Foundation
         precondition(plan.configuration.sites[0].rules[1].upstream.scheme == "https")
         precondition(plan.document.source == source, "Conflict baseline must remain the exact original file")
         let proposed = try plan.proposed
+        let importPreview = try CaddyProxyPreparedPreview(document: plan.document, configuration: plan.configuration,
+            formattedOriginal: "", formattedProposed: CaddyProxyDocument.managed(plan.configuration))
+        precondition(importPreview.hasChanges && importPreview.baseline == source)
+        precondition(importPreview.proposed.contains(retained), "Formatting preserves handwritten blocks byte for byte")
+        precondition(importPreview.content(scope: .full, difference: false) == importPreview.proposed)
         precondition(!proposed.contains("fixture-secret"), "Imported paths must not retain token credentials")
         precondition(proposed.contains(retained), "Unsupported blocks must retain original CRLF and quoted content")
         precondition(proposed.components(separatedBy: "(access_log)").count == 2, "No duplicate log snippets")

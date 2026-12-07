@@ -152,7 +152,7 @@ public sealed class AgentRuntime : IAsyncDisposable
                     return CommandReply.Failure(3, "instance_unavailable", "请先启动本机 Agent；未把离线状态当作空队列。");
                 if (request.Command == "workshop queue")
                     return CommandReply.Success(await Workshop.Dispatcher.ReadBuildQueueAsync(request.Options["project"],
-                        request.Options.GetValueOrDefault("thread"), token));
+                        request.Options["thread"], request.Options.ContainsKey("include-current") ? null : request.Options["thread"], token));
                 if (request.Command == "workshop builds") return CommandReply.Success(workshopBuilds.Status(request.Options.GetValueOrDefault("id")));
                 var file = new FileInfo(request.Options["request"]);
                 if (file.Length > 32 * 1024) throw new ArgumentException("构建请求文件过大。");

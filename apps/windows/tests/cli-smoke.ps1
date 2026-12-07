@@ -117,6 +117,31 @@ function Invoke-HakoCheck {
 }
 
 try {
+    # Exercise raw stdin/stdout on the published WinExe without an Agent instance.
+    foreach ($trim in @($false, $true)) {
+        $start = [Diagnostics.ProcessStartInfo]::new($executablePath)
+        $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+        $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+        $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+        $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $start.ArgumentList.Add('pbcopy')
+        $start.ArgumentList.Add('--data-dir'); $start.ArgumentList.Add($profileDirectory)
+        if ($trim) { $start.ArgumentList.Add('--trim') }
+        $copy = [Diagnostics.Process]::Start($start)
+        try {
+            $output = $copy.StandardOutput.ReadToEndAsync()
+            $errors = $copy.StandardError.ReadToEndAsync()
+            $copy.StandardInput.Write("  clipboard-test 中文`r`n"); $copy.StandardInput.Close()
+            if (!$copy.WaitForExit(15000)) { $copy.Kill($true); throw 'pbcopy did not exit after EOF.' }
+            $text = if ($trim) { 'clipboard-test 中文' } else { "  clipboard-test 中文`r`n" }
+            $expected = [string][char]27 + ']52;c;' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)) + [char]7
+            if ($copy.ExitCode -ne 0 -or $output.GetAwaiter().GetResult() -cne $expected -or $errors.GetAwaiter().GetResult()) {
+                throw 'Published pbcopy emitted invalid framing or unexpected output.'
+            }
+        } finally { $copy.Dispose() }
+    }
+    if (Test-Path -LiteralPath $profileDirectory) { throw 'pbcopy created Agent settings or started a local instance.' }
     foreach ($helpArgs in @(@('help'), @('--help'), @('-h'), @('help','key'), @('config','set','--help'))) {
         $helpText = Invoke-HakoCheck -Arguments $helpArgs -Text
         if ($helpText -notmatch 'Kage Windows Agent') { throw 'Help did not reach stdout.' }

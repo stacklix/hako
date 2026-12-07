@@ -39,7 +39,7 @@ import UIKit
     }
     private func makeClient(_ id: UUID) -> GoogleDriveClient {
         GoogleDriveClient(send: { request in
-            let (data, response) = try await HTTPTransport.shared.data(for: request)
+            let (data, response) = try await HTTPTransport.shared.data(for: HakoHTTPUserAgent.applying(to: request))
             guard let response = response as? HTTPURLResponse else { throw GoogleDriveError(message: "Google Drive 未返回有效响应。") }
             return (data, response)
         }, read: { try Self.readCredential(id) }, save: {

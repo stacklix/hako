@@ -41,6 +41,10 @@ struct HakoPinnedPage {}
 @MainActor enum WorkshopNotificationContributor {
     static func registerNotifications(in registry: ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) { registry.calls.append("workshop") }
 }
+@MainActor enum WorkshopShareContributor {
+    static func routes() -> [HakoShareRoute] { [] }
+    static func importImages() async { }
+}
 @MainActor enum WorkshopPinContributor { static func register(in registry: HakoPinRegistry) { registry.calls.append("workshop") } }
 @MainActor enum ArcanePinContributor { static func register(in registry: HakoPinRegistry) { registry.calls.append("arcane") } }
 @MainActor enum InvestmentShortcutContributor { static func registerShortcuts(in registry: HakoShortcutRegistry) { registry.calls.append("investment") } }

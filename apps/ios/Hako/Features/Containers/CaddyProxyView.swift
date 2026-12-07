@@ -551,6 +551,7 @@ private struct CaddyProxyAppIDInput: View {
 struct CaddyProxyPreview: View {
     private enum Mode: String, CaseIterable { case preview = "配置预览", difference = "变更对比" }
     @ObservedObject var data: CaddyProxyData
+    var prepare: () async -> Void
     var apply: () -> Void
     @State private var mode = Mode.preview
     @State private var scope = CaddyProxyDocument.PreviewScope.managed
@@ -558,18 +559,15 @@ struct CaddyProxyPreview: View {
     @ScaledMetric(relativeTo: .caption) private var lineSignWidth: CGFloat = 12
 
     private var content: String {
-        guard let document = data.document else { return "配置尚未读取。" }
-        do {
-            let next = try document.preview(data.configuration, scope: scope)
-            if mode == .difference {
-                let previous = document.original(scope: scope)
-                return CaddyProxyDiff.text(old: previous, new: next)
-            }
-            return next
-        } catch { return (error as? CaddyProxyError)?.message ?? "无法生成配置预览。" }
+        if data.formatting { return "正在使用目标 Caddy 格式化…" }
+        if let error = data.previewError { return error }
+        guard data.previewReady, let preview = data.preparedPreview else { return "请生成目标 Caddy 的格式化预览。" }
+        return preview.content(scope: scope, difference: mode == .difference)
     }
     private var lines: [CaddyProxyDiff.Line] { CaddyProxyDiff.displayLines(content, diff: mode == .difference) }
     private var caption: String {
+        if data.formatting { return "正在格式化" }
+        if !data.previewReady { return "尚未生成预览" }
         guard mode == .difference else { return scope == .managed ? "Hako 管理区域" : "完整 Caddyfile" }
         let added = lines.filter { $0.kind == .added }.count
         let removed = lines.filter { $0.kind == .removed }.count
@@ -579,6 +577,10 @@ struct CaddyProxyPreview: View {
     var body: some View {
         SettingsSheet(title: "Caddyfile") {
             VStack(spacing: 14) {
+                if data.formatting { ProgressView("正在使用目标 Caddy 格式化…") }
+                if !data.formatting && !data.previewReady {
+                    Button("重新生成预览") { Task { await prepare() } }.buttonStyle(HakoActionButtonStyle(primary: false))
+                }
                 Picker("查看方式", selection: $mode) {
                     ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
@@ -622,12 +624,13 @@ struct CaddyProxyPreview: View {
                     }
                 }
                 Button("校验并应用", action: apply).buttonStyle(HakoActionButtonStyle()).disabled(!data.canApply)
-                if data.editable && !data.dirty {
-                    Text("未修改规则，无需应用。保存时由 Caddy 自动格式化。")
+                if data.previewReady && data.preparedPreview?.hasChanges == false {
+                    Text("无配置变更，无需应用。预览已由目标 Caddy 格式化。")
                         .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding().background(Color(uiColor: .systemGroupedBackground))
+            .task { await prepare() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

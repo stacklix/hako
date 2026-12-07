@@ -18,11 +18,13 @@ public static class CliConsole
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool WriteConsoleW(IntPtr handle, string text, uint length, out uint written, IntPtr reserved);
     public static void Initialize()
     {
-        var output = GetStdHandle(-11); var error = GetStdHandle(-12);
+        var input = GetStdHandle(-10); var output = GetStdHandle(-11); var error = GetStdHandle(-12);
+        bool inputValid = input != IntPtr.Zero && input != new IntPtr(-1) && GetFileType(input) != 0;
         bool errorValid = error != IntPtr.Zero && error != new IntPtr(-1) && GetFileType(error) != 0;
         if (output == IntPtr.Zero || output == new IntPtr(-1) || GetFileType(output) == 0)
         {
             _ = AttachConsole(uint.MaxValue);
+            if (inputValid) SetStdHandle(-10, input);
             if (errorValid) SetStdHandle(-12, error);
         }
     }

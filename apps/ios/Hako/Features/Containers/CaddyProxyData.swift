@@ -5,6 +5,10 @@ import Combine
     @Published private(set) var available = false
     @Published private(set) var loading = false
     @Published private(set) var applying = false
+    @Published private(set) var formatting = false
+    @Published private(set) var previewError: String?
+    @Published private(set) var preparedPreview: CaddyProxyPreparedPreview?
+    private var preparedScope: String?
     @Published private(set) var error: String?
     @Published private(set) var message: String?
     @Published private(set) var uncertain = false
@@ -17,7 +21,7 @@ import Combine
     @Published private(set) var savingDraft = false
     @Published private(set) var pendingRouteUpdate: HakoRouteTokenVault.Pending?
     @Published private(set) var routeStorageError: String?
-    @Published var configuration = CaddyProxyConfiguration() { didSet { scheduleDraftSave() } }
+    @Published var configuration = CaddyProxyConfiguration() { didSet { preparedPreview = nil; scheduleDraftSave() } }
     private var context: String?
     private var projectID: String?
     private var workingDirectory: String?
@@ -28,8 +32,12 @@ import Combine
     private let routeTokens: HakoRouteTokenVault
     init(routeTokens: HakoRouteTokenVault = HakoRouteTokens.shared) { self.routeTokens = routeTokens }
     var dirty: Bool { pendingImport || (document.map { configuration != $0.configuration } ?? false) }
-    var editable: Bool { document != nil && !loading && !applying && !uncertain && !draftReadFailed && pendingRouteUpdate == nil && routeStorageError == nil }
-    var canApply: Bool { editable && dirty && !draftConflict && !savingDraft }
+    var editable: Bool { document != nil && !loading && !applying && !formatting && !uncertain && !draftReadFailed && pendingRouteUpdate == nil && routeStorageError == nil }
+    var previewReady: Bool {
+        guard let document, let preparedPreview else { return false }
+        return preparedScope == context && preparedPreview.matches(document: document, configuration: configuration)
+    }
+    var canApply: Bool { editable && dirty && !draftConflict && !savingDraft && previewReady && preparedPreview?.hasChanges == true }
     var canRecoverRouteUpdate: Bool {
         guard let pendingRouteUpdate, let context, document != nil, projectID != nil, workingDirectory != nil else { return false }
         return pendingRouteUpdate.scope == context && !loading && !applying && routeStorageError == nil
@@ -108,10 +116,11 @@ import Combine
 
     func load(client: ArcaneClient, agent: String, details: ArcaneContainerDetails, discard: Bool = false, importExisting: Bool = false) async {
         let scope = Self.scope(connection: client.connection.id + "\u{1e}" + client.connection.address, agent: agent, details: details)
-        guard !applying else { return }
+        guard !applying && !formatting else { return }
         refreshRouteState()
         if context == scope && !discard && (dirty || uncertain) { return }
         let current = UUID(); ticket = current
+        preparedPreview = nil; previewError = nil
         loading = true
         if context != scope {
             document = nil; available = false; configuration = .init(); context = scope; uncertain = false; importPlan = nil; pendingImport = false
@@ -193,6 +202,50 @@ import Combine
         }
     }
 
+    func preparePreview(store: ArcaneStore, agent: String, details: ArcaneContainerDetails) async {
+        guard editable, let document, let context else { return }
+        formatting = true; preparedPreview = nil; previewError = nil
+        let snapshot = configuration
+        defer { formatting = false }
+        do {
+            let proposed = try CaddyProxyDocument(source: document.preview(snapshot, scope: .full))
+            let client = try store.client()
+            guard context == Self.scope(connection: client.connection.id + "\u{1e}" + client.connection.address, agent: agent, details: details) else {
+                throw CaddyProxyError("连接、Agent 或容器已改变，请重新读取。")
+            }
+            let lease = try store.beginTerminalSession()
+            defer { store.endTerminalSession(lease) }
+            let current = try await HTTPTransport.metadataOnly.withValue(true) { try await client.details(agent, id: details.id) }
+            guard Self.scope(connection: client.connection.id + "\u{1e}" + client.connection.address, agent: agent, details: current) == context,
+                  current.state?.status == "running", current.state?.running != false else {
+                throw CaddyProxyError("容器身份或运行状态已改变，请刷新后重新生成预览。")
+            }
+            let command = try CaddyProxyFormatting.script(original: document.original(scope: .managed), proposed: proposed.original(scope: .managed))
+            let output = CaddyProxyFormattingOutput()
+            let code = try await HTTPTransport.metadataOnly.withValue(true) {
+                let channel = try ArcaneSocketTerminal(client: client, environment: agent, container: current.id)
+                return try await ArcaneCommandExecutor.run(channel: channel, command: command, maxScriptBytes: 900_000) {
+                    await output.append($0)
+                }
+            }
+            guard code == 0 else {
+                throw CaddyProxyError(code == 42 ? "目标 Caddy 格式化失败，请检查配置语法后重试。" : "无法生成格式化预览，请检查 Caddy 运行状态、配置大小和临时目录权限。")
+            }
+            try Task.checkCancellation()
+            let formatted = try CaddyProxyFormatting.decode(await output.result())
+            let preview = try CaddyProxyPreparedPreview(document: document, configuration: snapshot,
+                formattedOriginal: formatted.original, formattedProposed: formatted.proposed)
+            guard self.context == context, self.document?.source == document.source, configuration == snapshot else {
+                throw CaddyProxyError("预览期间配置已变化，请重新生成预览。")
+            }
+            preparedScope = context; preparedPreview = preview
+        } catch is CancellationError { }
+        catch {
+            // Terminal output may contain credentials; never publish raw diagnostics.
+            previewError = (error as? CaddyProxyError)?.message ?? "无法取得目标 Caddy 的格式化结果，请检查连接后重试。"
+        }
+    }
+
     private static func baselineDocument(_ source: String) throws -> CaddyProxyDocument {
         if let document = try? CaddyProxyDocument(source: source) { return document }
         return try CaddyFileImporter.plan(source: source).document
@@ -216,8 +269,11 @@ import Combine
                 guard try CaddyRouteTokenPlan.tokens(expected) == pending.tokens else { throw HakoRouteTokenError.record }
                 guard try CaddyRouteTokenPlan.definitions(expected) == pending.applications else { throw HakoRouteTokenError.record }
             } else {
-                proposed = try document.generated(configuration)
-                expected = configuration
+                guard previewReady, let preview = preparedPreview else {
+                    throw CaddyProxyError("请先生成并核对目标 Caddy 的格式化预览。")
+                }
+                proposed = preview.proposed
+                expected = preview.configuration
                 let tokens = try CaddyRouteTokenPlan.prepared(configuration: configuration, vault: routeTokens)
                 operation = try routeTokens.prepare(scope: context, baseline: document.source, proposed: proposed, tokens: tokens,
                     applications: CaddyRouteTokenPlan.definitions(configuration))
@@ -270,12 +326,12 @@ import Combine
                     provenUnwritten = !failure.outcomeUnknown
                     throw failure
                 }
-                // fmt is performed by the target Caddy binary. Read the exact
-                // saved file rather than retaining the pre-format candidate.
+                // The confirmed formatted preview is written verbatim. Verify
+                // exact bytes as well as the configuration after reload.
                 let saved: ArcaneWorkspaceContent
                 do { saved = try await client.workspaceFile(agent, project: projectID, path: "Caddyfile") }
                 catch { throw ArcaneFailure(message: "配置已写入并重载，但无法重新读取格式化后的文件。请重新读取核对，勿重复应用。", outcomeUnknown: true) }
-                guard let content = saved.content,
+                guard let content = saved.content, content == candidate,
                       let parsed = try? CaddyProxyDocument(source: content),
                       try CaddyProxyDocument.sameConfiguration(parsed.configuration, expected) else {
                     throw ArcaneFailure(message: "配置已写入并重载，但重新读取的文件与本次规则不一致。请核对文件，勿重复应用。", outcomeUnknown: true)

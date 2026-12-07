@@ -9,6 +9,7 @@ import WebKit
     private let hostname: String
     private var terminalURL: URL?
     private var awaitingLogin = false
+    private var userAgentObserver: NSObjectProtocol?
     @Published var webLoginPayload: String?
     @Published private(set) var opened = false
     @Published private(set) var loading = false
@@ -27,6 +28,13 @@ import WebKit
         webView.isOpaque = false
         webView.backgroundColor = .black
         webView.scrollView.keyboardDismissMode = .interactive
+        userAgentObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+            object: HakoHTTPUserAgent.defaults, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let url = self.webView.url ?? self.terminalURL else { return }
+                    HakoHTTPUserAgent.apply(to: self.webView, mainRequest: URLRequest(url: url))
+                }
+            }
     }
 
     func connect(username: String) {
@@ -54,10 +62,13 @@ import WebKit
     private func load(_ url: URL) {
         error = nil
         loading = true
-        webView.load(URLRequest(url: url))
+        let request = URLRequest(url: url)
+        HakoHTTPUserAgent.apply(to: webView, mainRequest: request)
+        webView.load(request)
     }
 
     func shutdown() {
+        if let userAgentObserver { NotificationCenter.default.removeObserver(userAgentObserver); self.userAgentObserver = nil }
         awaitingLogin = false
         webView.stopLoading()
         // Navigating away destroys the page's WASM runtime and terminal connection.
@@ -68,6 +79,9 @@ import WebKit
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.targetFrame?.isMainFrame != false {
+            HakoHTTPUserAgent.apply(to: webView, mainRequest: navigationAction.request)
+        }
         if let url = navigationAction.request.url, url.scheme == "hako" {
             // Only the configured Hako authorization page may open its own v3 request.
             if navigationAction.navigationType == .linkActivated, navigationAction.sourceFrame.isMainFrame,

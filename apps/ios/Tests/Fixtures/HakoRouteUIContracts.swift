@@ -42,6 +42,7 @@ extension View {
 }
 
 @MainActor final class ArcaneStore: ObservableObject {
+    var fileSaveBlockReason: String?
     var environments: [ArcaneEnvironment] = []
     func client() throws -> ArcaneClient { fatalError() }
     func beginTerminalSession() throws -> UUID { UUID() }
@@ -94,7 +95,9 @@ struct MihomoConfiguration { var connections: [MihomoConnection] = []; var appea
 @MainActor final class VLogsStore: ObservableObject {
     var configuration = VLogsConfiguration()
     var connection: VLogsConnection?; var configurationError: String?
-    func preferences(range: VLogsRange, pageSize: Int) throws { }
+    var grouping: VLogsGrouping { configuration.grouping ?? VLogsGrouping() }
+    var sources: [VLogsFacet] = []
+    func preferences(range: VLogsRange, pageSize: Int, grouping: VLogsGrouping) throws { }
     func load() { }
     func save(_ value: VLogsConnection) throws { }
     static func client(_ value: VLogsConnection) throws -> VLogsClient { fatalError() }

@@ -13,7 +13,7 @@ enum HakoHTTPLineStream {
     static func read(_ request: URLRequest, session: URLSession,
                      receive: @escaping @Sendable (String) async throws -> Void) async throws {
         #if !os(Linux) && !os(Windows)
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: HakoHTTPUserAgent.applying(to: request))
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0

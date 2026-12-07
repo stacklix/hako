@@ -128,6 +128,14 @@ struct HakoNativeTerminal<Session: HakoNativeTerminalData>: UIViewRepresentable 
             guard data.display.isAttached(self), view === source else { return }
             data.resize(columns: newCols, rows: newRows)
         }
+        func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
+            guard active, data.connected, data.display.isAttached(self), view === source,
+                  source.window?.isKeyWindow == true,
+                  source.window?.windowScene?.activationState == .foregroundActive,
+                  let text = String(data: content, encoding: .utf8) else { return }
+            HakoClipboard.copy(text, localOnly: true)
+        }
+        func clipboardRead(source: SwiftTerm.TerminalView) -> Data? { nil }
         func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) { }
         func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) { }
         func scrolled(source: SwiftTerm.TerminalView, position: Double) { }

@@ -23,7 +23,7 @@ struct FRPHTTPRoute: Sendable {
         guard try await access.connectionID() == id else {
             throw FRPHTTPUnavailable(message: "FRP 连接已变更，请刷新后重试。")
         }
-        let response = try await access.data(for: request, connectionID: id, secrets: secrets)
+        let response = try await access.data(for: HakoHTTPUserAgent.applying(to: request), connectionID: id, secrets: secrets)
         // After dispatch, a lost identity is no longer a proven pre-send failure.
         // A child write must retain its uncertain-outcome handling.
         do {

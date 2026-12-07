@@ -311,7 +311,9 @@ struct ArcaneContainerView: View {
         .sheet(isPresented: $caddyPreviewing, onDismiss: {
             if applyCaddyAfterPreview { applyCaddyAfterPreview = false; confirmingCaddyApply = true }
         }) {
-            CaddyProxyPreview(data: caddy) { applyCaddyAfterPreview = true; caddyPreviewing = false }
+            CaddyProxyPreview(data: caddy, prepare: {
+                if let details { await caddy.preparePreview(store: store, agent: environment.id, details: details) }
+            }) { applyCaddyAfterPreview = true; caddyPreviewing = false }
         }
         .toolbar {
             if !pinPreview {

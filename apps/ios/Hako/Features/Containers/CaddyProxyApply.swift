@@ -25,7 +25,7 @@ enum CaddyProxyApply {
                        lock: String = "/data/.hako-caddy-apply.lock") throws -> String {
         try CaddyProxyValidation.identifier(token)
         guard baseline.utf8.count <= 131_072, proposed.utf8.count <= 131_072 else { throw CaddyProxyError("配置过大，尚未执行应用。") }
-        let document = try CaddyProxyDocument(source: proposed)
+        _ = try CaddyProxyDocument(source: proposed)
         let q = ArcaneCommandDefinition.quote
         func write(_ value: String, name: String) -> String {
             let bytes = Array(Data(value.utf8).base64EncodedString())
@@ -46,15 +46,8 @@ enum CaddyProxyApply {
         candidate=$(mktemp "${cfg}.hako-XXXXXX") || exit 44
         \(write(baseline, name: "baseline"))
         \(write(proposed, name: "candidate"))
-        \(write(document.prefix, name: "prefix"))
-        \(write(document.original(scope: .managed), name: "managed"))
-        \(write(document.suffix, name: "suffix"))
         cmp -s "$cfg" "$work/baseline" || exit 41
-        caddy adapt --config "$candidate" --adapter caddyfile > "$work/before.json" 2>/dev/null || exit 43
-        caddy fmt --overwrite "$work/managed" >/dev/null 2>&1 || exit 42
-        cat "$work/prefix" "$work/managed" "$work/suffix" > "$candidate" || exit 44
-        caddy adapt --config "$candidate" --adapter caddyfile > "$work/after.json" 2>/dev/null || exit 42
-        cmp -s "$work/before.json" "$work/after.json" || exit 42
+        caddy adapt --config "$candidate" --adapter caddyfile > "$work/adapted.json" 2>/dev/null || exit 43
         caddy validate --config "$candidate" --adapter caddyfile >/dev/null 2>&1 || exit 43
         cmp -s "$cfg" "$work/baseline" || exit 41
         mkdir -p "$backups" && chmod 700 "$backups" || exit 45
@@ -85,5 +78,75 @@ enum CaddyProxyApply {
         let suffix = [46, 47].contains(code) ? "备份：\(backupRoot)/\(token).Caddyfile" : ""
         return ArcaneFailure(message: message + (suffix.isEmpty ? "" : "\n" + suffix), status: code == 41 ? 409 : nil,
             outcomeUnknown: ![41, 42, 43, 44, 45, 49].contains(code))
+    }
+}
+
+// Only temporary files are written. No reload, backup, or live config write is
+// performed while preparing a preview. The same container binary formats both sides.
+enum CaddyProxyFormatting {
+    static let maximumOutput = 400_000
+    private static let begin = "HAKO_CADDY_FORMAT_BEGIN:"
+    private static let middle = "HAKO_CADDY_FORMAT_NEXT:"
+    private static let end = "HAKO_CADDY_FORMAT_END:"
+
+    static func script(original: String, proposed: String) throws -> String {
+        guard original.utf8.count <= 131_072, proposed.utf8.count <= 131_072 else {
+            throw CaddyProxyError("配置过大，无法生成格式化预览。")
+        }
+        let q = ArcaneCommandDefinition.quote
+        func write(_ value: String, name: String) -> String {
+            let bytes = Array(Data(value.utf8).base64EncodedString())
+            let chunks = stride(from: 0, to: bytes.count, by: 1024).map { q(String(bytes[$0..<min($0 + 1024, bytes.count)])) }
+            let target = "\"$work/\(name)\""
+            return "printf '%s' \\\n" + (chunks.isEmpty ? ["''"] : chunks).joined(separator: " \\\n") + " | base64 -d > " + target + " || exit 44"
+        }
+        return """
+        umask 077
+        work=$(mktemp -d /tmp/hako-caddy-preview.XXXXXX) || exit 44
+        trap 'rm -rf "$work"' EXIT
+        \(write(original, name: "before"))
+        \(write(proposed, name: "after"))
+        for name in before after; do
+            [ ! -s "$work/$name" ] || caddy fmt --overwrite "$work/$name" >/dev/null 2>&1 || exit 42
+            [ "$(wc -c < "$work/$name")" -le 131072 ] || exit 44
+        done
+        printf '\\n\(begin)\\n'
+        base64 "$work/before" || exit 44
+        printf '\\n\(middle)\\n'
+        base64 "$work/after" || exit 44
+        printf '\\n\(end)\\n'
+        """
+    }
+
+    static func decode(_ data: Data) throws -> (original: String, proposed: String) {
+        guard data.count <= maximumOutput, let text = String(data: data, encoding: .utf8),
+              let start = text.range(of: begin), let split = text.range(of: middle, range: start.upperBound..<text.endIndex),
+              let finish = text.range(of: end, range: split.upperBound..<text.endIndex) else {
+            throw CaddyProxyError("未取得完整格式化结果，请重新生成预览。")
+        }
+        func value(_ range: Range<String.Index>) throws -> String {
+            let encoded = text[range].filter { !$0.isWhitespace }
+            guard let bytes = Data(base64Encoded: encoded), bytes.count <= 131_072,
+                  let value = String(data: bytes, encoding: .utf8) else {
+                throw CaddyProxyError("格式化结果无效，请重新生成预览。")
+            }
+            return value
+        }
+        return try (value(start.upperBound..<split.lowerBound), value(split.upperBound..<finish.lowerBound))
+    }
+}
+
+actor CaddyProxyFormattingOutput {
+    private var data = Data()
+    private var overflow = false
+    func append(_ bytes: Data) {
+        guard !overflow, data.count + bytes.count <= CaddyProxyFormatting.maximumOutput else {
+            overflow = true; data.removeAll(); return
+        }
+        data.append(bytes)
+    }
+    func result() throws -> Data {
+        guard !overflow else { throw CaddyProxyError("格式化结果过大，请减少规则后重试。") }
+        return data
     }
 }

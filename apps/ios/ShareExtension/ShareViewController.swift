@@ -4,20 +4,34 @@ import ImageIO
 
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
+    private var requestEnded = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         let providers = items.flatMap { $0.attachments ?? [] }
         let text = items.compactMap { $0.attributedContentText?.string }.joined(separator: "\n")
         let host = UIHostingController(rootView: HakoShareComposerView(providers: providers, initialText: text,
-            cancel: { [weak self] in self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled)) },
-            finish: { [weak self] in self?.extensionContext?.completeRequest(returningItems: [], completionHandler: nil) }))
+            cancel: { [weak self] in self?.cancelSharing() },
+            finish: { [weak self] in self?.finishSharing() }))
         addChild(host); host.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(host.view)
         NSLayoutConstraint.activate([host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor), host.view.topAnchor.constraint(equalTo: view.topAnchor),
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         host.didMove(toParent: self)
+    }
+
+    private func finishSharing() {
+        guard !requestEnded else { return }
+        requestEnded = true
+        extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
+    }
+
+    private func cancelSharing() {
+        guard !requestEnded else { return }
+        requestEnded = true
+        extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
     }
 }
 
@@ -30,12 +44,11 @@ private struct HakoShareComposerView: View {
     @State private var deleting: UUID?
 
     var body: some View {
-        SettingsSheet(title: composer.completed ? "已发送" : "分享给 Hako",
+        SettingsSheet(title: "分享给 Hako",
             hasChanges: !composer.completed && composer.item == nil && !composer.text.isEmpty,
             isBusy: composer.sending, onClose: { composer.close(); if composer.completed { finish() } else { cancel() } }) {
-            Form {
-                if composer.completed { completion }
-                else {
+            VStack(spacing: 0) {
+                Form {
                     if composer.loading { ProgressView("正在读取截图…").hakoFormRow() }
                     if !composer.images.isEmpty {
                         Section {
@@ -66,7 +79,7 @@ private struct HakoShareComposerView: View {
                     }
                     if composer.destination == .workshop { workshop }
                     Section {
-                        HakoFormTextInput(title: "补充说明（可选）", placeholder: "想让助手怎么处理这些图片？", text: $composer.text)
+                        HakoFormTextInput(title: "补充说明（可选）", placeholder: "想让助手怎么处理这些图片？", text: $composer.text, lineLimit: 4...8)
                             .disabled(composer.sending || composer.item != nil)
                     }
                     if composer.images.count > composer.destination.maximumImageCount {
@@ -78,7 +91,6 @@ private struct HakoShareComposerView: View {
                             .font(.footnote).foregroundStyle(.red).hakoFormRow()
                     }
                     if let issue = composer.issue { Text(issue).font(.footnote).foregroundStyle(.red).hakoFormRow() }
-                    sendControls
                     if composer.item == nil, !composer.pending.isEmpty {
                         Section("未完成的分享") {
                             ForEach(composer.pending) { item in
@@ -104,15 +116,23 @@ private struct HakoShareComposerView: View {
                         Button("删除这条未完成的分享", role: .destructive) { deleting = item.id }.hakoFormRow()
                     }
                 }
-            }
-            .background(HakoStyle.background)
-            .background { HakoFormKeyboardDismissal().allowsHitTesting(false) }
+                .background(HakoStyle.background)
+                .background { HakoFormKeyboardDismissal().allowsHitTesting(false) }
+                if !composer.completed {
+                    sendControls
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                }
+            }.background(HakoStyle.background)
         }
         .task { await composer.load(providers, initialText: initialText) }
         .task(id: composer.routeID + "|" + composer.destination.rawValue) {
             if !composer.loading, composer.item == nil { await composer.loadCatalog() }
         }
         .onDisappear { composer.close() }
+        .onChange(of: composer.completed) { _, completed in
+            if completed { finish() }
+        }
         .alert("删除这条分享？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("保留", role: .cancel) { deleting = nil }
             Button("删除", role: .destructive) {
@@ -174,25 +194,7 @@ private struct HakoShareComposerView: View {
             Text("发送过程中请保留此面板。图片将发送至所选电脑或已配置的模型服务商。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .hakoFormRow()
-        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-
-    private var completion: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 16) {
-                Label("已发送给\(composer.destination.title)", systemImage: "checkmark.circle")
-                    .font(.headline)
-                Text(composer.reply).font(.subheadline).textSelection(.enabled)
-                if composer.destination == .investment {
-                    Text("这条分享对话会出现在记账助手的历史会话中。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("完成", action: finish).buttonStyle(HakoActionButtonStyle())
-            }.padding(.vertical, 8).hakoFormRow()
-        }
+        .buttonBorderShape(.roundedRectangle(radius: 10))
     }
 }
 

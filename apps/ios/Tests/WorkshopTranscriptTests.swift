@@ -7,6 +7,54 @@ import Foundation
 
     static func main() async throws {
         do {
+            let turnID = "steered-plan-round"
+            let operation = WorkshopOperation(id: "operation", applicationId: "app", threadId: "thread", turnId: turnID,
+                state: "running", message: nil, startedAt: 100)
+            let plan = WorkshopEntry(kind: "plan", id: "plan-" + turnID, text: "", role: "", state: "", truncated: false,
+                turnId: turnID, plan: [WorkshopPlanStep(step: "继续执行", status: "inProgress")])
+            let cachedTurn = WorkshopTurn(id: turnID, state: "completed", startedAt: 100, completedAt: 150, durationMs: nil)
+            let cachedReply = WorkshopEntry(kind: "item", id: "reply", text: "先前的回复", role: "assistant", state: "completed",
+                truncated: false, turnId: turnID, turn: cachedTurn)
+            let queued = WorkshopEntry(kind: "followup", id: "steer", text: "补充要求", role: "user", state: "queued", truncated: false)
+            var entries = [plan, cachedReply, queued]
+            var streamText: [String: String] = [:]
+            let acknowledgement = WorkshopEntry(kind: "followup", id: queued.id, text: queued.text, role: "user", state: "steered", truncated: false)
+            WorkshopTranscriptMerge.apply(acknowledgement, entries: &entries, streamText: &streamText)
+            precondition(WorkshopExecutionPlan.active(in: entries, operation: operation)?.id == plan.id,
+                "Accepting Steer cannot clear the active plan because an older message carries a completed turn snapshot")
+            let canonical = WorkshopEntry(kind: "item", id: queued.id, text: queued.text, role: "user", state: "completed",
+                truncated: false, turnId: turnID)
+            entries = WorkshopTranscriptMerge.history(entries, page: [cachedReply, canonical])
+            precondition(WorkshopExecutionPlan.active(in: entries, operation: operation)?.id == plan.id,
+                "Canonical history reconciliation after Steer must retain the same active plan")
+            let terminal = WorkshopEntry(kind: "turn", id: "turn-" + turnID, text: "", role: "", state: "", truncated: false,
+                turnId: turnID, turn: cachedTurn)
+            WorkshopTranscriptMerge.apply(terminal, entries: &entries, streamText: &streamText)
+            precondition(WorkshopExecutionPlan.active(in: entries, operation: operation) == nil,
+                "The real native turn completion must still remove the floating plan")
+        }
+        do {
+            let plan = WorkshopExecutionPlan.Position(id: "latest-plan", contentTop: 160)
+            var previous: WorkshopTranscriptGeometry?
+            var previousFollowing: ConversationScrollFollowing.Layout?
+            for (top, floats) in [(159.0, false), (160.0, true), (600.0, true), (159.0, false),
+                                  (160.0, true), (600.0, true), (159.0, false)] {
+                let geometry = WorkshopTranscriptGeometry(contentHeight: 10000, viewportHeight: 400,
+                    visibleTop: top, visibleBottom: top + 400)
+                let following = ConversationScrollFollowing.Layout(contentHeight: geometry.contentHeight,
+                    viewportHeight: geometry.viewportHeight, visibleBottom: geometry.visibleBottom)
+                if let previous, let previousFollowing {
+                    precondition(following == previousFollowing && geometry != previous,
+                        "Repeated scroll offsets must reach the view even when all scroll-following flags stay unchanged")
+                }
+                precondition(WorkshopExecutionPlan.shouldFloat(cardTop: plan.top(for: "latest-plan"),
+                    visibleTop: geometry.visibleTop, cardIndex: 1, firstVisibleIndex: nil, cardVisible: false) == floats,
+                    "A retained plan must pin and unpin on every pass, including while its lazy row has no new geometry")
+                previous = geometry
+                previousFollowing = following
+            }
+        }
+        do {
             // Native history can place a long command at its completion point,
             // after the final reply emitted while that command was still open.
             func timed(_ id: String, _ start: Int64, kind: String = "item", role: String = "assistant",

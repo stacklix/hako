@@ -3,9 +3,8 @@ import SwiftUI
 struct VLogsOverviewView: View {
     @ObservedObject var store: VLogsStore
     let active: Bool
-    @State private var inventory = VLogsOverviewInventory.groups
+    @State private var inventory = VLogsOverviewInventory.domains
     @State private var expanded = false
-    @State private var field: VLogsFacet?
     @State private var streamInfo = false
     @State private var drill: VLogsOverviewDrill?
     private struct InventoryWork: Hashable { let revision: UUID; let sources: [String]?; let range: VLogsRange; let window: VLogsWindow?; let active: Bool; let inventory: VLogsOverviewInventory }
@@ -29,11 +28,6 @@ struct VLogsOverviewView: View {
         }
         .onChange(of: inventory) { _, _ in expanded = false }
         .onChange(of: store.query.sources) { _, _ in expanded = false }
-        .sheet(item: $field) { value in
-            if let window = store.overviewMetrics?.window {
-                VLogsFieldValuesView(store: store, field: value.value, window: window)
-            }
-        }
         .sheet(item: $drill) { target in
             VLogsOverviewResultsView(configuration: store.configuration, target: target)
         }
@@ -96,34 +90,40 @@ struct VLogsOverviewView: View {
         }.buttonStyle(.plain)
     }
     @ViewBuilder private func inventoryPanel(summary: VLogsSummary) -> some View {
-        if inventory == .groups {
-            inventoryHeading("\(summary.groups.count) 个" + store.query.groupTitle, count: "日志条数")
+        if inventory == .domains || inventory == .services {
+            let groups = summary.groups.filter { $0.kind == (inventory == .domains ? .domain : .service) }
+            inventoryHeading("\(groups.count) 个" + inventory.rawValue, count: "日志条数")
             LazyVStack(spacing: 0) {
-                ForEach(expanded ? summary.groups : Array(summary.groups.prefix(5))) { group in
+                ForEach(expanded ? groups : Array(groups.prefix(5))) { group in
                     Button { drill = .init(title: group.label, query: store.overviewQuery(group: group)) } label: { inventoryRow(group.label, subtitle: group.kind == .domain ? "请求域名" : "服务", count: group.count) }.buttonStyle(.plain)
                     Divider()
                 }
             }
-            expandButton(total: summary.groups.count, limit: 5)
-            if summary.groups.isEmpty { Text("当前范围暂无日志").font(.caption).foregroundStyle(.secondary) }
+            expandButton(total: groups.count, limit: 5)
+            if groups.isEmpty { Text("当前范围暂无" + inventory.rawValue).font(.caption).foregroundStyle(.secondary) }
         } else {
             if store.inventoryLoading { ProgressView("正在读取\(inventory.rawValue)…").font(.caption) }
             if let error = store.inventoryError {
                 Text(error).font(.footnote).foregroundStyle(.orange)
                 Button("重新读取") { Task { if let window = store.overviewMetrics?.window { await store.loadInventory(inventory, window: window) } } }.font(.caption)
             }
-            if inventory == .fields, let fields = store.overviewFields {
-                inventoryHeading("\(fields.count) 个字段", count: "取值分布")
+            if inventory == .userAgents, let agents = store.overviewUserAgents {
+                inventoryHeading("\(agents.count) 种 User-Agent", count: "访问次数")
+                Text("按访问次数排序；缺失或空值归为未上报。").font(.caption2).foregroundStyle(.secondary)
                 LazyVStack(spacing: 0) {
-                    ForEach(expanded ? fields : Array(fields.prefix(8))) { value in
-                        Button { field = value } label: {
-                            HStack { Text(value.value).font(.subheadline).lineLimit(2); Spacer(); Text("查看取值").font(.caption).foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) }.padding(.vertical, 13).contentShape(Rectangle())
+                    ForEach(agents) { agent in
+                        Button { drill = .init(title: "User-Agent 日志", query: store.overviewQuery(field: "user_agent", value: agent.value)) } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(agent.value.isEmpty ? "未上报 User-Agent" : agent.value)
+                                    .font(.subheadline).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                                Text(agent.count.formatted()).font(.subheadline).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            }.padding(.vertical, 13).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         Divider()
                     }
                 }
-                expandButton(total: fields.count, limit: 8)
-                if fields.isEmpty { Text("当前范围暂无字段").font(.caption).foregroundStyle(.secondary) }
+                if agents.isEmpty { Text("当前范围暂无访问记录").font(.caption).foregroundStyle(.secondary) }
             } else if inventory == .streams, let streams = store.overviewStreams {
                 inventoryHeading("\(streams.count) 个日志流", count: "日志条数")
                 LazyVStack(spacing: 0) {
@@ -146,54 +146,6 @@ struct VLogsOverviewView: View {
     }
     @ViewBuilder private func expandButton(total: Int, limit: Int) -> some View {
         if total > limit { Button(expanded ? "收起" : "查看全部 \(total) 项 →") { expanded.toggle() }.font(.caption).padding(.top, 3) }
-    }
-}
-
-private struct VLogsFieldValuesView: View {
-    @ObservedObject var store: VLogsStore
-    let field: String
-    let window: VLogsWindow
-    @State private var drill: VLogsOverviewDrill?
-    @State private var values: [VLogsFacet] = []
-    @State private var loading = true
-    @State private var error: String?
-    @State private var refresh = UUID()
-    var body: some View {
-        SettingsSheet(title: field) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    Text(window.title).font(.caption).foregroundStyle(.secondary)
-                    if loading { ProgressView("正在读取取值分布…") }
-                    if let error { Text(error).font(.footnote).foregroundStyle(.orange); Button("重新读取") { refresh = UUID() }.font(.caption) }
-                    if !loading && error == nil {
-                        Text("\(values.count) 种取值 · 点击查看日志").font(.caption).foregroundStyle(.secondary)
-                        ForEach(values) { value in
-                            Button { drill = .init(title: field + " · " + (value.value.isEmpty ? "（空）" : value.value), query: store.overviewQuery(window: window, field: field, value: value.value)) } label: {
-                                HStack(alignment: .top, spacing: 12) { Text(value.value.isEmpty ? "（空）" : value.value).font(.subheadline.monospaced()).frame(maxWidth: .infinity, alignment: .leading); Text(value.count.formatted() + " 条").font(.caption).monospacedDigit() }.contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            Divider()
-                        }
-                        if values.isEmpty { Text("当前范围暂无取值").foregroundStyle(.secondary) }
-                    }
-                }.padding(20)
-            }
-            .sheet(item: $drill) { target in
-                VLogsOverviewResultsView(configuration: store.configuration, target: target)
-            }
-            .task(id: refresh) {
-                loading = true; error = nil
-                let generation = store.revision, expression = store.query.sourceExpression
-                defer { loading = false }
-                do {
-                    guard let connection = store.connection else { throw CancellationError() }
-                    let operation = try await VLogsStore.client(connection).operation()
-                    let result = try await operation.overviewValues(field: field, query: expression, window: window)
-                    try Task.checkCancellation()
-                    guard generation == store.revision else { throw CancellationError() }
-                    values = result
-                } catch { if !HTTPTransport.isTaskCancellation(error), generation == store.revision { self.error = error.localizedDescription } }
-            }
-        }
     }
 }
 
@@ -229,8 +181,7 @@ private struct VLogsOverviewResultsView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(store.records) { record in
                             Button { detail = record } label: {
-                                if store.query.usesLogsQL { VLogsFieldsRow(record: record) }
-                                else { VLogsRecordRow(record: record, grouping: store.grouping) }
+                                VLogsOverviewRequestRow(record: record)
                             }.buttonStyle(.plain)
                             Divider()
                         }
@@ -259,5 +210,38 @@ private struct VLogsOverviewResultsView: View {
                 }
             }
         }
+    }
+}
+
+private struct VLogsOverviewRequestRow: View {
+    let record: VLogsRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(record["request.method"].isEmpty ? "—" : record["request.method"])
+                    .foregroundStyle(.secondary)
+                Text(record["request.uri"].isEmpty ? "—" : record["request.uri"])
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(record["status"].isEmpty ? "—" : record["status"])
+                    .monospacedDigit()
+                    .foregroundStyle((Int(record["status"]) ?? 0) >= 500 ? Color.red : Color.primary)
+            }
+            .font(.subheadline)
+            HStack {
+                Text(record.time?.formatted(date: .numeric, time: .standard) ?? record["_time"])
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Text(record.source).foregroundStyle(.blue)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .font(.caption2)
+        }
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }

@@ -32,7 +32,7 @@ struct WorkshopConversationView: View {
     @State private var visibleTranscriptIDs: Set<String> = []
     @State private var collapsedPlanIDs: Set<String> = []
     @State private var expandedFloatingPlanID: String?
-    @State private var planTopPositions: [String: CGFloat] = [:]
+    @State private var activePlanPosition: WorkshopExecutionPlan.Position?
     @State private var transcriptVisibleTop: CGFloat?
     @State private var contextPanelHeight: CGFloat = 0
     @State private var collapsedAgentGroups: Set<String> = []
@@ -85,7 +85,7 @@ struct WorkshopConversationView: View {
         let groups = conversation.presentation.groups
         guard let index = groups.firstIndex(where: { $0.entries.contains(where: { $0.id == plan.id }) }) else { return nil }
         let visibleTop = transcriptVisibleTop.map { Double($0 + (showingContextUsage ? contextPanelHeight : 0)) }
-        guard WorkshopExecutionPlan.shouldFloat(cardTop: planTopPositions[plan.id].map(Double.init), visibleTop: visibleTop,
+        guard WorkshopExecutionPlan.shouldFloat(cardTop: activePlanPosition?.top(for: plan.id), visibleTop: visibleTop,
             cardIndex: index, firstVisibleIndex: groups.firstIndex(where: { visibleTranscriptIDs.contains($0.id) }),
             cardVisible: visibleTranscriptIDs.contains(groups[index].id)) else { return nil }
         return plan
@@ -105,10 +105,7 @@ struct WorkshopConversationView: View {
     }
 
     var body: some View {
-        transcriptContent
-        .navigationTitle(activeSidechatParent == nil ? conversation.title : "侧聊")
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             VStack(spacing: 0) {
                 projectInfo
                 if let activeSidechatParent {
@@ -116,43 +113,12 @@ struct WorkshopConversationView: View {
                         .padding(.horizontal, 20).padding(.vertical, 8).background(HakoStyle.card)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                GeometryReader { header in
-                    VStack(spacing: 0) {
-                      VStack(spacing: 0) {
-                      if showingContextUsage {
-                        contextUsageDetails
-                            .font(.caption).foregroundStyle(HakoStyle.muted)
-                            .padding(.horizontal, 20).padding(.vertical, 12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(HakoStyle.background)
-                            .overlay(alignment: .bottom) { Divider() }
-                            .shadow(color: .black.opacity(0.08), radius: 8, y: 4)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contextPanelHeight = $0 }
-                      }
-                      if let floatingPlan = floatingExecutionPlan {
-                          WorkshopExecutionPlanCard(plan: floatingPlan,
-                              expanded: Binding(get: { expandedFloatingPlanID == floatingPlan.id },
-                                  set: { expandedFloatingPlanID = $0 ? floatingPlan.id : nil }), floating: true)
-                      }
-                      }
-                      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { floatingPanelsHeight = $0 }
-                      if let group = floatingAgentGroup {
-                          WorkshopInlineAgentsView(group: group, model: sidechats,
-                              expanded: Binding(get: { expandedFloatingAgentID == group.id },
-                                  set: { expandedFloatingAgentID = $0 ? group.id : nil }),
-                              expandedRows: $expandedAgentRows, floating: true)
-                      }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    // Both panels share one overlay stack: context expands
-                    // above the plan without changing the transcript's inset.
-                    .offset(y: header.size.height)
-                }
+            transcriptContent.overlay(alignment: .top) {
+                floatingPanels
             }
-            .zIndex(1)
         }
+        .navigationTitle(activeSidechatParent == nil ? conversation.title : "侧聊")
+        .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 if conversation.isArchived {
@@ -304,8 +270,42 @@ struct WorkshopConversationView: View {
         }
     }
 
+    private var floatingPanels: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if showingContextUsage {
+                    contextUsageDetails
+                        .font(.caption).foregroundStyle(HakoStyle.muted)
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HakoStyle.background)
+                        .overlay(alignment: .bottom) { Divider() }
+                        .shadow(color: .black.opacity(0.08), radius: 8, y: 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contextPanelHeight = $0 }
+                }
+                if let plan = floatingExecutionPlan {
+                    WorkshopExecutionPlanCard(plan: plan,
+                        expanded: Binding(get: { expandedFloatingPlanID == plan.id },
+                            set: { expandedFloatingPlanID = $0 ? plan.id : nil }), floating: true)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { floatingPanelsHeight = $0 }
+            if let group = floatingAgentGroup {
+                WorkshopInlineAgentsView(group: group, model: sidechats,
+                    expanded: Binding(get: { expandedFloatingAgentID == group.id },
+                        set: { expandedFloatingAgentID = $0 ? group.id : nil }),
+                    expandedRows: $expandedAgentRows, floating: true)
+            }
+        }
+        // Overlay the viewport itself so the panels remain visible and tappable
+        // below the fixed header without changing scroll offsets when they appear.
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var transcriptContent: some View {
         let transcript = conversation.presentation
+        let activePlanID = activeExecutionPlan?.id
         let artifactsByEntry = transcript.artifactsByEntry
         let groups = transcript.groups.compactMap { group -> WorkshopEntryGroup? in
             var group = group
@@ -338,7 +338,7 @@ struct WorkshopConversationView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(group.entries) { entry in
                             VStack(alignment: .leading, spacing: 12) {
-                                entryView(entry)
+                                entryView(entry, activePlanID: activePlanID)
                                 if let questions = entry.questions, !questions.isEmpty {
                                     WorkshopAsyncQuestionView(entry: entry, questions: questions, conversation: conversation,
                                         focusedQuestion: $focusedQuestion)
@@ -351,6 +351,7 @@ struct WorkshopConversationView: View {
                     }
                     .padding(.vertical, group.isRecords ? 3 : 0)
                     .background(group.isRecords ? HakoStyle.card : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                    .id(group.id)
                 }
                 ForEach(conversation.approvals) { approval in
                     WorkshopApprovalView(approval: approval, conversation: conversation, focusedQuestion: $focusedQuestion)
@@ -415,15 +416,14 @@ struct WorkshopConversationView: View {
             scrollPosition = ScrollPosition(edge: .bottom)
             alignLatestMessage()
         }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.minY } action: { _, top in
-            // Keep this independent of the scroll-following flags, which can
-            // remain equal while the user scrolls through older messages.
-            transcriptVisibleTop = top
-        }
-        .onScrollGeometryChange(for: ConversationScrollFollowing.Layout.self) { geometry in
-            ConversationScrollFollowing.Layout(contentHeight: geometry.contentSize.height,
-                viewportHeight: geometry.visibleRect.height, visibleBottom: geometry.visibleRect.maxY)
-        } action: { previous, layout in
+        .onScrollGeometryChange(for: WorkshopTranscriptGeometry.self) { geometry in
+            WorkshopTranscriptGeometry(contentHeight: geometry.contentSize.height,
+                viewportHeight: geometry.visibleRect.height, visibleTop: geometry.visibleRect.minY,
+                visibleBottom: geometry.visibleRect.maxY)
+        } action: { previous, geometry in
+            transcriptVisibleTop = CGFloat(geometry.visibleTop)
+            let layout = ConversationScrollFollowing.Layout(contentHeight: geometry.contentHeight,
+                viewportHeight: geometry.viewportHeight, visibleBottom: geometry.visibleBottom)
             let followLatest = scrollFollowing.observe(layout)
             if focusedQuestion != nil {
                 if previous.viewportHeight > layout.viewportHeight { alignQuestionInput() }
@@ -514,7 +514,7 @@ struct WorkshopConversationView: View {
         withTransaction(transaction) { scrollPosition.scrollTo(id: focusedQuestion, anchor: .center) }
     }
 
-    @ViewBuilder private func entryView(_ entry: WorkshopEntry) -> some View {
+    @ViewBuilder private func entryView(_ entry: WorkshopEntry, activePlanID: String?) -> some View {
         if entry.kind == "followup" {
             followupView(entry)
         } else if entry.role == "user" {
@@ -589,12 +589,17 @@ struct WorkshopConversationView: View {
                 }
             }
         } else if entry.kind == "plan", entry.plan?.isEmpty == false {
-            WorkshopExecutionPlanCard(plan: WorkshopExecutionPlan(entry: entry),
+            let card = WorkshopExecutionPlanCard(plan: WorkshopExecutionPlan(entry: entry),
                 expanded: Binding(get: { !collapsedPlanIDs.contains(entry.id) },
                     set: { if $0 { collapsedPlanIDs.remove(entry.id) } else { collapsedPlanIDs.insert(entry.id) } }), floating: false)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("workshop-transcript-content")).minY } action: {
-                    planTopPositions[entry.id] = $0
+            if entry.id == activePlanID {
+                card.onGeometryChange(for: WorkshopExecutionPlan.Position.self) {
+                    WorkshopExecutionPlan.Position(id: entry.id,
+                        contentTop: Double($0.frame(in: .named("workshop-transcript-content")).minY))
+                } action: {
+                    if $0.id == activeExecutionPlan?.id { activePlanPosition = $0 }
                 }
+            } else { card }
         } else if entry.kind == "plan", entry.plan != nil {
             EmptyView()
         } else if entry.kind == "notice" {

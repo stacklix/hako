@@ -151,6 +151,10 @@ private final class VLogsStorage: SecretStorage {
             if query.contains("count_uniq") { response = "{\"total\":\"30\",\"streams\":\"2\"}" }
             else if query.contains("stats count() as total") { response = "{\"total\":\"20\"}" }
             else if query.contains("field_names") { response = "{\"name\":\"request.host\",\"hits\":\"30\"}" }
+            else if query.contains("stats by (\"user_agent\")") {
+                let rows = [["user_agent": "", "hits": "2"], ["user_agent": "Hako/1.0", "hits": "20"], ["user_agent": "Browser/1.0 (Device; OS) \"quoted\"", "hits": "8"]]
+                response = try rows.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }.joined(separator: "\n")
+            }
             else if query.contains("_stream_id, _stream") { response = "{\"_stream_id\":\"demo\",\"_stream\":\"{server=ecs}\",\"server\":\"ecs\",\"hits\":\"30\"}" }
             else if query.contains("server, service, request.host") { response = "{\"server\":\"ecs\",\"service\":\"configured-service\",\"request.host\":\"ignored.test\",\"hits\":\"30\"}" }
             else if query.contains("_time:5s") { response = "{\"_time\":\"1970-01-01T00:00:00Z\",\"hits\":\"30\",\"server\":\"ecs\",\"status\":\"200\"}" }
@@ -171,12 +175,15 @@ private final class VLogsStorage: SecretStorage {
         precondition(groups == [.init(kind: .service, value: "configured-service", count: 30)])
         let timeline = try await op.timeline(query: query, window: window, step: 5)
         let values = try await op.overviewValues(field: "x\" | stats count()", query: query, window: window)
+        let agents = try await op.overviewValues(field: "user_agent", query: query, window: window)
+        precondition(agents.map(\.count) == [20, 8, 2] && agents.map(\.value) == ["Hako/1.0", "Browser/1.0 (Device; OS) \"quoted\"", ""])
         precondition(fields.first?.value == "request.host" && streams.first?.id == "demo" && values.first?.value == "value")
         precondition(timeline.cells.first?.count == 30)
         let requests = await proxy.requests
         let forms = requests.map { Dictionary(uniqueKeysWithValues: URLComponents(string: "https://test/?" + String(decoding: $0.httpBody!, as: UTF8.self))!.queryItems!.map { ($0.name, $0.value!) }) }
         precondition(forms.contains { $0["end"] == VLogsFormat.timestamp(window.start) && $0["start"] == VLogsFormat.timestamp(window.previous.start) })
         precondition(forms.allSatisfy { $0["query"]!.hasPrefix(query) && $0["allow_partial_response"] == "0" })
+        precondition(forms.contains { $0["query"] == query + " | stats by (\"user_agent\") count() as hits" && $0["limit"] == "10001" && $0["start"] == VLogsFormat.timestamp(window.start) && $0["end"] == VLogsFormat.timestamp(window.end) })
     }
     static func connection() -> VLogsConnection {
         VLogsConnection(publicEnabled: true,
@@ -374,6 +381,14 @@ private final class VLogsStorage: SecretStorage {
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Basic dXNlcjpwYXNz")
         let form = String(decoding: request.httpBody!, as: UTF8.self)
         precondition(form.contains("%2B") && form.contains("%26") && form.contains("allow_partial_response=0") && form.contains("offset=200"))
+        let userAgent = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)"
+        let agentQuery = "* \"user_agent\":=" + VLogsQuery.quote(userAgent)
+        let agentRequest = try op.request(parameters: ["query": agentQuery])
+        let agentForm = String(decoding: agentRequest.httpBody!, as: UTF8.self)
+        precondition(!agentForm.contains(";"), "Form values must escape semicolons rejected by Go ParseQuery")
+        precondition(agentForm.contains("%3B") && agentForm.contains("%2B"))
+        let decodedForm = URLComponents(string: "https://test/?" + agentForm)!
+        precondition(decodedForm.queryItems?.first { $0.name == "query" }?.value == agentQuery)
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
         let decoded = try VLogsOperation.decode(Data("{\"_msg\":\"a\",\"extra\":\"b\"}\r\n{\"_msg\":\"a\"}\n".utf8), response: response)
         precondition(decoded.count == 2 && decoded[0]["extra"] == "b")

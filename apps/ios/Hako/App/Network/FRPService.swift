@@ -162,7 +162,7 @@ import UIKit
         guard try await self.connectionID() == connectionID, let session else {
             throw FRPHTTPUnavailable(message: "FRP 连接已变更，请刷新当前页面后重新操作。")
         }
-        let result = try await HTTPTransport.routedData(for: request, secrets: secrets) {
+        let result = try await HTTPTransport.routedData(for: request, secrets: secrets) { request in
             try await FRPHTTPSession.data(for: request, using: session, responseLimit: 4 * 1024 * 1024)
         }
         try Task.checkCancellation()
@@ -318,7 +318,7 @@ enum FRPHTTPSession {
             throw FRPFailure("FRP 请求不能同时指定其他 HTTP 代理。")
         }
         // Preserve original URL/Host/SNI and default URLSession target TLS verification.
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: HakoHTTPUserAgent.applying(to: request))
         // Fixed router interface metadata and random request ID; never a URL/body.
         bytes.task.taskDescription = HTTPTransport.logContext.get()
         defer { bytes.task.cancel() }

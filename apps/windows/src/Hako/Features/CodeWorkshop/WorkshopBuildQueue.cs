@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace Hako.Platform;
 
 internal sealed record WorkshopBuildQueueJob(string Id, string? ThreadId, string Cwd, string State);
-internal sealed record WorkshopBuildQueue(DateTimeOffset CheckedAt, string Project, string? ExcludedThreadId,
+internal sealed record WorkshopBuildQueue(DateTimeOffset CheckedAt, string Project, string ThreadId, string? ExcludedThreadId,
     WorkshopBuildQueueJob[] Running, WorkshopBuildQueueJob[] Queued, WorkshopBuildQueueJob[] Waiting,
     WorkshopBuildQueueJob[] Paused, string[] Unknown)
 {
@@ -18,16 +18,19 @@ internal sealed record WorkshopBuildQueue(DateTimeOffset CheckedAt, string Proje
 internal sealed partial class CodeWorkshop
 {
     // A local CLI query: unlike the catalog, this reads the live scheduler and
-    // does not page, cache, resume threads, or expose message bodies.
-    internal async Task<WorkshopBuildQueue> ReadBuildQueueAsync(string project, string? excludedThreadId, CancellationToken token)
+    // selects one conversation without paging, resuming it, or exposing message bodies.
+    internal async Task<WorkshopBuildQueue> ReadBuildQueueAsync(string project, string threadId, string? excludedThreadId, CancellationToken token)
     {
+        if (!Guid.TryParseExact(threadId, "D", out _) ||
+            excludedThreadId is not null && !StringComparer.OrdinalIgnoreCase.Equals(threadId, excludedThreadId))
+            throw new ArgumentException("队列查询需要指定会话，且只能排除该会话的当前执行。");
         var identity = await BuildProjectIdentityAsync(project, token);
         WorkshopBuildQueueJob[] before;
         string[] failures;
         lock (gate)
         {
             RecoverJobs();
-            before = BuildQueueJobs();
+            before = BuildQueueJobs(threadId);
             failures = recoveryFailures.ToArray();
         }
         var unknown = new List<string>(failures);
@@ -38,24 +41,27 @@ internal sealed partial class CodeWorkshop
             {
                 if (StringComparer.OrdinalIgnoreCase.Equals(identity, await BuildProjectIdentityAsync(group.Key, token)))
                     selected.AddRange(group);
+                else unknown.Add("指定会话的任务与请求项目不一致。");
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or WorkshopException)
             { unknown.Add("无法确认任务的项目归属：" + string.Join(",", group.Select(job => job.Id))); }
         }
         lock (gate)
-            if (!before.SequenceEqual(BuildQueueJobs())) unknown.Add("查询期间任务队列发生变化，请重新检查。");
-        return new(DateTimeOffset.UtcNow, identity, excludedThreadId,
-            selected.Where(job => job.State is not ("queued" or "paused" or "waiting") &&
-                (excludedThreadId is null || job.ThreadId != excludedThreadId)).ToArray(),
+            if (!before.SequenceEqual(BuildQueueJobs(threadId))) unknown.Add("查询期间本会话队列发生变化，请重新检查。");
+        unknown.AddRange(selected.Where(job => job.State == "unknown").Select(job => "会话任务状态待确认：" + job.Id));
+        return new(DateTimeOffset.UtcNow, identity, threadId, excludedThreadId,
+            selected.Where(job => job.State is not ("queued" or "paused" or "waiting" or "unknown") &&
+                (excludedThreadId is null || !StringComparer.OrdinalIgnoreCase.Equals(job.ThreadId, excludedThreadId))).ToArray(),
             selected.Where(job => job.State == "queued").ToArray(),
             selected.Where(job => job.State == "waiting").ToArray(),
             selected.Where(job => job.State == "paused").ToArray(), unknown.ToArray());
     }
 
-    private WorkshopBuildQueueJob[] BuildQueueJobs() => jobs.Values
-        .Where(job => job.Active || job.State is "queued" or "paused" or "steering")
+    private WorkshopBuildQueueJob[] BuildQueueJobs(string threadId) => jobs.Values
+        .Where(job => StringComparer.OrdinalIgnoreCase.Equals(job.ThreadId, threadId) &&
+            (job.Active || job.State is "queued" or "paused" or "steering" or "unknown"))
         .Select(job => new WorkshopBuildQueueJob(job.Id, job.ThreadId, job.Cwd,
-            job.State == "waiting" && job.Approvals.Count == 0 ? "running" : job.State))
+            job.State == "steering" ? "queued" : job.State == "waiting" && job.Approvals.Count == 0 ? "running" : job.State))
         .OrderBy(job => job.Id, StringComparer.Ordinal).ToArray();
 
     internal static async Task<string> BuildProjectIdentityAsync(string directory, CancellationToken token)

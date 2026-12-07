@@ -75,7 +75,7 @@ private struct AndroidVideoDescriptor: Decodable {
                     for address in descriptor.addresses.prefix(8) where AgentLanDescriptor.isOnWiFiSubnet(address) {
                         guard let url = URL(string: "ws://\(address):\(descriptor.port)" + descriptor.path) else { continue }
                         var request = URLRequest(url: url); request.timeoutInterval = 4
-                        let direct = transport.webSocketTask(with: request); direct.maximumMessageSize = 65564
+                        let direct = transport.webSocketTask(with: HakoHTTPUserAgent.applying(to: request)); direct.maximumMessageSize = 65564
                         self.socket = direct; direct.resume()
                         do {
                             let plain = try JSONSerialization.data(withJSONObject: ["sessionId": id, "timestamp": Int64(Date().timeIntervalSince1970 * 1000)])
