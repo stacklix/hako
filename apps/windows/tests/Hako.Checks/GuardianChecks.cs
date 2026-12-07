@@ -42,7 +42,7 @@ internal static class GuardianChecks
                         var request = await reader.ReadLineAsync(stopping.Token);
                         while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stopping.Token))) { }
                         var body = request?.StartsWith("GET /api/v1/version ") == true
-                            ? "{\"serverVersion\":\"" + Version + "\",\"minimumAgentVersion\":\"" + MinimumAgentVersion + "\"}" : "";
+                            ? "{\"serverVersion\":\"" + Version + "\",\"minimumAgentVersion\":\"" + MinimumAgentVersion + "\",\"terminalTransportProtocol\":\"2\"}" : "";
                         var bytes = Encoding.ASCII.GetBytes("HTTP/1.1 " + (body.Length > 0 ? "200 OK" : "404 Not Found") +
                             "\r\nContent-Type: application/json\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body);
                         await stream.WriteAsync(bytes, stopping.Token);

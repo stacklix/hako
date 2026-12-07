@@ -111,9 +111,9 @@ enum CaddyProxyFormatting {
             [ "$(wc -c < "$work/$name")" -le 131072 ] || exit 44
         done
         printf '\\n\(begin)\\n'
-        base64 "$work/before" || exit 44
+        base64 < "$work/before" || exit 44
         printf '\\n\(middle)\\n'
-        base64 "$work/after" || exit 44
+        base64 < "$work/after" || exit 44
         printf '\\n\(end)\\n'
         """
     }
