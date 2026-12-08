@@ -4,9 +4,40 @@ import Foundation
     static func rejects(_ body: () throws -> Void) {
         do { try body(); fatalError("Expected rejection") } catch { }
     }
+    static func removals() throws {
+        let storage = RouteTokenMemoryStorage()
+        let vault = HakoRouteTokenVault(read: { try storage.read(account: "routes") },
+            save: { try storage.save($0, account: "routes", accessibility: .afterFirstUnlock) })
+        let identity = HakoRouteIdentity(application: .init(id: "cerno", name: "Cerno"), service: .init(id: "api", name: "Cerno API"))
+        let child = try identity.definition()
+        try vault.registerChild(owner: "cerno", applications: [child])
+        let pending = try vault.prepare(scope: "gateway", baseline: "old", proposed: "new", tokens: ["cerno": "cerno-token", "router": "router-token"])
+        rejects { try vault.removeApplications(["cerno"]) }
+        try vault.mark(pending.id, phase: .reloaded); try vault.commit(pending.id)
+        let shared = try vault.prepare(scope: "second-gateway", baseline: "old", proposed: "new", tokens: ["cerno": "cerno-token"])
+        try vault.mark(shared.id, phase: .reloaded); try vault.commit(shared.id)
+        let before = storage.items
+        storage.failSave = true
+        rejects { try vault.removeApplications(["cerno"]) }
+        storage.failSave = false
+        precondition(storage.items == before, "Failed deletion must preserve all registrations and tokens")
+        rejects { try vault.removeApplications(["bad/id"]) }
+        precondition(storage.items == before)
+        try vault.removeApplications(["cerno"])
+        precondition(try! vault.read("cerno") == nil && !vault.definitions().contains { $0.id == "cerno" })
+        precondition(try! vault.token("router") == "router-token" && vault.definitions().map(\.id) == ["router"])
+        let reopened = HakoRouteTokenVault(read: { try storage.read(account: "routes") }, save: { _ in })
+        precondition(try! reopened.snapshot() == vault.snapshot(), "Deletion must survive reopening")
+        let writes = storage.writes
+        try vault.removeApplications(["cerno"])
+        precondition(storage.writes == writes, "Repeated deletion must be idempotent")
+        try vault.registerChild(owner: "cerno", applications: [child])
+        precondition(try! vault.definitions().contains { $0.id == "cerno" } && vault.read("cerno") == nil)
+    }
     static func main() throws {
         try identities()
         try registrations()
+        try removals()
         let storage = RouteTokenMemoryStorage()
         let vault = HakoRouteTokenVault(read: { try storage.read(account: "routes") },
             save: { try storage.save($0, account: "routes", accessibility: .afterFirstUnlock) })

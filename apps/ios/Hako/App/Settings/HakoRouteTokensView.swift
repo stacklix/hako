@@ -8,12 +8,27 @@ struct HakoRouteTokensView: View {
     @State private var addressError: String?
     @State private var pending = false
     @State private var editing: Sheet?
-    @State private var removing: HakoPublicConnection?
+    @State private var removing: Removal?
     @Environment(\.scenePhase) private var phase
     private enum Sheet: Identifiable {
         case address(HakoPublicConnection), application(HakoRouteApplicationGroup)
         var id: String {
             switch self { case .address(let value): "address:" + value.id; case .application(let value): "application:" + value.id }
+        }
+    }
+    private enum Removal {
+        case address(HakoPublicConnection), application(HakoRouteApplicationGroup)
+        var title: String {
+            switch self {
+            case .address(let value): "删除公网地址「\(value.name)」？"
+            case .application(let value): "删除「\(value.title)」的登记？"
+            }
+        }
+        var message: String {
+            switch self {
+            case .address: "确认后将移除此公网连接地址。"
+            case .application: "将移除该应用的全部 App ID 登记和本机路由 Token。再次使用公网路由认证时需要重新配置。"
+            }
         }
     }
     var body: some View {
@@ -42,7 +57,10 @@ struct HakoRouteTokensView: View {
                         }
                         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                        .swipeActions { Button("删除", role: .destructive) { removing = address } }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { removing = .address(address) } label: { Image(systemName: "trash") }
+                                .tint(.red).accessibilityLabel("删除公网地址 " + address.name)
+                        }
                     }
                     Button("添加公网地址", systemImage: "plus") { editing = .address(HakoPublicConnection()) }
                     if let addressError { Text(addressError).font(.footnote).foregroundStyle(.orange); Button("重新读取公网地址", action: refreshAddresses) }
@@ -67,6 +85,11 @@ struct HakoRouteTokensView: View {
                         }.buttonStyle(.plain)
                         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { removing = .application(group) } label: { Image(systemName: "trash") }
+                                .tint(.red).accessibilityLabel("删除应用登记 " + group.title)
+                                .disabled(pending || credentialError != nil)
+                        }
                     }
                     if let credentialError { Text(credentialError).foregroundStyle(.orange); Button("重新读取凭据", action: refreshCredentials) }
                     if definitions.isEmpty && credentialError == nil { Text("尚未注册服务").foregroundStyle(.secondary) }
@@ -85,13 +108,20 @@ struct HakoRouteTokensView: View {
             case .application(let value): HakoRouteApplicationServices(group: value)
             }
         }
-        .confirmationDialog("删除此公网地址？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("删除地址", role: .destructive) {
-                guard let value = removing else { return }; removing = nil
-                do { try HakoRouteTokens.publicConnections.remove(value.id); refreshAddresses() }
-                catch { addressError = error.localizedDescription }
+        .confirmationDialog(removing?.title ?? "确认删除？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { value in
+            Button("确认删除", role: .destructive) {
+                removing = nil
+                switch value {
+                case .address(let address):
+                    do { try HakoRouteTokens.publicConnections.remove(address.id); refreshAddresses() }
+                    catch { addressError = error.localizedDescription }
+                case .application(let group):
+                    do { try HakoRouteTokens.shared.removeApplications(Set(group.definitions.map(\.id))); refreshCredentials() }
+                    catch { credentialError = error.localizedDescription }
+                }
             }
-        }
+            Button("取消", role: .cancel) { removing = nil }
+        } message: { value in Text(value.message) }
     }
     private func summary(_ group: HakoRouteApplicationGroup) -> String {
         let instances = Set(group.definitions.compactMap { $0.child?.instance?.id }).count

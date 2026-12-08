@@ -216,6 +216,24 @@ final class HakoRouteTokenVault: @unchecked Sendable {
         NotificationCenter.default.post(name: Self.didSave, object: nil)
     }
 
+    /// Remove selected local registrations and credentials in one verified write.
+    func removeApplications(_ appIDs: Set<String>) throws {
+        guard !appIDs.isEmpty else { return }
+        for appID in appIDs { try Self.validateAppID(appID) }
+        lock.lock(); defer { lock.unlock() }
+        let before = try snapshot()
+        guard before.pending == nil else { throw HakoRouteTokenError.pending }
+        var next = before
+        for appID in appIDs { next.entries[appID] = nil }
+        next.registrations = (before.registrations ?? []).compactMap { registration in
+            let applications = registration.applications.filter { !appIDs.contains($0.id) }
+            return applications.isEmpty ? nil : Registration(source: registration.source, owner: registration.owner, applications: applications)
+        }
+        guard next != before else { return }
+        try persist(next)
+        NotificationCenter.default.post(name: Self.didSave, object: nil)
+    }
+
     func prepare(scope: String, baseline: String, proposed: String, tokens: [String: String],
                  applications: [HakoRouteApplication]? = nil) throws -> Pending {
         lock.lock(); defer { lock.unlock() }
