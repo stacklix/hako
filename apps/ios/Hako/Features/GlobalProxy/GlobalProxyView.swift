@@ -22,7 +22,7 @@ struct GlobalProxyView: View {
                                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(store.selectedClient?.name ?? "请选择\(store.selectedScope.title)客户端").font(.headline)
-                                    Text(store.selectedClient == nil ? "前往客户端列表添加或选择" : store.actualAddress)
+                                    Text(store.selectedClient?.endpoint.address ?? "前往客户端列表添加或选择")
                                         .font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                                         .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                                 }

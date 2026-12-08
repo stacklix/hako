@@ -199,8 +199,12 @@ import Foundation
         precondition(ledger.sessionID == sessionID && ledger.session.local.upload == 101 && ledger.session.publicServer.upload == 200)
         precondition(ledger.session.seconds == 4)
         let saved = ledger.total(.today, at: boundary, calendar: calendar)
+        ledger.connected = true; ledger.scope = .publicServer; ledger.address = "[2001:db8::1]:9443"
+        ledger.error = "上次连接失败"
         ledger.beginSession(at: boundary.addingTimeInterval(4))
         precondition(ledger.sessionID != sessionID && ledger.session.bytes.total == 0)
+        precondition(!ledger.connected && ledger.scope == nil && ledger.address.isEmpty && ledger.error == nil,
+                     "A new connection must not expose the previous endpoint, scope or failure")
         precondition(ledger.total(.today, at: boundary, calendar: calendar) == saved)
         for index in 0..<80 {
             let start = boundary.addingTimeInterval(Double(index + 10))

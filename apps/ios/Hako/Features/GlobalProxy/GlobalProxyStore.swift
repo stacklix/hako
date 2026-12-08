@@ -35,7 +35,6 @@ import NetworkExtension
         return configuration.mode.scope(trusted: LocalNetworkService.shared.isLocal)
     }
     var selectedClient: ProxyClient? { configuration.selectedClient(in: selectedScope) }
-    var actualAddress: String { active && !traffic.address.isEmpty ? traffic.address : selectedClient?.endpoint.address ?? "" }
 
     func load() async {
         guard !loaded else { return }; loaded = true
