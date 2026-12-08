@@ -118,6 +118,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func connect(path: Network.NWPath, ssid: String?, request: UUID) {
         do {
+            guard try ProxyIPv6Availability.hasAddress(on: path) else {
+                throw ProxyFailure(ProxyIPv6Availability.unavailableMessage)
+            }
             let scope = configuration.scope(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
             localNetwork = configuration.isTrustedNetwork(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
             startContext = nil

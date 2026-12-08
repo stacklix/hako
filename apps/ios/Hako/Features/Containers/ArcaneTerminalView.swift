@@ -87,8 +87,8 @@ struct ArcaneTerminalPresentation: Identifiable {
             guard UIApplication.shared.applicationState == .active,
                   let self, let view, self.generation == ticket, self.connected,
                   self.terminal === view, view.window?.isKeyWindow == true else { return }
-            if resetFocus { view.resignFirstResponder() }
-            view.becomeFirstResponder()
+            if resetFocus { _ = view.resignFirstResponder() }
+            _ = view.becomeFirstResponder()
             view.reloadInputViews()
         }
     }
@@ -128,7 +128,7 @@ struct ArcaneTerminalPresentation: Identifiable {
         reader = nil
         connected = false; connecting = false; control = false
         if let lease { store?.endTerminalSession(lease) }; lease = nil
-        terminal?.resignFirstResponder()
+        _ = terminal?.resignFirstResponder()
     }
     func disconnect() {
         generation = UUID(); reader?.cancel(); reader = nil; finish()
@@ -162,7 +162,7 @@ struct ArcaneTerminalPresentation: Identifiable {
     func key(_ name: String) {
         guard connected, let terminal else { return }
         (terminal as? HakoTerminalView)?.showKeyboard()
-        terminal.becomeFirstResponder()
+        _ = terminal.becomeFirstResponder()
         switch name {
         case "↑": terminal.sendKeyUp()
         case "↓": terminal.sendKeyDown()
@@ -320,7 +320,7 @@ struct ArcaneTerminalScreen: View {
             else {
                 data.pauseConnectionCheck()
                 if phase == .background {
-                    data.terminal?.resignFirstResponder()
+                    _ = data.terminal?.resignFirstResponder()
                     if active { HakoLog.record(.containers, "应用进入后台，保留容器终端会话") }
                 }
             }

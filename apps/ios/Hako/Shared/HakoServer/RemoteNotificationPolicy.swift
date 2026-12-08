@@ -1,6 +1,6 @@
 import Foundation
 
-enum RemoteNotificationDestination: Hashable {
+enum RemoteNotificationDestination: Hashable, Sendable {
     case builds, codeWorkshop
 }
 

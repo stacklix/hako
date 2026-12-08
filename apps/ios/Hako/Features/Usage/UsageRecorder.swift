@@ -51,7 +51,7 @@ import SwiftData
         for year in grouped.keys.sorted() {
             let records = grouped[year]!
             let rows = records.map(\.csvRow)
-            try await HakoExecutionDiagnostics.measure("同步使用时间 · \(year)", success: { _ in
+            _ = try await HakoExecutionDiagnostics.measure("同步使用时间 · \(year)", success: { _ in
                 "已检查 \(records.count) 天记录并补齐 GitHub 缺失日期，已有行保持不变。"
             }) { try await client.push(directory: syncDirectory, year: year, rows: rows) }
             for record in records { record.syncedAt = .now }

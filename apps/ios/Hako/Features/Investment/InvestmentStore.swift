@@ -1286,9 +1286,9 @@ final class InvestmentStore: ObservableObject {
         }
         let scope = dataCacheScope
         let revision = ledgerRevision
-        @MainActor @Sendable func checkRefresh() throws {
+        let checkRefresh: @MainActor @Sendable () throws -> Void = {
             try Task.checkCancellation()
-            guard ledgerRevision == revision, scope == dataCacheScope else { throw CancellationError() }
+            guard self.ledgerRevision == revision, scope == self.dataCacheScope else { throw CancellationError() }
         }
         do {
             let now = Date.now

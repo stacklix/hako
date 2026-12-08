@@ -98,8 +98,9 @@ struct InvestmentPriceChart: View {
         let change = prices.first.flatMap { first in prices.last.map { ($0.price / first.price - 1) } }
         return HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(day.map { InvestmentText.date($0) + " · " } ?? "")
-                    + Text(trade != nil ? "成交价" : asset.kind == .fund ? "单位净值" : "收盘价")
+                let date = day.map { InvestmentText.date($0) + " · " } ?? ""
+                let caption = trade != nil ? "成交价" : asset.kind == .fund ? "单位净值" : "收盘价"
+                Text("\(date)\(caption)")
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(price.map(InvestmentText.number) ?? "—").font(.subheadline.weight(.medium)).foregroundStyle(.primary).monospacedDigit()
                     Text(asset.currency.rawValue + " / " + asset.historyUnit)

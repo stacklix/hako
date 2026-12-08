@@ -72,8 +72,11 @@ struct ArcaneCommandResult: Identifiable {
         // per frame: secrets and UTF-8 characters can cross socket boundaries.
         let secrets = definition.parameters.filter { $0.kind == .password }.compactMap { values[$0.key] }.filter { !$0.isEmpty } + [client.connection.apiKey]
         redactions[id] = secrets
-        execution = Task {
-            defer { store.endTerminalSession(lease); execution = nil }
+        execution = Task { [weak self] in
+            defer {
+                store.endTerminalSession(lease)
+                self?.execution = nil
+            }
             do {
                 let current = try await client.details(context.environment, id: details.id)
                 guard current.id == details.id, current.state?.status == "running", current.state?.running != false else {
@@ -85,11 +88,11 @@ struct ArcaneCommandResult: Identifiable {
                 }) { [weak self] bytes in
                     await self?.append(bytes, id: id, key: key)
                 }
-                update(id, key: key) { $0.exitCode = code }
+                self?.update(id, key: key) { $0.exitCode = code }
             } catch {
-                update(id, key: key) { $0.error = error.localizedDescription; $0.uncertain = (error as? ArcaneFailure)?.outcomeUnknown == true }
+                self?.update(id, key: key) { $0.error = error.localizedDescription; $0.uncertain = (error as? ArcaneFailure)?.outcomeUnknown == true }
             }
-            update(id, key: key) { result in
+            self?.update(id, key: key) { result in
                 result.running = false; result.finished = .now
                 result.output = Data(ArcaneCommandRedaction.text(result.text, secrets: secrets).utf8)
                 if let error = result.error {
@@ -98,7 +101,7 @@ struct ArcaneCommandResult: Identifiable {
             }
             // Keep the API-key mask for any SwiftUI view still holding an older
             // streaming snapshot. Password values are released on completion.
-            redactions[id] = [client.connection.apiKey]
+            self?.redactions[id] = [client.connection.apiKey]
         }
         return id
     }

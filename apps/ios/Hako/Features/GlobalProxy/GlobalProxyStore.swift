@@ -136,6 +136,9 @@ import NetworkExtension
         if active { manager?.connection.stopVPNTunnel(); refresh(); return }
         busy = true; defer { busy = false }
         do {
+            guard try await ProxyIPv6Availability.currentHasAddress() else {
+                throw ProxyFailure(ProxyIPv6Availability.unavailableMessage)
+            }
             await LocalNetworkService.shared.refresh()
             _ = try configuration.validatedEndpoint(for: selectedScope)
             try save(configuration)
@@ -159,6 +162,9 @@ import NetworkExtension
             await LocalNetworkService.shared.refresh()
             let context = ProxyTunnelStartContext(trustedWiFi: LocalNetworkService.shared.isLocal)
             _ = try configuration.validatedEndpoint(for: configuration.mode.scope(trusted: context.trustedWiFi))
+            guard try await ProxyIPv6Availability.currentHasAddress() else {
+                throw ProxyFailure(ProxyIPv6Availability.unavailableMessage)
+            }
             try value.connection.startVPNTunnel(options: context.options)
             error = nil; refresh()
         } catch { self.error = error.localizedDescription }

@@ -88,8 +88,7 @@ final class BuildPushSubscription: ObservableObject {
         try await registerHakoDevice(token, force: true)
     }
 
-    func requestBuilds(_ info: [AnyHashable: Any]) {
-        let notice = BuildCenterNotice(info)
+    func requestBuilds(_ notice: BuildCenterNotice?) {
         HakoPinPresenter.shared.navigateAfterDismissing { [weak self] in
             self?.buildNotice = notice
             self?.buildsRequestID = UUID()
@@ -210,10 +209,12 @@ final class BuildPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        await HakoPushNotifications.shared.record(notification)
-        if !RemoteNotificationPolicy.presentsInForeground(notification.request.content.userInfo) {
-            let notice = WorkshopPushNotice(notification.request.content.userInfo)
-            await MainActor.run { if let notice { BuildPushSubscription.shared.presentWorkshopNotice(notice) } }
+        let info = notification.request.content.userInfo
+        let presentsInForeground = RemoteNotificationPolicy.presentsInForeground(info)
+        let workshop = presentsInForeground ? nil : WorkshopPushNotice(info)
+        await HakoPushNotifications.shared.record(HakoPushNotifications.notice(notification))
+        if !presentsInForeground {
+            await MainActor.run { if let workshop { BuildPushSubscription.shared.presentWorkshopNotice(workshop) } }
             return []
         }
         return [.banner, .list, .sound]
@@ -222,19 +223,24 @@ final class BuildPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
-        let destination = RemoteNotificationPolicy.destination(response.notification.request.content.userInfo,
+        let notification = response.notification
+        let info = notification.request.content.userInfo
+        let destination = RemoteNotificationPolicy.destination(info,
             defaultAction: response.actionIdentifier == UNNotificationDefaultActionIdentifier)
+        let historyItem = HakoPushNotifications.notice(notification)
+        let workshop = destination == .codeWorkshop ? WorkshopPushNotice(info) : nil
+        let build = destination == .builds ? BuildCenterNotice(info) : nil
         DispatchQueue.main.async {
             // UIKit updates its scene snapshot when the response completes.
             defer { completionHandler() }
-            HakoPushNotifications.shared.record(response.notification)
+            HakoPushNotifications.shared.record(historyItem)
             if destination == .codeWorkshop {
-                BuildPushSubscription.shared.openWorkshopNotice(WorkshopPushNotice(response.notification.request.content.userInfo))
+                BuildPushSubscription.shared.openWorkshopNotice(workshop)
                 return
             }
             guard destination == .builds else { return }
             HakoLog.record(.hako, "收到构建通知点按")
-            BuildPushSubscription.shared.requestBuilds(response.notification.request.content.userInfo)
+            BuildPushSubscription.shared.requestBuilds(build)
         }
     }
 }

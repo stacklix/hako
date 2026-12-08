@@ -22,6 +22,11 @@ private struct AndroidVideoDescriptor: Decodable {
 
 @MainActor final class AndroidVideoPlayer: ObservableObject {
     let layer = AVSampleBufferDisplayLayer()
+    private let synchronizer = AVSampleBufferRenderSynchronizer()
+    private lazy var videoReceiver: AVSampleBufferVideoRenderer.Receiver = {
+        synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
+        return synchronizer.sampleBufferReceiver(adding: layer.sampleBufferRenderer)
+    }()
     @Published private(set) var connecting = false
     @Published private(set) var connected = false
     @Published private(set) var stopping = false
@@ -121,7 +126,11 @@ private struct AndroidVideoDescriptor: Decodable {
                     try Task.checkCancellation()
                     guard generation == ticket, context == client.requestContext else { return }
                     let raw = try unpack(data, key: key, id: id, sequence: sequence); sequence += 1
-                    if !raw.isEmpty { for frame in try parser.append(raw) { try enqueue(frame) } }
+                    if !raw.isEmpty {
+                        for frame in try parser.append(raw) {
+                            try await enqueue(frame)
+                        }
+                    }
                 }
             } catch {
                 if !Task.isCancelled, generation == ticket {
@@ -148,7 +157,7 @@ private struct AndroidVideoDescriptor: Decodable {
         guard plain[8] == 0 else { throw URLError(.badServerResponse) }
         return Data(plain.dropFirst(9))
     }
-    private func enqueue(_ frame: AndroidH264Frame) throws {
+    private func enqueue(_ frame: AndroidH264Frame) async throws {
         if parameterSets != [frame.sps, frame.pps] {
             var next: CMFormatDescription?
             let status = frame.sps.withUnsafeBytes { sps in frame.pps.withUnsafeBytes { pps in
@@ -163,7 +172,9 @@ private struct AndroidVideoDescriptor: Decodable {
             guard dimensions.width > 0, dimensions.height > 0, Int64(dimensions.width) * Int64(dimensions.height) <= 4096 * 4096 else { throw URLError(.badServerResponse) }
             aspect = CGFloat(dimensions.width) / CGFloat(dimensions.height)
             pixels = CGSize(width: CGFloat(dimensions.width), height: CGFloat(dimensions.height))
-            layer.flushAndRemoveImage()
+            await videoReceiver.flush(removingDisplayedImage: true)
+            try Task.checkCancellation()
+            synchronizer.setRate(1, time: .zero)
         }
         guard let format else { return }
         var bytes = Data()
@@ -178,16 +189,22 @@ private struct AndroidVideoDescriptor: Decodable {
         let copied = bytes.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count) }
         guard copied == noErr else { throw URLError(.cannotDecodeContentData) }
         var sample: CMSampleBuffer?, size = bytes.count
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        // The live stream has no presentation timestamps. Schedule each frame at the current render time.
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: synchronizer.currentTime(), decodeTimeStamp: .invalid)
         guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
             sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
             sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { throw URLError(.cannotDecodeContentData) }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
-            let attachment = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(attachment, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        // Feed one sample at a time so the receiver applies backpressure.
+        let result = try await videoReceiver.enqueue(CMReadySampleBuffer(unsafeBuffer: sample))
+        try Task.checkCancellation()
+        switch result {
+        case .enqueued:
+            break
+        case .cancelledDueToFlush:
+            throw CancellationError()
+        default:
+            throw HakoError(message: "视频播放跟不上当前画面，请重新连接。")
         }
-        guard layer.status != .failed, layer.isReadyForMoreMediaData else { throw HakoError(message: "视频播放跟不上当前画面，请重新连接。") }
-        layer.enqueue(sample)
         connecting = false; connected = true
     }
     func disconnect() { end(nil) }
@@ -246,32 +263,32 @@ private struct AndroidVideoDescriptor: Decodable {
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         sessionID = nil; self.agent = nil; self.deviceID = nil; self.serial = nil
         connecting = false; connected = false; self.message = message
-        format = nil; parameterSets = []; layer.flushAndRemoveImage()
-        if let id, let agent {
-            stopping = true
-            Task {
-                defer { if generation == closing { stopping = false } }
-                guard DeviceManagementClient.shared.requestContext == context else { return }
-                do {
-                    let result = try await AndroidVideoShutdown.finish {
-                        struct Stopped: Decodable { let stopped: Bool }
-                        let reply = try await DeviceManagementClient.shared.invokeAgent(agent, method: KageAndroidCommand.stream, version: 1,
-                            params: ["operation":"stop", "sessionId":id], as: Stopped.self)
-                        guard reply.stopped else { throw HakoError(message: "关闭结果未确认。") }
-                    } screen: {
-                        guard generation == closing, DeviceManagementClient.shared.requestContext == context, let deviceID else { throw CancellationError() }
-                        var params: [String: Any] = ["deviceId": deviceID]
-                        if let serial { params["serial"] = serial }
-                        let detail = try await DeviceManagementClient.shared.invokeAgent(agent, method: KageAndroidCommand.detail, version: 1,
-                            params: params, as: KageAndroidDetail.self)
-                        guard detail.isValid else { throw URLError(.badServerResponse) }
-                        return detail.screen
-                    }
-                    if generation == closing, DeviceManagementClient.shared.requestContext == context {
-                        shutdownMessage = result
-                    }
-                } catch { /* Context changes and cancellation do not describe this phone's state. */ }
-            }
+        format = nil; parameterSets = []
+        stopping = true
+        Task {
+            defer { if generation == closing { stopping = false } }
+            await videoReceiver.flush(removingDisplayedImage: true)
+            synchronizer.rate = 0
+            guard let id, let agent, DeviceManagementClient.shared.requestContext == context else { return }
+            do {
+                let result = try await AndroidVideoShutdown.finish {
+                    struct Stopped: Decodable { let stopped: Bool }
+                    let reply = try await DeviceManagementClient.shared.invokeAgent(agent, method: KageAndroidCommand.stream, version: 1,
+                        params: ["operation":"stop", "sessionId":id], as: Stopped.self)
+                    guard reply.stopped else { throw HakoError(message: "关闭结果未确认。") }
+                } screen: {
+                    guard generation == closing, DeviceManagementClient.shared.requestContext == context, let deviceID else { throw CancellationError() }
+                    var params: [String: Any] = ["deviceId": deviceID]
+                    if let serial { params["serial"] = serial }
+                    let detail = try await DeviceManagementClient.shared.invokeAgent(agent, method: KageAndroidCommand.detail, version: 1,
+                        params: params, as: KageAndroidDetail.self)
+                    guard detail.isValid else { throw URLError(.badServerResponse) }
+                    return detail.screen
+                }
+                if generation == closing, DeviceManagementClient.shared.requestContext == context {
+                    shutdownMessage = result
+                }
+            } catch { /* Context changes and cancellation do not describe this phone's state. */ }
         }
     }
 }

@@ -20,7 +20,7 @@
 
 三种协议均支持 TCP 和 UDP。实现保留 HEV 的 IP、DNS 与 TCP 处理，在隧道扩展内使用仅监听回环地址、带随机认证凭据的 SOCKS5 转发层。Trojan 使用 Network.framework，Shadowsocks 使用 CryptoKit；分帧、密钥派生和 UDP 数据报分别遵循 [Trojan 协议](https://trojan-gfw.github.io/trojan/protocol.html)及 [Shadowsocks AEAD 规范](https://shadowsocks.org/doc/aead.html)。
 
-代理服务器自身的域名在连接建立前由手机解析。扩展将原域名直接交给 Network.framework，由系统按连接路径解析并选择可用地址，不先调用 `getaddrinfo` 后只连接首个结果；连接成功后读取实际远端 IP，用于隧道路由排除和协议转发。Trojan 的 SNI 与证书校验仍使用配置的服务器名称。错误提示区分 DNS、网络连接和 TLS 失败，连接等待超时保留系统报告的等待原因。此连接过程与建立代理后由服务端解析访问目标域名不同；参见 Apple 的[网络 API 选择建议](https://developer.apple.com/documentation/technotes/tn3151-choosing-the-right-networking-api)。
+代理服务器自身的域名在连接建立前由手机解析。点击连接时，主应用先读取当前物理网络接口实际分配的 IPv6 地址，忽略回环、链路本地、组播、IPv4 映射及 VPN 虚拟接口地址。没有可用 IPv6 地址时直接弹窗，不保存或启动本次 VPN 连接，也不发起代理连接；VPN 授权操作完成后和扩展建连前再次检查，避免网络变化后继续连接。检测仅判断地址是否存在，不保证 IPv6 公网连通性。扩展将原域名直接交给 Network.framework，由系统按连接路径解析并选择可用地址，不先调用 `getaddrinfo` 后只连接首个结果；连接成功后读取实际远端 IP，用于隧道路由排除和协议转发。Trojan 的 SNI 与证书校验仍使用配置的服务器名称。错误提示区分 DNS、网络连接和 TLS 失败，连接等待超时保留系统报告的等待原因。此连接过程与建立代理后由服务端解析访问目标域名不同；参见 Apple 的[网络 API 选择建议](https://developer.apple.com/documentation/technotes/tn3151-choosing-the-right-networking-api)。
 
 ## 排除规则
 

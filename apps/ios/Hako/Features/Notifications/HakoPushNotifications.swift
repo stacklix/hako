@@ -15,8 +15,8 @@ import UserNotifications
         if history.prune() { save() }
     }
 
-    func record(_ notification: UNNotification) {
-        guard let notice = Self.notice(notification) else { return }
+    func record(_ notice: HakoPushNotification?) {
+        guard let notice else { return }
         var next = history
         if next.record(notice) { history = next; save() }
     }
@@ -39,7 +39,7 @@ import UserNotifications
         if next != history { history = next; save() }
     }
 
-    private static func notice(_ notification: UNNotification) -> HakoPushNotification? {
+    nonisolated static func notice(_ notification: UNNotification) -> HakoPushNotification? {
         guard notification.request.trigger is UNPushNotificationTrigger else { return nil }
         return HakoPushNotification(userInfo: notification.request.content.userInfo,
             identifier: notification.request.identifier, receivedAt: notification.date)

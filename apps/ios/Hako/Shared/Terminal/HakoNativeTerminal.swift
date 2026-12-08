@@ -101,7 +101,7 @@ struct HakoNativeTerminal<Session: HakoNativeTerminalData>: UIViewRepresentable 
         }
         func blur() {
             focusID = UUID(); focusTask?.cancel(); focusTask = nil
-            view?.resignFirstResponder()
+            _ = view?.resignFirstResponder()
         }
         func key(_ key: String) {
             guard active, data.connected, let view else { return }

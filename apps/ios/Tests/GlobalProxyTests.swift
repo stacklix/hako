@@ -2,6 +2,23 @@ import Foundation
 
 @main struct GlobalProxyTests {
     static func main() throws {
+        for text in ["2001:db8::1", "2408:8256::1", "fd00::1"] {
+            precondition(ProxyIPv6Availability.isUsable(ProxyIPAddress(text)!))
+        }
+        for text in ["192.0.2.1", "::", "::1", "fe80::1", "febf::1", "ff02::1", "::ffff:192.0.2.1"] {
+            precondition(!ProxyIPv6Availability.isUsable(ProxyIPAddress(text)!))
+        }
+        let interfaceAddresses: [ProxyIPv6Availability.InterfaceAddress] = [
+            .init(name: "en0", address: ProxyIPAddress("fe80::1")!, isUp: true),
+            .init(name: "pdp_ip0", address: ProxyIPAddress("2408:8256::1")!, isUp: true),
+            .init(name: "utun0", address: ProxyIPAddress("fd00::1")!, isUp: true),
+            .init(name: "en1", address: ProxyIPAddress("2001:db8::1")!, isUp: false)
+        ]
+        precondition(!ProxyIPv6Availability.hasAddress(on: ["en0"], addresses: interfaceAddresses))
+        precondition(ProxyIPv6Availability.hasAddress(on: ["pdp_ip0"], addresses: interfaceAddresses))
+        precondition(!ProxyIPv6Availability.hasAddress(on: ["en1"], addresses: interfaceAddresses))
+        precondition(!ProxyIPv6Availability.hasAddress(on: [], addresses: interfaceAddresses))
+
         let custom = try ProxyBypassConfiguration(rules: [
             .init(kind: .domain, value: " API.Example.Com. "),
             .init(kind: .domainSuffix, value: "example.org"),

@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(CommonCrypto)
 import CommonCrypto
+import CryptoKit
 import Security
 #elseif canImport(FRPOpenSSL)
 // Only the Linux interoperability test harness supplies this module.
@@ -10,11 +11,14 @@ import FRPOpenSSL
 enum FRPCrypto {
     static func authKey(_ secret: String, timestamp: Int64) -> String {
         let data = Data((secret + String(timestamp)).utf8)
-        var digest = [UInt8](repeating: 0, count: 16)
+        // FRP's wire authentication fields require the MD5 digest.
 #if canImport(CommonCrypto)
-        data.withUnsafeBytes { _ = CC_MD5($0.baseAddress, CC_LONG(data.count), &digest) }
+        let digest = Array(Insecure.MD5.hash(data: data))
 #elseif canImport(FRPOpenSSL)
+        var digest = [UInt8](repeating: 0, count: 16)
         data.withUnsafeBytes { _ = frp_md5($0.baseAddress, data.count, &digest) }
+#else
+        let digest = [UInt8](repeating: 0, count: 16)
 #endif
         return digest.map { String(format: "%02x", $0) }.joined()
     }
