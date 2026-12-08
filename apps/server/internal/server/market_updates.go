@@ -112,7 +112,8 @@ func marketLastClose(now time.Time, instrument investmentRow) string {
 		hour = 16
 	}
 	if instrument["asset_type"] == "crypto" {
-		return now.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+		// Crypto closes at Beijing midnight, matching the iOS ledger and Binance timeZone=8.
+		return now.In(marketLocation("")).AddDate(0, 0, -1).Format(time.DateOnly)
 	}
 	if local.Before(day.Add(time.Duration(hour) * time.Hour)) {
 		day = day.AddDate(0, 0, -1)
@@ -339,7 +340,7 @@ func (s *Server) marketTargets(c AuthClientConfig, owner string, bookState inves
 		}
 		localDay := now.In(marketLocation(instrument["exchange"])).Format(time.DateOnly)
 		if instrument["asset_type"] == "crypto" {
-			localDay = now.UTC().Format(time.DateOnly)
+			localDay = today
 		}
 		fresh := false
 		for _, row := range bookState.Tables["market_daily_prices"] {

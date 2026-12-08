@@ -58,7 +58,8 @@ class MarketTests(unittest.TestCase):
         self.assertIn('来源：Tushare Pro · rt_etf_k', detail)
         self.assertIn('最终价：否（按临时报价处理）', detail)
         self.assertNotIn('PRIVATE-TOKEN', detail)
-        t = target(kind='latest', symbol='BTC', exchange='BINANCE', currency='USD')
+        day = datetime.now(sync.BEIJING).date().isoformat()
+        t = target(kind='latest', symbol='BTC', exchange='BINANCE', currency='USD', fromDate=day, throughDate=day)
         provider = sync.Providers(FakeHTTP([{'symbol': 'BTCUSDT', 'price': '100'}]))
         rows, _ = provider.fetch(t)
         detail = sync.quote_log_details(t, rows, provider)
@@ -317,7 +318,7 @@ class MarketTests(unittest.TestCase):
 
     def test_binance_uses_usdt_parity_and_no_other_provider(self):
         http = FakeHTTP([{'symbol': 'BTCUSDT', 'price': '100'}])
-        day = datetime.now(timezone.utc).date().isoformat()
+        day = datetime.now(sync.BEIJING).date().isoformat()
         t = target(symbol='BTC', exchange='BINANCE', currency='USD', kind='latest', fromDate=day, throughDate=day)
         rows, complete = sync.Providers(http).fetch(t)
         self.assertEqual(rows[0]['value'], '100')
@@ -330,7 +331,7 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(len(http.calls), 1)
 
     def test_crypto_history_uses_completed_binance_candles_and_usdt_parity(self):
-        opening = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        opening = datetime(2025, 1, 1, tzinfo=sync.BEIJING)
         candle = [int(opening.timestamp()*1000), '0', '0', '0', '100.12345', '0', int((opening+timedelta(days=1)).timestamp()*1000)-1]
         http = FakeHTTP([[candle]])
         t = target(symbol='BTC', exchange='BINANCE', currency='USD', fromDate='2025-01-01', throughDate='2025-01-01')
@@ -342,6 +343,58 @@ class MarketTests(unittest.TestCase):
         rows, complete = sync.Providers(http).fetch(t)
         self.assertEqual(rows[0]['value'], '1')
         self.assertEqual(len(http.calls), 1)
+
+    def test_crypto_uses_beijing_day_across_utc_midnight_and_skips_open_candle(self):
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                value = cls(2026, 12, 3, 16, 30, tzinfo=timezone.utc)
+                return value.astimezone(tz) if tz else value.replace(tzinfo=None)
+
+        opening = datetime(2026, 12, 3, tzinfo=sync.BEIJING)
+        def candle(start):
+            return [int(start.timestamp()*1000), '0', '0', '0', '54682.14', '0',
+                    int((start+timedelta(days=1)).timestamp()*1000)-1]
+
+        t = target(symbol='BTC', exchange='BINANCE', currency='USD',
+                   fromDate='2026-12-03', throughDate='2026-12-04')
+        http = FakeHTTP([[candle(opening), candle(opening+timedelta(days=1))],
+                         {'symbol': 'BTCUSDT', 'price': '55000'}])
+        provider = sync.Providers(http)
+        with patch.object(sync, 'datetime', Frozen):
+            rows, complete = provider.fetch(t)
+            self.assertTrue(complete)
+            self.assertEqual([(r['date'], r['value']) for r in rows], [('2026-12-03', '54682.14')])
+            query = http.calls[0][2]['query']
+            self.assertEqual(query['timeZone'], '8')
+            self.assertEqual(query['startTime'], int(opening.timestamp()*1000))
+            self.assertEqual(query['endTime'], int((opening+timedelta(days=2)).timestamp()*1000)-1)
+
+            t.update(kind='latest', fromDate='2026-12-04')
+            rows, complete = provider.fetch(t)
+            self.assertFalse(complete)
+            self.assertEqual(rows[0]['date'], '2026-12-04')
+            t.update(fromDate='2026-12-03', throughDate='2026-12-03')
+            self.assertEqual(provider.fetch(t), ([], False))
+            self.assertEqual(len(http.calls), 2)
+
+            t.update(symbol='USDT', kind='daily_close', throughDate='2026-12-04')
+            rows, complete = provider.fetch(t)
+            self.assertTrue(complete)
+            self.assertEqual([(r['date'], r['value']) for r in rows], [('2026-12-03', '1')])
+            t.update(kind='latest', fromDate='2026-12-04')
+            rows, complete = provider.fetch(t)
+            self.assertFalse(complete)
+            self.assertEqual(rows[0]['date'], '2026-12-04')
+
+    def test_crypto_rejects_utc_daily_candle_instead_of_mislabeling_it(self):
+        opening = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        candle = [int(opening.timestamp()*1000), '0', '0', '0', '100', '0',
+                  int((opening+timedelta(days=1)).timestamp()*1000)-1]
+        t = target(symbol='BTC', exchange='BINANCE', currency='USD',
+                   fromDate='2025-01-01', throughDate='2025-01-01')
+        with self.assertRaisesRegex(sync.SyncError, 'Binance 日线日期无效'):
+            sync.Providers(FakeHTTP([[candle]])).fetch(t)
 
     def test_twelve_explicit_empty_range_is_complete_but_other_errors_are_not(self):
         empty = {'code': 400, 'meta': {'symbol': 'AAPL'},

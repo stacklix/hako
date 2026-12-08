@@ -29,6 +29,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 UTC = timezone.utc
+BEIJING = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
 BODY_LIMIT = 15_000  # Hako currently limits these request bodies to 16 KiB.
 
@@ -480,8 +481,8 @@ class Providers:
         latest = target['kind'] == 'latest'
         if code == 'USDT':
             self.quote_log_source = 'USDT 固定美元估值（1 USD）'
-            start, end = day_start(target['fromDate']), day_start(target['throughDate'])
-            last = day_start(datetime.now(UTC).date().isoformat())
+            start, end = day_start(target['fromDate'], BEIJING), day_start(target['throughDate'], BEIJING)
+            last = day_start(datetime.now(BEIJING).date().isoformat(), BEIJING)
             if not latest:
                 last -= DAY
             rows = []
@@ -490,7 +491,7 @@ class Providers:
                 start += DAY
             return rows, not latest
         if latest:
-            if target['throughDate'] != datetime.now(UTC).date().isoformat():
+            if target['throughDate'] != datetime.now(BEIJING).date().isoformat():
                 return [], False
             pair = code + 'USDT'
             data = self.http.request('binance', 'https://data-api.binance.vision/api/v3/ticker/price', query={'symbol': pair})
@@ -498,14 +499,14 @@ class Providers:
                 raise SyncError('Binance 交易对不匹配')
             return [observation(target['throughDate'], data['price'])], False
         data = self.http.request('binance', 'https://data-api.binance.vision/api/v3/klines',
-            query={'symbol': code + 'USDT', 'interval': '1d', 'timeZone': '0', 'limit': 1000,
-                   'startTime': int(day_start(target['fromDate']).timestamp() * 1000),
-                   'endTime': int((day_start(target['throughDate']) + DAY).timestamp() * 1000) - 1})
+            query={'symbol': code + 'USDT', 'interval': '1d', 'timeZone': '8', 'limit': 1000,
+                   'startTime': int(day_start(target['fromDate'], BEIJING).timestamp() * 1000),
+                   'endTime': int((day_start(target['throughDate'], BEIJING) + DAY).timestamp() * 1000) - 1})
         if not isinstance(data, list) or len(data) >= 1000:
             raise SyncError('Binance 日线数据无效或被截断')
         rows = []
         for bar in data:
-            opening = datetime.fromtimestamp(int(bar[0]) / 1000, UTC)
+            opening = datetime.fromtimestamp(int(bar[0]) / 1000, BEIJING)
             day = opening.date().isoformat()
             if opening.time() != datetime.min.time() or not self.within(target, day):
                 raise SyncError('Binance 日线日期无效')

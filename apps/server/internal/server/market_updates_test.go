@@ -36,6 +36,58 @@ func setupMarketBook(t *testing.T, f *fixture) investmentState {
 	return state
 }
 
+func TestCryptoMarketTargetsUseBeijingDays(t *testing.T) {
+	f := newFixture(t, true)
+	instrument := investmentRow{"id": "crypto", "asset_type": "crypto", "symbol": "BTC", "exchange": "BINANCE", "quote_currency": "USD", "price_type": "close"}
+	book := investmentState{Tables: investmentRows{
+		"market_instruments":  {instrument},
+		"investment_assets":   {{"id": "asset", "instrument_id": "crypto", "quote_currency": "USD"}},
+		"investment_accounts": {{"id": "account", "currency": "USD"}},
+		"investment_events":   {{"account_id": "account", "asset_id": "asset", "effective_date": "2026-01-01"}},
+	}}
+	for _, test := range []struct {
+		now, today, closed string
+	}{
+		{"2026-12-03T15:59:59Z", "2026-12-03", "2026-12-02"},
+		{"2026-12-03T16:00:00Z", "2026-12-04", "2026-12-03"},
+		{"2026-12-03T16:30:00Z", "2026-12-04", "2026-12-03"},
+		{"2026-12-05T16:00:00Z", "2026-12-06", "2026-12-05"},
+		{"2026-12-31T16:00:00Z", "2027-01-01", "2026-12-31"},
+	} {
+		t.Run(test.now, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, test.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := marketLastClose(now, instrument); got != test.closed {
+				t.Fatalf("closed day = %s, want %s", got, test.closed)
+			}
+			targets := f.s.marketTargets(AuthClientConfig{}, "owner", book, now)
+			var history, latest bool
+			for _, target := range targets {
+				if target.InstrumentID != "crypto" {
+					continue
+				}
+				switch target.Kind {
+				case "daily_close":
+					history = true
+					if target.Through != test.closed {
+						t.Fatal("wrong historical boundary", target)
+					}
+				case "latest":
+					latest = true
+					if target.From != test.today || target.Through != test.today {
+						t.Fatal("wrong current day", target)
+					}
+				}
+			}
+			if !history || !latest {
+				t.Fatal("missing crypto tasks", targets)
+			}
+		})
+	}
+}
+
 func TestCollectorMetadataAndIntradayQuotesDoNotInvalidateSnapshots(t *testing.T) {
 	f := newFixture(t, true)
 	setupMarketBook(t, f)
