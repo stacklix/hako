@@ -140,6 +140,9 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")
 	if err == nil {
+		err = upgradeInvestmentTimestamps(db)
+	}
+	if err == nil {
 		err = dbschema.InitializeVersion(db, investmentSchemaVersion, func(tx *sql.Tx) error {
 			if _, err := tx.Exec(`CREATE TABLE investment_books (
 				owner_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '我的投资',
@@ -179,8 +182,10 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 			if err != nil {
 				return err
 			}
-			_, err = tx.Exec(marketCalendarsSQL)
-			return err
+			if _, err = tx.Exec(marketCalendarsSQL); err != nil {
+				return err
+			}
+			return addInvestmentAuditTimestamps(tx)
 		})
 	}
 	if err != nil {
@@ -440,48 +445,18 @@ func (t investmentTable) replace(ctx context.Context, tx *sql.Tx, owner string, 
 	if rows == nil || len(rows) > 500_000 {
 		return errInvestmentInvalid
 	}
-	columns := t.columns()
 	keys := strings.Fields(t.keys)
 	seen := make(map[string]bool, len(rows))
-	if t.shared() {
-		// A ledger upload contributes shared rates; omitted dates are not deletes
-		// of observations that another ledger may still need.
-		for _, row := range rows {
-			if err := t.prepareRow(row); err != nil {
-				return err
-			}
-			key := investmentRowKey(row, keys)
-			if seen[key] {
-				return errInvestmentInvalid
-			}
-			seen[key] = true
-			if err := t.upsert(ctx, tx, owner, row); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	var quoteVersions map[string]investmentRow
-	if t.name == "market_daily_prices" {
-		current, err := t.read(ctx, tx, owner)
+	var previous []investmentRow
+	if !t.shared() {
+		var err error
+		previous, err = t.read(ctx, tx, owner)
 		if err != nil {
 			return err
 		}
-		quoteVersions = make(map[string]investmentRow, len(current))
-		for _, row := range current {
-			quoteVersions[investmentRowKey(row, keys)] = row
-		}
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM "+t.name+" WHERE book_id=?", owner); err != nil {
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, "INSERT INTO "+t.name+"(book_id,"+strings.Join(columns, ",")+") VALUES (?"+strings.Repeat(",?", len(columns))+")")
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	args := make([]any, len(columns)+1)
-	args[0] = owner
+	// Update retained rows in place so full uploads preserve their creation time.
+	// Omitted shared observations remain available to other ledgers.
 	for _, row := range rows {
 		if err := t.prepareRow(row); err != nil {
 			return err
@@ -491,21 +466,20 @@ func (t investmentTable) replace(ctx context.Context, tx *sql.Tx, owner string, 
 			return errInvestmentInvalid
 		}
 		seen[key] = true
-		if quoteVersions != nil {
-			prior := quoteVersions[key]
-			revision, _ := strconv.ParseInt(prior["revision"], 10, 64)
-			if revision == 0 || investmentQuoteChanged(prior, row, columns) {
-				revision++
-			}
-			row["revision"] = strconv.FormatInt(revision, 10)
+		if err := t.upsert(ctx, tx, owner, row); err != nil {
+			return err
 		}
-		for i, column := range columns {
-			args[i+1] = nil
-			if value, ok := row[column]; ok {
-				args[i+1] = value
-			}
+	}
+	for _, row := range previous {
+		if seen[investmentRowKey(row, keys)] {
+			continue
 		}
-		if _, err := stmt.ExecContext(ctx, args...); err != nil {
+		where, args := []string{"book_id=?"}, []any{owner}
+		for _, column := range keys {
+			where = append(where, column+"=?")
+			args = append(args, row[column])
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t.name+" WHERE "+strings.Join(where, " AND "), args...); err != nil {
 			return err
 		}
 	}

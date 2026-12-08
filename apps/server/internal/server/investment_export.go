@@ -53,12 +53,12 @@ func investmentArchive(ctx context.Context, db *sql.DB, owner string) ([]byte, e
 	if err := writeInvestmentSchema(archive, schema); err != nil {
 		return nil, err
 	}
-	bookColumns := strings.Fields("owner_id id name timezone generation revision snapshot_dirty_from snapshot_through")
+	bookColumns := strings.Fields("owner_id id name timezone generation revision snapshot_dirty_from snapshot_through " + investmentAuditColumns)
 	if err := writeInvestmentCSV(ctx, tx, archive, "investment_books", bookColumns, "owner_id", owner, "owner_id"); err != nil {
 		return nil, err
 	}
 	for _, table := range investmentTables {
-		columns := table.storageColumns()
+		columns := append(table.storageColumns(), strings.Fields(investmentAuditColumns)...)
 		order := strings.Join(strings.Fields(table.keys), ",")
 		scope, id := "book_id", any(bookID)
 		if table.shared() {
@@ -87,6 +87,9 @@ func writeInvestmentSchema(archive *zip.Writer, schema dbschema.Schema) error {
 			sql.WriteString(index + ";\n")
 		}
 		sql.WriteByte('\n')
+	}
+	for _, table := range investmentAuditTables() {
+		sql.WriteString(investmentAuditTriggers(table) + "\n\n")
 	}
 	fmt.Fprintf(&sql, "PRAGMA user_version = %d;\nCOMMIT;\n", schema.Version)
 	_, err = io.WriteString(file, sql.String())

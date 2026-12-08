@@ -78,6 +78,11 @@ func TestInvestmentExportIncludesCSVAndExecutableSchema(t *testing.T) {
 		events[0]["amount"] != "9007199254740993" || events[0]["book_id"] != books[0]["id"] {
 		t.Fatalf("unexpected exported rows: %v %v %v", books, accounts, events)
 	}
+	for _, row := range []map[string]string{books[0], accounts[0], events[0]} {
+		if row["db_created_at"] == "" || row["db_updated_at"] == "" {
+			t.Fatal("export omitted database audit timestamps", row)
+		}
+	}
 	for _, table := range investmentTables {
 		readCSV(table.name)
 	}
@@ -99,6 +104,10 @@ func TestInvestmentExportIncludesCSVAndExecutableSchema(t *testing.T) {
 	schema, err := dbschema.Inspect(context.Background(), db)
 	if err != nil || schema.Version != investmentSchemaVersion || len(schema.Tables) != len(investmentTables)+2 {
 		t.Fatalf("recreated schema: %+v, %v", schema, err)
+	}
+	var triggers int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='trigger'").Scan(&triggers); err != nil || triggers != 2*len(investmentAuditTables()) {
+		t.Fatal("exported schema omitted timestamp triggers", triggers, err)
 	}
 	for _, table := range schema.Tables {
 		if table.Name == "investment_events" && len(table.Indexes) == 1 {
