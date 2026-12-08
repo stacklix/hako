@@ -555,11 +555,20 @@ private struct WorkshopSettingsView: View {
     @ObservedObject var store: WorkshopStore
     @State private var editingConnection: WorkshopConnectionProfile?
     @State private var showingGenerationDefaults = false
+    @State private var showingOrigins = false
     @State private var editingSystemPrompt = false
     var body: some View {
         SettingsSheet(title: "代码工坊设置") {
             Form {
                 WorkshopConnectionsSettings(store: store, editing: $editingConnection)
+                if let agent = store.selectedAgent {
+                    Section("执行电脑") {
+                        Button { showingOrigins = true } label: {
+                            HStack { Text("允许的网页来源"); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
+                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                        }.hakoFormRow()
+                    }.sheet(isPresented: $showingOrigins) { WorkshopOriginSettings(store: store, agent: agent) }
+                }
                 Section("Codex") {
                     if let agent = store.selectedAgent {
                         Button { showingGenerationDefaults = true } label: {
@@ -606,6 +615,48 @@ private struct WorkshopSettingsView: View {
         // settings container so adding a computer cannot recreate its editor.
         .sheet(item: $editingConnection) { profile in
             WorkshopConnectionEditor(store: store, initial: profile) { editingConnection = nil }
+        }
+    }
+}
+
+private struct WorkshopOriginSettings: View {
+    @ObservedObject var store: WorkshopStore
+    let agent: WorkshopAgent
+    @Environment(\.dismiss) private var dismiss
+    @State private var origins = ""
+    @State private var original = ""
+    @State private var loading = true
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var error: String?
+    private struct Result: Decodable { let origins: String }
+
+    var body: some View {
+        SettingsSheet(title: "允许的网页来源", hasChanges: origins != original, isBusy: busy || loading,
+                      saveEnabled: loaded && !loading && origins != original, onSave: save) {
+            Form {
+                Section {
+                    HakoFormTextInput(title: "HTTPS 来源", placeholder: "填写允许的来源，多个来源以逗号分隔", text: $origins)
+                        .disabled(!loaded || loading || busy)
+                    if loading { ProgressView("正在读取电脑配置…") }
+                    if let error { Text(error).foregroundStyle(.red).font(.footnote) }
+                } footer: { Text("支持 HTTPS 根地址和通配子域名。规则保存在执行电脑上，服务器地址始终允许。") }
+            }.task { await load() }
+        }
+    }
+    private func load() async {
+        do { let value: Result = try await store.call(agent, "settings.origins.read"); origins = value.origins; original = value.origins; loaded = true }
+        catch { self.error = error.localizedDescription }
+        loading = false
+    }
+    private func save() {
+        busy = true; error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let value: Result = try await store.call(agent, "settings.origins.update", ["origins": origins])
+                original = value.origins; dismiss()
+            } catch { self.error = error.localizedDescription }
         }
     }
 }

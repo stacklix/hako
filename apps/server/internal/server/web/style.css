@@ -158,3 +158,22 @@ aside nav > a[aria-current="true"] { font-weight: 650; }
 .database-schema summary{cursor:pointer;padding:6px 0}
 .database-schema pre{margin:4px 0 12px;padding:12px;background:var(--bg);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
 .login-legal-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 18px;margin-top:18px;font-size:12px}.login-legal-links a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+
+/* The signed-in account belongs to the primary navigation. */
+aside #account-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;padding:16px 0 0;border-top:1px solid #ffffff2b;min-width:0;color:#eff5ed;font-size:12px}
+aside #account{min-width:0;overflow-wrap:anywhere}
+aside #account-bar button{flex:none;color:inherit;border-color:#ffffff40;padding:7px 10px;font-size:11px}
+aside #account-bar button:hover{background:#ffffff1a}
+@media(max-width:640px){aside #account-bar{margin:0;padding:0;border:0;flex-direction:row;gap:8px}aside #account-bar button{padding:7px}}
+
+.main-nav-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#nav-collapse{flex:none;border:0;background:transparent;color:#dce9de;font-size:22px;line-height:1;padding:6px 8px}
+#nav-collapse:hover{background:#ffffff1a}
+.dashboard-title{display:flex;align-items:center;gap:12px;min-width:0}
+#nav-expand{padding:7px 10px;font-size:16px;line-height:1}
+body.is-authenticated.nav-collapsed .shell{grid-template-columns:minmax(0,1fr)}
+body.is-authenticated.nav-collapsed .shell>aside{display:none}
+@media(max-width:640px){.main-nav-heading{width:100%}body.is-authenticated.nav-collapsed .shell{display:block}}
+/* Keep dialog titles and close controls visible while their content scrolls. */
+dialog > .section-heading:first-child,
+dialog > form > .section-heading:first-child{position:sticky;top:-28px;z-index:2;margin:-28px -28px 20px;padding:28px 28px 16px;background:#fff;border-bottom:1px solid var(--line)}

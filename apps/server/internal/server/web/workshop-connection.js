@@ -1,7 +1,8 @@
 'use strict';
 (() => {
-  const storageKey = 'hako.workshop.connection.v1';
+  const storageKey = 'hako.workshop.connection.v1', additionalKey = 'hako.workshop.connections.additional.v1', selectedKey = 'hako.workshop.selected.v1';
   let profile = null, identity = '', revision = 0;
+  const identities = new Map();
   const active = new Set();
   function normalize(value) {
     const url = new URL(value.address.trim());
@@ -10,9 +11,37 @@
     url.pathname = url.pathname.replace(/\/+$/, '') + '/';
     return {id:value.id || crypto.randomUUID(), name:value.name.trim() || url.host, address:url.href, appId:value.appId.trim(), token:value.token};
   }
+  function list() {
+    const primary = localStorage.getItem(storageKey), raw = localStorage.getItem(additionalKey);
+    const extra = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(extra)) throw new Error('本地连接列表格式无效。');
+    return [...(primary ? [JSON.parse(primary)] : []), ...extra].map(normalize);
+  }
   function load() {
-    const raw = localStorage.getItem(storageKey);
-    return raw ? normalize(JSON.parse(raw)) : null;
+    const values = list(), id = localStorage.getItem(selectedKey);
+    return values.find(item => item.id === id) || values[0] || null;
+  }
+  function select(id) {
+    if (!list().some(item => item.id === id)) throw new Error('所选连接不存在。');
+    if (profile?.id !== id) close();
+    localStorage.setItem(selectedKey, id);
+  }
+  function save(value) {
+    const config = normalize(value), values = list(), primary = localStorage.getItem(storageKey);
+    if (!primary || JSON.parse(primary).id === config.id) localStorage.setItem(storageKey, JSON.stringify(config));
+    else {
+      const extras = values.filter(item => item.id !== JSON.parse(primary).id && item.id !== config.id);
+      extras.push(config); localStorage.setItem(additionalKey, JSON.stringify(extras));
+    }
+    identities.delete(config.id); close(); localStorage.setItem(selectedKey, config.id); return config;
+  }
+  function forget(id) {
+    const current = load(); id ||= current?.id; if (!id) return;
+    const primary = localStorage.getItem(storageKey);
+    if (primary && JSON.parse(primary).id === id) localStorage.removeItem(storageKey);
+    else localStorage.setItem(additionalKey, JSON.stringify(list().filter(item => item.id !== id && (!primary || item.id !== JSON.parse(primary).id))));
+    identities.delete(id); if (profile?.id === id) close();
+    if (localStorage.getItem(selectedKey) === id) localStorage.removeItem(selectedKey);
   }
   function close() {
     revision++; identity = ''; profile = null;
@@ -57,22 +86,29 @@
     return result;
   }
   function current(pc) {
-    if (!profile || profile.id !== pc) throw new Error('请先配置并连接执行电脑。');
+    if (!profile || profile.id !== pc || !identity) throw new Error('请先配置并连接执行电脑。');
     return profile;
   }
   window.hakoWorkshopConnection = {
-    normalize, load, close,
-    save(value) { const config = normalize(value); localStorage.setItem(storageKey, JSON.stringify(config)); close(); return config; },
-    forget() { localStorage.removeItem(storageKey); close(); },
+    normalize, list, load, select, save, forget, close,
     test:async value => handshake(normalize(value)),
     async connect() {
       if (!profile) profile = load();
       if (!profile) return [];
-      const config = profile, version = revision, result = await handshake(config);
-      if (config !== profile || version !== revision) throw new Error('工坊连接已更换。');
-      if (identity && identity !== result.computerId) throw new Error('此地址对应的执行电脑已改变，请重新保存连接。');
-      identity = result.computerId;
-      return [{id:config.id, name:config.name, online:true}];
+      const config = profile, version = revision;
+      let failure = '';
+      try {
+        const result = await handshake(config);
+        if (config !== profile || version !== revision) throw new Error('工坊连接已更换。');
+        const previous = identities.get(config.id);
+        if (previous && previous !== result.computerId) throw new Error('此地址对应的执行电脑已改变，请重新保存连接。');
+        identity = result.computerId; identities.set(config.id, identity);
+      } catch (error) {
+        if (config !== profile || version !== revision) throw error;
+        failure = error.message; identity = '';
+      }
+      return list().map(item => ({id:item.id, name:item.name, online:item.id === config.id && !failure,
+        checked:item.id === config.id, selected:item.id === config.id, ...(item.id === config.id && failure ? {error:failure} : {})}));
     },
     call(pc, method, params) { return json(current(pc), 'workshop/v1/browser', {id:crypto.randomUUID(), method, params}); },
     async upload(pc, file) {

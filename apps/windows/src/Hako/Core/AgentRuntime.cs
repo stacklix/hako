@@ -43,6 +43,15 @@ public sealed class AgentRuntime : IAsyncDisposable
         lan.OpenStream = (id, socket, token) => Android.Video.AcceptAsync(id, socket, token);
         dispatcher.LanSnapshot = lan.Snapshot;
         Workshop = new WorkshopService(store.DirectoryPath, codexUsage, prewarmWorkers: running);
+        Workshop.Dispatcher.ConfigurationCall = async (method, parameters, token) => {
+            if (method == "settings.origins.read") { CodexJson.Keys(parameters); return new { origins = Store.Load().WorkshopOrigins }; }
+            CodexJson.Keys(parameters, "origins");
+            if (!parameters.TryGetProperty("origins", out var value) || value.ValueKind != System.Text.Json.JsonValueKind.String) throw CodexJson.Invalid();
+            var origins = value.GetString() ?? "";
+            if (origins.Length > 4096) throw CodexJson.Invalid();
+            await UpdateConfigurationAsync(null, null, false, token: token, workshopOrigins: origins);
+            return new { origins = Store.Load().WorkshopOrigins };
+        };
         Connection.StatusChanged += text => StatusChanged?.Invoke(text);
         dispatcher.MetricsReceived += value => MetricsReceived?.Invoke(value);
         if (running) rpc = new LocalRpcServer(LocalRpc.MainPipe(store.DirectoryPath), HandleLocalAsync,
@@ -80,7 +89,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         var value = Store.Load();
         string? keyId = null;
         if (value.PrivateKey.Length > 0) { using var rsa = RSA.Create(); rsa.ImportFromPem(value.PrivateKey); keyId = AgentSettings.KeyId(rsa); }
-        return new { url = value.Url, account = value.Username, directPort = value.DirectPort, devicePort = value.DevicePort, hasPrivateKey = value.PrivateKey.Length > 0, keyId };
+        return new { url = value.Url, account = value.Username, directPort = value.DirectPort, devicePort = value.DevicePort, workshopOrigins = value.WorkshopOrigins, hasPrivateKey = value.PrivateKey.Length > 0, keyId };
     }
     public object Status()
     {
@@ -89,13 +98,13 @@ public sealed class AgentRuntime : IAsyncDisposable
             connectionState = !running ? "stopped" : configurationError is not null ? "configuration_error" : connection.State,
             message = configurationError ?? (!running ? "后台实例未运行。" : connection.Message), agentId = connection.AgentId, direct = Workshop.DirectStatus, devices = new { listening = devices != null, port = devices?.Port ?? 0 }, workshop = Workshop.Status, configuration = PublicSettings() };
     }
-    public async Task UpdateConfigurationAsync(string? url, string? account, bool connect, bool reloadForm = true, CancellationToken token = default, int? directPort = null, int? devicePort = null)
+    public async Task UpdateConfigurationAsync(string? url, string? account, bool connect, bool reloadForm = true, CancellationToken token = default, int? directPort = null, int? devicePort = null, string? workshopOrigins = null)
     {
         await operations.WaitAsync(token);
         try
         {
             var current = Store.Load();
-            var next = current with { Url = url is null ? current.Url : url.Trim().TrimEnd('/'), Username = account?.Trim() ?? current.Username, DirectPort = directPort ?? current.DirectPort, DevicePort = devicePort ?? current.DevicePort };
+            var next = current with { Url = url is null ? current.Url : url.Trim().TrimEnd('/'), Username = account?.Trim() ?? current.Username, DirectPort = directPort ?? current.DirectPort, DevicePort = devicePort ?? current.DevicePort, WorkshopOrigins = workshopOrigins ?? current.WorkshopOrigins };
             if (url != null || account != null || connect) next.ValidateConnectionSettings();
             else next.ValidateDirectPort();
             if (connect) next.Validate();
@@ -162,7 +171,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             {
                 int? directPort = request.Options.TryGetValue("direct-port", out var portText) ? int.Parse(portText) : null;
                 await UpdateConfigurationAsync(request.Options.GetValueOrDefault("url"), request.Options.GetValueOrDefault("account"), false, token: token, directPort: directPort,
-                    devicePort: request.Options.TryGetValue("device-port", out var deviceText) ? int.Parse(deviceText) : null);
+                    devicePort: request.Options.TryGetValue("device-port", out var deviceText) ? int.Parse(deviceText) : null, workshopOrigins: request.Options.GetValueOrDefault("workshop-origins"));
                 return CommandReply.Success(PublicSettings(), "配置已加密保存。请使用 connect 连接服务器。");
             }
             await operations.WaitAsync(token);

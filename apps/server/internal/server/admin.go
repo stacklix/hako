@@ -37,6 +37,8 @@ func (s *Server) adminRoutes() {
 	pages["/consilium/system/data"] = "index.html"
 	pages["/consilium/system-data.js"] = "system-data.js"
 	pages["/consilium/system-data.css"] = "system-data.css"
+	pages["/consilium/marked.js"] = "marked.js"
+	pages["/consilium/workshop-markdown.js"] = "workshop-markdown.js"
 	for route, file := range pages {
 		s.mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != route {

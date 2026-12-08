@@ -12,7 +12,7 @@ public static class CliParser
 {
     private static readonly Dictionary<string, string[]> Allowed = new(StringComparer.Ordinal)
     {
-        ["status"] = [], ["config show"] = [], ["config set"] = ["url", "account", "direct-port", "device-port"],
+        ["status"] = [], ["config show"] = [], ["config set"] = ["url", "account", "direct-port", "device-port", "workshop-origins"],
         ["key generate"] = ["force"], ["key import"] = ["input", "force"],
         ["key export-public"] = ["output", "force"], ["connect"] = [], ["disconnect"] = [],
         ["notifications import"] = ["config"],

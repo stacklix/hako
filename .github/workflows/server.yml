@@ -33,6 +33,8 @@ jobs:
       - run: node --check internal/server/web/applications.js
       - run: node --check internal/server/web/system-data.js
       - run: node --check internal/server/web/workshop.js
+      - run: node --check internal/server/web/marked.js
+      - run: node --check internal/server/web/workshop-markdown.js
       - run: node --check internal/server/web/workshop-connection.js
       - run: node --check internal/server/web/workshop-commands.js
       - run: node --test tests/*.test.cjs

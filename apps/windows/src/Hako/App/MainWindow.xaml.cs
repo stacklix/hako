@@ -27,7 +27,7 @@ public partial class MainWindow : Window
         UpdateVersionNotice();
         monitor = new MonitorView(runtime.Metrics, runtime.Connection);
         settings = new ServerSettingsView(ApplyAsync, ClearAsync, SaveKeyAsync, AgentStartup.ForCurrentProcess(runtime.Store.DirectoryPath),
-            (port, devicePort) => runtime.UpdateConfigurationAsync(null, null, connect: false, directPort: port, devicePort: devicePort));
+            (port, devicePort, origins) => runtime.UpdateConfigurationAsync(null, null, connect: false, directPort: port, devicePort: devicePort, workshopOrigins: origins));
         runtime.StatusChanged += StatusChanged;
         runtime.MetricsReceived += MetricsReceived;
         runtime.SettingsChanged += SettingsChanged;
@@ -54,7 +54,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private Task ApplyAsync(AgentSettings value) => runtime.UpdateConfigurationAsync(value.Url, value.Username, connect: true, directPort: value.DirectPort, devicePort: value.DevicePort);
+    private Task ApplyAsync(AgentSettings value) => runtime.UpdateConfigurationAsync(value.Url, value.Username, connect: true, directPort: value.DirectPort, devicePort: value.DevicePort, workshopOrigins: value.WorkshopOrigins);
     private async Task SaveKeyAsync(string privateKey)
     {
         await runtime.UpdatePrivateKeyAsync(privateKey, reloadForm: false);

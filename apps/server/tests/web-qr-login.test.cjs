@@ -8,11 +8,11 @@ function loginPage() {
   const nodes = new Map(), intervals = new Map(), timeouts = new Map();
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, {hidden: false, disabled: false, events: {}, textContent: '',
-      addEventListener(event, handler) { this.events[event] = handler; },
+      addEventListener(event, handler) { this.events[event] = handler; }, setAttribute() {},
       focus() { document.activeElement = this; }});
     return nodes.get(id);
   };
-  const document = {getElementById: get, addEventListener() {}, activeElement: null};
+  const document = {getElementById: get, addEventListener() {}, activeElement: null, body:{classList:{toggle() {}}}};
   get('dashboard').hidden = true; get('login-qr').hidden = true; get('qr-overlay').hidden = true;
   class Clock extends Date { static now() { return now; } }
   const context = vm.createContext({document, window: {location: {pathname: '/consilium/'}}, Date: Clock, AbortSignal,

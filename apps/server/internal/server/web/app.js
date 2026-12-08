@@ -1,5 +1,17 @@
 'use strict';
 const $ = id => document.getElementById(id);
+let navigationCollapsed = false;
+try { navigationCollapsed = localStorage.getItem('hako.navigation.collapsed.v1') === '1'; } catch {}
+function setNavigationCollapsed(value) {
+  navigationCollapsed = value; document.body.classList.toggle('nav-collapsed', value);
+  for (const id of ['nav-expand', 'workshop-nav-expand']) { $(id).hidden = !value; $(id).setAttribute('aria-expanded', String(!value)); }
+  $('nav-collapse').setAttribute('aria-expanded', String(!value));
+  try { localStorage.setItem('hako.navigation.collapsed.v1', value ? '1' : '0'); } catch {}
+}
+$('nav-collapse').addEventListener('click', () => setNavigationCollapsed(true));
+$('nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
+$('workshop-nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
+setNavigationCollapsed(navigationCollapsed);
 const notificationPages = {overview:'工作台', channels:'通知渠道', messages:'消息中心', webhooks:'Webhooks'};
 const notificationPath = /^\/consilium\/notifications(?:\/(overview|channels|bots|messages|webhooks|settings))?$/.exec(window.location.pathname);
 const notificationView = notificationPath?.[1] || 'overview';

@@ -351,7 +351,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         if (request[2] != "HTTP/1.1") throw trace.Reject("unsupported_http_version");
         if (headers.TryGetValue("Origin", out var origin))
         {
-            if (deviceOnly || accessToken is not null || origin != browserOrigin?.Invoke() ||
+            if (deviceOnly || accessToken is not null || !WorkshopOriginRules.Allows(origin, browserOrigin?.Invoke()) ||
                 headers.ContainsKey("Upgrade") || !(request[0] == "POST" && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events") ||
                 request[0] == "PUT" && request[1].StartsWith("/workshop/v1/images/", StringComparison.Ordinal) ||
                 request[0] == "GET" && request[1].StartsWith("/workshop/v1/artifacts/", StringComparison.Ordinal))) throw trace.Reject("origin_not_allowed");

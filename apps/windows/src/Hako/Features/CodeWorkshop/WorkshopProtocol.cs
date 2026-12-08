@@ -44,6 +44,7 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     private readonly CodexUsage usage;
     private readonly bool ownsUsage;
     internal Func<string, JsonElement, CancellationToken, Task<object?>>? DirectCall { get; set; }
+    internal Func<string, JsonElement, CancellationToken, Task<object?>>? ConfigurationCall { get; set; }
     internal CommandTasks? Commands { get; }
     internal WorkshopDispatcher(string dataDirectory, bool commandsOnly = false, bool prewarmWorkers = false, CodexUsage? usage = null)
     {
@@ -78,6 +79,8 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     public async Task<object?> CallAsync(string method, JsonElement parameters, CancellationToken token)
     {
         if (parameters.ValueKind != JsonValueKind.Object) throw CodexJson.Invalid();
+        if (method is "settings.origins.read" or "settings.origins.update" && ConfigurationCall is not null)
+            return await ConfigurationCall(method, parameters, token);
         if (method.StartsWith("notifications.", StringComparison.Ordinal) && DirectCall is not null)
             return await DirectCall(method, parameters, token);
         if (method == "account.usage.read")

@@ -40,8 +40,8 @@ internal sealed class WorkshopService : IAsyncDisposable
         if (port != 0) local = new WorkshopLocalServer(Dispatcher, port, () => instanceId, directory, legacyComputerId: computerId, profileDirectory: directory,
             browserOrigin: () => {
                 var settings = new AgentSettingsStore(directory).Load();
-                return Uri.TryCreate(settings.Url, UriKind.Absolute, out var url) && url.Scheme == "https"
-                    ? url.GetLeftPart(UriPartial.Authority) : null;
+                return (Uri.TryCreate(settings.Url, UriKind.Absolute, out var url) && url.Scheme == "https"
+                    ? url.GetLeftPart(UriPartial.Authority) : "") + "\n" + settings.WorkshopOrigins;
             });
         ConfigurationError = null;
     }

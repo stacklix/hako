@@ -16,10 +16,10 @@ public partial class ServerSettingsView : UserControl
     private readonly Func<Task> clear;
     private readonly Func<string, Task> saveKey;
     private readonly AgentStartup startup;
-    private readonly Func<int, int, Task> saveDirect;
+    private readonly Func<int, int, string, Task> saveDirect;
     private bool loadingStartup = true;
     private string privateKey = "";
-    public ServerSettingsView(Func<AgentSettings, Task> apply, Func<Task> clear, Func<string, Task> saveKey, AgentStartup startup, Func<int, int, Task> saveDirect)
+    public ServerSettingsView(Func<AgentSettings, Task> apply, Func<Task> clear, Func<string, Task> saveKey, AgentStartup startup, Func<int, int, string, Task> saveDirect)
     {
         this.startup = startup; this.saveDirect = saveDirect;
         InitializeComponent(); this.apply = apply; this.clear = clear; this.saveKey = saveKey;
@@ -47,11 +47,11 @@ public partial class ServerSettingsView : UserControl
             StartupMessage.Text = "自动启动设置失败：" + error.Message;
         }
     }
-    public void Load(AgentSettings settings) { ServerUrl.Text = settings.Url; Username.Text = settings.Username; DirectPort.Text = settings.DirectPort.ToString(); DevicePort.Text = settings.DevicePort.ToString(); privateKey = settings.PrivateKey; UpdateKey(); }
+    public void Load(AgentSettings settings) { ServerUrl.Text = settings.Url; Username.Text = settings.Username; DirectPort.Text = settings.DirectPort.ToString(); DevicePort.Text = settings.DevicePort.ToString(); WorkshopOrigins.Text = settings.WorkshopOrigins; privateKey = settings.PrivateKey; UpdateKey(); }
     private async void SaveDirectClick(object sender, RoutedEventArgs e)
     {
         IsEnabled = false;
-        try { await saveDirect(ParseDirectPort(), ParseDevicePort()); Message.Text = "局域网直连配置已保存。"; }
+        try { await saveDirect(ParseDirectPort(), ParseDevicePort(), WorkshopOrigins.Text.Trim()); Message.Text = "局域网直连配置已保存。"; }
         catch (Exception error) { Message.Text = error.Message; }
         finally { IsEnabled = true; }
     }
@@ -112,7 +112,7 @@ public partial class ServerSettingsView : UserControl
     private async void SaveClick(object sender, RoutedEventArgs e)
     {
         IsEnabled = false;
-        try { await apply(new AgentSettings(ServerUrl.Text.Trim().TrimEnd('/'), Username.Text.Trim(), privateKey, ParseDirectPort(), ParseDevicePort())); Message.Text = "已加密保存，正在连接。"; }
+        try { await apply(new AgentSettings(ServerUrl.Text.Trim().TrimEnd('/'), Username.Text.Trim(), privateKey, ParseDirectPort(), ParseDevicePort(), WorkshopOrigins.Text.Trim())); Message.Text = "已加密保存，正在连接。"; }
         catch (Exception error) { Message.Text = error.Message; }
         finally { IsEnabled = true; }
     }

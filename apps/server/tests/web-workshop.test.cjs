@@ -4,8 +4,9 @@ const {readFileSync} = require('node:fs');
 const {webcrypto, createHash} = require('node:crypto');
 const vm = require('node:vm');
 
-async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'已有内容'}], artifacts = []) {
-  const elements = new Map(), calls = [], sources = [], timers = [], observers = [], revoked = [];
+async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'已有内容'}], artifacts = [], storage = new Map(), options = {}) {
+  const elements = new Map(), calls = [], sources = [], timers = [], observers = [], revoked = [], uploads = [];
+  const media = {matches:!!options.narrow, addEventListener(event, callback) { this.change = callback; }};
   class Element {
     constructor(tag = '') { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; this.value = ''; this.hidden = false; this.checked = false; this.classList = {add() {}}; this.scrollHeight = 100; this.clientHeight = 100; this.scrollTop = 0; }
     append(...items) { this.children.push(...items); }
@@ -13,16 +14,18 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     setAttribute(key, value) { this.attributes[key] = value; }
     removeAttribute(key) { delete this.attributes[key]; }
     addEventListener(event, callback) { this.events[event] = callback; }
+    setRangeText(value, start, end) { start ??= this.value.length; end ??= start; this.value = this.value.slice(0,start) + value + this.value.slice(end); this.selectionStart = this.selectionEnd = start + value.length; }
+    dispatchEvent(event) { this.events[event.type]?.(event); }
     close() { this.open = false; }
-    focus() {}
+    focus() { this.focused = true; }
     showModal() { this.open = true; }
   }
   const el = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const node = (tag, text, className) => Object.assign(new Element(tag), {textContent:text, className});
-  const pc = 'PC', app = {id:'app',name:'hako',path:'C:\\Code\\hako'}, thread = 'thread-1';
+  const pc = 'PC', app = {id:'app',name:'hako',path:'C:\\Code\\hako', ...options.application}, thread = 'thread-1';
   let failSend = false, requests = 0;
   const context = vm.createContext({
-    console, crypto:webcrypto, Blob, Uint8Array, URL:class extends URL {
+    console, crypto:webcrypto, Event, Blob, Uint8Array, URL:class extends URL {
       static revokeObjectURL(url) { revoked.push(url); URL.revokeObjectURL(url); }
     }, btoa, atob, Map, Set, TextEncoder,
     IntersectionObserver:class {
@@ -31,10 +34,11 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       unobserve(target) { this.targets.delete(target); }
       disconnect() { this.targets.clear(); }
     },
-    csrf:'token', $:el, node,
+    csrf:'token', $:el, node, localStorage:{getItem:key => storage.get(key) ?? null, setItem:(key,value) => storage.set(key,value)},
     action(text, fn, className) { const result = node('button', text, className); result.events.click = fn; return result; },
-    document:{hidden:false, addEventListener() {}, createElement:tag => node(tag), querySelectorAll:() => []},
-    window:{addEventListener() {}, prompt:() => null},
+    document:{hidden:false, addEventListener() {}, createElement:tag => tag === 'canvas' ? {getContext:() => ({fillRect() {}, drawImage() {}}), toBlob:callback => callback(new Blob(['compressed'], {type:'image/jpeg'}))} : node(tag), querySelectorAll:() => []},
+    createImageBitmap:async () => ({width:100,height:100,close() {}}),
+    window:{addEventListener() {}, prompt:() => null, matchMedia:() => media},
     setInterval() {}, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
     EventSource:class {
       constructor(url) { this.url = url; sources.push(this); }
@@ -48,9 +52,10 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       calls.push({method:frame.method, params:frame.params, passive});
       let result;
       switch (frame.method) {
-        case 'applications.list': result = {applications:[app], sessions:[{id:thread,title:'修复菜单',applicationId:app.id,preview:'已有内容',state:'completed',lastSentAt:100}],nextCursor:null}; break;
+        case 'applications.list': result = {applications:[app], sessions:[{id:thread,title:'修复菜单',applicationId:app.id,cwd:options.cwd || app.path,preview:'已有内容',state:'completed',lastSentAt:100}],nextCursor:null}; break;
+        case 'worktrees.list': result = {worktrees:app.worktrees || [], branches:['master','feature']}; break;
         case 'models.list': result = {models:[]}; break;
-        case 'history.read': result = {entries:history,artifacts,nextCursor:null}; break;
+        case 'history.read': result = {entries:history,artifacts,nextCursor:options.historyCursor || null}; break;
         case 'operation.read': result = {cursor:frame.params.cursor,events:[],operation:{id:frame.params.operationId,threadId:thread,state:'running'},approvals:[],artifacts:[],followups:[]}; break;
         case 'commands.list': result = {tasks:[]}; break;
         case 'commands.start': result = {id:frame.params.requestId,name:frame.params.name,state:'running'}; break;
@@ -65,7 +70,9 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     }
   });
   context.window.hakoWorkshopConnection = {
-    connect:async () => [{id:pc,name:'Windows',online:true}], close() {}, load:() => null,
+    connect:async () => [{id:pc,name:'Windows',online:true}], close() {}, select() {}, load:() => null,
+    list:() => [{id:pc,name:'Windows',address:'https://workshop.example.test/'}],
+    upload:async (computer, file) => { uploads.push(file); return file.id; },
     call:async (computer, method, params, passive) => {
       const reply = await context.api('direct', 'POST', {method, params}, passive);
       if (reply.kind === 'failure') throw new Error(reply.error.message, {cause:reply.error.code});
@@ -82,8 +89,12 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       return new Blob(parts);
     }
   };
-  vm.runInContext(readFileSync(new URL('../internal/server/web/workshop.js', `file://${__filename}`), 'utf8'), context);
+  for (const script of ['marked.js', 'workshop-markdown.js', 'workshop.js']) {
+    vm.runInContext(readFileSync(new URL('../internal/server/web/' + script, `file://${__filename}`), 'utf8'), context);
+  }
   vm.runInContext(readFileSync(new URL('../internal/server/web/workshop-commands.js', `file://${__filename}`), 'utf8'), context);
+  // Transcript fixtures explicitly open historical sessions from the all-sessions tab.
+  el('workshop-tab-all').events.click();
   await context.window.hakoWorkshop.start();
   await tick();
   const group = el('workshop-projects').children[0];
@@ -92,12 +103,93 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
   function page(cursor, events, state = 'running') {
     return {cursor,events,operation:{id:'operation-1',threadId:thread,state},approvals:[],artifacts:[],followups:[]};
   }
-  return {el,calls,sources,timers,context,group,page,revoked, failNextSend() { failSend = true; },
+  return {el,calls,sources,timers,context,group,page,revoked,uploads,media, failNextSend() { failSend = true; },
     revealImages() { for (const observer of observers) observer.callback([...observer.targets].map(target => ({target,isIntersecting:true}))); },
     async send(text) { el('workshop-message').value = text; el('workshop-message').events.input(); await el('workshop-compose').events.submit({preventDefault() {}}); await tick(); },
     async retry() { await el('workshop-retry').events.click(); await tick(); }};
 }
 function tick() { return new Promise(resolve => setImmediate(resolve)); }
+const worktreeFixtures = [
+  {id:'main-tree',path:'C:\\Code\\hako',branch:'master',isMain:true,locked:false,missing:false,changes:2},
+  {id:'feature-tree',path:'C:\\Code\\trees\\feature',branch:'feature',isMain:false,locked:false,missing:false,changes:0},
+  {id:'missing-tree',path:'C:\\Code\\trees\\missing',branch:'missing',isMain:false,locked:false,missing:true}
+];
+async function worktreePicker(w) {
+  w.el('workshop-worktree-open').events.click(); await tick();
+  return w.el('workshop-worktree-list').children;
+}
+test('worktree header uses the session directory and switching preserves the original session and per-worktree drafts', async () => {
+  const w = await workshop(undefined, [], new Map(), {application:{worktrees:worktreeFixtures},cwd:'C:\\Code\\trees\\feature\\src'});
+  assert.match(w.el('workshop-worktree-open').textContent, /feature/);
+  assert.match(w.el('workshop-worktree-open').title, /trees\\feature/);
+  w.el('workshop-message').value = '原会话草稿'; w.el('workshop-message').events.input();
+  let rows = await worktreePicker(w);
+  assert.equal(rows[1].children[1].disabled, true, 'The matching parent worktree is current');
+  assert.equal(rows[2].children[1].disabled, true, 'Missing worktrees cannot be selected');
+  await rows[0].children[1].events.click();
+  assert.equal(w.el('workshop-title').textContent, '新会话');
+  assert.match(w.el('workshop-worktree-open').textContent, /master/);
+  w.el('workshop-message').value = '主工作区草稿'; w.el('workshop-message').events.input();
+  rows = await worktreePicker(w); await rows[1].children[1].events.click();
+  w.el('workshop-message').value = '分支草稿'; w.el('workshop-message').events.input();
+  rows = await worktreePicker(w); await rows[0].children[1].events.click();
+  assert.equal(w.el('workshop-message').value, '主工作区草稿');
+  await descendants(w.el('workshop-projects'), 'workshop-session')[0].events.click();
+  assert.equal(w.el('workshop-message').value, '原会话草稿');
+  assert.match(w.el('workshop-worktree-open').textContent, /feature/);
+  await w.send('继续原会话');
+  const request = w.calls.find(item => item.method === 'turn.start');
+  assert.equal(request.params.threadId, 'thread-1');
+  assert.equal('worktreeId' in request.params, false, 'An existing thread is never rebound');
+});
+test('new-session retries retain the chosen worktree and the original request ID', async () => {
+  const w = await workshop(undefined, [], new Map(), {application:{worktrees:worktreeFixtures}});
+  const rows = await worktreePicker(w); await rows[1].children[1].events.click();
+  w.failNextSend(); await w.send('分支任务');
+  const first = w.calls.find(item => item.method === 'turn.start');
+  assert.equal(first.params.worktreeId, 'feature-tree');
+  assert.equal('threadId' in first.params, false);
+  await w.retry();
+  const requests = w.calls.filter(item => item.method === 'turn.start');
+  assert.equal(requests[1].params.requestId, first.params.requestId);
+  assert.equal(requests[1].params.worktreeId, 'feature-tree');
+});
+test('creating a worktree retries explicitly with the same parameters and switches only after confirmation', async () => {
+  const w = await workshop(undefined, [], new Map(), {application:{worktrees:worktreeFixtures}});
+  const previous = w.context.api, creates = [];
+  w.context.api = async (...args) => {
+    if (args[2]?.method !== 'worktrees.create') return previous(...args);
+    creates.push(args[2].params);
+    if (creates.length === 1) throw new Error('connection lost');
+    return {kind:'result',result:{id:'created-tree',path:'C:\\Code\\trees\\new',branch:'new-branch',isMain:false,missing:false}};
+  };
+  await worktreePicker(w);
+  assert.equal(w.el('workshop-worktree-base').value, 'master');
+  w.el('workshop-worktree-branch').value = 'new-branch';
+  await w.el('workshop-worktree-form').events.submit({preventDefault() {}});
+  assert.equal(creates.length, 1);
+  assert.equal(w.el('workshop-title').textContent, '修复菜单');
+  assert.equal(w.el('workshop-worktree-branch').disabled, true);
+  assert.equal(w.el('workshop-worktree-create').textContent, '重试创建');
+  await w.el('workshop-worktree-form').events.submit({preventDefault() {}});
+  assert.deepEqual(creates[1], creates[0]);
+  assert.equal(w.el('workshop-worktree-dialog').open, false);
+  assert.match(w.el('workshop-worktree-open').textContent, /new-branch/);
+  await w.send('新工作区任务');
+  assert.equal(w.calls.find(item => item.method === 'turn.start').params.worktreeId, 'created-tree');
+});
+test('a delayed worktree creation cannot replace another selected session', async () => {
+  const w = await workshop(undefined, [], new Map(), {application:{worktrees:worktreeFixtures}});
+  const previous = w.context.api; let finish;
+  w.context.api = async (...args) => args[2]?.method === 'worktrees.create' ? new Promise(resolve => {finish = resolve;}) : previous(...args);
+  await worktreePicker(w); w.el('workshop-worktree-branch').value = 'new-branch';
+  const pending = w.el('workshop-worktree-form').events.submit({preventDefault() {}}); await tick();
+  w.el('workshop-worktree-close').events.click();
+  await descendants(w.el('workshop-projects'), 'workshop-session')[0].events.click();
+  finish({kind:'result',result:{id:'created-tree',path:'C:\\Code\\trees\\new',branch:'new-branch'}}); await pending;
+  assert.equal(w.el('workshop-title').textContent, '修复菜单');
+  assert.match(w.el('workshop-worktree-open').textContent, /master/);
+});
 function text(element) { return [element.textContent || '', ...element.children.map(text)].join(' '); }
 function descendants(element, className) {
   return [...(element.className === className ? [element] : []), ...element.children.flatMap(child => descendants(child, className))];
@@ -115,6 +207,288 @@ function imageReply(params, data = Buffer.from('message image')) {
     revision:createHash('sha256').update(data).digest('hex'),content:bytes.toString('base64')}};
 }
 
+const executionPlan = (turnId, plan = [{step:'检查代码',status:'completed'}, {step:'验证结果',status:'inProgress'}, {step:'交付',status:'pending'}]) =>
+  ({id:'plan-' + turnId,kind:'plan',turnId,text:'按计划推进',plan});
+function emitPlanPage(w, cursor, turnId, events, state = 'running') {
+  const page = w.page(cursor, events, state); page.operation.turnId = turnId; w.sources.at(-1).emit(page);
+}
+
+test('assistant messages render markdown while user messages preserve literal text', async () => {
+  const w = await workshop([
+    {id:'user',kind:'item',role:'user',text:'**原文**'},
+    {id:'reply',kind:'item',role:'assistant',text:'**加粗**，`fetch`\n\n- 列表项'}
+  ]);
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+  assert.equal(rows[0].children.find(child => child.className === 'workshop-message-text').textContent, '**原文**');
+  const markdown = rows[1].children.find(child => child.className === 'workshop-markdown');
+  assert.ok(markdown);
+  assert.equal(markdown.children[0].children[0].tag, 'strong');
+  assert.match(text(markdown), /加粗.*fetch.*列表项/s);
+});
+
+test('streamed markdown replaces partial syntax and reuses unchanged rendered history', async () => {
+  const w = await workshop([{id:'old',kind:'item',role:'assistant',text:'**已有回复**'}]);
+  const old = descendants(w.el('workshop-transcript'), 'workshop-markdown')[0];
+  await w.send('继续');
+  w.sources.at(-1).emit(w.page(1,[{id:'stream',kind:'delta',role:'assistant',text:'**正在'}]));
+  assert.ok(text(w.el('workshop-transcript')).includes('**正在'));
+  w.sources.at(-1).emit(w.page(2,[{id:'stream',kind:'delta',role:'assistant',text:'完成**\n\n```js\nconst value = 1;'}]));
+  const [retained, latest] = descendants(w.el('workshop-transcript'), 'workshop-markdown');
+  assert.equal(retained, old, 'Unchanged history reuses the rendered node');
+  assert.equal(latest.children[0].children[0].tag, 'strong');
+  assert.equal(latest.children[1].tag, 'pre');
+  assert.ok(text(latest).includes('const value = 1;'));
+  assert.ok(!text(latest).includes('**正在完成**'));
+});
+
+test('completed history displays one completion footer per round on its final text reply', async () => {
+  const completedAt = Math.floor(Date.now() / 1000), firstTurn = {id:'first',state:'completed',startedAt:completedAt-222,completedAt,durationMs:222900};
+  const secondTurn = {id:'second',state:'completed',startedAt:completedAt-3,completedAt,durationMs:3100};
+  const history = [
+    {id:'analysis',kind:'item',role:'assistant',turnId:'first',text:'检查中',turn:firstTurn},
+    {id:'first-final',kind:'item',role:'assistant',turnId:'first',text:'第一轮完成',turn:firstTurn},
+    {id:'second-final',kind:'item',role:'assistant',turnId:'second',text:'第二轮完成',turn:secondTurn},
+    {id:'image',kind:'imageGeneration',role:'assistant',turnId:'second',text:'图片生成',turn:secondTurn},
+    {id:'empty',kind:'item',role:'assistant',turnId:'second',text:'  ',turn:secondTurn}
+  ];
+  for (let i = 0; i < 2; i++) {
+    const w = await workshop(history), rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+    const footers = descendants(w.el('workshop-transcript'), 'workshop-message-metadata');
+    assert.equal(footers.length, 2);
+    assert.equal(descendants(rows[0], 'workshop-message-metadata').length, 0);
+    assert.match(text(rows[1]), /耗时 3 分 42 秒/);
+    assert.match(text(rows[2]), /耗时 3 秒/);
+    assert.equal(descendants(rows[3], 'workshop-message-metadata').length, 0);
+    const timestamp = footers[0].children.find(child => child.tag === 'time');
+    assert.match(timestamp.textContent, /^\d{2}:\d{2}:\d{2}$/);
+    assert.equal(timestamp.attributes.datetime, new Date(completedAt * 1000).toISOString());
+    assert.match(timestamp.attributes['aria-label'], /^完成于 \d{4}-\d{2}-\d{2} /);
+  }
+});
+
+test('completion-ordered native history puts earlier tools and progress before the final reply', async () => {
+  const turn = {id:'timed-round',state:'completed',completedAt:1700000060,durationMs:60000};
+  const timed = (id, start, role = 'assistant', kind = 'item') => ({id,text:id,turnId:turn.id,turn,startedAtMs:start,completedAtMs:9000,role,kind});
+  const prompt = timed('开始任务',1000,'user'), progress = timed('正在验证',2000), command = timed('运行测试',3000,'','commandExecution');
+  const file = timed('修改文件',3500,'','fileChange'), final = timed('最终回复',4000);
+  const w = await workshop([prompt, final, progress, command, file]);
+  const transcript = w.el('workshop-transcript'), rows = transcript.children.filter(child => child.tag === 'article');
+  assert.deepEqual(rows.flatMap(row => {
+    if (row.className === 'workshop-message workshop-command-group') return row.children[1].children.map(record => text(record.children[0].children[0]));
+    const body = row.children.find(child => ['workshop-message-text','workshop-markdown'].includes(child.className));
+    return [body ? text(body).trim() : row.children[1]?.children[0]?.textContent];
+  }),
+    ['开始任务','正在验证','运行测试','修改文件','最终回复']);
+  assert.match(text(rows[2]), /运行测试/);
+  assert.equal(descendants(transcript,'workshop-message-metadata').length,1);
+  assert.match(text(rows.at(-1)), /最终回复.*耗时 1 分 0 秒/);
+  assert.equal(descendants(rows[1],'workshop-message-metadata').length,0);
+});
+
+test('loading an older page restores item start order across the complete loaded turn', async () => {
+  const turn = {id:'paged-round',state:'completed',completedAt:1700000060};
+  const final = {id:'final',text:'最终结果',role:'assistant',kind:'item',turnId:turn.id,turn,startedAtMs:4000};
+  const lateCommand = {id:'command',text:'较早开始的测试',kind:'commandExecution',turnId:turn.id,turn,startedAtMs:2000,completedAtMs:8000};
+  const w = await workshop([lateCommand],[],new Map(),{historyCursor:'older'}), previous = w.context.api;
+  w.context.api = async (...args) => args[2]?.method === 'history.read' ? {kind:'result',result:{entries:[final],artifacts:[],nextCursor:null}} : previous(...args);
+  w.el('workshop-history-more').events.click(); await tick();
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+  assert.match(text(rows[0]),/较早开始的测试/);
+  assert.match(text(rows[1]),/最终结果/);
+  assert.equal(descendants(rows[1],'workshop-message-metadata').length,1);
+});
+
+test('history refresh anchors newly discovered records before a later turn without guessing timestamps', async () => {
+  const anchor = {id:'anchor',text:'前一轮过程',kind:'item',role:'assistant',turnId:'first'};
+  const next = {id:'next',text:'下一轮消息',kind:'item',role:'user',turnId:'next'};
+  const w = await workshop([anchor,next]), previous = w.context.api;
+  w.context.api = async (...args) => args[2]?.method === 'history.read' ? {kind:'result',result:{entries:[anchor,{id:'tool',kind:'commandExecution',text:'前一轮测试',turnId:'first'}],artifacts:[],nextCursor:null}} : previous(...args);
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+  assert.match(text(rows[0]),/前一轮过程/); assert.match(text(rows[1]),/前一轮测试/); assert.match(text(rows[2]),/下一轮消息/);
+});
+
+test('live deltas and changed completion timestamps preserve the first start and the final reply footer', async () => {
+  const w = await workshop(); await w.send('开始');
+  const turn = {id:'live-round',state:'completed',completedAt:1700000060,durationMs:60000};
+  const progress = {id:'progress',kind:'item',role:'assistant',turnId:turn.id,text:'检查',startedAtMs:1000};
+  const command = {id:'command',kind:'commandExecution',turnId:turn.id,text:'测试',startedAtMs:2000};
+  const final = {id:'final',kind:'item',role:'assistant',turnId:turn.id,text:'最终回复',startedAtMs:3000};
+  emitPlanPage(w,1,turn.id,[progress,command,final]);
+  emitPlanPage(w,2,turn.id,[{id:'progress',kind:'delta',role:'assistant',turnId:turn.id,text:'继续'}]);
+  emitPlanPage(w,3,turn.id,[{...progress,text:'检查继续',startedAtMs:5000,completedAtMs:5000},
+    {...command,startedAtMs:6000,completedAtMs:6000},{id:'turn-live',kind:'turn',turnId:turn.id,turn}]);
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+  assert.match(text(rows.at(-3)),/检查继续/); assert.match(text(rows.at(-2)),/测试/); assert.match(text(rows.at(-1)),/最终回复.*耗时 1 分 0 秒/);
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message-metadata').length,1);
+});
+
+test('a process comment followed by execution records cannot claim to be the completed final reply', async () => {
+  const turn = {id:'partial-round',state:'completed',completedAt:1700000060};
+  const w = await workshop([{id:'progress',text:'接下来验证',kind:'item',role:'assistant',turnId:turn.id,turn},
+    {id:'command',text:'验证命令',kind:'commandExecution',turnId:turn.id,turn}]);
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message-metadata').length,0);
+  assert.match(text(w.el('workshop-transcript')),/接下来验证.*验证命令/);
+});
+
+test('timeline ordering keeps structural rows, other turns and equal start times in their original slots', async () => {
+  const item = (id, startedAtMs, kind = 'item', turnId = 'round') => ({id,text:id,role:'assistant',kind,turnId,startedAtMs});
+  const source = [item('较晚',30), item('通知',1,'notice'), item('无时间',undefined), item('同刻一',20), item('下一轮',1,'item','next'),
+    item('排队',1,'followup'), item('较早',10), item('同刻二',20), item('无轮次',1,'item',null)];
+  const w = await workshop(source);
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+  assert.deepEqual(rows.map(row => {
+    const body = row.children.find(child => ['workshop-message-text','workshop-markdown'].includes(child.className));
+    return body ? text(body).trim() : undefined;
+  }),
+    ['较早','通知','无时间','同刻一','下一轮','排队','同刻二','较晚','无轮次']);
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  assert.deepEqual(w.el('workshop-transcript').children.filter(child => child.tag === 'article').map(text),rows.map(text), 'Repeated history reconciliation is stable');
+});
+
+test('completion timestamps include dates for older days and durations use the round fields', async () => {
+  const completedAt = 1700000000;
+  const cases = [
+    [{durationMs:0}, '耗时 0 秒'],
+    [{durationMs:999}, '耗时 0 秒'],
+    [{durationMs:3661000}, '耗时 1 小时 1 分 1 秒'],
+    [{startedAt:completedAt-82}, '耗时 1 分 22 秒']
+  ];
+  for (const [fields, expected] of cases) {
+    const turn = {id:'round',state:'completed',completedAt,...fields};
+    const w = await workshop([{id:'reply',kind:'item',role:'assistant',text:'完成',turnId:'round',turn}]);
+    const [footer] = descendants(w.el('workshop-transcript'), 'workshop-message-metadata');
+    assert.match(footer.children.find(child => child.tag === 'time').textContent, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    assert.ok(text(footer).includes(expected));
+  }
+});
+
+test('native completion adds the footer before operation polling catches up and survives stale snapshots', async () => {
+  const w = await workshop(); await w.send('开始');
+  const turn = {id:'round',state:'completed',startedAt:1700000000,completedAt:1700000060,durationMs:60500};
+  const reply = {id:'final',kind:'item',role:'assistant',text:'已完成',turnId:'round'};
+  emitPlanPage(w, 1, 'round', [{...reply,turn}]);
+  assert.equal(descendants(w.el('workshop-transcript'), 'workshop-message-metadata').length, 0, 'A cached completed snapshot cannot finish a live round');
+  emitPlanPage(w, 2, 'round', [{id:'turn-round',kind:'turn',turnId:'round',turn}]);
+  assert.equal(descendants(w.el('workshop-transcript'), 'workshop-message-metadata').length, 1);
+  assert.match(text(w.el('workshop-transcript')), /耗时 1 分 0 秒/);
+  assert.equal(w.el('workshop-transcript').children.filter(child => child.tag === 'article').length, 2, 'Native turn control records have no empty message row');
+  emitPlanPage(w, 3, 'round', [{...reply,turn:{...turn,state:'inProgress',completedAt:null,durationMs:null}}], 'completed');
+  await tick();
+  assert.match(text(w.el('workshop-transcript')), /耗时 1 分 0 秒/);
+  emitPlanPage(w, 4, 'next', [{id:'next',kind:'item',role:'assistant',turnId:'next',text:'下一轮开始'}]);
+  assert.equal(descendants(w.el('workshop-transcript'), 'workshop-message-metadata').length, 1, 'Starting another round retains the earlier round footer');
+});
+
+test('missing and invalid timing never fabricate a completion time or duration', async () => {
+  const cases = [
+    {state:'inProgress',completedAt:1700000000,durationMs:1000},
+    {state:'failed',completedAt:1700000000,durationMs:1000},
+    {state:'completed'},
+    {state:'completed',startedAt:1700000000,completedAt:-1,durationMs:-1},
+    {state:'completed',completedAt:253402300800,durationMs:-1}
+  ];
+  for (const fields of cases) {
+    const w = await workshop([{id:'reply',kind:'item',role:'assistant',text:'回复',turnId:'round',turn:{id:'round',...fields}}]);
+    assert.equal(descendants(w.el('workshop-transcript'), 'workshop-message-metadata').length, 0);
+  }
+  const w = await workshop([{id:'reply',kind:'item',role:'assistant',text:'回复',turnId:'round',turn:{id:'round',state:'completed',startedAt:1700000100,completedAt:1700000000}}]);
+  const [footer] = descendants(w.el('workshop-transcript'), 'workshop-message-metadata');
+  assert.equal(footer.children.length, 1, 'A known timestamp can display alone when the duration is invalid');
+  assert.equal(footer.children[0].tag, 'time');
+});
+
+test('execution plan restores history but each page starts collapsed without moving the transcript', async () => {
+  const storage = new Map(), plan = executionPlan('round');
+  const w = await workshop([plan], [], storage);
+  assert.equal(w.el('workshop-plan-count').textContent, '1/3');
+  assert.equal(w.el('workshop-plan-summary').textContent, '验证结果');
+  assert.match(text(w.el('workshop-plan-content')), /已完成.*进行中.*待开始/);
+  assert.equal(w.el('workshop-plan-body').hidden, true);
+  const transcript = w.el('workshop-transcript'); transcript.scrollTop = 37;
+  await w.el('workshop-plan-toggle').events.click();
+  assert.equal(w.el('workshop-plan-body').hidden, false);
+  assert.equal(w.el('workshop-plan-toggle').attributes['aria-expanded'], 'true');
+  assert.equal(w.el('workshop-plan-count').textContent, '1/3');
+  assert.equal(transcript.scrollTop, 37);
+  const reopened = await workshop([plan], [], storage);
+  assert.equal(reopened.el('workshop-plan-body').hidden, true);
+  await reopened.el('workshop-plan-toggle').events.click();
+  assert.equal(reopened.el('workshop-plan-body').hidden, false);
+});
+
+test('plan updates replace steps, preserve independent scroll, and retain actual states on completion', async () => {
+  const w = await workshop(); await w.send('开始');
+  emitPlanPage(w, 1, 'round', [executionPlan('round')]);
+  const content = w.el('workshop-plan-content'), original = content.children[0];
+  w.el('workshop-plan-body').scrollTop = 53;
+  emitPlanPage(w, 2, 'round', [{id:'reply',kind:'delta',role:'assistant',text:'继续'}]);
+  assert.equal(content.children[0], original, 'Unrelated streaming does not rebuild the panel');
+  const updated = executionPlan('round', [{step:'检查代码',status:'completed'}, {step:'验证结果',status:'completed'}, {step:'交付',status:'pending'}]);
+  emitPlanPage(w, 3, 'round', [updated]);
+  assert.equal(w.el('workshop-plan-count').textContent, '2/3');
+  assert.equal(w.el('workshop-plan-body').scrollTop, 53);
+  assert.equal(descendants(content, 'workshop-plan-step').length, 3);
+  emitPlanPage(w, 4, 'round', [], 'failed');
+  assert.equal(w.el('workshop-plan-count').textContent, '2/3', 'Failure must not mark unfinished steps as completed');
+  emitPlanPage(w, 5, 'round', [], 'completed');
+  assert.equal(w.el('workshop-plan-count').textContent, '2/3');
+  await tick();
+});
+
+test('new turns cannot reuse older plans and empty plans clear both panel and historical card', async () => {
+  const w = await workshop([executionPlan('old')]); await w.send('新任务');
+  assert.equal(w.el('workshop-plan-count').textContent, '', 'A starting operation has no current plan');
+  emitPlanPage(w, 1, 'next', []);
+  assert.match(text(w.el('workshop-plan-content')), /当前轮次暂无执行计划/);
+  emitPlanPage(w, 2, 'next', [executionPlan('next')]);
+  assert.equal(w.el('workshop-plan-count').textContent, '1/3');
+  emitPlanPage(w, 3, 'next', [executionPlan('next', [])]);
+  assert.equal(w.el('workshop-plan-count').textContent, '');
+  assert.equal(descendants(w.el('workshop-transcript'), 'workshop-plan-details').length, 1, 'Only the previous turn remains in history');
+});
+
+test('current operation wins over cached completed message snapshots after steer and reconnect', async () => {
+  const w = await workshop(); await w.send('开始');
+  emitPlanPage(w, 1, 'round', [executionPlan('round')]);
+  emitPlanPage(w, 2, 'round', [{id:'steer',kind:'item',role:'user',text:'继续',turnId:'round',turn:{id:'round',state:'completed'}}]);
+  assert.equal(w.el('workshop-plan-summary').textContent, '验证结果');
+  w.sources.at(-1).onerror();
+  assert.equal(w.el('workshop-plan-count').textContent, '1/3', 'Disconnection retains the last known plan');
+  w.context.window.hakoWorkshopConnection.call = async (pc, method, params) => method === 'operation.read'
+    ? {...w.page(3, [executionPlan('round', [{step:'最终检查',status:'inProgress'}])]), operation:{id:'operation-1',threadId:'thread-1',state:'running',turnId:'round'}}
+    : (await w.context.api('direct', 'POST', {method,params})).result;
+  await w.timers.at(-1)();
+  assert.equal(w.el('workshop-plan-summary').textContent, '最终检查');
+});
+
+test('switching sessions and resetting never expose the previous execution plan', async () => {
+  const w = await workshop([executionPlan('round')]);
+  assert.equal(w.el('workshop-plan-count').textContent, '1/3');
+  await w.group.children[0].children.find(child => child.className === 'workshop-project-new').events.click({preventDefault() {},stopPropagation() {}});
+  assert.equal(w.el('workshop-plan-count').textContent, '');
+  assert.match(text(w.el('workshop-plan-content')), /当前轮次暂无执行计划/);
+  w.context.window.hakoWorkshop.reset();
+  assert.match(text(w.el('workshop-plan-content')), /选择会话/);
+});
+
+test('narrow layouts use a dismissible drawer independently of the desktop panel state', async () => {
+  const storage = new Map(), w = await workshop([executionPlan('round')], [], storage, {narrow:true});
+  assert.equal(w.el('workshop-plan-body').hidden, true);
+  await w.el('workshop-plan-toggle').events.click();
+  assert.equal(w.el('workshop-plan-body').hidden, false);
+  assert.equal(w.el('workshop-plan-backdrop').hidden, false);
+  w.el('workshop-plan-panel').events.keydown({key:'Escape',preventDefault() {}});
+  assert.equal(w.el('workshop-plan-body').hidden, true);
+  assert.equal(w.el('workshop-plan-toggle').focused, true);
+  await w.el('workshop-plan-toggle').events.click();
+  w.el('workshop-plan-backdrop').events.click();
+  assert.equal(w.el('workshop-plan-backdrop').hidden, true);
+  w.media.matches = false; w.media.change();
+  assert.equal(w.el('workshop-plan-body').hidden, true, 'Desktop retains its initially collapsed state');
+  assert.equal(storage.has('hako.workshop.plan-panel.v1'), false);
+});
+
 test('prototype cards belong to their delivered messages and match complete paths instead of filenames', async () => {
   const first = {id:'a'.repeat(24),name:'build-progress',path:'C:\\Code\\hako\\work\\build.html',threadId:'thread-1'};
   const second = {id:'b'.repeat(24),name:'build-progress-second',path:'C:\\Code\\hako\\other\\build.html',threadId:'thread-1'};
@@ -129,7 +503,7 @@ test('prototype cards belong to their delivered messages and match complete path
     {id:'changed',kind:'fileChange',text:'更新 work/file-change.html'},
     {id:'basename',kind:'item',role:'assistant',text:'build.html'}
   ],[first,second,changed,other]);
-  const rows = w.el('workshop-transcript').children, cards = row => descendants(row,'workshop-artifact-card');
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article'), cards = row => descendants(row,'workshop-artifact-card');
   assert.equal(cards(rows[0]).length,0,'The delivered reply takes precedence over a file change');
   assert.equal(cards(rows[1]).length,0,'User messages do not receive prototype cards');
   assert.match(text(cards(rows[2])[0]),/构建进度.*原型 · 点击预览/);
@@ -203,8 +577,8 @@ test('message images display inline, retain captions and reuse downloads across 
   const transcript = w.el('workshop-transcript'), tiles = descendants(transcript, 'workshop-message-image');
   assert.equal(tiles.length, 4);
   assert.match(text(transcript), /请查看截图/);
-  assert.equal(descendants(transcript.children[0], 'workshop-message-text')[0].textContent, '请查看截图');
-  assert.equal(descendants(transcript.children[1], 'workshop-message-text').length, 0);
+  assert.equal(descendants(transcript.children.filter(child => child.tag === 'article')[0], 'workshop-message-text')[0].textContent, '请查看截图');
+  assert.equal(descendants(transcript.children.filter(child => child.tag === 'article')[1], 'workshop-message-text').length, 0);
   assert.match(text(transcript), /正文中的 \[图片 × 1\] 不代表附件/);
   assert.equal(reads.length, 0, 'Images outside the visible transcript are not downloaded');
   w.revealImages();
@@ -326,11 +700,67 @@ test('workshop streaming merges deltas once and resumes at the applied cursor', 
 
 test('switching the workshop computer clears the previous transcript immediately', async () => {
   const w = await workshop();
-  w.el('workshop-computer').value = 'other';
-  w.el('workshop-computer').events.change();
+  w.context.window.hakoWorkshopConnection.list = () => [{id:'other',name:'Other',address:'https://other.example.test/'}];
+  w.el('workshop-connection-open').events.click();
+  w.el('workshop-connection-list').children[0].children[0].events.click();
   assert.doesNotMatch(text(w.el('workshop-transcript')), /已有内容/);
   assert.equal(w.el('workshop-compose').hidden, true);
   w.context.window.hakoWorkshop.reset();
+});
+
+test('connection settings show saved computers and open a separate editor without changing selection', async () => {
+  const w = await workshop(), client = w.context.window.hakoWorkshopConnection;
+  const first = {id:'PC',name:'Windows',address:'https://workshop.example.test/',appId:'app',token:'private-token'};
+  const other = {...first,id:'other',name:'Office',address:'https://office.example.test/'};
+  client.list = () => [first, other]; client.load = () => first;
+  w.el('workshop-connection-open').events.click();
+  assert.equal(w.el('workshop-connection-dialog').open, true);
+  assert.ok(!w.el('workshop-connection-editor').open);
+  assert.equal(w.el('workshop-connection-list').children.length, 2);
+  assert.match(text(w.el('workshop-connection-list')), /Windows|Office/);
+  assert.doesNotMatch(text(w.el('workshop-connection-list')), /private-token/);
+  w.el('workshop-connection-add').events.click();
+  assert.equal(w.el('workshop-connection-editor').open, true);
+  assert.equal(w.el('workshop-connection-dialog').open, true);
+  assert.equal(w.el('workshop-connection-editor-heading').textContent, '添加连接');
+  assert.equal(w.el('workshop-connection-token').value, '');
+  assert.equal(w.el('workshop-connection-forget').hidden, true);
+  w.el('workshop-connection-editor-close').events.click();
+  assert.equal(w.el('workshop-connection-dialog').open, true);
+  w.el('workshop-connection-list').children[1].children[1].events.click();
+  assert.equal(w.el('workshop-connection-editor-heading').textContent, '编辑连接');
+  assert.equal(w.el('workshop-connection-name').value, 'Office');
+  assert.equal(w.el('workshop-connection-token').type, 'password');
+  assert.equal(w.el('workshop-connection-forget').hidden, false);
+  assert.equal(client.load().id, 'PC', 'Opening an editor does not switch the execution computer');
+});
+
+test('saving and deleting a connection return to the refreshed connection list', async () => {
+  const w = await workshop(), client = w.context.window.hakoWorkshopConnection;
+  let profiles = [], active = null;
+  client.list = () => profiles; client.load = () => active;
+  client.save = value => { active = {...value,id:'added'}; profiles.push(active); return active; };
+  client.forget = id => { profiles = profiles.filter(item => item.id !== id); active = profiles[0] || null; };
+  w.context.window.confirm = () => true;
+  w.el('workshop-connection-open').events.click();
+  assert.match(text(w.el('workshop-connection-list')), /还没有连接电脑/);
+  w.el('workshop-connection-add').events.click();
+  w.el('workshop-connection-name').value = 'New computer';
+  w.el('workshop-connection-address').value = 'https://new.example.test/';
+  w.el('workshop-connection-app').value = 'app';
+  w.el('workshop-connection-token').value = 'private-token';
+  await w.el('workshop-connection-form').events.submit({preventDefault() {}});
+  assert.equal(w.el('workshop-connection-editor').open, false);
+  assert.equal(w.el('workshop-connection-dialog').open, true);
+  assert.equal(w.el('workshop-connection-token').value, '');
+  assert.match(text(w.el('workshop-connection-list')), /New computer/);
+  assert.equal(profiles.length, 1);
+  w.el('workshop-connection-list').children[0].children[1].events.click();
+  await w.el('workshop-connection-forget').events.click();
+  assert.equal(w.el('workshop-connection-dialog').open, true);
+  assert.equal(w.el('workshop-connection-editor').open, false);
+  assert.equal(profiles.length, 0);
+  assert.match(text(w.el('workshop-connection-list')), /还没有连接电脑/);
 });
 
 test('server disconnect frames reconnect from the applied cursor and clear the recovered warning', async () => {
@@ -429,4 +859,546 @@ test('streaming updates keep an in-progress approval answer intact', async () =>
   source.emit({...page,cursor:20,events:[{kind:'delta',id:'answer',role:'assistant',text:'继续输出'}]});
   assert.equal(w.el('workshop-approvals').children[0], form);
   assert.equal(input.value, '正在输入的回答');
+});
+
+
+test('pasted images use the attachment upload flow while text paste remains native', async () => {
+  const w = await workshop();
+  const file = {name:'clipboard.png',size:100};
+  const image = {kind:'file',type:'image/png',getAsFile:() => file};
+  let prevented = false;
+  w.el('workshop-message').events.paste({clipboardData:{items:[image],getData:() => ''},preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.equal(w.el('workshop-send').disabled, true, 'Cannot send while the image is processing');
+  await until(() => w.el('workshop-attachments').children.length === 1);
+  await w.send('查看图片');
+  assert.equal(w.uploads.length, 1);
+  assert.deepEqual([...w.calls.find(call => call.method === 'turn.start').params.imageIds], [w.uploads[0].id]);
+  assert.equal(w.el('workshop-attachments').children.length, 0);
+  prevented = false;
+  w.el('workshop-message').events.paste({clipboardData:{items:[image],getData:() => 'text'},preventDefault() { prevented = true; }});
+  assert.equal(prevented, false, 'Mixed clipboard content keeps normal text insertion');
+  await until(() => w.el('workshop-attachments').children.length === 1);
+  w.el('workshop-attachments').children[0].children[1].events.click();
+  assert.equal(w.el('workshop-attachments').children.length, 0);
+});
+
+test('pasting more than three images reports the existing attachment limit', async () => {
+  const w = await workshop();
+  const image = {kind:'file',type:'image/png',getAsFile:() => ({name:'image.png',size:1})};
+  w.el('workshop-message').events.paste({clipboardData:{items:[image,image,image,image],getData:() => ''},preventDefault() {}});
+  await tick();
+  assert.equal(w.el('workshop-attachments').children.length, 0);
+  assert.match(w.el('error').textContent || w.el('workshop-error').textContent || '', /三张/);
+});
+
+
+test('session settings persist in the browser and are restored on reopening', async () => {
+  const storage = new Map(), first = await workshop(undefined, [], storage);
+  first.el('workshop-permission').value = 'ask'; first.el('workshop-permission').events.change();
+  first.el('workshop-session-name').value = 'saved name'; first.el('workshop-session-name').events.input();
+  const second = await workshop(undefined, [], storage);
+  assert.equal(second.el('workshop-permission').value, 'ask');
+  assert.equal(second.el('workshop-session-name').value, 'saved name');
+});
+
+test('Enter sends while modifier and composition Enter preserve text entry', async () => {
+  const w = await workshop();
+  for (const flags of [{shiftKey:true}, {isComposing:true}, {keyCode:229}]) {
+    let prevented = false;
+    w.el('workshop-message').events.keydown({key:'Enter', ...flags, preventDefault() { prevented = true; }});
+    assert.equal(prevented, false);
+  }
+  for (const flags of [{metaKey:true}, {ctrlKey:true}]) {
+    const field = w.el('workshop-message'); field.value = 'AB'; field.selectionStart = 1; field.selectionEnd = 1; let prevented = false;
+    field.events.keydown({key:'Enter', ...flags, preventDefault() { prevented = true; }});
+    assert.equal(prevented, true); assert.equal(field.value, 'A\nB');
+  }
+  w.el('workshop-message').value = 'hello'; let prevented = false;
+  w.el('workshop-message').events.keydown({key:'Enter', preventDefault() { prevented = true; }});
+  await tick();
+  assert.equal(prevented, true);
+  assert.ok(w.calls.some(call => call.method === 'turn.start'));
+});
+
+
+test('global auto steer queues first and uses the returned message revision', async () => {
+  const storage = new Map([['hako.workshop.defaults.v1', JSON.stringify({delivery:'steer'})]]);
+  const w = await workshop(undefined, [], storage);
+  await w.send('开始'); w.sources.at(-1).emit(w.page(10, []));
+  const api = w.context.api;
+  w.context.api = async (...args) => {
+    if (args[2]?.method === 'message.queue') { w.calls.push({method:'message.queue',params:args[2].params}); return {kind:'result',result:{id:args[2].params.requestId, revision:0, state:'queued'}}; }
+    if (args[2]?.method === 'message.steer') { w.calls.push({method:'message.steer',params:args[2].params}); return {kind:'result',result:{state:'steered'}}; }
+    return api(...args);
+  };
+  await w.send('追加');
+  const queued = w.calls.find(call => call.method === 'message.queue'), steered = w.calls.find(call => call.method === 'message.steer');
+  assert.ok(queued && steered); assert.equal(steered.params.messageId, queued.params.requestId); assert.equal(steered.params.revision, 0);
+  assert.equal(w.el('workshop-send-status').textContent, '');
+});
+
+test('uncertain automatic steer retries the same steer without resending the queue message', async () => {
+  const storage = new Map([['hako.workshop.defaults.v1', JSON.stringify({delivery:'steer'})]]), w = await workshop(undefined, [], storage);
+  await w.send('开始'); w.sources.at(-1).emit(w.page(10, []));
+  const api = w.context.api; let tries = 0;
+  w.context.api = async (...args) => {
+    if (args[2]?.method === 'message.queue') { w.calls.push({method:'message.queue',params:args[2].params}); return {kind:'result',result:{id:args[2].params.requestId, revision:0, state:'queued'}}; }
+    if (args[2]?.method === 'message.steer') { w.calls.push({method:'message.steer',params:args[2].params}); if (++tries === 1) throw new Error('connection lost'); return {kind:'result',result:{state:'steered'}}; }
+    return api(...args);
+  };
+  await w.send('追加'); await w.retry();
+  assert.equal(w.calls.filter(call => call.method === 'message.queue').length, 1);
+  const attempts = w.calls.filter(call => call.method === 'message.steer'); assert.equal(attempts.length, 2);
+  assert.equal(attempts[0].params.requestId, attempts[1].params.requestId);
+});
+
+
+test('adjacent command executions form one expandable group without truncation notices', async () => {
+  const w = await workshop([{id:'a',kind:'commandExecution',text:'first',truncated:true},{id:'b',kind:'commandExecution',text:'second',truncated:true},{id:'m',kind:'item',role:'assistant',text:'answer'},{id:'c',kind:'commandExecution',text:'third'}]);
+  const transcript = w.el('workshop-transcript'), groups = descendants(transcript,'workshop-message workshop-command-group');
+  assert.equal(groups.length,2); assert.match(text(groups[0]),/执行记录.*first.*second/); assert.equal(groups[0].children[1].children.length, 2); assert.doesNotMatch(text(transcript),/内容已截断/);
+  assert.equal(transcript.children[0],w.el('workshop-history-more'));
+});
+
+test('alternating file changes and commands share one execution record container', async () => {
+  const entries = [
+    {id:'file-one',kind:'fileChange',text:'web/index.html\n完整修改一'},
+    {id:'command-one',kind:'commandExecution',text:'pwsh.exe -Command node --check workshop.js\n检查通过'},
+    {id:'file-two',kind:'fileChange',text:'tests/web-workshop.test.cjs\n完整修改二'},
+    {id:'command-two',kind:'commandExecution',text:'pwsh.exe -Command node --test tests\n测试通过'},
+    {id:'file-three',kind:'fileChange',text:'web/workshop.js\n完整修改三'}
+  ].map(entry => ({...entry,turnId:'round'}));
+  const w = await workshop(entries), transcript = w.el('workshop-transcript');
+  const groups = descendants(transcript, 'workshop-message workshop-command-group');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].children[0].textContent, '执行记录');
+  const records = descendants(groups[0], 'workshop-tool-entry');
+  assert.equal(records.length, 5);
+  assert.deepEqual(records.map(record => record.children[0].children[0].textContent), entries.map(entry => entry.text.split('\n')[0]));
+  assert.deepEqual(records.map(record => record.children[0].children[1].textContent), entries.map(entry => entry.text));
+  assert.ok(records.every(record => !record.children[0].open));
+});
+
+test('execution grouping respects messages, plans, turn IDs and native round boundaries', async () => {
+  const record = (id, turnId = 'first', kind = 'commandExecution') => ({id,kind,turnId,text:id});
+  const w = await workshop([
+    record('a'),record('b','first','fileChange'),
+    {id:'reply',kind:'item',role:'assistant',text:'继续执行'},record('c'),executionPlan('first'),
+    record('d','first','fileChange'),{id:'user',kind:'item',role:'user',text:'补充要求'},record('e'),record('f','next'),
+    {id:'turn-next',kind:'turn',turnId:'next',turn:{id:'next',state:'completed'}},record('g','next','fileChange')
+  ]);
+  const groups = descendants(w.el('workshop-transcript'), 'workshop-message workshop-command-group');
+  assert.deepEqual(groups.map(group => descendants(group,'workshop-tool-entry').length), [2,1,1,1,1,1]);
+});
+
+test('file expansion survives streamed record updates without expanding neighboring commands', async () => {
+  const file = {id:'file',kind:'fileChange',turnId:'round',text:'workshop.js\n原始修改'};
+  const w = await workshop([file]); await w.send('继续');
+  let record = descendants(w.el('workshop-transcript'), 'workshop-tool-entry')[0];
+  record.children[0].open = true; record.children[0].events.toggle();
+  emitPlanPage(w,1,'round',[{...file,text:'workshop.js\n新的完整修改'},{id:'cmd',kind:'commandExecution',turnId:'round',text:'node --test'}]);
+  const records = descendants(w.el('workshop-transcript'), 'workshop-tool-entry');
+  assert.equal(records[0].children[0].open,true);
+  assert.equal(records[0].children[0].children[1].textContent,'workshop.js\n新的完整修改');
+  assert.equal(records[1].children[0].open,false);
+});
+
+test('grouping file changes retains their visible prototype cards outside the folded log', async () => {
+  const artifact = {id:'a'.repeat(24),name:'preview',path:'C:/Code/hako/work/preview.html',threadId:'thread-1'};
+  const w = await workshop([
+    {id:'cmd',kind:'commandExecution',text:'生成原型'},
+    {id:'file',kind:'fileChange',text:artifact.path},
+    {id:'check',kind:'commandExecution',text:'检查原型'}
+  ],[artifact]);
+  const groups = descendants(w.el('workshop-transcript'),'workshop-message workshop-command-group');
+  assert.equal(groups.length,1);
+  const records = descendants(groups[0],'workshop-tool-entry');
+  assert.equal(records[1].children[0].open,false);
+  assert.equal(records[1].children[1].className,'workshop-artifact-cards');
+  assert.equal(descendants(groups[0],'workshop-artifact-card').length,1);
+});
+
+test('sidechat uses the same mixed execution groups and preserves expansion on updates', async () => {
+  const w = await sideFixture(); await w.openSide(); await w.sendSide('侧聊任务');
+  const source = w.sources.find(source => source.url.includes('side-operation'));
+  const emit = (cursor,events) => source.emit({...w.page(cursor,events),operation:{id:'side-operation',threadId:'side-thread',turnId:'side-round',state:'running'}});
+  const file = {id:'file',kind:'fileChange',turnId:'side-round',text:'workshop.js\n修改'};
+  emit(1,[file,{id:'command',kind:'commandExecution',turnId:'side-round',text:'node --check'}]);
+  let groups = descendants(w.el('workshop-sidechat-transcript'),'workshop-message workshop-command-group');
+  assert.equal(groups.length,1);
+  const details = descendants(groups[0],'workshop-tool-entry')[0].children[0]; details.open=true; details.events.toggle();
+  emit(2,[{...file,text:'workshop.js\n更新修改'}]);
+  groups = descendants(w.el('workshop-sidechat-transcript'),'workshop-message workshop-command-group');
+  assert.equal(descendants(groups[0],'workshop-tool-entry')[0].children[0].open,true);
+});
+
+
+test('session list loads the next page when its navigation reaches the bottom', async () => {
+  const w = await workshop(), original = w.context.api;
+  const sidebar = w.el('workshop-sidebar'); sidebar.scrollHeight = 500; sidebar.clientHeight = 100; sidebar.scrollTop = 0;
+  let pages = 0;
+  w.context.api = async (...args) => {
+    if (args[2]?.method === 'applications.list') {
+      const cursor = args[2].params.cursor; pages++;
+      return {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{id:cursor?'second':'first',title:cursor?'第二条':'第一条',applicationId:'app',state:'completed',lastSentAt:1}],nextCursor:cursor?null:'next-page'}};
+    }
+    return original(...args);
+  };
+  await w.el('workshop-refresh').events.click(); await tick(); assert.equal(pages, 1);
+  sidebar.scrollTop = 400; sidebar.events.scroll(); await tick();
+  assert.equal(pages, 2); assert.match(text(w.el('workshop-projects')), /第一条.*第二条/);
+});
+
+test('active session tab only displays running sessions and hides the archived filter', async () => {
+  const w = await workshop();
+  w.el('workshop-tab-active').events.click();
+  assert.equal(w.el('workshop-archive-label').hidden, true);
+  assert.doesNotMatch(text(w.el('workshop-projects')), /修复菜单/);
+  w.el('workshop-tab-all').events.click();
+  assert.equal(w.el('workshop-archive-label').hidden, false);
+  assert.match(text(w.el('workshop-projects')), /修复菜单/);
+});
+
+
+test('completed unread sessions remain in active list until their result is opened', async () => {
+  const storage = new Map([['hako.workshop.read.v1:' + JSON.stringify(['PC','thread-2']), 'in-progress']]), w = await workshop(undefined, [], storage), original = w.context.api;
+  w.context.api = async (...args) => {
+    if (args[2]?.method === 'applications.list') return {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{id:'thread-2',title:'刚完成',applicationId:'app',state:'completed',completionId:'turn-2',updatedAt:Math.floor(Date.now()/1000),lastSentAt:2}],nextCursor:null}};
+    if (args[2]?.method === 'history.read') return {kind:'result',result:{entries:[{id:'answer',kind:'item',role:'assistant',text:'结果'}],artifacts:[],nextCursor:null,completionId:'turn-2'}};
+    return original(...args);
+  };
+  await w.el('workshop-refresh').events.click(); await tick();
+  w.el('workshop-tab-active').events.click(); assert.match(text(w.el('workshop-projects')),/刚完成.*未读/);
+  const group=w.el('workshop-projects').children[0], row=group.children.find(child=>child.className==='workshop-session');
+  await row.events.click(); await tick();
+  assert.match(text(w.el('workshop-projects')),/刚完成/); assert.doesNotMatch(text(w.el('workshop-projects')),/未读/);
+  assert.equal(storage.get('hako.workshop.read.v1:' + JSON.stringify(['PC','thread-2'])),'turn-2');
+});
+
+
+test('completed results stay unread when the transcript is not at the latest message', async () => {
+  const storage = new Map([['hako.workshop.read.v1:' + JSON.stringify(['PC','thread-2']), 'in-progress']]), w = await workshop(undefined, [], storage), original = w.context.api;
+  w.context.api = async (...args) => {
+    if (args[2]?.method === 'applications.list') return {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{id:'thread-2',title:'新结果',applicationId:'app',state:'completed',completionId:'turn-2',updatedAt:Math.floor(Date.now()/1000),lastSentAt:2}],nextCursor:null}};
+    if (args[2]?.method === 'history.read') return {kind:'result',result:{entries:[{id:'answer',kind:'item',role:'assistant',text:'结果'}],artifacts:[],nextCursor:null,completionId:'turn-2'}};
+    return original(...args);
+  };
+  await w.el('workshop-refresh').events.click(); await tick(); w.el('workshop-tab-active').events.click();
+  const row = w.el('workshop-projects').children[0].children.find(child => child.className === 'workshop-session');
+  const transcript = w.el('workshop-transcript'); transcript.scrollHeight=500; transcript.clientHeight=100; transcript.scrollTop=0;
+  await row.events.click(); await tick();
+  assert.match(text(w.el('workshop-projects')),/新结果.*未读/);
+  transcript.scrollTop=400; transcript.events.scroll();
+  assert.match(text(w.el('workshop-projects')),/新结果/); assert.doesNotMatch(text(w.el('workshop-projects')),/未读/);
+});
+
+
+test('previously unseen historical completions are not marked unread', async () => {
+  const storage = new Map(), w = await workshop(undefined, [], storage), original = w.context.api;
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{id:'old-thread',title:'历史结果',applicationId:'app',state:'completed',completionId:'old-turn',lastSentAt:1}],nextCursor:null}}
+    : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick(); w.el('workshop-tab-active').events.click();
+  assert.doesNotMatch(text(w.el('workshop-projects')), /历史结果|未读/);
+  assert.equal(storage.get('hako.workshop.read.v1:' + JSON.stringify(['PC','old-thread'])),'old-turn');
+});
+
+
+test('a result completed after the browser baseline remains unread even when first seen completed', async () => {
+  const storage = new Map(), w = await workshop(undefined, [], storage), original = w.context.api;
+  const baseline = Number(storage.get('hako.workshop.read-baseline.v1:' + JSON.stringify('PC')));
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{id:'new-thread',title:'稍后完成',applicationId:'app',state:'completed',completionId:'new-turn',updatedAt:baseline+1,lastSentAt:1}],nextCursor:null}}
+    : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick(); w.el('workshop-tab-active').events.click();
+  assert.match(text(w.el('workshop-projects')), /稍后完成.*未读/);
+});
+
+
+test('active sessions include running or updated within thirty minutes, excluding older unread results', async () => {
+  const w = await workshop(), original = w.context.api, now = Math.floor(Date.now()/1000);
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[
+        {id:'r',title:'正在运行',applicationId:'app',state:'running',updatedAt:now-7200,lastSentAt:3},
+        {id:'n',title:'最近更新',applicationId:'app',state:'completed',updatedAt:now-1790,completionId:'new',lastSentAt:2},
+        {id:'o',title:'较早结果',applicationId:'app',state:'completed',updatedAt:now-1810,completionId:'old',lastSentAt:1}],nextCursor:null}}
+    : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick(); w.el('workshop-tab-active').events.click();
+  assert.match(text(w.el('workshop-projects')), /正在运行/); assert.match(text(w.el('workshop-projects')), /最近更新/);
+  assert.doesNotMatch(text(w.el('workshop-projects')), /较早结果/);
+});
+
+async function sideFixture(storage = new Map(), options = {}) {
+  const w = await workshop(undefined, [], storage, options), original = w.context.api;
+  const sideCalls = [], sideEvents = [], records = [];
+  let failure = false, steerFailure = false;
+  w.context.api = async (...args) => {
+    const f = args[2];
+    if (!f) return original(...args);
+    if (f.method === 'sidechat.list') { sideCalls.push(f); return {kind:'result',result:{sessions:records,nextCursor:null}}; }
+    if (f.method === 'turn.start' && (f.params.parentThreadId || f.params.threadId?.startsWith('side-'))) {
+      sideCalls.push(f);
+      if (failure) { failure = false; throw new Error('fixture sidechat connection lost'); }
+      if (!records.length) records.push({id:'side-thread',parentThreadId:'thread-1',title:'独立讨论',state:'running',operationId:'side-operation'});
+      return {kind:'result',result:{id:'side-operation',threadId:'side-thread',state:'running'}};
+    }
+    if (f.method === 'history.read' && f.params.threadId === 'side-thread') {
+      sideCalls.push(f); return {kind:'result',result:{threadId:'side-thread',parentThreadId:'thread-1',entries:sideEvents,artifacts:[],nextCursor:null,operationId:'side-operation'}};
+    }
+    if (f.method === 'operation.read' && f.params.operationId === 'side-operation') {
+      sideCalls.push(f); return {kind:'result',result:{cursor:f.params.cursor,events:[],hasMore:false,operation:{id:'side-operation',threadId:'side-thread',state:'running'},approvals:[],followups:[]}};
+    }
+    if (['message.queue','message.steer','turn.stop','approval.reply'].includes(f.method) && f.params.operationId === 'side-operation') {
+      sideCalls.push(f);
+      if (f.method === 'message.steer' && steerFailure) { steerFailure = false; throw new Error('fixture steer connection lost'); }
+      return {kind:'result',result:f.method === 'message.queue'?{id:'side-queue',revision:2,state:'queued'}:{state:'steered'}};
+    }
+    return original(...args);
+  };
+  w.openSide = async () => { w.el('workshop-sidechat-toggle').events.click(); await tick(); await tick(); };
+  w.sendSide = async message => { w.el('workshop-sidechat-message').value = message; w.el('workshop-sidechat-message').events.input(); w.el('workshop-sidechat-compose').events.submit({preventDefault() {}}); await tick(); await tick(); };
+  return {...w,sideCalls,sideEvents,records,failSide() {failure=true;},failSteer() {steerFailure=true;}};
+}
+
+test('sidechat opens beside the main conversation and creates an independent parent fork', async () => {
+  const w = await sideFixture();
+  w.el('workshop-message').value = '主会话草稿'; w.el('workshop-message').events.input();
+  await w.openSide();
+  assert.equal(w.el('workshop-plan-body').hidden,true);
+  assert.equal(w.el('workshop-sidechat-body').hidden,false);
+  assert.equal(w.sideCalls[0].method,'sidechat.list');
+  assert.equal(w.sideCalls[0].params.threadId,'thread-1');
+  await w.sendSide('讨论实现方案');
+  const request=w.sideCalls.find(f=>f.method==='turn.start');
+  assert.equal(request.params.parentThreadId,'thread-1');
+  assert.equal(request.params.threadId,undefined);
+  assert.equal(request.params.worktreeId,undefined);
+  assert.equal(request.params.permission,'ask');
+  assert.equal(w.el('workshop-message').value,'主会话草稿');
+  assert.match(text(w.el('workshop-transcript')),/已有内容/);
+  assert.equal(w.el('workshop-title').textContent,'修复菜单');
+  assert.ok(w.sources.some(source=>source.url.includes('side-operation')));
+  assert.equal(w.el('workshop-sidechat-message').value,'');
+});
+
+test('sidechat streams and stopping are isolated from the main operation and resume at their own cursor', async () => {
+  const w = await sideFixture(); await w.send('主任务');
+  const main=w.sources.find(source=>source.url.includes('operation-1'));
+  await w.openSide(); await w.sendSide('侧聊任务');
+  const side=w.sources.find(source=>source.url.includes('side-operation'));
+  side.emit({cursor:7,events:[{id:'side-answer',kind:'item',role:'assistant',text:'侧聊回复'}],hasMore:false,operation:{id:'side-operation',threadId:'side-thread',state:'running'}});
+  assert.match(text(w.el('workshop-sidechat-transcript')),/侧聊回复/);
+  assert.doesNotMatch(text(w.el('workshop-transcript')),/侧聊回复/);
+  w.el('workshop-sidechat-toggle').events.click();
+  assert.equal(side.closed,true); assert.notEqual(main.closed,true);
+  await w.openSide();
+  assert.equal(w.sources.at(-1).url,'/direct/side-operation/7');
+  await w.el('workshop-sidechat-stop').events.click(); await tick();
+  assert.ok(w.sideCalls.some(f=>f.method==='turn.stop'&&f.params.operationId==='side-operation'));
+  assert.equal(w.calls.filter(f=>f.method==='turn.stop').length,0);
+});
+
+test('uncertain sidechat forks persist across reload and retry the same request without another fork', async () => {
+  const storage=new Map(), first=await sideFixture(storage); await first.openSide(); first.failSide(); await first.sendSide('不确定的侧聊');
+  const accepted=first.sideCalls.find(f=>f.method==='turn.start').params;
+  assert.equal(first.el('workshop-sidechat-retry').hidden,false);
+  assert.equal(first.el('workshop-sidechat-message').value,'不确定的侧聊');
+  const second=await sideFixture(storage); await second.openSide();
+  assert.equal(second.sideCalls.filter(f=>f.method==='turn.start').length,0,'Opening never replays a write');
+  assert.equal(second.el('workshop-sidechat-message').value,'不确定的侧聊');
+  await second.el('workshop-sidechat-retry').events.click(); await tick(); await tick();
+  const retried=second.sideCalls.find(f=>f.method==='turn.start').params;
+  assert.deepEqual(JSON.parse(JSON.stringify(retried)),JSON.parse(JSON.stringify(accepted)));
+  assert.equal(second.el('workshop-sidechat-retry').hidden,true);
+});
+
+test('automatic steer in a sidechat retries the steer without duplicating the queued message', async () => {
+  const w=await sideFixture(new Map([['hako.workshop.defaults.v1',JSON.stringify({delivery:'steer'})]]));
+  await w.openSide(); await w.sendSide('第一条'); w.failSteer(); await w.sendSide('追加讨论');
+  assert.equal(w.sideCalls.filter(f=>f.method==='message.queue').length,1);
+  assert.equal(w.el('workshop-sidechat-retry').hidden,false);
+  await w.el('workshop-sidechat-retry').events.click(); await tick();
+  const steers=w.sideCalls.filter(f=>f.method==='message.steer');
+  assert.equal(steers.length,2); assert.equal(steers[0].params.requestId,steers[1].params.requestId);
+  assert.equal(w.sideCalls.filter(f=>f.method==='message.queue').length,1);
+});
+
+test('sidechat drafts restore locally and quoting appends to the main draft without sending', async () => {
+  const storage=new Map(), first=await sideFixture(storage); await first.openSide();
+  first.el('workshop-sidechat-message').value='保留的侧聊草稿'; first.el('workshop-sidechat-message').events.input();
+  const w=await sideFixture(storage); await w.openSide(); assert.equal(w.el('workshop-sidechat-message').value,'保留的侧聊草稿');
+  await w.sendSide('讨论');
+  w.el('workshop-message').value='原有主草稿'; w.el('workshop-message').events.input();
+  w.sources.find(source=>source.url.includes('side-operation')).emit({cursor:1,events:[{id:'suggestion',kind:'item',role:'assistant',text:'侧聊建议'}],hasMore:false,operation:{id:'side-operation',threadId:'side-thread',state:'running'}});
+  const row=w.el('workshop-sidechat-transcript').children.find(item=>text(item).includes('侧聊建议'));
+  await row.children.find(item=>item.textContent==='引用到主会话').events.click();
+  assert.equal(w.el('workshop-message').value,'原有主草稿\n\n来自侧聊的建议：\n\n侧聊建议');
+  assert.equal(w.calls.filter(f=>f.method==='turn.start').length,0);
+});
+
+test('sidechat history keeps an accepted local question before a reply even when the question is outside the history page', async () => {
+  const w=await sideFixture();
+  w.sideEvents.push({id:'side-final',kind:'item',role:'assistant',text:'侧聊答案'});
+  await w.openSide(); await w.sendSide('侧聊问题');
+  const rows=w.el('workshop-sidechat-transcript').children.filter(child=>child.tag==='article');
+  assert.match(text(rows[0]),/侧聊问题/);
+  assert.match(text(rows[1]),/侧聊答案/);
+  const request=w.sideCalls.find(item=>item.method==='turn.start');
+  w.sideEvents.unshift({id:request.params.requestId,kind:'item',role:'user',text:'侧聊问题'});
+  await w.el('workshop-sidechat-refresh').events.click(); await tick();
+  assert.equal(w.el('workshop-sidechat-transcript').children.filter(child=>child.tag==='article').length,2,'Canonical history replaces the local question without duplication');
+});
+
+test('sidechat drawer closes by backdrop on narrow layouts and resets cleanly on logout', async () => {
+  const w=await sideFixture(new Map(),{narrow:true}); await w.openSide(); await w.sendSide('侧聊');
+  const source=w.sources.find(item=>item.url.includes('side-operation'));
+  assert.equal(w.el('workshop-plan-backdrop').hidden,false);
+  w.el('workshop-plan-backdrop').events.click(); assert.equal(source.closed,true);
+  assert.equal(w.el('workshop-sidechat-body').hidden,true);
+  assert.equal(w.el('workshop-sidechat-toggle').focused,true);
+  await w.openSide(); w.context.window.hakoWorkshop.reset();
+  assert.equal(w.el('workshop-sidechat-message').value,'');
+  assert.doesNotMatch(text(w.el('workshop-sidechat-transcript')),/侧聊任务|侧聊回复|独立讨论/);
+  assert.equal(w.el('workshop-sidechat-compose').hidden,true);
+});
+
+test('sidechat list errors stop automatic reads and retain an explicit refresh', async () => {
+  const w=await sideFixture(),previous=w.context.api; let attempts=0;
+  w.context.api=async (...args)=>{if(args[2]?.method==='sidechat.list'){attempts++;throw new Error('侧聊列表暂时不可用');}return previous(...args);};
+  await w.openSide(); await tick(); await tick();
+  assert.equal(attempts,1);
+  assert.match(w.el('workshop-sidechat-error').textContent,/暂时不可用/);
+  assert.equal(w.el('workshop-sidechat-refresh').disabled,false);
+  await w.el('workshop-sidechat-refresh').events.click(); assert.equal(attempts,2);
+});
+
+test('late sidechat reads after switching computer cannot restore the old discussion', async () => {
+  const w=await sideFixture(),previous=w.context.api; let finish;
+  w.context.api=async (...args)=>args[2]?.method==='sidechat.list'?new Promise(resolve=>{finish=resolve;}):previous(...args);
+  w.el('workshop-sidechat-toggle').events.click(); await tick();
+  w.context.window.hakoWorkshopConnection.list=()=>[{id:'other',name:'Other',address:'https://other.example.test/'}];
+  w.el('workshop-connection-open').events.click();
+  w.el('workshop-connection-list').children[0].children[0].events.click();
+  finish({kind:'result',result:{sessions:[{id:'side-old',parentThreadId:'thread-1',title:'旧电脑的侧聊'}],nextCursor:null}}); await tick();
+  assert.doesNotMatch(text(w.el('workshop-sidechat-transcript')),/旧电脑的侧聊/);
+  assert.equal(w.el('workshop-sidechat-compose').hidden,true);
+});
+
+test('sidechat Enter sends, modified Enter inserts a newline, and composition Enter never sends', async () => {
+  const w=await sideFixture(); await w.openSide();
+  const input=w.el('workshop-sidechat-message'); input.value='问题';
+  input.events.keydown({key:'Enter',isComposing:true,preventDefault(){assert.fail('Composition was prevented');}});
+  input.events.keydown({key:'Enter',metaKey:true,preventDefault(){}});
+  assert.equal(input.value,'问题\n');
+  assert.equal(w.sideCalls.filter(f=>f.method==='turn.start').length,0);
+  input.events.keydown({key:'Enter',preventDefault(){}}); await tick(); await tick();
+  assert.equal(w.sideCalls.filter(f=>f.method==='turn.start').length,1);
+});
+
+test('reopening sidechat while its old history read is pending still resumes its event stream', async () => {
+  const w=await sideFixture(),previous=w.context.api; let finish,reads=0;
+  w.records.push({id:'side-thread',parentThreadId:'thread-1',title:'讨论',state:'running',operationId:'side-operation'});
+  w.context.api=async (...args)=>args[2]?.method==='history.read'&&args[2].params.threadId==='side-thread'&&++reads===1?
+    new Promise(resolve=>{finish=resolve;}):previous(...args);
+  await w.openSide(); assert.ok(finish);
+  w.el('workshop-sidechat-toggle').events.click(); await w.openSide();
+  finish({kind:'result',result:{entries:[],artifacts:[],nextCursor:null}}); await tick(); await tick();
+  assert.ok(w.sources.some(source=>source.url.includes('side-operation')&&!source.closed));
+});
+
+test('sidechat clarification answers target only the child operation and preserve typed answers across updates', async () => {
+  const w=await sideFixture(); await w.openSide(); await w.sendSide('讨论');
+  const source=w.sources.find(item=>item.url.includes('side-operation'));
+  const approval={id:'child-question',kind:'question',detail:'选择讨论方向',questions:[{id:'direction',question:'哪一项？',options:['界面','接口']}]};
+  const page=cursor=>({cursor,events:[],hasMore:false,operation:{id:'side-operation',threadId:'side-thread',state:'waiting'},approvals:[approval]});
+  source.emit(page(1));
+  const form=w.el('workshop-sidechat-approvals').children[0],input=form.children.find(item=>item.tag==='label').children[0];
+  input.value='接口';source.emit(page(2));
+  assert.equal(w.el('workshop-sidechat-approvals').children[0],form);
+  await form.events.submit({preventDefault(){}}); await tick();
+  const reply=w.sideCalls.find(item=>item.method==='approval.reply');
+  assert.equal(reply.params.operationId,'side-operation');
+  assert.equal(reply.params.answers.direction,'接口');
+  assert.equal(w.el('workshop-sidechat-approvals').children.length,0);
+});
+async function newCatalogFixture(withThread = true) {
+  const w=await workshop(),original=w.context.api,created=[]; let indexed=[],held=null,hold=false;
+  w.context.api=async (...args)=>{
+    const frame=args[2];
+    if(frame?.method==='turn.start'&&!frame.params.threadId){
+      const number=created.length+1,result={id:'new-operation-'+number,state:'starting',...(withThread?{threadId:'new-thread-'+number}:{})};
+      created.push({params:frame.params,result});w.calls.push({method:frame.method,params:frame.params});
+      if(hold){hold=false;return new Promise(resolve=>{held=()=>resolve({kind:'result',result});});}
+      return {kind:'result',result};
+    }
+    if(frame?.method==='applications.list'){
+      const reply=await original(...args);reply.result.sessions.push(...indexed);return reply;
+    }
+    if(frame?.method==='message.queue'&&frame.params.operationId.startsWith('new-operation')){
+      w.calls.push({method:frame.method,params:frame.params});return {kind:'result',result:{id:'accepted-queue',revision:1,state:'queued'}};
+    }
+    return original(...args);
+  };
+  w.createNew=async()=>{const create=descendants(w.el('workshop-projects'),'workshop-project-new')[0];await create.events.click({preventDefault(){},stopPropagation(){}});};
+  return {...w,created,index:(rows)=>{indexed=rows;},holdNext(){hold=true;},release(){held();}};
+}
+
+test('an accepted new session immediately appears in active sessions while the server catalog is stale', async () => {
+  const w=await newCatalogFixture();await w.createNew();w.el('workshop-tab-active').events.click();
+  await w.send('立即可见的新任务');
+  let rows=descendants(w.el('workshop-projects'),'workshop-session');
+  assert.equal(rows.length,1);assert.match(text(rows[0]),/立即可见的新任务.*正在启动/);
+  assert.equal(rows[0].attributes['aria-current'],'true');
+  await w.el('workshop-refresh').events.click();await tick();
+  rows=descendants(w.el('workshop-projects'),'workshop-session');
+  assert.equal(rows.length,1,'A stale server page cannot erase the accepted session');
+  assert.equal(w.el('workshop-title').textContent,'立即可见的新任务');
+  w.index([{id:'new-thread-1',applicationId:'app',title:'后台确认的新任务',operationId:'new-operation-1',state:'running',lastSentAt:Math.floor(Date.now()/1000),updatedAt:Math.floor(Date.now()/1000)}]);
+  await w.el('workshop-refresh').events.click();await tick();
+  rows=descendants(w.el('workshop-projects'),'workshop-session');
+  assert.equal(rows.length,1);assert.match(text(rows[0]),/后台确认的新任务/);
+});
+
+test('accepted sessions without a native thread can be reopened and multiple new sessions stay separate', async () => {
+  const w=await newCatalogFixture(false);await w.createNew();w.el('workshop-tab-active').events.click();await w.send('第一条新任务');
+  await w.createNew();await w.send('第二条新任务');
+  assert.equal(w.created.length,2);
+  const rows=descendants(w.el('workshop-projects'),'workshop-session');assert.equal(rows.length,2);
+  await rows.find(row=>text(row).includes('第一条新任务')).events.click();
+  assert.equal(w.el('workshop-title').textContent,'第一条新任务');
+  assert.equal(w.calls.filter(call=>call.method==='history.read'&&call.params.threadId.startsWith('operation:')).length,0);
+  await w.send('追加到第一条');
+  assert.equal(w.calls.find(call=>call.method==='message.queue').params.operationId,'new-operation-1');
+  const source=w.sources.findLast(item=>item.url.includes('new-operation-1'));
+  source.emit({cursor:1,events:[],operation:{id:'new-operation-1',threadId:'native-thread',state:'starting'},approvals:[],artifacts:[],followups:[]});
+  assert.equal(descendants(w.el('workshop-projects'),'workshop-session').length,2,'Binding a native thread replaces the provisional row');
+});
+
+test('the catalog can bind a pending new session before its event stream supplies a thread ID', async () => {
+  const w=await newCatalogFixture(false);await w.createNew();w.el('workshop-tab-active').events.click();await w.send('等待原生会话');
+  w.index([{id:'native-thread',applicationId:'app',title:'原生会话已确认',operationId:'new-operation-1',state:'running',lastSentAt:Math.floor(Date.now()/1000),updatedAt:Math.floor(Date.now()/1000)}]);
+  await w.el('workshop-refresh').events.click();await tick();
+  const rows=descendants(w.el('workshop-projects'),'workshop-session');assert.equal(rows.length,1);
+  await rows[0].events.click();
+  assert.equal(w.el('workshop-title').textContent,'等待原生会话');
+  assert.ok(w.calls.some(call=>call.method==='history.read'&&call.params.threadId==='native-thread'));
+});
+
+test('accepting a new session after navigating elsewhere updates the sidebar without changing the selected conversation', async () => {
+  const w=await newCatalogFixture();await w.createNew();w.holdNext();await w.send('后台接受的新任务');
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  w.release();await tick();await tick();
+  assert.equal(w.el('workshop-title').textContent,'修复菜单');
+  w.el('workshop-tab-active').events.click();
+  assert.match(text(w.el('workshop-projects')),/后台接受的新任务/);
+});
+
+test('an unconfirmed send does not create an accepted active-session row', async () => {
+  const w=await workshop();
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  w.el('workshop-tab-active').events.click();w.failNextSend();await w.send('结果未确认的新消息');
+  assert.equal(descendants(w.el('workshop-projects'),'workshop-session').length,0);
+  assert.equal(w.el('workshop-message').value,'结果未确认的新消息');
+  assert.equal(w.el('workshop-retry').hidden,false);
 });

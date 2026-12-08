@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
+  <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
 </head>
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
-  <aside><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><a id="nav-agents" href="/consilium/agents">设备代理 <span>Agent</span></a><a id="nav-applications" href="/consilium/applications">应用管理 <span>Apps</span></a>
+  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true">‹</button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><a id="nav-agents" href="/consilium/agents">设备代理 <span>Agent</span></a><a id="nav-applications" href="/consilium/applications">应用管理 <span>Apps</span></a>
     <a id="nav-notifications" href="/consilium/notifications">通知网关 <span>Push</span></a>
     <div id="notification-subnav" class="admin-subnav" role="group" aria-label="通知网关二级菜单" hidden>
       <a id="nav-notifications-overview" href="/consilium/notifications/overview">工作台</a>
@@ -22,9 +22,9 @@
       <a id="nav-investment-accounts" href="/consilium/investment/accounts">账户</a>
       <a id="nav-investment-watchlist" href="/consilium/investment/watchlist">关注</a>
       <a id="nav-investment-balance-sheet" href="/consilium/investment/balance-sheet">资产负债</a>
-    </div><a id="nav-system" href="/consilium/system/data">系统管理 <span>System</span></a><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><p class="aside-footer">让设备与应用彼此连接。<br>Sora Server</p></aside>
+    </div><a id="nav-system" href="/consilium/system/data">系统管理 <span>System</span></a><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><p class="aside-footer">让设备与应用彼此连接。<br>Sora Server</p><div id="account-bar" hidden><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
   <main>
-    <header class="dashboard-header"><div><p class="eyebrow">SORA SERVER</p><h1 id="page-title">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div><div id="account-bar" hidden><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></header>
+    <header class="dashboard-header"><div class="dashboard-title"><button id="nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><div><p class="eyebrow">SORA SERVER</p><h1 id="page-title">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div></div></header>
     <div id="notice" role="status" aria-live="polite" hidden></div>
     <div id="session-check">
       <p id="session-status" class="muted" role="status">正在检查管理会话…</p>
@@ -68,29 +68,55 @@
     </div>
     <div id="dashboard" hidden>
       <section id="workshop-page" hidden>
-        <div class="workshop-toolbar"><label class="workshop-computer-label">执行电脑<select id="workshop-computer" aria-label="执行电脑"></select></label><button id="workshop-connection-open" type="button" class="quiet">连接设置</button></div>
         <div class="workshop-layout">
-          <section class="workshop-sidebar" aria-label="项目与会话菜单">
-            <div class="workshop-sidebar-head"><p class="eyebrow">WORKSPACE</p><button id="workshop-refresh" type="button" class="quiet" aria-label="刷新项目与会话">↻</button></div>
-            <label class="workshop-archive-filter"><input id="workshop-archived" type="checkbox">已归档会话</label>
+          <section id="workshop-sidebar" class="workshop-sidebar" aria-label="项目与会话菜单">
+            <div class="workshop-sidebar-title"><button id="workshop-nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><h2>代码工坊</h2><button id="workshop-connection-open" type="button" class="quiet workshop-config-icon" aria-label="工坊设置" title="工坊设置">⚙</button></div>
+            <div class="workshop-sidebar-head"><p id="workshop-computer-name" class="eyebrow">WORKSPACE</p><button id="workshop-refresh" type="button" class="quiet" aria-label="刷新项目与会话">↻</button></div>
+            <div class="workshop-session-tabs" role="tablist" aria-label="会话筛选"><button id="workshop-tab-active" type="button" role="tab" aria-selected="true">进行中</button><button id="workshop-tab-all" type="button" role="tab" aria-selected="false">所有会话</button></div>
+            <label id="workshop-archive-label" class="workshop-archive-filter" hidden><input id="workshop-archived" type="checkbox">已归档会话</label>
             <p id="workshop-catalog-status" class="muted" role="status"></p>
             <div id="workshop-projects"></div>
-            <button id="workshop-more" type="button" class="quiet" hidden>加载更多会话</button>
           </section>
+          <div id="workshop-editor" class="workshop-editor" data-plan-expanded="false">
           <section class="workshop-conversation" aria-label="编程会话">
-            <div class="workshop-conversation-head"><div><p id="workshop-project-name" class="eyebrow">CODE WORKSHOP</p><h2 id="workshop-title">从一个项目开始</h2><p id="workshop-state" class="muted" role="status">选择在线电脑和项目，打开会话或开始新的任务。</p></div><div class="workshop-head-actions"><button id="workshop-commands-open" type="button" class="quiet" disabled>快捷命令</button><button id="workshop-archive" type="button" class="quiet" hidden>归档</button></div></div>
+            <div class="workshop-conversation-head"><div><p id="workshop-project-name" class="eyebrow">CODE WORKSHOP</p><h2 id="workshop-title">从一个项目开始</h2><p id="workshop-state" class="muted" role="status">选择在线电脑和项目，打开会话或开始新的任务。</p></div><div class="workshop-head-actions"><button id="workshop-worktree-open" type="button" class="quiet workshop-worktree-button" aria-haspopup="dialog" hidden>工作区</button><button id="workshop-commands-open" type="button" class="quiet" hidden disabled>快捷命令</button><details id="workshop-more-menu" class="workshop-more-menu"><summary id="workshop-more-toggle" aria-label="更多会话操作" title="更多会话操作">⋯</summary><div class="workshop-more-options"><button id="workshop-settings-open" type="button">会话设置</button><button id="workshop-archive" type="button" hidden>归档</button></div></details></div></div>
             <div id="workshop-error" class="form-error" role="alert" hidden></div>
-            <button id="workshop-history-more" type="button" class="quiet" hidden>加载更早消息</button>
-            <div id="workshop-transcript" class="workshop-transcript" tabindex="0" aria-label="会话消息"><div class="workshop-welcome"><span aria-hidden="true">⌘</span><h3>想做点什么？</h3><p>项目与会话就在左侧。<br>在这里提问、修改代码，或继续未完成的工作。</p></div></div>
+            <div id="workshop-transcript" class="workshop-transcript" tabindex="0" aria-label="会话消息"><button id="workshop-history-more" type="button" class="quiet" hidden>加载更早消息</button><div class="workshop-welcome"><span aria-hidden="true">⌘</span><h3>想做点什么？</h3><p>项目与会话就在左侧。<br>在这里提问、修改代码，或继续未完成的工作。</p></div></div>
             <div id="workshop-approvals"></div>
             <form id="workshop-compose" class="workshop-compose" hidden>
-              <details class="workshop-settings"><summary>会话设置</summary><div class="workshop-options"><label>模型<select id="workshop-model"></select></label><label>推理强度<select id="workshop-effort"></select></label><label>速度<select id="workshop-tier"></select></label><label>权限<select id="workshop-permission"><option value="auto">自动 · 项目内修改</option><option value="ask">每次询问</option><option value="full">完全访问</option><option value="custom">沿用 Codex 配置</option></select></label></div><label>新会话名称<input id="workshop-session-name" maxlength="120" placeholder="留空由首条消息命名"></label><label>新会话系统提示词<textarea id="workshop-system-prompt" rows="2" maxlength="4000" placeholder="留空沿用 Codex 默认设置"></textarea></label></details>
               <div id="workshop-attachments" class="workshop-attachments"></div>
               <textarea id="workshop-message" rows="3" maxlength="4000" placeholder="描述你的任务…" aria-label="消息内容"></textarea>
-              <div class="workshop-compose-actions"><div><button id="workshop-attach" type="button" class="quiet">＋ 图片</button><input id="workshop-files" type="file" accept="image/*" multiple hidden><span class="muted">Ctrl / ⌘ + Enter 发送</span></div><div><button id="workshop-stop" type="button" class="danger" hidden>停止任务</button><button id="workshop-send" type="submit" class="primary">发送 ↑</button></div></div>
+              <div class="workshop-compose-actions"><div><button id="workshop-attach" type="button" class="quiet">＋ 图片</button><input id="workshop-files" type="file" accept="image/*" multiple hidden><span class="muted">Enter 发送 · Ctrl / ⌘ + Enter 换行</span></div><div><button id="workshop-stop" type="button" class="danger" hidden>停止任务</button><button id="workshop-send" type="submit" class="primary">发送 ↑</button></div></div>
               <p id="workshop-send-status" class="muted" role="status"></p><button id="workshop-retry" type="button" hidden>核对并重试原消息</button>
             </form>
           </section>
+          <button id="workshop-plan-backdrop" class="workshop-plan-backdrop" type="button" aria-label="关闭执行计划" tabindex="-1" hidden></button>
+          <section id="workshop-plan-panel" class="workshop-plan-panel" aria-label="执行计划与侧聊">
+            <div class="workshop-panel-rail" role="group" aria-label="工作区面板">
+            <button id="workshop-plan-toggle" class="workshop-plan-toggle" type="button" aria-controls="workshop-plan-body" aria-expanded="false" aria-label="展开执行计划" title="执行计划">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 5h9M8 10h9M8 15h9M3 5h2M3 10h2M3 15h2"/></svg>
+            </button>
+            <button id="workshop-sidechat-toggle" type="button" class="workshop-plan-toggle" aria-controls="workshop-sidechat-body" aria-expanded="false" aria-label="展开侧聊" title="侧聊"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 3h12a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6l-5 3v-3H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg></button>
+            </div>
+            <div id="workshop-plan-body" class="workshop-plan-body" tabindex="0" aria-label="执行计划步骤" hidden>
+              <div class="workshop-plan-heading"><h3>执行计划</h3><span id="workshop-plan-count" class="workshop-plan-count"></span></div>
+              <p id="workshop-plan-summary" class="workshop-plan-summary" role="status"></p>
+              <div id="workshop-plan-content"></div>
+            </div>
+            <div id="workshop-sidechat-body" class="workshop-sidechat-body" hidden>
+              <p id="workshop-sidechat-parent" class="workshop-sidechat-parent"></p>
+              <div class="workshop-sidechat-toolbar"><select id="workshop-sidechat-session" aria-label="选择侧聊"></select><button id="workshop-sidechat-new" type="button" class="quiet" aria-label="新建侧聊" title="新建侧聊">＋</button><button id="workshop-sidechat-refresh" type="button" class="quiet" aria-label="刷新侧聊" title="刷新侧聊">↻</button><button id="workshop-sidechat-list-more" type="button" class="quiet" hidden>更多侧聊</button></div>
+              <p id="workshop-sidechat-error" class="form-error" role="alert" hidden></p>
+              <div id="workshop-sidechat-transcript" class="workshop-sidechat-transcript" tabindex="0" aria-label="侧聊消息"></div>
+              <div id="workshop-sidechat-approvals" class="workshop-sidechat-approvals"></div>
+              <form id="workshop-sidechat-compose" class="workshop-sidechat-compose" hidden>
+                <label>侧聊消息<textarea id="workshop-sidechat-message" rows="3" maxlength="4000" placeholder="在这里讨论主任务…"></textarea></label>
+                <div class="workshop-sidechat-send-actions"><span id="workshop-sidechat-state" class="muted" role="status"></span><button id="workshop-sidechat-stop" type="button" class="danger" hidden>停止</button><button id="workshop-sidechat-send" type="submit" class="primary">发送 ↑</button></div>
+                <button id="workshop-sidechat-retry" type="button" class="quiet" hidden>核对并重试原消息</button>
+              </form>
+            </div>
+          </section>
+          </div>
         </div>
       </section>
       <section id="investment-page" hidden>
@@ -144,17 +170,52 @@
 <dialog id="request-dialog"><form id="request-form"><div class="section-heading"><h2>调用设备能力</h2><button type="button" id="close-request" class="quiet" aria-label="关闭">✕</button></div><p id="request-agent"></p><label>能力<select id="request-method" required></select></label><label>参数（JSON 对象）<textarea id="request-params" rows="5" required spellcheck="false">{}</textarea></label><p class="muted">填写该能力需要的 JSON 参数，无参数时使用 {}。请求超时后，请先确认结果再决定是否重试。</p><div id="request-error" class="form-error" role="alert" hidden></div><button id="execute-request" type="submit" class="primary">执行</button><pre id="request-result" aria-live="polite"></pre></form></dialog>
 <dialog id="application-dialog"><form id="application-form"><div class="section-heading"><h2 id="application-dialog-title">创建应用</h2><button type="button" id="application-close" class="quiet" aria-label="关闭">✕</button></div><label>应用名称<input id="application-name" required maxlength="80" placeholder="例如：通知服务"></label><label>应用地址<input id="application-origin" type="url" required placeholder="http://192.168.0.2:8001 或 https://notify.example.com"></label><p class="muted">扫码确认时会向手机展示此名称与地址，支持 HTTPS，以及局域网 IP、localhost、.local 主机的 HTTP 地址（可带端口）。</p><label><input type="checkbox" id="application-qr">开启扫码登录</label><label><input type="checkbox" id="application-native">开启原生授权</label><label><input type="checkbox" id="application-oidc">开启 OIDC 登录</label><p class="muted">三种登录方式独立控制，默认关闭。保存修改会撤销该应用已有的待授权请求和 Hako 授权。</p><label><input type="checkbox" id="application-calendar-write">更新交易日历</label><label><input type="checkbox" id="application-market-write">写入行情与汇率</label><p class="muted">行情和交易日历读取开放；两项写入权限独立控制，默认关闭，不授予账户、流水或手动估值权限。</p><div id="application-oidc-options" hidden><label>OIDC 精确回调地址（每行一个）<textarea id="application-redirects" rows="3" placeholder="https://app.example.com/callback"></textarea></label><label><input type="checkbox" id="application-profile" checked>允许 profile（账号名称）</label><label><input type="checkbox" id="application-pkce" checked>要求 PKCE S256</label><label>OIDC 客户端认证<select id="application-auth"><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></select></label></div><p id="application-error" class="form-error" role="alert" hidden></p><button id="application-submit" type="submit" class="primary">创建应用并生成 SK</button></form></dialog>
 <dialog id="application-secret-dialog"><div class="section-heading"><h2>应用凭证</h2><button type="button" id="application-secret-close" class="quiet" aria-label="关闭">✕</button></div><p id="application-secret-title"></p><p class="muted">SK 仅显示这一次。请保存到对应应用的部署环境中；关闭后无法再次查看，可轮换生成新 SK。不要提交到仓库或发送到聊天。</p><label>应用配置（包含 SK）<textarea id="application-configuration" readonly rows="5" spellcheck="false"></textarea></label><button type="button" id="application-secret-copy" class="primary">复制配置</button></dialog>
+<dialog id="workshop-worktree-dialog" aria-labelledby="workshop-worktree-heading">
+  <div class="section-heading"><h2 id="workshop-worktree-heading">Worktree</h2><div class="workshop-worktree-actions"><button id="workshop-worktree-refresh" type="button" class="quiet" aria-label="刷新 worktree">↻</button><button id="workshop-worktree-close" type="button" class="quiet" aria-label="关闭 worktree">✕</button></div></div>
+  <p id="workshop-worktree-current" class="workshop-worktree-current"></p>
+  <p id="workshop-worktree-note" class="muted"></p>
+  <div id="workshop-worktree-list" class="workshop-worktree-list"></div>
+  <details id="workshop-worktree-add" class="workshop-worktree-add"><summary>＋ 添加 worktree</summary>
+    <form id="workshop-worktree-form"><label>新分支名称<input id="workshop-worktree-branch" required maxlength="200" autocomplete="off" spellcheck="false" placeholder="输入分支名称"></label><label>起始分支<select id="workshop-worktree-base" required></select></label><p id="workshop-worktree-pending" class="muted" hidden>创建结果待核对；重试沿用相同请求，不会重复创建工作区。请先刷新列表核对，或<button id="workshop-worktree-edit" type="button" class="quiet">重新填写</button>。</p><button id="workshop-worktree-create" type="submit" class="primary">创建并切换</button></form>
+  </details>
+  <p id="workshop-worktree-status" class="muted" role="status"></p>
+</dialog>
+<dialog id="workshop-settings-dialog" aria-labelledby="workshop-settings-heading">
+  <div class="section-heading"><h2 id="workshop-settings-heading">会话设置</h2><button id="workshop-settings-close" type="button" class="quiet" aria-label="关闭会话设置">✕</button></div>
+  <div class="workshop-settings"><div class="workshop-options"><label>模型<select id="workshop-model"></select></label><label>推理强度<select id="workshop-effort"></select></label><label>速度<select id="workshop-tier"></select></label><label>权限<select id="workshop-permission"><option value="auto">自动 · 项目内修改</option><option value="ask">每次询问</option><option value="full">完全访问</option><option value="custom">沿用 Codex 配置</option></select></label></div><label>新会话名称<input id="workshop-session-name" maxlength="120" placeholder="留空由首条消息命名"></label><label>新会话系统提示词<textarea id="workshop-system-prompt" rows="2" maxlength="4000" placeholder="留空沿用 Codex 默认设置"></textarea></label></div>
+  <p class="muted">设置保存在当前浏览器，并在本会话中使用。</p>
+</dialog>
 <dialog id="workshop-connection-dialog" aria-labelledby="workshop-connection-heading">
-  <div class="section-heading"><div><p class="eyebrow">DIRECT CONNECTION</p><h2 id="workshop-connection-heading">工坊连接设置</h2></div><button id="workshop-connection-close" type="button" class="quiet" aria-label="关闭连接设置">✕</button></div>
-  <p class="muted">地址、App ID 和 Token 仅保存在当前浏览器。清除浏览器数据后需要重新配置。</p>
+  <div class="section-heading"><h2 id="workshop-connection-heading">工坊设置</h2><button id="workshop-connection-close" type="button" class="quiet" aria-label="关闭工坊设置">✕</button></div>
+  <div class="workshop-config-tabs" role="tablist" aria-label="工坊设置"><button id="workshop-config-connections" type="button" role="tab" aria-selected="true">连接与电脑</button><button id="workshop-config-defaults" type="button" role="tab" aria-selected="false">全局默认</button></div>
+  <div id="workshop-config-connection-panel">
+    <div class="workshop-connections-heading"><div><h3>执行电脑</h3><p class="muted">选择连接，切换当前使用的电脑。</p></div><button id="workshop-connection-add" type="button" class="primary">＋ 添加连接</button></div>
+    <div id="workshop-connection-list" class="workshop-connection-list" aria-label="已保存的连接"></div>
+    <p id="workshop-connection-list-status" class="muted" role="status"></p>
+    <p class="workshop-connection-note muted">连接凭据仅保存在当前浏览器，清除浏览器数据后需要重新配置。</p>
+  </div>
+  <div id="workshop-config-defaults-panel" hidden><p class="muted">默认设置保存在当前浏览器，新会话可以单独调整。</p>
+  <form id="workshop-defaults-form">
+    <label>默认模型<select id="workshop-default-model"></select></label>
+    <label>默认推理强度<select id="workshop-default-effort"></select></label>
+    <label>默认速度<select id="workshop-default-tier"></select></label>
+    <label>任务执行中发送的消息<select id="workshop-default-delivery"><option value="queue">排队，等待当前任务结束</option><option value="steer">自动追加到当前任务</option></select></label>
+    <p id="workshop-defaults-status" class="muted" role="status"></p>
+    <button type="submit" class="primary">保存设置</button>
+  </form>
+  </div>
+</dialog>
+<dialog id="workshop-connection-editor" aria-labelledby="workshop-connection-editor-heading">
+  <div class="section-heading"><div><p class="eyebrow">工坊连接</p><h2 id="workshop-connection-editor-heading">添加连接</h2></div><button id="workshop-connection-editor-close" type="button" class="quiet" aria-label="关闭连接表单">✕</button></div>
+  <p class="muted workshop-connection-intro">连接你的电脑，继续处理项目和会话。</p>
   <form id="workshop-connection-form">
-    <div class="workshop-connection-field"><label for="workshop-connection-name">电脑名称</label><input id="workshop-connection-name" maxlength="120" placeholder="例如 家里的 Windows"></div>
-    <div class="workshop-connection-field"><label for="workshop-connection-address">工坊公网地址</label><input id="workshop-connection-address" type="url" required placeholder="https://api.example.com/" spellcheck="false" autocomplete="off"></div>
+    <div class="workshop-connection-field"><label for="workshop-connection-name">电脑名称 <span>选填</span></label><input id="workshop-connection-name" maxlength="120" placeholder="例如：家里的 Windows" autocomplete="off"></div>
+    <div class="workshop-connection-field"><label for="workshop-connection-address">工坊公网地址</label><input id="workshop-connection-address" type="url" required placeholder="填写 HTTPS 连接地址" spellcheck="false" autocomplete="off" aria-describedby="workshop-connection-help"></div>
     <div class="workshop-connection-field"><label for="workshop-connection-app">App ID</label><input id="workshop-connection-app" required maxlength="128" placeholder="code-实例ID" spellcheck="false" autocomplete="off"></div>
     <div class="workshop-connection-field"><label for="workshop-connection-token">App Token</label><div class="workshop-token-input"><input id="workshop-connection-token" type="password" required maxlength="4096" autocomplete="off" spellcheck="false"><button id="workshop-connection-reveal" type="button" class="quiet">显示</button></div></div>
-    <p class="muted">在 Caddy 的监听入口中填写「允许的网页来源」并应用，入口统一处理各应用的浏览器预检。Agent 的服务器地址须与此来源一致。</p>
+    <p id="workshop-connection-help" class="workshop-connection-note muted">使用 Kage 中配置的地址、App ID 和 Token，并在 Kage 与 Caddy 中允许当前网页来源。</p>
     <p id="workshop-connection-status" class="muted" role="status"></p>
-    <div class="workshop-connection-actions"><button id="workshop-connection-forget" type="button" class="quiet">清除本地连接</button><button id="workshop-connection-test" type="button" class="quiet">测试连接</button><button id="workshop-connection-save" type="submit" class="primary">保存并连接</button></div>
+    <div class="workshop-connection-actions"><button id="workshop-connection-forget" type="button" class="quiet danger">删除此连接</button><button id="workshop-connection-test" type="button" class="quiet">测试连接</button><button id="workshop-connection-save" type="submit" class="primary">保存并连接</button></div>
   </form>
 </dialog>
 <dialog id="workshop-commands-dialog"><div class="section-heading"><div><p id="workshop-command-project" class="eyebrow"></p><h2>快捷命令</h2></div><button id="workshop-commands-close" type="button" class="quiet" aria-label="关闭快捷命令">✕</button></div>

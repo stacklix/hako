@@ -7,7 +7,7 @@ using Hako.Platform;
 
 namespace Hako.Core;
 
-public sealed record AgentSettings(string Url = "", string Username = "", string PrivateKey = "", int DirectPort = 0, int DevicePort = 0)
+public sealed record AgentSettings(string Url = "", string Username = "", string PrivateKey = "", int DirectPort = 0, int DevicePort = 0, string WorkshopOrigins = "")
 {
     public static AgentSettings Load() => new AgentSettingsStore().Load();
     public void Save() => new AgentSettingsStore().Save(this);
@@ -39,6 +39,7 @@ public sealed record AgentSettings(string Url = "", string Username = "", string
 
     public void ValidateDirectPort()
     {
+        WorkshopOriginRules.Validate(WorkshopOrigins);
         if (DirectPort < 0 || DirectPort > 65535 || DevicePort < 0 || DevicePort > 65535)
             throw new ArgumentException("直连端口必须为 0–65535；0 表示关闭。");
         if (DirectPort > 0 && DirectPort == DevicePort) throw new ArgumentException("工坊与设备端口不能相同。");

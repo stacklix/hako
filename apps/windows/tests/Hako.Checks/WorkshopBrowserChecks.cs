@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Hako.Platform;
+using Hako.Core;
 
 internal static class WorkshopBrowserChecks
 {
@@ -28,6 +29,14 @@ internal static class WorkshopBrowserChecks
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     internal static async Task RunAsync()
     {
+        var root = string.Join('.', "fixture", "invalid");
+        var rules = "https://*." + root;
+        WorkshopOriginRules.Validate(rules);
+        Check(WorkshopOriginRules.Allows("https://console." + root, rules), "Configured wildcard rejected subdomain");
+        Check(!WorkshopOriginRules.Allows("https://" + root, rules), "Wildcard accepted the bare root");
+        Check(!WorkshopOriginRules.Allows("https://not" + root, rules), "Wildcard accepted unrelated suffix");
+        Check(!WorkshopOriginRules.Allows("http://console." + root, rules), "Wildcard accepted HTTP");
+        Check(!WorkshopOriginRules.Allows("https://console." + root + ":444", rules), "Wildcard accepted an unspecified port");
         var dispatcher = new Dispatcher();
         const string allowed = "https://console.example.test";
         await using var server = new WorkshopLocalServer(dispatcher, 0, () => "fixture-computer", "fixture", browserOrigin: () => allowed);

@@ -45,3 +45,6 @@
 .push-history-body { flex: 1; min-height: 0; overflow: auto; }
 .push-message-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 160px; margin-top: 5px; }
 .push-history-pages { justify-content: flex-end; padding: 12px 20px; border-top: 1px solid var(--line); }
+
+/* Keep modal titles and close controls visible while scrolling. */
+.modal-header{position:sticky;top:0;z-index:2;background:#fff}
