@@ -35,7 +35,7 @@ struct BuildCenterSourceState: Sendable {
     var buildsCheckedAt: Date?
     var releaseCheckedAt: Date?
     var hasActiveBuilds: Bool {
-        buildError == nil && ((local?.isStale == false && local?.active.isEmpty == false) || githubBuilds?.contains(where: \.hasActiveBuilds) == true)
+        buildError == nil && ((local.map { snapshot in snapshot.active.contains { !snapshot.isStale || $0.isPendingSubmission } } ?? false) || githubBuilds?.contains(where: \.hasActiveBuilds) == true)
     }
 }
 
@@ -71,7 +71,7 @@ struct BuildCenterClient {
             throw BuildServiceSubmissionFailure(message: "请填写不超过 300 字的本次变更摘要。")
         }
         struct Request: Encodable { let bundleId: String; let summary: String }
-        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 150)
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.httpBody = try JSONEncoder().encode(Request(bundleId: application.bundleID, summary: summary))
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -106,6 +106,7 @@ struct BuildCenterClient {
         guard let result = try? decoder.decode(BuildServiceSubmission.self, from: data),
               result.bundleId == application.bundleID,
               !result.task.id.isEmpty, ["queued", "running", "stalled", "succeeded", "failed", "cancelled", "interrupted"].contains(result.task.state),
+              result.task.submissionId == nil || result.task.submissionId == requestID.uuidString.lowercased(),
               result.task.summary == summary else {
             throw BuildServiceSubmissionFailure(message: "提交结果未确认，服务返回的任务信息不匹配，请刷新构建记录。")
         }

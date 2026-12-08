@@ -22,7 +22,7 @@ struct ServiceBuildSnapshot: Decodable, Sendable {
     let hostUsage: HostUsage?
 
     var isStale: Bool { stale == true || Date.now.timeIntervalSince(updatedAt) > 90 }
-    var shouldPoll: Bool { !isStale && active.contains { $0.state == "queued" || $0.state == "running" } }
+    var shouldPoll: Bool { active.contains { ($0.state == "queued" || $0.state == "running") && (!isStale || $0.isPendingSubmission) } }
     var lastCompletedAt: Date? { history.filter { $0.state == "succeeded" }.compactMap(\.finishedAt).max() }
 }
 
@@ -60,6 +60,13 @@ struct ServiceBuildTask: Decodable, Identifiable, Sendable {
     let elapsedSeconds: Double?
     let stageDurations: [String: Double]?
     let stages: [String: String]
+    let submissionId: String?
+    let statusDetail: String?
+
+    var isPendingSubmission: Bool { submissionId.flatMap(UUID.init(uuidString:))?.uuidString.replacingOccurrences(of: "-", with: "").lowercased() == id }
+    func representsSameBuild(as other: Self) -> Bool {
+        id == other.id || (submissionId != nil && submissionId == other.submissionId)
+    }
 
     var title: String { build.map { "\(target) \($0)" } ?? "\(target) · \(id.prefix(8))" }
     var submitted: String { createdAt.formatted(date: .abbreviated, time: .shortened) }
@@ -67,7 +74,7 @@ struct ServiceBuildTask: Decodable, Identifiable, Sendable {
     var statusText: String {
         if state == "running", cancellationRequested == true { return "取消中" }
         switch state {
-        case "queued": return "排队中"
+        case "queued": return isPendingSubmission ? "已受理" : "排队中"
         case "running": return currentStage.map { phaseTitle($0) + "中" } ?? "运行中"
         case "succeeded": return "已完成"
         case "failed": return "失败"

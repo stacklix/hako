@@ -133,9 +133,15 @@ import Foundation
                     }
                 }
             }
-            for await (app, source, state) in group {
+            for await (app, source, fetched) in group {
                 guard !Task.isCancelled, configuration == config else { group.cancelAll(); return }
                 guard applications.contains(app) || extra == app else { continue }
+                var state = fetched
+                let current = self.state(app, source)
+                if let newer = current.buildsCheckedAt, state.buildsCheckedAt == nil || newer > state.buildsCheckedAt! {
+                    state.local = current.local; state.githubBuilds = current.githubBuilds
+                    state.buildError = current.buildError; state.buildsCheckedAt = newer
+                }
                 states[BuildCenterKey(applicationID: app.id, source: source)] = state
             }
         }

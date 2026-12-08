@@ -94,6 +94,7 @@ private final class BuildCenterMockProtocol: URLProtocol {
         var submitRequests = 0
         BuildCenterMockProtocol.handler = { request in
             submitRequests += 1
+            precondition(request.timeoutInterval == 15, "Acceptance must not wait for source preparation")
             precondition(request.httpMethod == "POST" && request.url?.absoluteString == submitConnection.triggerURL)
             precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
             precondition(request.value(forHTTPHeaderField: "Authorization") == nil, "GitHub credentials leaked to build service")
@@ -124,6 +125,29 @@ private final class BuildCenterMockProtocol: URLProtocol {
         }
         precondition(BuildServiceToken.normalized(" \r\n\t").isEmpty && BuildServiceToken.validationMessage("") == nil,
                      "Clearing a saved Token must remain possible")
+        let acceptedID = UUID()
+        let acceptedKey = acceptedID.uuidString.lowercased()
+        let acceptedTask = #"{"id":"ID","submissionId":"KEY","target":"Reader","createdAt":"2026-12-08T05:00:00Z","summary":"异步构建","state":"queued","stages":{"prepare":"pending"}}"#
+            .replacingOccurrences(of: "ID", with: acceptedKey.replacingOccurrences(of: "-", with: ""))
+            .replacingOccurrences(of: "KEY", with: acceptedKey)
+        BuildCenterMockProtocol.handler = { _ in (202, Data((#"{"bundleId":"me.example.reader","task":TASK}"#.replacingOccurrences(of: "TASK", with: acceptedTask)).utf8)) }
+        let accepted = try await client.submit(app, summary: "异步构建", requestID: acceptedID, connection: submitConnection)
+        precondition(accepted.task.statusText == "已受理" && accepted.task.isPendingSubmission)
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let preparing = try decoder.decode(ServiceBuildTask.self, from: Data(acceptedTask
+            .replacingOccurrences(of: #""state":"queued""#, with: #""state":"running","currentStage":"prepare""#).utf8))
+        precondition(preparing.statusText == "准备中" && preparing.representsSameBuild(as: accepted.task))
+        let engineTask = try decoder.decode(ServiceBuildTask.self, from: Data(acceptedTask
+            .replacingOccurrences(of: #""id":"\#(accepted.task.id)""#, with: #""id":"actual-engine-task""#)
+            .replacingOccurrences(of: #""state":"queued""#, with: #""state":"succeeded""#).utf8))
+        precondition(!engineTask.isPendingSubmission && engineTask.representsSameBuild(as: accepted.task))
+        let pendingSnapshot = ServiceBuildSnapshot(appId: app.serviceAppID, bundleId: app.bundleID, stale: true,
+            updatedAt: .distantPast, active: [accepted.task], history: [], hostUsage: nil)
+        precondition(pendingSnapshot.shouldPoll && BuildCenterSourceState(local: pendingSnapshot).hasActiveBuilds,
+                     "Accepted requests must keep polling while the engine snapshot catches up")
+        let failedRequest = try decoder.decode(ServiceBuildTask.self, from: Data(acceptedTask
+            .replacingOccurrences(of: #""state":"queued""#, with: #""state":"failed","statusDetail":"构建准备失败""#).utf8))
+        precondition(failedRequest.statusDetail == "构建准备失败" && failedRequest.representsSameBuild(as: accepted.task))
         BuildCenterMockProtocol.handler = { _ in preconditionFailure("Invalid build submission made a network request") }
         for token in ["fixture token", "fixture\ntoken", "fixture\ttoken", "fixture\u{3000}token"] {
             precondition(BuildServiceToken.validationMessage(token) != nil, "Invalid Token must have a visible validation reason")

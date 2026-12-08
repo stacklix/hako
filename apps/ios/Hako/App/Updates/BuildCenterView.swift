@@ -193,7 +193,7 @@ struct BuildCenterSourceSummary: View {
             Spacer(minLength: 0)
             if source == .service && !connection.isConfigured {
                 Text("未配置").foregroundStyle(.secondary)
-            } else if state.buildError != nil || state.local?.isStale == true {
+            } else if state.buildError != nil || (state.local?.isStale == true && state.local?.active.contains(where: \.isPendingSubmission) != true) {
                 Text("进度暂未更新").foregroundStyle(.secondary)
             } else if source == .service, let snapshot = state.local {
                 if let task = snapshot.active.first ?? snapshot.history.first {

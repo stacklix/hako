@@ -287,6 +287,9 @@ struct BuildCenterApplicationView: View {
                     }
                     if let duration = buildDuration(task.elapsedSeconds) { Text("已运行 \(duration)").font(.caption2).foregroundStyle(.secondary) }
                 }
+                if let detail = task.statusDetail {
+                    Text(detail).font(.caption).foregroundStyle(task.state == "failed" || task.state == "interrupted" ? .red : .secondary)
+                }
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
@@ -393,7 +396,7 @@ struct BuildServiceTaskView: View {
     @ObservedObject private var store = BuildCenterStore.shared
     @State private var visible = false
     private var state: BuildCenterSourceState { store.state(application, .service) }
-    private var current: ServiceBuildTask? { state.local?.active.first { $0.id == initialTask.id } ?? state.local?.history.first { $0.id == initialTask.id } }
+    private var current: ServiceBuildTask? { state.local?.active.first { $0.representsSameBuild(as: initialTask) } ?? state.local?.history.first { $0.representsSameBuild(as: initialTask) } }
     private var task: ServiceBuildTask { current ?? initialTask }
     var body: some View {
         SettingsSheet(title: "任务详情") {
@@ -405,6 +408,7 @@ struct BuildServiceTaskView: View {
                     if let build = task.build { LabeledContent("构建号", value: build) }
                     LabeledContent("总耗时", value: buildDuration(task.elapsedSeconds) ?? "暂无记录")
                     if let summary = task.summary { Text(summary).font(.subheadline).textSelection(.enabled) }
+                    if let detail = task.statusDetail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Section("阶段进度") {
                     ForEach(task.orderedPhases, id: \.self) { phase in LabeledContent(task.phaseTitle(phase), value: task.stageDetail(phase)) }
