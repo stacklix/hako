@@ -111,6 +111,7 @@ struct MihomoDNSView: View {
 struct MihomoKernelView: View {
     @ObservedObject var store: MihomoStore
     @State private var action: MihomoAction?
+    @State private var restartConfirmation = false
     @Environment(\.scenePhase) private var phase
     var body: some View {
         ScrollView {
@@ -120,10 +121,14 @@ struct MihomoKernelView: View {
                     LabeledContent("版本", value: store.data["kernel"]?["version"].text ?? "未提供")
                     LabeledContent("进程 PID", value: store.data["kernel"]?["pid"].int.map(String.init) ?? "未提供")
                     LabeledContent("启动于", value: MihomoFormat.date(store.data["kernel"]?["startedAt"].number))
+                    MihomoKernelUptimeView(state: store.data["kernel"] ?? .null, active: phase == .active && action == nil && !restartConfirmation, labeled: true)
                     LabeledContent("当前配置", value: store.profiles.first(where: \.active)?.name ?? "未提供")
                 }.font(.subheadline).mihomoCard()
                 ForEach(["start", "restart", "stop"], id: \.self) { command in
-                    Button(MihomoAction.kernel(command).title) { action = .kernel(command) }
+                    Button(MihomoAction.kernel(command).title) {
+                        if command == "restart" { restartConfirmation = true }
+                        else { action = .kernel(command) }
+                    }
                         .buttonStyle(HakoActionButtonStyle(destructive: command != "start")).disabled(store.busy)
                 }
                 Button("重新加载已保存配置") {
@@ -138,6 +143,8 @@ struct MihomoKernelView: View {
             }.padding(20)
         }
         .sheet(item: $action) { MihomoActionSheet(store: store, action: $0, tab: .more) }
+        .mihomoRestartConfirmation(store: store, isPresented: $restartConfirmation, tab: .more)
+        .onChange(of: store.connection?.id) { _, _ in restartConfirmation = false }
         .task(id: phase) { if phase == .active { await store.refresh(.more) } }
     }
 }

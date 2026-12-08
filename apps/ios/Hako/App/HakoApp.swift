@@ -17,10 +17,18 @@ import SwiftUI
         WindowGroup {
             HomeView()
                 .preferredColorScheme(appearance.colorScheme)
+                .onReceive(NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).receive(on: RunLoop.main)) { _ in
+                    HakoShareBridge.publish()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: HakoRouteTokenVault.didSave).receive(on: RunLoop.main)) { _ in
+                    HakoShareBridge.publish()
+                }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     HakoHangDiagnostics.shared.setActive(phase == .active)
                     if phase == .background {
                         FRPService.shared.enteredBackground()
+                    }
+                    if phase == .inactive || phase == .background {
                         HakoShareBridge.publish()
                     }
                     if phase == .active { FRPService.shared.enteredForeground() }

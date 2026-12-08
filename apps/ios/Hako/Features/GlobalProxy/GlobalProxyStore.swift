@@ -5,6 +5,8 @@ import NetworkExtension
 @MainActor final class GlobalProxyStore: ObservableObject {
     static let shared = GlobalProxyStore()
     @Published private(set) var configuration = ProxyConfiguration()
+    @Published private(set) var bypass = ProxyBypassConfiguration()
+    @Published private(set) var bypassError: String?
     @Published private(set) var traffic = ProxyTrafficLedger()
     @Published private(set) var status = NEVPNStatus.disconnected
     @Published private(set) var busy = false
@@ -32,7 +34,8 @@ import NetworkExtension
         if active, let scope = traffic.scope { return scope }
         return configuration.mode.scope(trusted: LocalNetworkService.shared.isLocal)
     }
-    var actualAddress: String { active && !traffic.address.isEmpty ? traffic.address : configuration[selectedScope].address }
+    var selectedClient: ProxyClient? { configuration.selectedClient(in: selectedScope) }
+    var actualAddress: String { active && !traffic.address.isEmpty ? traffic.address : selectedClient?.endpoint.address ?? "" }
 
     func load() async {
         guard !loaded else { return }; loaded = true
@@ -44,6 +47,7 @@ import NetworkExtension
         }
         do {
             configuration = try ProxySharedStore.loadConfiguration(); readable = true
+            loadBypass()
             let managers = try await NETunnelProviderManager.loadAllFromPreferences()
             manager = managers.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == ProxySharedStore.providerID }
             refresh()
@@ -78,16 +82,42 @@ import NetworkExtension
 
     func save(_ input: ProxyConfiguration) throws {
         guard readable else { throw ProxyFailure("请先成功读取代理配置后重试，避免覆盖原配置。") }
-        var value = input
-        for scope in ProxyScope.allCases where !input[scope].host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            value[scope] = try input.validatedEndpoint(for: scope)
-        }
+        var value = try input.validated()
         value.trustedSSIDs = AppNetworkConfigurationStore.load(defaults: .standard).ssids
         try ProxySharedStore.saveConfiguration(value)
         configuration = value
         if let session = manager?.connection as? NETunnelProviderSession, active {
+            // Removing the selected client must not silently use another endpoint.
+            if value.selectedClient(in: selectedScope) == nil {
+                manager?.connection.stopVPNTunnel(); refresh(); return
+            }
             try session.sendProviderMessage(Data("reload".utf8)) { _ in }
         }
+    }
+
+    func saveClient(_ client: ProxyClient, editing: Bool) throws {
+        var next = configuration
+        if editing { try next.update(client) } else { try next.add(client) }
+        try save(next)
+    }
+    func loadBypass() {
+        do { bypass = try ProxySharedStore.loadBypass(); bypassError = nil }
+        catch { bypassError = "无法读取直连规则：" + error.localizedDescription }
+    }
+    func saveBypass(_ input: ProxyBypassConfiguration) throws {
+        guard readable, bypassError == nil else { throw ProxyFailure("请先成功读取直连规则，避免覆盖原规则。") }
+        let next = try input.validated()
+        try ProxySharedStore.saveBypass(next); bypass = next
+        if let session = manager?.connection as? NETunnelProviderSession, active {
+            do { try session.sendProviderMessage(Data("reload".utf8)) { _ in } }
+            catch { self.error = "直连规则已保存，但未能通知隧道。请断开后重新连接以应用规则。" }
+        }
+    }
+    func selectClient(_ client: ProxyClient) throws {
+        var next = configuration; try next.select(client.id, in: client.scope); try save(next)
+    }
+    func deleteClient(_ client: ProxyClient) throws {
+        var next = configuration; next.remove(client.id); try save(next)
     }
 
     func setMode(_ mode: ProxyConnectionMode) {
@@ -113,7 +143,7 @@ import NetworkExtension
             let value = manager ?? NETunnelProviderManager()
             let tunnel = NETunnelProviderProtocol()
             tunnel.providerBundleIdentifier = ProxySharedStore.providerID
-            tunnel.serverAddress = "Hako SOCKS5"
+            tunnel.serverAddress = "Hako 全局代理"
             tunnel.disconnectOnSleep = false
             tunnel.includeAllNetworks = true
             tunnel.excludeLocalNetworks = false

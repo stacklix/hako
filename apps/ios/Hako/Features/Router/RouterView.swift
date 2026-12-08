@@ -88,13 +88,15 @@ struct RouterView: View {
         }
     }
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
+        let access = store.accessPresentation
+        let model = store.value(.hardware)["device_info"]["info"]["device_model"].text
+        return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(page == .overview ? "路由器" : page.rawValue).font(.largeTitle.bold())
-                Text(store.value(.hardware)["device_info"]["info"]["device_model"].text.isEmpty ? "TP-LINK · \(store.accessAddress)" : store.value(.hardware)["device_info"]["info"]["device_model"].text)
+                Text(model.isEmpty ? "TP-LINK" : model)
                     .font(.caption).foregroundStyle(RouterStyle.muted)
                 if store.connection != nil {
-                    Text(store.connection?.hasEnabledEndpoint == false ? "连接已停用" : store.routeTitle ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
+                    Text(store.connection?.hasEnabledEndpoint == false ? "连接已停用" : access.title ?? "自动选择连接").font(.caption2).foregroundStyle(RouterStyle.muted)
                 }
             }
             Spacer(minLength: 0)

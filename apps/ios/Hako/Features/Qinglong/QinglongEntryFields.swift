@@ -69,11 +69,20 @@ struct QinglongRecordFields: View {
             }
             field(fields["type"] == QinglongSubscription.file ? "文件地址（Raw）" : "仓库地址", "url")
             if fields["type"] == QinglongSubscription.file {
-                Text("填写可直接下载脚本内容的 HTTP 或 HTTPS 地址。GitHub 文件请使用 Raw 地址。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text("填写可直接下载脚本内容的 HTTP 或 HTTPS 地址。GitHub 文件请使用 Raw 地址。单文件名称由青龙生成；需要按子目录组织脚本时，可使用仓库订阅。")
+                    .font(.footnote).foregroundStyle(.secondary).hakoFormRow()
+            } else {
+                Text("脚本放入青龙按仓库和分支生成的子目录，可用包含关键词筛选需要的脚本。")
+                    .font(.footnote).foregroundStyle(.secondary).hakoFormRow()
             }
             field("别名", "alias")
-            if showsSchedule { field("Cron 表达式", "schedule") }
+            Text("用于标识订阅和归类拉取日志，不决定脚本保存位置。")
+                .font(.footnote).foregroundStyle(.secondary).hakoFormRow()
+            if showsSchedule {
+                field("拉取计划（Cron）", "schedule")
+                Text("此计划只控制脚本更新频率，脚本执行时间在“任务”中设置。")
+                    .font(.footnote).foregroundStyle(.secondary).hakoFormRow()
+            }
             if fields["type"] != QinglongSubscription.file {
                 DisclosureGroup("更多选项") { field("分支", "branch"); field("包含关键词", "whitelist"); field("排除关键词", "blacklist") }
             }
@@ -82,7 +91,10 @@ struct QinglongRecordFields: View {
         if resource == .envs { Section { Toggle("启用此变量", isOn: $enabled).font(.subheadline) } }
     }
     private func field(_ title: String, _ key: String) -> some View {
-        QinglongTextField(title, text: Binding(get: { fields[key] ?? "" }, set: { fields[key] = $0 }), wholeRowFocus: resource == .envs)
-            .listRowInsets(resource == .envs ? EdgeInsets() : nil)
+        let wholeRowFocus = resource == .envs || resource == .subscriptions
+        return QinglongTextField(title, text: Binding(get: { fields[key] ?? "" }, set: { fields[key] = $0 }), wholeRowFocus: wholeRowFocus)
+            .listRowInsets(wholeRowFocus ? EdgeInsets() : nil)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in resource == .subscriptions ? 20 : 0 }
+            .alignmentGuide(.listRowSeparatorTrailing) { resource == .subscriptions ? $0.width - 20 : $0.width }
     }
 }

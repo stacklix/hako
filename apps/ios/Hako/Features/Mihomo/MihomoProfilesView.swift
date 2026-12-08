@@ -39,9 +39,16 @@ struct MihomoProfilesView: View {
                         detail: profile.participates(in: store.profiles.first(where: \.active)?.id) ? "参与当前配置合成" : profile.enabled ? "已启用 · 不属于当前基础配置" : "已禁用") { detail = profile }
                     if profile.id != layers.last?.id { Divider() }
                 }
-                if layers.isEmpty { Text("暂无合并配置或脚本").font(.subheadline).foregroundStyle(.secondary) }
+                if layers.isEmpty {
+                    Text(store.data["profiles"] == nil ? "合并配置与脚本尚未读取" : "暂无合并配置或脚本")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
             }.mihomoCard()
-            if store.profiles.isEmpty { MihomoNotice(text: "暂无完整配置，或配置管理服务尚未成功读取。") }
+            if store.data["profiles"] == nil {
+                MihomoNotice(text: store.loading ? "正在读取订阅与配置…" : "订阅列表尚未成功读取，请重新读取；当前无法判断服务端是否存在订阅。")
+                Button("重新读取订阅") { Task { await store.refresh(.subscriptions) } }
+                    .buttonStyle(HakoActionButtonStyle()).disabled(store.loading || store.busy)
+            } else if store.profiles.isEmpty { MihomoNotice(text: "配置管理服务返回了空列表，当前实例没有已保存的配置。") }
             Text("仅更新只下载保存；应用配置会合成、校验并重启内核。配额与到期信息来自上次订阅响应，缺失时不会推算。")
                 .font(.footnote).foregroundStyle(.secondary)
         }

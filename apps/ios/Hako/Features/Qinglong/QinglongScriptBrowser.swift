@@ -133,6 +133,7 @@ struct QinglongScriptBrowser: View {
                     .buttonStyle(.plain).accessibilityLabel("运行 " + item.filename).disabled(store.busy)
             }
             Menu {
+                Button("复制路径", systemImage: "doc.on.doc") { HakoClipboard.copy(item.filePath) }
                 Button("重命名", systemImage: "pencil") { renameItem = item; renameText = item.filename; showRename = true }
                 Button("移动", systemImage: "folder") { destination = .move(item) }
                 Button("删除", systemImage: "trash", role: .destructive) { deleteItem = item; showDelete = true }

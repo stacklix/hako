@@ -198,7 +198,8 @@ import Combine
             let pending = entries
             entries = snapshot.entries
             for entry in pending where !entries.contains(where: { $0.id == entry.id }) { entries.append(entry) }
-            artifacts = snapshot.artifacts; followups = snapshot.followups
+            artifacts = snapshot.artifacts
+            followups = WorkshopFollowupState.reconciling(snapshot.followups, with: entries)
             historyCursor = snapshot.historyCursor; cachedAt = snapshot.savedAt
             contextUsage = .newest(contextUsage, snapshot.contextUsage)
             if operationId == nil { operationId = snapshot.operationId }
@@ -643,6 +644,7 @@ import Combine
             }
             guard scope == store.scope else { return false }
             entries = WorkshopTranscriptMerge.history(entries, page: page, older: more)
+            followups = WorkshopFollowupState.reconciling(followups, with: entries)
             if more {
                 historyCursor = result.nextCursor
             } else {
@@ -680,7 +682,10 @@ import Combine
                 }
             }
             if !more, !uncertain, operationId == nil || observedTerminal == operationId { lastVerifiedAt = .now }
-            if !more { historyRefresh.complete(refreshRevision) }
+            if !more {
+                historyRefresh.complete(refreshRevision,
+                    missingCanonicalUsers: WorkshopTranscriptMerge.missingCanonicalUsers(unresolvedSteers, in: entries))
+            }
             saveTranscript()
             return true
         } catch { readFailed(error); return false }
@@ -847,14 +852,15 @@ import Combine
         if uncertain { uncertain = false }
         if cachedAt != nil { cachedAt = nil }
         let previouslyUnresolved = WorkshopTranscriptMerge.unresolvedSteers(in: entries, followups: followups)
-        let nextFollowups = WorkshopFollowupState.merging(result.followups, into: followups)
-        if followups != nextFollowups { followups = nextFollowups }
         if let receipt, receipt.id == id {
             outbox.acknowledge(id)
             clearSentDraft(receipt.message, imageIds: receipt.imageIds ?? [], id: id)
         }
         var nextEntries = entries
         if result.cursor > eventCursor { WorkshopTranscriptMerge.apply(result.events, entries: &nextEntries, streamText: &streamText) }
+        let nextFollowups = WorkshopFollowupState.reconciling(
+            WorkshopFollowupState.merging(result.followups, into: followups), with: nextEntries)
+        if followups != nextFollowups { followups = nextFollowups }
         for followup in followups {
             outbox.acknowledge(followup.id)
             if let queued = pendingSend(followup.id) { clearSentDraft(queued.message, imageIds: queued.imageIds, id: queued.id) }
@@ -1275,7 +1281,8 @@ import Combine
 
     private func acceptFollowup(_ result: WorkshopFollowupReply) {
         let newlySteered = result.state == "steered" && !followups.contains { $0.id == result.id && $0.state == "steered" }
-        followups = WorkshopFollowupState.merging([result.status], into: followups)
+        followups = WorkshopFollowupState.reconciling(
+            WorkshopFollowupState.merging([result.status], into: followups), with: entries)
         guard followups.first(where: { $0.id == result.id }) == result.status else { return }
         apply(result.entry)
         if newlySteered { historyRefresh.request() }

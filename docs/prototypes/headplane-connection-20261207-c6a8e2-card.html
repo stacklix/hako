@@ -1,0 +1,106 @@
+<div id="hp-link-c6a8e2" class="viz-dotted-background">
+  <div class="preview-controls" aria-label="原型演示设置">
+    <span>节点连接状态 · 交互原型</span>
+    <label>演示状态
+      <select id="hp-demo" aria-label="演示状态">
+        <option value="direct">直连</option><option value="relay">中继</option><option value="unknown">未检测</option><option value="unreachable">不可达</option><option value="stale">结果已过期</option><option value="offline">节点离线</option>
+      </select>
+    </label>
+  </div>
+  <article class="phone" aria-label="Hako 组网管理节点详情原型">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <section id="hp-detail">
+      <header class="toolbar"><button class="icon" id="hp-close" aria-label="关闭节点详情">×</button><strong>节点详情</strong><span class="toolbar-space"></span></header>
+      <main>
+        <div class="identity"><div class="device-icon" aria-hidden="true">▤</div><div><h1>home-server</h1><div class="identity-meta"><span id="hp-online" class="online"><i></i>在线</span><span>Linux · 100.64.0.8</span></div></div></div>
+        <section class="connection" aria-labelledby="hp-section-label">
+          <div class="section-title"><h2 id="hp-section-label">连接状态</h2><span class="live-label">按节点间连接检测</span></div>
+          <label class="source" for="hp-source"><span>探测来源</span><select id="hp-source"><option value="agent">headplane-agent</option><option value="office">office-pc</option></select></label>
+          <div class="result" id="hp-result" data-state="direct" aria-live="polite" aria-atomic="true">
+            <div class="result-top"><span class="status-dot" aria-hidden="true"></span><h3 id="hp-status">直连</h3><span class="latency" id="hp-latency">18 <small>ms</small></span></div>
+            <p id="hp-description">当前连接通过节点间直连传输。</p>
+            <div class="path" aria-label="连接路径"><span id="hp-path-source">headplane-agent</span><span class="connector" aria-hidden="true"></span><span id="hp-hop" hidden>DERP</span><span id="hp-hop-line" class="connector" hidden aria-hidden="true"></span><span>home-server</span></div>
+          </div>
+          <dl class="connection-facts">
+            <div><dt>连接方式</dt><dd id="hp-method">UDP 直连</dd></div>
+            <div><dt id="hp-endpoint-label">直连端点</dt><dd id="hp-endpoint">203.0.113.42:41641</dd></div>
+            <div><dt>检测时间</dt><dd id="hp-time">刚刚</dd></div>
+          </dl>
+          <p class="notice" id="hp-notice" hidden></p>
+          <button class="primary" id="hp-probe">重新检测</button>
+          <p class="footnote">仅表示所选来源到此节点的连接状态。</p>
+        </section>
+        <button class="secondary ssh" id="hp-ssh">SSH 终端 <span aria-hidden="true">↗</span></button>
+        <p class="notice" id="hp-ssh-notice" role="status" hidden>原型演示：正式版将在 App 内打开此节点的 SSH 终端。</p>
+        <section class="information"><h2>设备信息</h2><dl>
+          <div><dt>系统主机名</dt><dd>home-server</dd></div>
+          <div><dt>Tailnet IP</dt><dd>100.64.0.8</dd></div>
+          <div><dt>MagicDNS</dt><dd>home-server.tail.example</dd></div>
+          <div><dt>所属用户</dt><dd>li</dd></div>
+          <div><dt>设备标签</dt><dd><span class="tag">tag:home</span></dd></div>
+          <div><dt>密钥到期</dt><dd>不过期</dd></div>
+        </dl></section>
+        <details class="network"><summary>网络与 Agent 信息<span>最近采集</span></summary><dl>
+          <div><dt>Agent 最近同步</dt><dd>2 分钟前</dd></div>
+          <div><dt>UDP 可用</dt><dd>是</dd></div>
+          <div><dt>IPv6 可用</dt><dd>是</dd></div>
+          <div><dt>首选 DERP 区域</dt><dd>901</dd></div>
+        </dl><p class="footnote">首选 DERP 区域不代表当前连接正在使用中继。</p></details>
+        <div class="bottom-note">演示数据 · 未连接真实节点</div>
+      </main>
+    </section>
+    <section id="hp-list" hidden>
+      <header class="toolbar"><span>Hako</span><strong>组网管理</strong><span class="toolbar-space"></span></header>
+      <main><h1>设备</h1><p class="list-sub">1 台设备 · 节点连接状态</p><button class="device-row" id="hp-open"><span class="device-icon" aria-hidden="true">▤</span><span><strong>home-server</strong><small>100.64.0.8 · Linux</small></span><span class="row-end">详情 ›</span></button><p class="footnote">打开节点详情，查看来源节点到此节点的实际连接状态。</p><div class="bottom-note">演示数据 · 未连接真实节点</div></main>
+    </section>
+  </article>
+</div>
+<style>
+#hp-link-c6a8e2{color-scheme:light dark;--hp-bg:light-dark(#f5f5f6,#141416);--hp-surface:light-dark(#fff,#1d1d20);--hp-text:light-dark(#1c1c1e,#f2f2f4);--hp-muted:light-dark(#737378,#a5a5ae);--hp-line:light-dark(#e8e8eb,#333337);--hp-fill:light-dark(#eeeef0,#2a2a2e);--hp-green:light-dark(#24734e,#72c99c);--hp-orange:light-dark(#a7661a,#e4b470);--hp-red:light-dark(#b33b3b,#f09595);--hp-good-bg:light-dark(#f0f7f3,#1c2b23);--hp-warn-bg:light-dark(#fcf6ed,#30281d);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--hp-text);padding:10px 0 18px}
+#hp-link-c6a8e2 *{box-sizing:border-box}#hp-link-c6a8e2 [hidden]{display:none!important}#hp-link-c6a8e2 h1,#hp-link-c6a8e2 h2,#hp-link-c6a8e2 h3,#hp-link-c6a8e2 p,#hp-link-c6a8e2 dl,#hp-link-c6a8e2 dd{margin:0}#hp-link-c6a8e2 button,#hp-link-c6a8e2 select{font:inherit;color:inherit}#hp-link-c6a8e2 button{cursor:var(--cursor-interaction,pointer)}#hp-link-c6a8e2 button:disabled{cursor:default;opacity:.5}#hp-link-c6a8e2 button:focus-visible,#hp-link-c6a8e2 select:focus-visible,#hp-link-c6a8e2 summary:focus-visible{outline:2px solid var(--hp-muted);outline-offset:3px}
+#hp-link-c6a8e2 .preview-controls{max-width:430px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--hp-muted)}#hp-link-c6a8e2 .preview-controls label{display:flex;gap:6px;align-items:center}#hp-link-c6a8e2 .preview-controls select{background:var(--hp-surface);border:1px solid var(--hp-line);border-radius:8px;padding:6px;min-height:36px;font-size:12px}
+#hp-link-c6a8e2 .phone{width:100%;max-width:430px;margin:auto;background:var(--hp-bg);border:1px solid var(--hp-line);border-radius:27px;overflow:hidden}#hp-link-c6a8e2 .sheet-handle{width:34px;height:4px;background:var(--hp-line);border-radius:4px;margin:10px auto 0}#hp-link-c6a8e2 .toolbar{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;text-align:center;min-height:53px;padding:0 16px}#hp-link-c6a8e2 .toolbar strong{font-size:16px;font-weight:600}#hp-link-c6a8e2 .toolbar>span:first-child{font-size:12px;color:var(--hp-muted)}#hp-link-c6a8e2 .icon{background:none;border:0;border-radius:50%;min-width:44px;min-height:44px;font-size:27px;color:var(--hp-muted)}#hp-link-c6a8e2 main{padding:10px 20px 0}#hp-link-c6a8e2 .identity{display:flex;gap:13px;align-items:center;margin:0 0 24px}#hp-link-c6a8e2 .device-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:var(--hp-fill);font-size:26px;flex-shrink:0}#hp-link-c6a8e2 h1{font-size:25px;letter-spacing:-.6px;font-weight:650}#hp-link-c6a8e2 .identity-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--hp-muted);font-size:11px;margin-top:4px}#hp-link-c6a8e2 .online{display:inline-flex;align-items:center;gap:5px;color:var(--hp-green)}#hp-link-c6a8e2 .online i{height:5px;width:5px;border-radius:50%;background:currentColor}#hp-link-c6a8e2 .online.offline{color:var(--hp-muted)}
+#hp-link-c6a8e2 .connection{background:var(--hp-surface);border-radius:17px;padding:16px}#hp-link-c6a8e2 .section-title{display:flex;align-items:center;justify-content:space-between;gap:8px}#hp-link-c6a8e2 h2{font-size:15px;font-weight:600}#hp-link-c6a8e2 .live-label{font-size:11px;color:var(--hp-muted)}#hp-link-c6a8e2 .source{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:45px;font-size:12px;margin:4px 0 10px}#hp-link-c6a8e2 .source>span{color:var(--hp-muted);flex-shrink:0}#hp-link-c6a8e2 .source select{background:transparent;border:0;text-align:right;max-width:73%;min-height:40px;padding:4px 0 4px 7px;font-size:12px}#hp-link-c6a8e2 option{background:var(--hp-surface);color:var(--hp-text)}
+#hp-link-c6a8e2 .result{padding:15px 13px;background:var(--hp-good-bg);border-radius:11px;--status:var(--hp-green)}#hp-link-c6a8e2 .result[data-state=relay]{background:var(--hp-warn-bg);--status:var(--hp-orange)}#hp-link-c6a8e2 .result[data-state=unknown],#hp-link-c6a8e2 .result[data-state=stale],#hp-link-c6a8e2 .result[data-state=offline],#hp-link-c6a8e2 .result[data-state=probing]{background:var(--hp-fill);--status:var(--hp-muted)}#hp-link-c6a8e2 .result[data-state=unreachable]{background:var(--hp-fill);--status:var(--hp-red)}#hp-link-c6a8e2 .result-top{display:flex;align-items:center;gap:8px}#hp-link-c6a8e2 .status-dot{width:8px;height:8px;border-radius:50%;background:var(--status);flex-shrink:0}#hp-link-c6a8e2 h3{font-size:21px;font-weight:650;letter-spacing:-.5px}#hp-link-c6a8e2 .latency{margin-left:auto;font-size:23px;letter-spacing:-.5px;font-variant-numeric:tabular-nums}#hp-link-c6a8e2 .latency small{font-size:11px;color:var(--hp-muted);letter-spacing:0}#hp-link-c6a8e2 .result p{font-size:11px;color:var(--hp-muted);margin-top:4px;min-height:33px}#hp-link-c6a8e2 .path{display:flex;align-items:center;gap:7px;font-size:11px;margin-top:11px}#hp-link-c6a8e2 .path>span:not(.connector){max-width:45%;overflow-wrap:anywhere}#hp-link-c6a8e2 .connector{flex:1;min-width:10px;height:1px;background:var(--status);position:relative;opacity:.65}#hp-link-c6a8e2 .connector:after{content:'';position:absolute;right:0;top:-2px;width:4px;height:4px;border-top:1px solid var(--status);border-right:1px solid var(--status);transform:rotate(45deg)}#hp-link-c6a8e2 .result[data-state=relay] .connector{background:repeating-linear-gradient(to right,var(--status) 0 3px,transparent 3px 6px)}
+#hp-link-c6a8e2 dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--hp-line);font-size:12px}#hp-link-c6a8e2 dt{color:var(--hp-muted);flex-shrink:0}#hp-link-c6a8e2 dd{text-align:right;overflow-wrap:anywhere;min-width:0;font-variant-numeric:tabular-nums}#hp-link-c6a8e2 .connection-facts{margin:4px 0 15px}#hp-link-c6a8e2 .connection-facts>div{padding:10px 0;font-size:11px}#hp-link-c6a8e2 dl>div:last-child{border:0}#hp-link-c6a8e2 .primary,#hp-link-c6a8e2 .secondary{display:block;width:100%;border:0;border-radius:10px;min-height:44px;font-size:13px;font-weight:500;background:var(--hp-text);color:var(--hp-surface)}#hp-link-c6a8e2 .secondary{background:var(--hp-fill);color:var(--hp-text)}#hp-link-c6a8e2 .ssh{margin:13px 0 24px}#hp-link-c6a8e2 .ssh span{padding-left:5px}#hp-link-c6a8e2 .footnote{font-size:11px;color:var(--hp-muted);margin-top:9px;line-height:1.65}#hp-link-c6a8e2 .notice{font-size:11px;color:var(--hp-orange);line-height:1.6;margin:0 0 12px}#hp-link-c6a8e2 .information h2{margin-bottom:4px}#hp-link-c6a8e2 .tag{background:var(--hp-fill);padding:3px 7px;border-radius:5px;font-size:11px}#hp-link-c6a8e2 .network{border-top:1px solid var(--hp-line);margin-top:10px;padding:0}#hp-link-c6a8e2 summary{min-height:54px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:500;cursor:var(--cursor-interaction,pointer);list-style:none}#hp-link-c6a8e2 summary::-webkit-details-marker{display:none}#hp-link-c6a8e2 summary span{font-weight:400;font-size:11px;color:var(--hp-muted)}#hp-link-c6a8e2 summary span:after{content:' ⌄'}#hp-link-c6a8e2 details[open] summary span:after{content:' ⌃'}#hp-link-c6a8e2 .bottom-note{text-align:center;font-size:11px;color:var(--hp-muted);padding:15px 0 22px}#hp-link-c6a8e2 .device-row{display:flex;align-items:center;gap:12px;width:100%;background:var(--hp-surface);border:0;border-radius:14px;padding:15px;margin:22px 0 15px;text-align:left}#hp-link-c6a8e2 .device-row small{display:block;color:var(--hp-muted);font-size:11px;margin-top:4px}#hp-link-c6a8e2 .row-end{margin-left:auto;font-size:11px;color:var(--hp-muted);white-space:nowrap}#hp-link-c6a8e2 .list-sub{color:var(--hp-muted);font-size:12px;margin-top:5px}#hp-link-c6a8e2 #hp-list main{min-height:550px}
+@media(max-width:450px){#hp-link-c6a8e2{padding-top:0}#hp-link-c6a8e2 .preview-controls{padding:0 12px;margin-bottom:8px}#hp-link-c6a8e2 .phone{border:0;border-radius:18px}#hp-link-c6a8e2 main{padding:10px 17px 0}#hp-link-c6a8e2 h1{font-size:23px}#hp-link-c6a8e2 .connection{padding:14px}#hp-link-c6a8e2 .path{gap:5px}}
+@media(pointer:coarse){#hp-link-c6a8e2 select{min-height:44px!important;font-size:16px!important}}
+</style>
+<script>
+(()=>{
+const root=document.getElementById('hp-link-c6a8e2');
+const $=id=>root.querySelector('#hp-'+id);
+const state={scenario:'direct',source:'agent',busy:false};
+const names={agent:'headplane-agent',office:'office-pc'};
+let timer;
+function actual(){if(state.busy)return 'probing';return state.scenario==='direct'&&state.source==='office'?'relay':state.scenario;}
+const descriptions={direct:['直连','18','当前连接通过节点间直连传输。','UDP 直连','直连端点','203.0.113.42:41641'],relay:['中继','86','当前连接通过 DERP 中继传输。','DERP 中继','中继区域','自建中继 · 901'],unknown:['未检测','—','尚未取得此连接的探测结果。','未提供','连接端点','未提供'],unreachable:['不可达','—','本次探测未收到响应，无法确定连接方式。','未知','连接端点','未提供'],stale:['状态已过期','—','上次检测为直连，当前状态需要重新确认。','上次：UDP 直连','上次直连端点','203.0.113.42:41641'],offline:['节点离线','—','目标节点已离线，暂时无法检测连接。','未检测','连接端点','未提供'],probing:['检测中…','—','正在从所选来源检测到此节点的连接。','检测中','连接端点','等待结果']};
+function render(){
+const mode=actual(),d=descriptions[mode];
+$('demo').value=state.scenario;$('source').value=state.source;
+$('result').dataset.state=mode;$('status').textContent=d[0];
+$('latency').replaceChildren(document.createTextNode(d[1]));
+if(/direct|relay/.test(mode)){const unit=document.createElement('small');unit.textContent=' ms';$('latency').append(unit);}
+$('description').textContent=d[2];$('method').textContent=d[3];$('endpoint-label').textContent=d[4];$('endpoint').textContent=d[5];
+$('path-source').textContent=names[state.source];$('hop').hidden=mode!=='relay';$('hop-line').hidden=mode!=='relay';
+root.querySelector('.path').hidden=!['direct','relay','stale'].includes(mode);
+$('time').textContent=mode==='stale'?'10 分钟前 · 已过期':(['unknown','offline','probing'].includes(mode)?'尚未完成':state.checkedAt||'刚刚');
+$('notice').hidden=!['relay','stale','unreachable'].includes(mode);
+$('notice').textContent=mode==='relay'?'未确认建立直连，当前使用中继。重新检测可能发现可用的直连路径。':mode==='stale'?'旧结果仅供参考，不代表当前流量路径。':'连接不可达不等于正在使用中继。';
+$('probe').disabled=state.busy||mode==='offline';$('probe').textContent=state.busy?'正在检测…':mode==='unknown'?'检测连接':mode==='offline'?'节点离线，无法检测':'重新检测';
+$('source').disabled=state.busy;$('ssh').disabled=mode==='offline';
+$('online').classList.toggle('offline',mode==='offline');$('online').innerHTML='<i></i>'+(mode==='offline'?'离线':'在线');
+}
+function save(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{scenario:state.scenario,source:names[state.source]},privateContent:{source:state.source}}).catch(()=>{});}
+$('demo').addEventListener('change',()=>{clearTimeout(timer);state.busy=false;state.checkedAt=null;state.scenario=$('demo').value;$('ssh-notice').hidden=true;render();save();});
+$('source').addEventListener('change',()=>{state.source=$('source').value;state.checkedAt=null;render();save();});
+$('probe').addEventListener('click',()=>{if(state.busy||actual()==='offline')return;state.busy=true;render();timer=setTimeout(()=>{state.busy=false;if(['unknown','stale','unreachable'].includes(state.scenario))state.scenario='direct';state.checkedAt=new Date().toLocaleTimeString('zh-CN',{hour12:false});render();save();},1200);});
+$('close').addEventListener('click',()=>{$('detail').hidden=true;$('list').hidden=false;});
+$('open').addEventListener('click',()=>{$('detail').hidden=false;$('list').hidden=true;});
+$('ssh').addEventListener('click',()=>{$('ssh-notice').hidden=!$('ssh-notice').hidden;});
+function restore(saved){if(saved?.modelContent?.scenario in descriptions&&saved.modelContent.scenario!=='probing')state.scenario=saved.modelContent.scenario;if(saved?.privateContent?.source in names)state.source=saved.privateContent.source;}
+restore(window.openai?.widgetState);render();
+window.addEventListener('openai:set_globals',e=>{restore(e.detail?.globals?.widgetState);render();});
+if(globalThis.Tweak){const tweak=new Tweak({container:root,onChange:render});tweak.addSelect(state,'scenario',{label:'连接状态',options:[{label:'直连',value:'direct'},{label:'中继',value:'relay'},{label:'未检测',value:'unknown'},{label:'不可达',value:'unreachable'},{label:'结果已过期',value:'stale'},{label:'节点离线',value:'offline'}]});}
+})();
+</script>

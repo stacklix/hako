@@ -39,6 +39,7 @@ internal static class AgentUpdateNotifications
         var recorded = false;
         try
         {
+            WorkshopUpdateResume.Record(profile, value);
             var settings = new AgentSettingsStore(profile).Load();
             var directory = DirectoryFor(profile); Directory.CreateDirectory(directory);
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))

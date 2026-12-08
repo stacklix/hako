@@ -6,8 +6,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let queue = DispatchQueue(label: "me.stackli.hako.proxy.provider")
     private let monitor = NWPathMonitor()
     private var configuration = ProxyConfiguration()
+    private var bypass = ProxyBypassConfiguration()
+    private var localNetwork = false
     private var ledger = ProxyTrafficLedger()
     private var bridge: ProxyPacketBridge?
+    private var relay: ProxyProtocolRelay?
     private var timer: DispatchSourceTimer?
     private var generation = UUID()
     private var pathGeneration = UUID()
@@ -19,13 +22,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var lastPersist = Date.distantPast
     private var readingPackets = false
     private var startReply: ((Error?) -> Void)?
-    private var probe: ProxySOCKS5Probe?
+    private var probe: ProxyEndpointProbe?
     private var startContext: ProxyTunnelStartContext?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         queue.async { [self] in
             do {
                 self.configuration = try ProxySharedStore.loadConfiguration()
+                self.bypass = try ProxySharedStore.loadBypass()
                 self.startContext = ProxyTunnelStartContext(options: options)
                 self.ledger = try ProxySharedStore.loadTraffic()
                 self.ledger.beginSession(); try ProxySharedStore.saveTraffic(self.ledger)
@@ -55,6 +59,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         queue.async {
             self.stopping = true; self.generation = UUID(); self.monitor.cancel(); self.timer?.cancel(); self.timer = nil
             self.probe?.cancel(); self.probe = nil; self.bridge?.pause(); self.tick(); self.ledger.connected = false
+            self.relay?.stop(); self.relay = nil
             self.persist(); self.startReply?(ProxyFailure("连接已取消。")); self.startReply = nil
             self.bridge?.stop { self.queue.async { self.bridge = nil; completionHandler() } }
             if self.bridge == nil { completionHandler() }
@@ -66,9 +71,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             if messageData == Data("reload".utf8) {
                 do {
                     let next = try ProxySharedStore.loadConfiguration()
-                    guard next != self.configuration else { completionHandler?(Data()); return }
-                    self.configuration = next
-                    if let path = self.currentPath { self.pathChanged(path, force: true) }
+                    let bypass = try ProxySharedStore.loadBypass()
+                    let bypassChanged = bypass != self.bypass || next.clients.map { $0.endpoint.host } != self.configuration.clients.map { $0.endpoint.host }
+                    guard next != self.configuration || bypassChanged else { completionHandler?(Data()); return }
+                    let reconnect = self.ledger.scope.map { next.changesConnection(comparedTo: self.configuration, activeScope: $0) } ?? true
+                    self.configuration = next; self.bypass = bypass
+                    if reconnect || bypassChanged, let path = self.currentPath { self.pathChanged(path, force: true) }
                 } catch { self.fail(error) }
             }
             completionHandler?(try? JSONEncoder().encode(self.ledger))
@@ -92,6 +100,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.signature = next
                 self.bridge?.pause(); self.tick(); self.reasserting = true; self.ledger.connected = false; self.persist()
                 self.probe?.cancel(); self.probe = nil
+                self.relay?.stop(); self.relay = nil
                 let old = self.bridge; self.bridge = nil
                 let resume = { self.queue.async {
                     guard self.generation == request, !self.stopping else { return }
@@ -110,23 +119,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func connect(path: Network.NWPath, ssid: String?, request: UUID) {
         do {
             let scope = configuration.scope(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
+            localNetwork = configuration.isTrustedNetwork(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
             startContext = nil
             let endpoint = try configuration.validatedEndpoint(for: scope)
             ledger.scope = scope; ledger.address = endpoint.address; ledger.error = nil; persist()
-            let probe = ProxySOCKS5Probe(endpoint: endpoint, queue: queue)
+            let probe = ProxyEndpointProbe(endpoint: endpoint, queue: queue)
             self.probe = probe
             probe.start { [weak self] result in
                 guard let self, self.generation == request, !self.stopping else { return }
                 self.probe = nil
                 switch result {
                 case .failure(let error): self.fail(error)
-                case .success(let address): self.install(endpoint: endpoint, resolved: address, request: request)
+                case .success(let address): self.prepareForwarding(endpoint: endpoint, resolved: address, request: request)
                 }
             }
         } catch { fail(error) }
     }
 
-    private func install(endpoint: ProxyEndpoint, resolved: String, request: UUID) {
+    private func prepareForwarding(endpoint: ProxyEndpoint, resolved: String, request: UUID) {
+        let policy = ProxyBypassPolicy(configuration: bypass, proxyHosts: configuration.clients.map { $0.endpoint.host } + [resolved], localNetwork: localNetwork)
+        let relay = ProxyProtocolRelay(endpoint: endpoint, resolved: resolved, policy: policy, queue: queue)
+        self.relay = relay
+        relay.start { [weak self, weak relay] result in
+            guard let self, self.generation == request, self.relay === relay, !self.stopping else { return }
+            switch result {
+            case .success(let forwarding): self.install(endpoint: endpoint, resolved: resolved, request: request, forwarding: forwarding)
+            case .failure(let error): self.fail(error)
+            }
+        } onFailure: { [weak self, weak relay] error in
+            guard let self, self.generation == request, self.relay === relay, !self.stopping else { return }
+            self.fail(error)
+        }
+    }
+
+    private func install(endpoint: ProxyEndpoint, resolved: String, request: UUID, forwarding: ProxyEndpoint? = nil) {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: resolved)
         settings.mtu = 1500
         let ipv4 = NEIPv4Settings(addresses: ["198.18.0.1"], subnetMasks: ["255.255.255.0"])
@@ -145,7 +171,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard self.generation == request, !self.stopping else { return }
                 if let error { self.fail(error); return }
                 do {
-                    let bridge = try ProxyPacketBridge(flow: self.packetFlow, configuration: endpoint.tunnelConfiguration(resolvedHost: resolved), callbackQueue: self.queue)
+                    let coreConfiguration = try forwarding.map { try $0.tunnelConfiguration(resolvedHost: $0.host) }
+                        ?? endpoint.tunnelConfiguration(resolvedHost: resolved)
+                    let bridge = try ProxyPacketBridge(flow: self.packetFlow, configuration: coreConfiguration, callbackQueue: self.queue)
                     self.bridge = bridge; self.lastBytes = ProxyByteCount(); self.lastTick = Date()
                     bridge.start { [weak self, weak bridge] error in
                         guard let self, self.generation == request, self.bridge === bridge, !self.stopping else { return }
@@ -179,6 +207,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         cancelTunnelWithError(ProxyFailure("无法保存 VPN 流量记录，请解锁设备并重试。"))
     }
     private func fail(_ error: Error) {
+        relay?.stop(); relay = nil
         bridge?.pause(); tick(); ledger.connected = false; ledger.error = error.localizedDescription; persist()
         if let reply = startReply { startReply = nil; reply(error) }
         else { cancelTunnelWithError(error) }

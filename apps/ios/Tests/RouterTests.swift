@@ -11,6 +11,7 @@ private final class RouterTestNetwork: @unchecked Sendable {
 }
 
 final class RouterMockProtocol: URLProtocol {
+    nonisolated(unsafe) static var contentType = "application/json"
     nonisolated(unsafe) static var handle: ((URLRequest) throws -> (Int, Data))?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -33,7 +34,7 @@ final class RouterMockProtocol: URLProtocol {
 
             let (status, data) = try Self.handle!(request)
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status,
-                         httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+                         httpVersion: nil, headerFields: ["Content-Type": Self.contentType])!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
         } catch { client?.urlProtocol(self, didFailWithError: error) }
@@ -167,6 +168,7 @@ final class RouterMockProtocol: URLProtocol {
         let portData = try RouterJSON(["port_manage": ["dev_info": [["mac": "02-11-22-33-44-55", "phy_info": [["phy": "0", "type": "SFP", "role": "wan1", "status": "1", "nego_rate": "1000MF"]]]]]])
         assert(RouterPort.all(portData).first?.rate == "1 Gbps · 全双工")
 
+        try await selectedPublicPresentationAndResponses()
         try await directPublicAccess()
         try await dualAddressAccess()
         try await localOnlyAccess()
@@ -249,6 +251,67 @@ final class RouterMockProtocol: URLProtocol {
             expectFailure { _ = try value.normalized() }
         }
     }
+    static func selectedPublicPresentationAndResponses() async throws {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]
+        let session = URLSession(configuration: config); defer { session.invalidateAndCancel(); RouterMockProtocol.contentType = "application/json" }
+        let connection = RouterConnection(address: "https://old.invalid", password: "admin", localAddress: "http://192.168.0.1", publicEnabled: true, routeAuthenticationEnabled: true)
+        try RouteTokenFixture.usePublicAddress("https://chosen.example:8443", name: "公网直连")
+        let chosen = try HakoRouteTokens.publicConnection()
+        let display = connection.accessPresentation(route: .internet, publicConnection: chosen)
+        precondition(display.address == chosen.address && display.title == "公网直连 · chosen.example:8443")
+        precondition(connection.accessPresentation(route: nil, publicConnection: chosen) == display, "The initial header must also use the selected public entry")
+        precondition(connection.accessPresentation(route: .local, publicConnection: chosen).address == "http://192.168.0.1")
+        precondition(connection.accessPresentation(route: .frp, publicConnection: chosen).title == RouterRoute.frp.title + " · 192.168.0.1")
+        precondition(connection.accessPresentation(route: .internet, publicConnection: nil).address.isEmpty, "Missing shared selection must never show the old address")
+        let client = try RouterClient(connection: connection, session: session)
+        var requests = 0
+        RouterMockProtocol.contentType = "text/html;charset=UTF-8"
+        RouterMockProtocol.handle = { request in
+            requests += 1
+            precondition(request.url?.host == "chosen.example" && request.url?.port == 8443)
+            precondition(request.value(forHTTPHeaderField: "X-App-Id") == "router")
+            var result = fixture(); result["stok"] = "selected-session"
+            return (200, try JSONSerialization.data(withJSONObject: result))
+        }
+        _ = try await client.read()
+        precondition(requests == 2, "Valid TP-LINK JSON must work even when its MIME type says text/html")
+        try RouteTokenFixture.usePublicAddress("https://second.example", name: "备用入口")
+        let next = connection.accessPresentation(route: .internet, publicConnection: try HakoRouteTokens.publicConnection())
+        precondition(next.address == "https://second.example" && next.title == "备用入口 · second.example")
+        requests = 0
+        RouterMockProtocol.handle = { request in
+            requests += 1
+            precondition(request.url?.host == "second.example")
+            var result = fixture(); result["stok"] = "second-session"
+            return (200, try JSONSerialization.data(withJSONObject: result))
+        }
+        _ = try await client.read()
+        precondition(requests == 2, "Changing the selected entry must create a fresh endpoint and login")
+        for (status, body, expected) in [
+            (200, "<!doctype html><html>private-page-content</html>", "HTML 网页"),
+            (200, "{\"data\":\"private-json-content\"}", "缺少 error_code"),
+            (200, "[]", "JSON 数组"),
+            (200, "running", "健康检查 running"),
+            (401, "private-denial", "HTTP 401"),
+            (403, "private-denial", "HTTP 403"),
+            (502, "private-upstream-detail", "HTTP 502")
+        ] {
+            var count = 0
+            RouterMockProtocol.handle = { _ in count += 1; return (status, Data(body.utf8)) }
+            let candidate = try RouterClient(connection: connection, session: session)
+            do { _ = try await candidate.read(); preconditionFailure("Unexpected response accepted") }
+            catch let error as RouterFailure {
+                precondition(error.message.contains(expected) && !error.outcomeUnknown)
+                precondition(!error.message.contains("private-"))
+            }
+            precondition(count == 1, "A wrong upstream response must not retry or switch targets")
+        }
+        let logs = HakoLogStore.shared.snapshot().entries.map(\.text).joined(separator: "\n")
+        precondition(logs.contains("访问入口：https://second.example") && logs.contains("响应类型：HTML 网页"))
+        precondition(logs.contains("路由认证：已启用") && logs.contains("App ID：router"))
+        for secret in ["private-page-content", "private-json-content", "private-denial", "private-upstream-detail", "host-router"] { precondition(!logs.contains(secret)) }
+    }
+
     static func directPublicAccess() async throws {
         try RouteTokenFixture.usePublicAddress("https://router.example.com:9443/panel")
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RouterMockProtocol.self]

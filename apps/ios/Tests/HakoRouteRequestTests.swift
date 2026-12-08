@@ -95,6 +95,7 @@ private final class RouteRequestMock: URLProtocol {
         mihomo.internet.controlHTTP = .init(values: [], enabled: false, routeAuthenticationEnabled: true)
         let operation = try await MihomoClient(connection: mihomo, session: session).operation()
         precondition(operation.routeTitle == "Test gateway")
+        precondition(operation.displayRouteTitle == "Test gateway · gateway.example")
         for api in MihomoOperation.API.allCases {
             let request = try operation.request(api, ["logs"])
             check(request, id: "mihomo-" + api.rawValue + "-home", token: "host-mihomo-" + api.rawValue + "-home")
@@ -130,6 +131,7 @@ private final class RouteRequestMock: URLProtocol {
             local: .init(address: "https://logs.lan", headers: [.init(name: "X-App-Token", value: "old-lan-token")], routeAuthenticationEnabled: true), authentication: "bearer", token: "platform-log-token")
         let logOperation = try await VLogsClient(connection: logs, session: session).operation()
         precondition(logOperation.routeTitle == "Test gateway")
+        precondition(logOperation.displayRouteTitle == "Test gateway · gateway.example")
         let logRequest = try logOperation.request(parameters: [:])
         check(logRequest, id: "victoria-logs", token: "host-victoria-logs")
         precondition(logRequest.value(forHTTPHeaderField: "Authorization") == "Bearer platform-log-token")
@@ -172,10 +174,12 @@ private final class RouteRequestMock: URLProtocol {
         for request in RouteRequestMock.recorder.values.suffix(2) { precondition(request.url?.host == "backup.example" && request.url!.path.hasPrefix("/edge")) }
         let changedMihomo = try await MihomoClient(connection: mihomo, session: session).operation()
         precondition(changedMihomo.routeTitle == "备用入口" && operation.routeTitle == "Test gateway")
+        precondition(changedMihomo.displayRouteTitle == "备用入口 · backup.example" && operation.displayRouteTitle == "Test gateway · gateway.example")
         precondition(try! changedMihomo.request(.core, ["version"]).url?.host == "backup.example")
         precondition(try! operation.request(.core, ["version"]).url?.host == "gateway.example")
         let changedLogs = try await VLogsClient(connection: logs, session: session).operation()
         precondition(changedLogs.routeTitle == "备用入口" && logOperation.routeTitle == "Test gateway")
+        precondition(changedLogs.displayRouteTitle == "备用入口 · backup.example" && logOperation.displayRouteTitle == "Test gateway · gateway.example")
         precondition(try! changedLogs.request(parameters: [:]).url?.host == "backup.example")
         precondition(try! logOperation.request(parameters: [:]).url?.host == "gateway.example")
         var workshop = WorkshopConnectionProfile(name: "工作电脑", routeInstanceID: "home", localAddress: "https://desktop.lan", publicEnabled: true)

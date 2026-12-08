@@ -64,6 +64,13 @@ internal static class CliChecks
             Check(CliParser.Parse(args).Request?.Command == "help", "Help aliases or subcommand help failed");
         try { CliParser.Parse(["status", "--wrong", "value"]); throw new Exception("Unknown CLI option accepted"); }
         catch (CliUsageException) { }
+        foreach (var retired in new[] { "queue", "build", "builds" })
+        {
+            try { CliParser.Parse(["workshop", retired]); throw new Exception("Retired build scheduling command accepted"); }
+            catch (CliUsageException) { }
+        }
+        Check(Array.TrueForAll(CliHelp.Entries, entry => !entry.Command.StartsWith("workshop ", StringComparison.Ordinal)),
+            "Build scheduling commands remain in CLI help");
         var root = Path.Combine(Path.GetTempPath(), "hako-cli-check-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try

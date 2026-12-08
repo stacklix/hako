@@ -9,18 +9,28 @@ import Combine
     @Published var error: String?
     @Published var message: String?
     @Published private(set) var previewReady = false
+    @Published private(set) var previewSource: String?
     private var connectionID: String?
     private var previewPatch: MihomoJSON?
     private var uncertain = false
+    private var applyVerification: MihomoGroupApplyVerification?
+    private var submittedDraft: MihomoGroupDraft?
+    private var submittedPatch: MihomoJSON?
     var instanceID: String? { connectionID }
     var document: MihomoGroupDocument { draft?.document ?? .init(data: .object([:])) }
     var changes: [String] { draft?.changes ?? [] }
     var canApply: Bool { editable && !working && !changes.isEmpty && !uncertain }
 
+    var canDiscard: Bool { !working && baseline != nil && (!changes.isEmpty || !editable) }
+    var canRecheck: Bool { !working && uncertain && applyVerification != nil && submittedDraft != nil && submittedPatch != nil }
+
     func load(_ store: MihomoStore) async {
         guard !working, let id = store.connection?.id else { return }
-        if connectionID != id { draft = nil; baseline = nil; previewPatch = nil; previewReady = false; uncertain = false }
-        working = true; editable = false; error = nil
+        if connectionID != id {
+            draft = nil; baseline = nil; previewPatch = nil; previewReady = false; uncertain = false
+            applyVerification = nil; submittedDraft = nil; submittedPatch = nil
+        }
+        working = true; editable = false; error = nil; previewSource = nil; previewReady = false; previewPatch = nil
         defer { working = false }
         do {
             let remote = try await store.withGroupAccess { try await $0.groupSnapshot() }
@@ -35,10 +45,7 @@ import Combine
                 }
             } else { draft = remote }
             editable = true
-            // A refresh alone never resolves an uncertain write. Compare the intended data.
-            if uncertain, let saved = draft, saved.document == remote.document {
-                try clearDraft(remote); uncertain = false; message = "远端配置与草稿一致，已核对保存内容；内核运行情况请回到概览确认。"
-            }
+            if uncertain { message = "已重新读取保存内容；请重新核对应用结果，确认运行状态。" }
         } catch is CancellationError { }
         catch { self.error = error.localizedDescription }
     }
@@ -47,7 +54,7 @@ import Combine
         var value = next
         if value.document == baseline?.document { value.changes = [] }
         try MihomoCredentials.saveGroupDraft(value, connectionID: id)
-        draft = value; previewPatch = nil; previewReady = false; error = nil; message = nil
+        draft = value; previewSource = nil; previewPatch = nil; previewReady = false; error = nil; message = nil
     }
     func save(_ form: MihomoGroupForm) throws {
         guard var next = draft else { throw MihomoFailure(message: "请先读取当前配置。") }
@@ -88,8 +95,9 @@ import Combine
     }
     private func clearDraft(_ remote: MihomoGroupDraft) throws {
         guard let id = connectionID else { return }
-        try MihomoCredentials.saveGroupDraft(remote, connectionID: id)
-        draft = remote; previewPatch = nil; previewReady = false
+        try MihomoCredentials.clearGroupDraft(connectionID: id, profileID: remote.profileID)
+        draft = remote; previewSource = nil; previewPatch = nil; previewReady = false
+        uncertain = false; applyVerification = nil; submittedDraft = nil; submittedPatch = nil
     }
     func preview(_ store: MihomoStore) async {
         guard canApply, let draft, store.connection?.id == connectionID else { return }
@@ -98,7 +106,9 @@ import Combine
         do {
             let patch = try MihomoGroupEngine.patch(draft)
             guard patch["operations"].array?.isEmpty == false else { throw MihomoFailure(message: "草稿与远端配置一致，没有需要应用的变更。") }
-            _ = try await store.withGroupAccess { try await $0.previewGroups(draft, patch: patch) }
+            let result = try await store.withGroupAccess { try await $0.previewGroups(draft, patch: patch) }
+            guard !result["editableYaml"].text.isEmpty else { throw MihomoFailure(message: "服务端未返回完整配置预览。") }
+            previewSource = result["editableYaml"].text
             previewPatch = patch; previewReady = true
         } catch { self.error = error.localizedDescription }
     }
@@ -108,8 +118,9 @@ import Combine
         defer { working = false }
         do {
             let remote = try await store.withGroupAccess { operation in
-                try await operation.applyGroups(draft, patch: patch)
-                return try await operation.groupSnapshot()
+                let verification = try await operation.prepareGroupApply(draft, patch: patch)
+                applyVerification = verification; submittedDraft = draft; submittedPatch = patch
+                return try await operation.submitGroups(draft, patch: patch, verification: verification)
             }
             try clearDraft(remote); baseline = remote
             message = "配置已应用，保存内容、内核、分组与变更规则已回查。"
@@ -119,7 +130,21 @@ import Combine
             errorMessage(error)
         }
     }
+    func recheck(_ store: MihomoStore) async {
+        guard canRecheck, let verification = applyVerification, let submittedDraft, let submittedPatch,
+              store.connection?.id == connectionID else { return }
+        working = true; error = nil
+        defer { working = false }
+        do {
+            let remote = try await store.withGroupAccess {
+                try await $0.verifyAppliedGroups(submittedDraft, patch: submittedPatch, verification: verification)
+            }
+            try clearDraft(remote); baseline = remote
+            message = "保存内容、内核和运行配置已重新核对通过；未重复保存或重启。"
+            await store.refresh(.routing)
+        } catch { self.error = "重新核对未通过：" + error.localizedDescription }
+    }
     private func errorMessage(_ failure: Error) {
-        error = failure.localizedDescription; previewReady = false; previewPatch = nil
+        error = failure.localizedDescription; previewReady = false; previewPatch = nil; previewSource = nil
     }
 }

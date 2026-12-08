@@ -51,8 +51,9 @@ private struct WorkshopQuickSessionView: View {
     var body: some View {
         Group {
             if let conversation {
-                SettingsSheet(title: conversation.title) {
+                SettingsSheet(title: conversation.title, edgeDismissEnabled: true, closePlacement: .topBarTrailing) {
                     WorkshopConversationView(conversation: conversation)
+                        .environment(\.hakoPinPreview, true)
                 }
             } else {
                 selection

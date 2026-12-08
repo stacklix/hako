@@ -261,26 +261,32 @@ private actor RouterEndpointClient {
         let requestID = UUID().uuidString
         let modules = body.keys.filter { $0 != "method" }.sorted().joined(separator: ", ")
         var httpStatus: Int?, replyCode: Int?
+        var responseType = "未取得"
+        var responseBytes: Int?
+        var origin = URLComponents(string: connection.address)
+        origin?.path = ""; origin?.query = nil; origin?.fragment = nil
+        let authenticationStatus = route != .internet ? "内网不发送" : connection.routeAuthenticationEnabled == true ? "已启用" : "未启用"
         var outcome = "未发送"
         var logLevel = HakoLogLevel.error
         defer {
             let duration = started.duration(to: .now).components
             let elapsed = Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15
             HakoLog.record(.hako, logLevel, "路由器请求 · \(interface.title) · \(route.title)",
-                detail: "请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)\n耗时：\(String(format: "%.1f ms", elapsed))\nHTTP 状态：\(httpStatus.map(String.init) ?? "无响应")\n路由器响应码：\(replyCode.map(String.init) ?? "未取得")\n结果：\(outcome)\n范围：单次 HTTP 调用至完整响应或失败，不含此前单独的登录请求。")
+                detail: "请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n访问入口：\(origin?.string ?? "未知")\nApp ID：router\n路由认证：\(authenticationStatus)\n响应类型：\(responseType)\n响应字节数：\(responseBytes.map(String.init) ?? "未取得")\n模块：\(modules)\n耗时：\(String(format: "%.1f ms", elapsed))\nHTTP 状态：\(httpStatus.map(String.init) ?? "无响应")\n路由器响应码：\(replyCode.map(String.init) ?? "未取得")\n结果：\(outcome)\n范围：单次 HTTP 调用至完整响应或失败，不含此前单独的登录请求。")
         }
         let data: Data, response: URLResponse
         do {
             let secrets = [connection.password, RouterPassword.encode(connection.password), token ?? "", escapedToken]
                 + (connection.headers ?? []).map(\.value)
             let outgoing = request
-            (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n模块：\(modules)") {
+            (data, response) = try await HTTPTransport.logContext.withValue("路由器请求 ID：\(requestID)\n接口：\(interface.id)\n代理类型：\(route.title)\n访问入口：\(origin?.string ?? "未知")\nApp ID：router\n路由认证：\(authenticationStatus)\n响应类型：\(responseType)\n响应字节数：\(responseBytes.map(String.init) ?? "未取得")\n模块：\(modules)") {
                 try await HTTPTransport.metadataOnly.withValue(true) {
                     if let proxy { return try await proxy.data(for: outgoing, secrets: secrets) }
                     return try await HTTPTransport.data(for: outgoing, using: session, secrets: secrets, logBody: false)
                 }
             }
             httpStatus = (response as? HTTPURLResponse)?.statusCode
+            responseBytes = data.count
             outcome = "收到响应"
             try Task.checkCancellation()
         } catch {
@@ -298,11 +304,34 @@ private actor RouterEndpointClient {
             if cancelled { throw error }
             throw RouterFailure(message: "无法连接路由器，请核对访问地址及当前网络。")
         }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 4 * 1024 * 1024,
-              let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = result["error_code"] as? Int else {
+        let object = data.count <= 4 * 1024 * 1024 ? (try? JSONSerialization.jsonObject(with: data)) : nil
+        let prefix = String(decoding: data.prefix(512), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let html = prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html")
+        responseType = object is [String: Any] ? "JSON 对象" : object is [Any] ? "JSON 数组" : html ? "HTML 网页" : "非 JSON 内容"
+        guard let http = response as? HTTPURLResponse else {
+            outcome = "响应缺少 HTTP 状态"
+            throw RouterFailure(message: "路由器响应缺少 HTTP 状态，请检查访问入口。", outcomeUnknown: mutation)
+        }
+        guard http.statusCode == 200 else {
+            outcome = "HTTP 请求被拒绝"
+            let hint = route == .internet && [401, 403].contains(http.statusCode)
+                ? "请检查所选公网入口、Caddy 中 router 的路由认证及 Token。" : "请检查访问入口和上游路由器服务。"
+            throw RouterFailure(message: "路由器请求返回 HTTP \(http.statusCode)。" + hint, outcomeUnknown: mutation)
+        }
+        guard data.count <= 4 * 1024 * 1024 else {
+            outcome = "响应超过大小限制"
+            throw RouterFailure(message: "路由器响应超过大小限制，请检查访问入口。", outcomeUnknown: mutation)
+        }
+        if route == .internet, data == Data("running".utf8) {
+            responseType = "健康检查文本"
+            outcome = "根路径返回健康检查"
+            throw RouterFailure(message: "公网入口在根路径返回健康检查 running（HTTP 200），路由器登录未到达 TP-LINK。请调整 Caddy 健康检查规则，让带 X-App-Id 的请求进入应用路由。", outcomeUnknown: mutation)
+        }
+        guard let result = object as? [String: Any], let code = result["error_code"] as? Int else {
             outcome = "响应格式异常"
-            throw RouterFailure(message: "路由器响应异常，请刷新核对当前状态。", outcomeUnknown: mutation)
+            let kind = html ? "HTML 网页" : object is [String: Any] ? "缺少 error_code 的 JSON 对象" : responseType
+            let hint = route == .internet ? "请核对所选公网入口、Caddy 的 router 路由及路由认证。" : "请检查内网地址是否指向 TP-LINK 管理接口。"
+            throw RouterFailure(message: "收到\(kind)（HTTP 200），不是有效的 TP-LINK 接口响应。" + hint, outcomeUnknown: mutation)
         }
         replyCode = code
         guard code == 0 else {

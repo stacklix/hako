@@ -6,11 +6,13 @@ struct MihomoConfigurationView: View {
     let openPage: (MihomoPage) -> Void
     let perform: (MihomoAction) -> Void
     @State private var managingGroups = false
+    @State private var managingListeners = false
     @StateObject private var workspace = MihomoGroupWorkspace()
     @State private var managingRules = false
     @State private var editingRuleIndex: Int?
     @State private var editingRuleRaw: String?
     @State private var selectedRule: MihomoRulePreview?
+    @State private var discardingDraft = false
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Picker("配置内容", selection: $section) {
@@ -23,7 +25,13 @@ struct MihomoConfigurationView: View {
             }
         }
         .sheet(isPresented: $managingGroups) { MihomoGroupManagementView(store: store, workspace: workspace) }
+        .sheet(isPresented: $managingListeners) { MihomoListenerManagementView(store: store, workspace: workspace) }
         .sheet(isPresented: $managingRules) { MihomoRuleManagementView(store: store, workspace: workspace, initialIndex: editingRuleIndex, initialRule: editingRuleRaw) }
+        .confirmationDialog("丢弃分组和规则草稿？", isPresented: $discardingDraft, titleVisibility: .visible) {
+            Button("丢弃草稿", role: .destructive) {
+                do { try workspace.discard() } catch { workspace.error = error.localizedDescription }
+            }
+        } message: { Text("清理当前配置的本机待应用修改，恢复到本次读取的远端配置，不会修改服务端文件或运行配置。") }
         .task(id: (store.connection?.id ?? "") + section.rawValue) {
             if section == .routing { await workspace.load(store); await store.refresh(.routing) }
         }
@@ -84,12 +92,19 @@ struct MihomoConfigurationView: View {
             }.mihomoCard()
             Text("共 \(groups.count) 个分组 · 在管理分组中新增、修改或删除。")
                 .font(.footnote).foregroundStyle(.secondary)
+            MihomoMenuRow(title: "监听器", detail: "listeners 合并配置 · 管理入站协议与分流") {
+                managingListeners = true
+            }.disabled(store.busy).mihomoCard()
             if let error = workspace.error { MihomoNotice(text: error, error: true) }
             if hasDraft, !workspace.changes.isEmpty {
                 Button { editingRuleIndex = nil; managingRules = true } label: {
                     HStack { Text("\(workspace.changes.count) 项待应用变更"); Spacer(); Text("查看 ›") }
                         .font(.footnote).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(.blue)
+            }
+            if workspace.instanceID == store.connection?.id, workspace.canDiscard {
+                Button("丢弃分组和规则草稿", role: .destructive) { discardingDraft = true }
+                    .font(.footnote).frame(minHeight: 44)
             }
         }
     }

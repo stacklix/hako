@@ -32,4 +32,14 @@ enum MihomoGroupEngine {
               result["patch"]["operations"].array != nil else { throw MihomoFailure(message: "草稿版本无效，请重新读取配置。") }
         return result["patch"]
     }
+    static func revision(_ source: String) throws -> String {
+        try run(.fields(["command": "parse", "source": source]))["revision"].text
+    }
+    static func listenerFile(_ source: String, listeners: [MihomoJSON]) throws -> String {
+        try run(.object(["command": .string("section"), "source": .string(source), "key": .string("listeners"), "value": .array(listeners)]))["source"].text
+    }
+
+    static func yaml(_ data: MihomoJSON) throws -> String {
+        try run(.object(["command": .string("format"), "data": data]))["source"].text
+    }
 }

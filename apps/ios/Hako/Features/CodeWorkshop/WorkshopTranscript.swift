@@ -115,6 +115,7 @@ struct WorkshopTranscriptPresentation {
     }
 
     init(entries: [WorkshopEntry], followups: [WorkshopFollowupState]) {
+        let resolvedFollowups = WorkshopFollowupState.reconciling(followups, with: entries)
         var history: [WorkshopEntry] = []
         var queued: [WorkshopEntry] = []
         var agentTurns: Set<String> = []
@@ -125,7 +126,7 @@ struct WorkshopTranscriptPresentation {
                 continue
             }
             let presented: WorkshopEntry
-            if entry.kind == "followup", let status = followups.first(where: { $0.id == entry.id }) {
+            if entry.kind == "followup", let status = resolvedFollowups.first(where: { $0.id == entry.id }) {
                 // Give each row the same resolved state used to place it. A
                 // metadata-only acknowledgement must also change the row value.
                 presented = WorkshopEntry(kind: entry.kind, id: entry.id, text: entry.text, role: entry.role,
@@ -178,8 +179,8 @@ struct WorkshopHistoryRefresh {
     private(set) var pending = false
 
     mutating func request() { revision += 1; pending = true }
-    mutating func complete(_ startedRevision: Int) {
-        if startedRevision == revision { pending = false }
+    mutating func complete(_ startedRevision: Int, missingCanonicalUsers: Bool) {
+        if startedRevision == revision && !missingCanonicalUsers { pending = false }
     }
 }
 

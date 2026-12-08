@@ -35,6 +35,7 @@ struct QinglongView: View {
     @State private var tab = QinglongTab.tasks
     @State private var destination: QinglongDestination?
     @State private var taskAction: QinglongTaskAction?
+    @State private var subscriptionPull: QinglongTaskAction?
     @State private var page: QinglongMoreRoute?
     @State private var showsAgent = false
     private var resource: QinglongResource? { tab.resource }
@@ -50,7 +51,7 @@ struct QinglongView: View {
                         configure: { destination = .connection })
                 } else {
                     QinglongResourceView(store: store, resource: resource,
-                        active: scenePhase == .active && destination == nil && taskAction == nil && page == nil && !showsAgent,
+                        active: scenePhase == .active && destination == nil && taskAction == nil && subscriptionPull == nil && page == nil && !showsAgent,
                         open: open, create: { create(resource) }, configure: { destination = .connection }, showsCreate: true)
                         .id(resource)
                 }
@@ -83,6 +84,12 @@ struct QinglongView: View {
             }
         }
         .qinglongTaskAction(store: store, request: $taskAction)
+        .alert("拉取订阅？", isPresented: Binding(get: { subscriptionPull != nil }, set: { if !$0 { subscriptionPull = nil } }), presenting: subscriptionPull) { request in
+            Button("取消", role: .cancel) { }
+            Button("拉取订阅") { pullSubscription(request) }.disabled(store.busy)
+        } message: { request in
+            Text("拉取订阅「\(request.item.title)」？")
+        }
         .sheet(isPresented: $showsAgent) {
             QinglongAgentSheet(store: store, agent: .shared)
         }
@@ -154,6 +161,9 @@ struct QinglongView: View {
         destination = resource == .scripts ? .newScript : .edit(resource, nil)
     }
     private func open(_ item: QinglongItem, _ action: String) {
+        if item.resource == .subscriptions && action == "run" {
+            subscriptionPull = QinglongTaskAction(item: item, action: action, revision: store.revision); return
+        }
         if item.resource == .tasks && ["run", "stop"].contains(action) {
             taskAction = QinglongTaskAction(item: item, action: action, revision: store.revision); return
         }
@@ -164,6 +174,16 @@ struct QinglongView: View {
         case "run-script": destination = .scriptRun(item)
         case "detail": destination = .detail(item)
         default: destination = .action(item, action)
+        }
+    }
+    private func pullSubscription(_ request: QinglongTaskAction) {
+        Task {
+            guard request.revision == store.revision else {
+                store.operationError = "连接已改变，请重新确认拉取。"; return
+            }
+            await store.perform(.subscriptions, success: "拉取请求已提交，请查看日志确认更新及任务创建结果。") {
+                try await $0.action("run", item: request.item)
+            }
         }
     }
 }
@@ -357,7 +377,14 @@ struct QinglongResourceView: View {
     private func subscriptionCard(_ item: QinglongItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) { cardTitle(item, action: "edit"); Spacer(minLength: 8); QinglongStatus(item: item) }
-            Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            Button { open(item, "edit") } label: {
+                Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel("编辑订阅 \(item.title)")
+                .accessibilityHint("修改订阅地址和拉取计划")
             HStack { Text(item.raw["schedule"].text.isEmpty ? "间隔计划" : item.raw["schedule"].text).font(.caption).foregroundStyle(.secondary); Spacer(); Button(item.running ? "停止拉取" : "立即拉取", systemImage: item.running ? "stop" : "arrow.clockwise") { open(item, item.running ? "stop" : "run") }.buttonStyle(QinglongInlineButtonStyle()).disabled(store.busy || item.disabled) }
             HStack { Text(item.lastRunText).font(.caption).foregroundStyle(.secondary); Spacer(); Button("查看日志") { open(item, "log") }.buttonStyle(QinglongInlineButtonStyle()) }
         }

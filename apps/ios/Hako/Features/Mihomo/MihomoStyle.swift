@@ -5,6 +5,26 @@ enum MihomoStyle {
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
     static let line = Color(uiColor: .separator).opacity(0.35)
 }
+
+struct MihomoKernelUptimeView: View {
+    let state: MihomoJSON
+    var active = true
+    var labeled = false
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        Group {
+            if active && phase == .active && state["status"].text == "running" {
+                TimelineView(.periodic(from: .now, by: 1)) { context in content(at: context.date) }
+            } else { content(at: .now) }
+        }.monospacedDigit()
+    }
+    @ViewBuilder private func content(at now: Date) -> some View {
+        if labeled {
+            LabeledContent("已运行", value: MihomoFormat.uptime(state, now: now)
+                ?? (["stopped", "errored"].contains(state["status"].text) ? "未运行" : "未提供"))
+        } else if let duration = MihomoFormat.uptime(state, now: now) { Text("已运行 " + duration) }
+    }
+}
 extension View {
     func mihomoCard(selected: Bool = false) -> some View {
         padding(16).frame(maxWidth: .infinity, alignment: .leading)

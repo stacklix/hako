@@ -15,7 +15,10 @@ enum RouterCredentials {
 @MainActor final class RouterStore: ObservableObject {
     @Published private(set) var connection: RouterConnection?
     @Published private(set) var route: RouterRoute?
-    var routeTitle: String? { route?.displayTitle(publicName: (try? HakoRouteTokens.publicConnection())?.name) }
+    var accessPresentation: RouterAccessPresentation {
+        connection?.accessPresentation(route: route, publicConnection: try? HakoRouteTokens.publicConnection())
+            ?? .init(address: "", title: nil)
+    }
     @Published private(set) var snapshot: RouterSnapshot?
     @Published private(set) var updated: Date?
     @Published private(set) var busy = false
@@ -55,11 +58,6 @@ enum RouterCredentials {
         await network.refresh()
         try Task.checkCancellation()
         return network.isLocal
-    }
-    var accessAddress: String {
-        guard let connection else { return "" }
-        if route == .local || route == .frp || !connection.usesPublicConnection { return connection.localAddress ?? "" }
-        return connection.address
     }
     var writable: Bool { client != nil && fresh && !busy && !pending }
     var bindingsWritable: Bool { writable && snapshot?.routerMode == true }

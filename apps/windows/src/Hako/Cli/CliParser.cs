@@ -19,8 +19,6 @@ public static class CliParser
         ["metrics"] = [], ["exit"] = [], ["show"] = [], ["pbcopy"] = ["trim", "encoding"],
         ["install"] = ["directory"], ["install-status"] = ["id"],
         ["server schema"] = [], ["server query"] = ["sql", "sql-file", "limit", "offset"],
-        ["workshop queue"] = ["project", "thread", "include-current"],
-        ["workshop build"] = ["request"], ["workshop builds"] = ["id"]
     };
     public static CliInvocation Parse(string[] args)
     {
@@ -62,7 +60,7 @@ public static class CliParser
             if (!option.StartsWith("--", StringComparison.Ordinal)) throw new CliUsageException("存在多余参数，请查看该命令的 --help。");
             var name = option[2..];
             if (options.ContainsKey(name)) throw new CliUsageException("选项不能重复。");
-            if (name is "force" or "include-current" or "trim") options[name] = "true";
+            if (name is "force" or "trim") options[name] = "true";
             else
             {
                 if (i + 1 == tokens.Count || tokens[i + 1].StartsWith("--", StringComparison.Ordinal)) throw new CliUsageException("选项缺少值，请查看该命令的 --help。");
@@ -98,15 +96,7 @@ public static class CliParser
             if (request.Options.TryGetValue("offset", out var offset) && (!int.TryParse(offset, out var skip) || skip < 0 || skip > 1000000))
                 throw new CliUsageException("--offset 必须为 0–1000000 的整数。");
         }
-        if (request.Command == "workshop queue" && (!request.Options.ContainsKey("project") || !request.Options.ContainsKey("thread")))
-            throw new CliUsageException("workshop queue 需要 --project <项目目录> 和 --thread <会话UUID>。");
-        if (request.Command == "workshop build" && !request.Options.ContainsKey("request"))
-            throw new CliUsageException("workshop build 需要 --request <构建请求JSON>。");
-        foreach (var name in new[] { "thread", "id" })
-            if (request.Command.StartsWith("workshop ", StringComparison.Ordinal) && request.Options.TryGetValue(name, out var value) &&
-                !Guid.TryParseExact(value, "D", out _)) throw new CliUsageException("--" + name + " 需要完整 UUID。");
         if (request.Options.Any(p => string.IsNullOrWhiteSpace(p.Value))) throw new CliUsageException("选项值不能为空。");
-        if (request.Options.TryGetValue("include-current", out var include) && include != "true") throw new CliUsageException("--include-current 不接受参数值。");
         if (request.Options.TryGetValue("force", out var force) && force != "true") throw new CliUsageException("--force 不接受参数值。");
         if (request.Options.TryGetValue("trim", out var trim) && trim != "true") throw new CliUsageException("--trim 不接受参数值。");
     }

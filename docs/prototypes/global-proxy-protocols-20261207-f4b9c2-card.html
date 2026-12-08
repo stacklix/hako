@@ -1,0 +1,117 @@
+<div id="proxy-f4b9c2" class="viz-dotted-background">
+  <article class="gp-phone" aria-label="Hako 全局代理协议设置原型">
+    <div class="gp-handle" aria-hidden="true"></div>
+    <section id="gp-settings">
+      <header class="gp-nav"><button type="button" id="gp-cancel">取消</button><h1>代理设置</h1><button type="submit" form="gp-form" class="gp-save">保存</button></header>
+      <form id="gp-form" novalidate>
+        <div class="gp-tabs" role="group" aria-label="配置入口"><button type="button" data-scope="local" aria-pressed="false">内网</button><button type="button" data-scope="public" aria-pressed="true">公网</button></div>
+        <div class="gp-section-title"><h2 id="gp-entry-title">公网入口</h2><span>独立配置</span></div>
+        <div class="gp-group">
+          <label class="gp-choice" for="gp-protocol"><span>代理协议</span><select id="gp-protocol"><option value="socks">SOCKS5</option><option value="trojan">Trojan</option><option value="ss">Shadowsocks</option></select></label>
+          <div class="gp-protocol-detail"><span class="gp-protocol-symbol" aria-hidden="true">⇄</span><span id="gp-protocol-note">通用代理协议，不提供传输加密</span></div>
+        </div>
+        <h2 class="gp-caption">服务器</h2>
+        <div class="gp-group">
+          <label class="gp-field" data-focus="gp-host" for="gp-host"><span>代理地址</span><input id="gp-host" placeholder="proxy.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url"></label>
+          <label class="gp-field" data-focus="gp-port" for="gp-port"><span>端口</span><input id="gp-port" placeholder="7890" inputmode="numeric" autocomplete="off"></label>
+        </div>
+        <p class="gp-footnote" id="gp-scope-note">自动模式下，离开可信 Wi-Fi 后使用此配置。</p>
+        <h2 class="gp-caption" id="gp-auth-heading">认证</h2>
+        <div class="gp-group">
+          <label class="gp-toggle-row" id="gp-auth-row" for="gp-auth"><span>身份认证</span><input id="gp-auth" class="gp-switch" type="checkbox" checked></label>
+          <label class="gp-field" id="gp-user-row" data-focus="gp-user" for="gp-user"><span>用户名</span><input id="gp-user" placeholder="SOCKS5 用户名" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <div class="gp-field gp-password-row" id="gp-password-row" data-focus="gp-password"><label for="gp-password"><span>密码</span><input id="gp-password" type="password" placeholder="输入代理密码" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button type="button" id="gp-reveal" aria-label="显示密码" aria-pressed="false">显示</button></div>
+          <label class="gp-choice" id="gp-cipher-row" for="gp-cipher" hidden><span>加密方式</span><select id="gp-cipher"><option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option><option value="aes-128-gcm">aes-128-gcm</option><option value="aes-256-gcm">aes-256-gcm</option></select></label>
+        </div>
+        <section class="gp-warning" id="gp-warning" aria-live="polite" aria-atomic="true">
+          <div class="gp-warning-title"><span aria-hidden="true">⚠</span><h3>公网 SOCKS5 密码传输不安全</h3></div>
+          <p>用户名和密码以明文传输，可能被窃取。建议改用 Trojan 或 Shadowsocks。</p>
+          <button type="button" id="gp-use-trojan">改用 Trojan <span aria-hidden="true">→</span></button>
+        </section>
+        <div id="gp-tls" hidden>
+          <h2 class="gp-caption">TLS</h2>
+          <div class="gp-group">
+            <label class="gp-field" data-focus="gp-sni" for="gp-sni"><span>服务器名称（SNI）</span><input id="gp-sni" placeholder="默认使用代理地址" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+            <div class="gp-choice"><span>证书校验</span><span class="gp-verified">已开启</span></div>
+          </div>
+          <p class="gp-footnote">使用 TLS 加密连接，并校验服务器证书。服务器名称需与证书匹配。</p>
+        </div>
+        <p class="gp-footnote" id="gp-ss-note" hidden>加密方式与密码须与服务端一致。</p>
+        <p class="gp-error" id="gp-error" role="alert" hidden></p>
+      </form>
+    </section>
+    <section id="gp-home" hidden>
+      <header class="gp-nav"><span class="gp-back">‹ Hako</span><h1>全局代理</h1><button type="button" id="gp-open">设置</button></header>
+      <div class="gp-home-content">
+        <div class="gp-hero">
+          <div class="gp-state-row"><span class="gp-status" id="gp-status">未连接</span><label class="gp-mode"><span class="gp-sr">连接方式</span><select id="gp-mode"><option value="automatic">自动</option><option value="local">内网</option><option value="public" selected>公网</option></select></label></div>
+          <p class="gp-home-hint" id="gp-home-hint">连接后，通过当前入口转发网络流量。</p>
+          <button type="button" class="gp-connect" id="gp-connect">连接代理</button>
+          <div class="gp-traffic"><div><span>↑ 上传</span><p>0 <small>B/s</small></p><span>本次 0 B</span></div><div><span>↓ 下载</span><p>0 <small>B/s</small></p><span>本次 0 B</span></div></div>
+        </div>
+        <div class="gp-section-title"><h2>连接入口</h2><span id="gp-home-protocol">SOCKS5</span></div>
+        <button type="button" class="gp-endpoint gp-group" id="gp-edit-entry"><span class="gp-endpoint-icon" aria-hidden="true">⇄</span><span class="gp-endpoint-info"><strong id="gp-home-title">公网代理</strong><span id="gp-home-address">proxy.example.com:7890</span></span><span class="gp-chevron" aria-hidden="true">›</span></button>
+        <p class="gp-home-security" id="gp-home-security"></p>
+        <p class="gp-home-note" id="gp-home-note" aria-live="polite"></p>
+      </div>
+    </section>
+    <div class="gp-home-indicator" aria-hidden="true"></div>
+  </article>
+  <p class="gp-demo-note">交互原型 · 可切换协议与内网 / 公网 · 不发起真实代理连接</p>
+</div>
+<style>
+#proxy-f4b9c2{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;padding:22px 8px 12px;--gp-bg:light-dark(#f2f2f7,#171719);--gp-panel:light-dark(#fff,#262628);--gp-text:light-dark(#1c1c1e,#f5f5f7);--gp-muted:light-dark(#696970,#aaaab0);--gp-line:light-dark(#e8e8ed,#39393c);--gp-blue:light-dark(#007aff,#5aa7ff);--gp-orange:light-dark(#8b4e00,#ffd293);--gp-warn-bg:light-dark(#fff3df,#3b2c18);--gp-green:light-dark(#258341,#71d294);--gp-red:light-dark(#c23428,#ff8d83);color:var(--gp-text)}
+#proxy-f4b9c2 *{box-sizing:border-box}#proxy-f4b9c2 [hidden]{display:none!important}#proxy-f4b9c2 h1,#proxy-f4b9c2 h2,#proxy-f4b9c2 h3,#proxy-f4b9c2 p{margin:0}#proxy-f4b9c2 button,#proxy-f4b9c2 input,#proxy-f4b9c2 select{font:inherit}#proxy-f4b9c2 button{cursor:pointer}#proxy-f4b9c2 button:disabled{cursor:default;opacity:.5}#proxy-f4b9c2 button:focus-visible,#proxy-f4b9c2 select:focus-visible{outline:2px solid var(--gp-blue);outline-offset:3px}#proxy-f4b9c2 input:focus-visible{outline:2px solid var(--gp-blue);outline-offset:2px;border-radius:3px}
+#proxy-f4b9c2 .gp-phone{max-width:430px;margin:auto;border-radius:28px;background:var(--gp-bg);border:1px solid var(--gp-line);overflow:hidden;box-shadow:0 12px 40px light-dark(#18203a12,#0003)}#proxy-f4b9c2 .gp-handle{width:34px;height:5px;background:light-dark(#c9c9ce,#626267);border-radius:4px;margin:10px auto 0}#proxy-f4b9c2 .gp-nav{display:grid;grid-template-columns:64px 1fr 64px;align-items:center;min-height:60px;padding:0 13px}#proxy-f4b9c2 .gp-nav h1{font-size:17px;font-weight:600;text-align:center}#proxy-f4b9c2 .gp-nav button{border:0;background:transparent;color:var(--gp-blue);padding:10px 4px;min-height:44px;font-size:16px}#proxy-f4b9c2 .gp-save{font-weight:600}#proxy-f4b9c2 #gp-form{padding:0 20px 24px}#proxy-f4b9c2 .gp-tabs{display:flex;margin:0 -2px 22px;border-bottom:1px solid var(--gp-line);gap:28px}#proxy-f4b9c2 .gp-tabs button{color:var(--gp-muted);border:0;border-bottom:2px solid transparent;background:transparent;min-width:58px;padding:12px 4px;font-size:16px}#proxy-f4b9c2 .gp-tabs [aria-pressed=true]{color:var(--gp-blue);border-bottom-color:var(--gp-blue);font-weight:600}#proxy-f4b9c2 .gp-section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 3px 9px;font-size:12px;color:var(--gp-muted)}#proxy-f4b9c2 .gp-section-title h2{font-size:13px;font-weight:400}#proxy-f4b9c2 .gp-group{background:var(--gp-panel);border-radius:13px;overflow:hidden}#proxy-f4b9c2 .gp-choice{min-height:52px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px}#proxy-f4b9c2 select{color:var(--gp-blue);background:transparent;border:0;max-width:72%;min-width:0;padding:6px 0;font-size:15px}#proxy-f4b9c2 option{color:var(--gp-text);background:var(--gp-panel)}#proxy-f4b9c2 .gp-protocol-detail{display:flex;align-items:center;gap:8px;padding:0 16px 14px;font-size:12px;color:var(--gp-muted)}#proxy-f4b9c2 .gp-protocol-symbol{font-size:17px;color:var(--gp-blue)}#proxy-f4b9c2 .gp-caption{font-size:13px;font-weight:400;color:var(--gp-muted);padding:23px 3px 9px}#proxy-f4b9c2 .gp-field{display:block;padding:12px 16px;min-height:77px;border-bottom:1px solid var(--gp-line);cursor:text}#proxy-f4b9c2 .gp-field:last-child{border-bottom:0}#proxy-f4b9c2 .gp-field span{display:block;font-size:12px;color:var(--gp-muted);margin-bottom:6px}#proxy-f4b9c2 input:not([type=checkbox]){border:0;padding:2px 0;background:transparent;color:var(--gp-text);width:100%;min-width:0;font-size:16px;line-height:1.45}#proxy-f4b9c2 input::placeholder{color:var(--gp-muted);opacity:.7}#proxy-f4b9c2 .gp-footnote{color:var(--gp-muted);font-size:12px;line-height:1.6;margin:8px 3px 0}#proxy-f4b9c2 .gp-toggle-row{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;min-height:56px;font-size:15px;border-bottom:1px solid var(--gp-line)}#proxy-f4b9c2 .gp-switch{appearance:none;flex:none;width:45px;height:27px;background:light-dark(#d4d4da,#59595e);border-radius:20px;margin:0;position:relative;cursor:pointer}#proxy-f4b9c2 .gp-switch:checked{background:#34c759}#proxy-f4b9c2 .gp-switch:after{content:"";position:absolute;left:3px;top:3px;width:21px;height:21px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0002;transition:transform .16s}#proxy-f4b9c2 .gp-switch:checked:after{transform:translateX(18px)}#proxy-f4b9c2 .gp-password-row{display:flex;align-items:center;gap:12px}#proxy-f4b9c2 .gp-password-row label{flex:1;min-width:0;cursor:text}#proxy-f4b9c2 .gp-password-row button{border:0;background:transparent;color:var(--gp-blue);font-size:13px;min-width:44px;min-height:44px;padding:4px}#proxy-f4b9c2 .gp-warning{padding:14px 15px;margin-top:12px;border-radius:13px;background:var(--gp-warn-bg);color:var(--gp-orange)}#proxy-f4b9c2 .gp-warning-title{display:flex;align-items:center;gap:7px;margin-bottom:6px}#proxy-f4b9c2 .gp-warning h3{font-size:13px;font-weight:600}#proxy-f4b9c2 .gp-warning p{font-size:12px;line-height:1.65}#proxy-f4b9c2 .gp-warning button{display:flex;align-items:center;gap:10px;background:transparent;border:0;color:var(--gp-orange);font-size:13px;font-weight:600;min-height:38px;padding:9px 0 0}#proxy-f4b9c2 .gp-verified{color:var(--gp-green);font-size:14px}#proxy-f4b9c2 .gp-error{color:var(--gp-red);font-size:13px;line-height:1.6;padding:12px 3px 0}#proxy-f4b9c2 .gp-home-indicator{height:5px;width:115px;background:var(--gp-text);border-radius:6px;margin:8px auto 10px;opacity:.85}#proxy-f4b9c2 .gp-demo-note{max-width:430px;margin:14px auto 0;color:var(--gp-muted);font-size:11px;text-align:center;line-height:1.7}#proxy-f4b9c2 .gp-back{color:var(--gp-blue);font-size:15px}#proxy-f4b9c2 .gp-home-content{padding:12px 20px 32px}#proxy-f4b9c2 .gp-hero{background:var(--gp-panel);border-radius:18px;padding:22px;margin-bottom:26px}#proxy-f4b9c2 .gp-state-row{display:flex;align-items:center;justify-content:space-between;gap:10px}#proxy-f4b9c2 .gp-status{font-size:24px;font-weight:600;letter-spacing:-.5px}#proxy-f4b9c2 .gp-mode select{max-width:100%;font-size:14px}#proxy-f4b9c2 .gp-home-hint{font-size:13px;color:var(--gp-muted);line-height:1.7;margin:12px 0 18px}#proxy-f4b9c2 .gp-connect{width:100%;min-height:46px;border:0;border-radius:11px;color:#fff;background:var(--gp-blue);font-size:16px;font-weight:500}#proxy-f4b9c2 .gp-traffic{display:grid;grid-template-columns:1fr 1fr;gap:24px;border-top:1px solid var(--gp-line);margin-top:21px;padding-top:18px}#proxy-f4b9c2 .gp-traffic span{font-size:12px;color:var(--gp-muted)}#proxy-f4b9c2 .gp-traffic p{font-size:26px;font-weight:500;margin:7px 0}#proxy-f4b9c2 .gp-traffic small{font-size:12px;color:var(--gp-muted);font-weight:400}#proxy-f4b9c2 .gp-endpoint{display:flex;align-items:center;gap:12px;padding:16px;border:0;width:100%;text-align:left;color:var(--gp-text)}#proxy-f4b9c2 .gp-endpoint-icon{width:42px;height:42px;border-radius:12px;background:var(--gp-bg);display:grid;place-items:center;font-size:24px;flex:none}#proxy-f4b9c2 .gp-endpoint-info{flex:1;min-width:0}#proxy-f4b9c2 .gp-endpoint-info strong{display:block;font-size:15px;font-weight:600}#proxy-f4b9c2 .gp-endpoint-info>span{display:block;font-size:13px;color:var(--gp-muted);margin-top:5px;overflow-wrap:anywhere}#proxy-f4b9c2 .gp-chevron{color:var(--gp-muted);font-size:24px}#proxy-f4b9c2 .gp-home-security{font-size:12px;line-height:1.7;margin:12px 4px 0;color:var(--gp-muted)}#proxy-f4b9c2 .gp-home-security[data-risk=true]{color:var(--gp-orange)}#proxy-f4b9c2 .gp-home-note{font-size:12px;color:var(--gp-muted);line-height:1.6;margin:18px 3px 0}#proxy-f4b9c2 .gp-sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:380px){#proxy-f4b9c2{padding:8px 0}#proxy-f4b9c2 #gp-form{padding-left:14px;padding-right:14px}#proxy-f4b9c2 .gp-phone{border-radius:20px}#proxy-f4b9c2 .gp-choice{gap:8px;padding:12px}#proxy-f4b9c2 #gp-cipher-row{align-items:flex-start;flex-direction:column}#proxy-f4b9c2 #gp-cipher{max-width:100%;width:100%}}@media(prefers-reduced-motion:reduce){#proxy-f4b9c2 .gp-switch:after{transition:none}}
+</style>
+<script>
+(()=>{
+  const root=document.getElementById('proxy-f4b9c2'), $=id=>root.querySelector('#gp-'+id);
+  const names={socks:'SOCKS5',trojan:'Trojan',ss:'Shadowsocks'};
+  const notes={socks:'通用代理协议，不提供传输加密',trojan:'通过 TLS 加密连接，并验证服务器身份',ss:'使用共享密码与所选算法加密传输'};
+  const endpoint=(host)=>({protocol:'socks',host,auth:true,user:'hako',socks:{port:'7890',password:'demo-password'},trojan:{port:'443',password:'',sni:''},ss:{port:'8388',password:'',cipher:'chacha20-ietf-poly1305'}});
+  let saved={local:endpoint('192.168.1.2'),public:endpoint('proxy.example.com')},draft=structuredClone(saved),scope='public',connected=false;
+  const current=()=>draft[scope], risky=(e,s)=>s==='public'&&e.protocol==='socks'&&e.auth&&e.socks.password.length>0;
+  const visible=(id,show)=>{$(id).hidden=!show};
+  function remember(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{scope,protocol:current().protocol},privateContent:null}).catch(()=>{});}
+  function updateWarning(){visible('warning',risky(current(),scope));}
+  function render(){
+    const e=current(),p=e.protocol;
+    root.querySelectorAll('[data-scope]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scope===scope)));
+    $('entry-title').textContent=scope==='public'?'公网入口':'内网入口';
+    $('scope-note').textContent=scope==='public'?'自动模式下，离开可信 Wi-Fi 后使用此配置。':'自动模式下，连接可信 Wi-Fi 时使用此配置。';
+    $('protocol').value=p;$('protocol-note').textContent=notes[p];$('host').value=e.host;$('port').value=e[p].port;
+    $('port').placeholder=p==='socks'?'7890':p==='trojan'?'443':'8388';$('auth').checked=e.auth;$('user').value=e.user;
+    $('password').value=e[p].password;$('password').type='password';$('reveal').textContent='显示';$('reveal').setAttribute('aria-label','显示密码');$('reveal').setAttribute('aria-pressed','false');
+    $('auth-heading').textContent=p==='ss'?'加密与认证':'认证';
+    visible('auth-row',p==='socks');visible('user-row',p==='socks'&&e.auth);visible('password-row',p!=='socks'||e.auth);visible('cipher-row',p==='ss');
+    visible('tls',p==='trojan');visible('ss-note',p==='ss');$('sni').value=e.trojan.sni;$('cipher').value=e.ss.cipher;
+    visible('error',false);updateWarning();
+  }
+  function changeProtocol(p){current().protocol=p;render();remember();}
+  root.querySelectorAll('[data-scope]').forEach(b=>b.addEventListener('click',()=>{scope=b.dataset.scope;render();remember();}));
+  $('protocol').addEventListener('change',e=>changeProtocol(e.target.value));$('use-trojan').addEventListener('click',()=>changeProtocol('trojan'));
+  for(const field of ['host','user'])$(field).addEventListener('input',e=>{current()[field]=e.target.value;visible('error',false)});
+  $('port').addEventListener('input',e=>{current()[current().protocol].port=e.target.value;visible('error',false)});
+  $('password').addEventListener('input',e=>{current()[current().protocol].password=e.target.value;visible('error',false);updateWarning()});
+  $('auth').addEventListener('change',e=>{current().auth=e.target.checked;render()});
+  $('sni').addEventListener('input',e=>{current().trojan.sni=e.target.value});$('cipher').addEventListener('change',e=>{current().ss.cipher=e.target.value});
+  $('reveal').addEventListener('click',()=>{const show=$('password').type==='password';$('password').type=show?'text':'password';$('reveal').textContent=show?'隐藏':'显示';$('reveal').setAttribute('aria-label',show?'隐藏密码':'显示密码');$('reveal').setAttribute('aria-pressed',String(show))});
+  root.addEventListener('click',e=>{const row=e.target.closest('[data-focus]');if(row&&!e.target.closest('input,select,textarea,button,a')){const input=$(row.dataset.focus.replace('gp-',''));if(!input.disabled&&!input.readOnly)input.focus()}});
+  function validate(e){const p=e.protocol,n=Number(e[p].port),host=e.host.trim();if(!host||/[\s/@\[\]]/.test(host))return ['host','请填写有效的代理地址，不包含协议或路径。'];if(!/^\d+$/.test(e[p].port)||!Number.isInteger(n)||n<1||n>65535)return ['port','端口须为 1–65535 之间的整数。'];if(p==='socks'&&e.auth&&!e.user.trim())return ['user','请填写 SOCKS5 用户名。'];if((p!=='socks'||e.auth)&&!e[p].password)return ['password','请填写代理密码。'];return null;}
+  function renderHome(){const mode=$('mode').value,s=mode==='local'?'local':'public',e=saved[s],p=e.protocol;
+    $('home-protocol').textContent=names[p];$('home-title').textContent=(s==='local'?'内网':'公网')+'代理';const host=e.host.includes(':')?'['+e.host+']':e.host;$('home-address').textContent=host+':'+e[p].port;
+    const risk=risky(e,s);$('home-security').dataset.risk=String(risk);$('home-security').textContent=risk?'⚠ 公网 SOCKS5 密码传输不安全，建议更换加密协议。':p==='socks'?'SOCKS5 不提供传输加密。':p==='trojan'?'TLS 加密 · 服务器证书校验已开启':e.ss.cipher+' · 加密传输';
+    $('status').textContent=connected?'已连接 · 演示':'未连接';$('connect').textContent=connected?'断开连接':'连接代理';$('home-hint').textContent=connected?'正在演示代理连接，未建立真实 VPN。':'连接后，通过当前入口转发网络流量。';
+    $('home-note').textContent=mode==='automatic'?'演示环境未识别可信 Wi-Fi，自动使用公网入口。':'';
+  }
+  function showHome(){visible('settings',false);visible('home',true);renderHome()}
+  function openSettings(){connected=false;draft=structuredClone(saved);scope=$('mode').value==='local'?'local':'public';render();visible('home',false);visible('settings',true)}
+  $('form').addEventListener('submit',e=>{e.preventDefault();const error=validate(current());if(error){$('error').textContent=error[1];visible('error',true);$(error[0]).focus();return;}current().host=current().host.trim();saved=structuredClone(draft);connected=false;showHome();remember()});
+  $('cancel').addEventListener('click',()=>{draft=structuredClone(saved);showHome()});$('open').addEventListener('click',openSettings);$('edit-entry').addEventListener('click',openSettings);
+  $('mode').addEventListener('change',()=>{connected=false;renderHome()});$('connect').addEventListener('click',()=>{connected=!connected;renderHome()});
+  function restore(s){if(s?.modelContent){const v=s.modelContent;if(v.scope==='local'||v.scope==='public')scope=v.scope;if(names[v.protocol])current().protocol=v.protocol;}render()}
+  restore(window.openai?.widgetState);window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState)});
+})();
+</script>

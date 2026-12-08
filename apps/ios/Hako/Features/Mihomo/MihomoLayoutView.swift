@@ -31,12 +31,13 @@ struct MihomoView: View {
     @State private var lineSection = MihomoLineSection.groups
     @State private var settings = false
     @State private var action: MihomoAction?
+    @State private var restartConfirmation = false
+    @State private var relatedConnections: MihomoRelatedConnectionsSelection?
     @State private var page: MihomoPage?
-    @State private var trafficDetail: MihomoTrafficSelection?
     @Environment(\.scenePhase) private var phase
     @State private var visible = false
     private struct RefreshKey: Equatable { let revision: UUID; let scope: MihomoTab; let active: Bool }
-    private var active: Bool { visible && phase == .active && !settings && page == nil && action == nil && trafficDetail == nil }
+    private var active: Bool { visible && phase == .active && !settings && page == nil && action == nil && relatedConnections == nil && !restartConfirmation && !store.busy }
     private var scope: MihomoTab {
         switch section {
         case .overview: return .overview
@@ -64,16 +65,15 @@ struct MihomoView: View {
             if value == .lines { nodeGroup = store.fallbackGroup ?? ""; lineSection = .groups }
         }
         .onChange(of: store.connection?.id) { _, _ in
-            nodeGroup = ""; filter = .init(); statistic = .trends; trafficDetail = nil
+            nodeGroup = ""; filter = .init(); statistic = .trends
+            restartConfirmation = false
+            relatedConnections = nil
         }
         .sheet(isPresented: $settings) { MihomoSettingsView(store: store) }
         .sheet(item: $action) { MihomoActionSheet(store: store, action: $0, tab: scope) }
+        .mihomoRestartConfirmation(store: store, isPresented: $restartConfirmation, tab: scope)
         .sheet(item: $page) { MihomoPageView(store: store, page: $0) }
-        .sheet(item: $trafficDetail) { value in
-            MihomoTrafficDetailView(store: store, selection: value) { next in
-                filter = next; statistic = .connections; section = .statistics; trafficDetail = nil
-            }
-        }
+        .sheet(item: $relatedConnections) { MihomoRelatedConnectionsView(store: store, selection: $0) }
         .task(id: RefreshKey(revision: store.revision, scope: scope, active: active)) {
             guard active else { return }
             repeat {
@@ -100,8 +100,9 @@ struct MihomoView: View {
                     switch value {
                     case .overview: overview
                     case .statistics:
-                        MihomoStatisticsView(store: store, section: $statistic, filter: $filter, openDetail: { kind, id in
-                            trafficDetail = .init(kind: kind, key: id)
+                        MihomoStatisticsView(store: store, section: $statistic, filter: $filter, openConnections: { next in
+                            relatedConnections = .init(filter: next, connectionID: store.connection?.id ?? "",
+                                snapshots: store.connections.filter { next.matches($0) })
                         }, samplingActive: active && section == .statistics)
                     case .lines: MihomoNodesView(store: store, group: $nodeGroup, section: $lineSection)
                     case .configuration:
@@ -127,23 +128,31 @@ struct MihomoView: View {
                 Text(store.connection?.name ?? "").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button { Task { await store.refresh(resourceScope(value)) } } label: {
-                if store.loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
-            }.accessibilityLabel("刷新" + value.rawValue).disabled(store.loading || store.busy)
         }
     }
     private var overview: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Label {
-                    Text(store.data["kernel"]?["status"].text ?? "状态未读取")
-                } icon: {
-                    Image(systemName: "circle.fill")
-                        .foregroundStyle(store.data["kernel"]?["status"].text == "running" ? Color.green : Color.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label {
+                        Text(store.data["kernel"]?["status"].text ?? "状态未读取")
+                    } icon: {
+                        Image(systemName: "circle.fill")
+                            .foregroundStyle(store.data["kernel"]?["status"].text == "running" ? Color.green : Color.secondary)
+                    }.font(.caption)
+                    Spacer()
+                    Text(store.data["version"]?["version"].text ?? "—")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    MihomoKernelUptimeView(state: store.data["kernel"] ?? .null, active: active && section == .overview)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("重启内核", systemImage: "restart") { restartConfirmation = true }
+                        .disabled(store.busy || store.data["kernel"] == nil)
                 }.font(.caption)
-                Spacer()
-                Text((store.data["version"]?["version"].text ?? "—") + " · " + store.routeTitle)
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                Text(store.routeTitle)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             MihomoTrafficView(store: store, active: active && section == .overview) {
                 configurationSection = .routing; section = .configuration

@@ -44,7 +44,7 @@ extension MihomoOperation {
         }
         return result
     }
-    func applyGroups(_ draft: MihomoGroupDraft, patch: MihomoJSON) async throws {
+    func prepareGroupApply(_ draft: MihomoGroupDraft, patch: MihomoJSON) async throws -> MihomoGroupApplyVerification {
         _ = try await previewGroups(draft, patch: patch)
         let changesRules = patch["operations"].array?.contains { $0["target"]["path"].array?.first?.text == "rules" } == true
         var ruleVerification: MihomoRuleVerification?
@@ -55,39 +55,61 @@ extension MihomoOperation {
             }
             ruleVerification = try MihomoRuleVerification(original: original.ruleValues, intended: draft.document.ruleValues, runtime: rules)
         }
-        let before = try await call(.control, ["kernel", "status"])
-        var dispatched = false
+        return .init(beforeKernel: try await call(.control, ["kernel", "status"]), rules: ruleVerification)
+    }
+    func applyGroups(_ draft: MihomoGroupDraft, patch: MihomoJSON) async throws {
+        let verification = try await prepareGroupApply(draft, patch: patch)
+        _ = try await submitGroups(draft, patch: patch, verification: verification)
+    }
+    func submitGroups(_ draft: MihomoGroupDraft, patch: MihomoJSON, verification: MihomoGroupApplyVerification) async throws -> MihomoGroupDraft {
+        var acknowledged = false
         do {
-            dispatched = true
             let result = try await call(.control, ["profiles", draft.profileID, "editor"], method: "PUT", body: .object(["patch": patch]))
-            guard result["activeId"].text == draft.profileID else { throw MihomoFailure(message: "应用结果未确认。", outcomeUnknown: true) }
-            try await verifyKernel(command: "restart", before: before)
-            let saved = try await groupSnapshot()
-            guard saved.profileID == draft.profileID else { throw MihomoFailure(message: "当前配置已变化。", outcomeUnknown: true) }
-            for operation in patch["operations"].array ?? [] {
-                let key = operation["target"]["path"].array?.first?.text ?? ""
-                guard saved.document.data[key] == draft.document.data[key] else { throw MihomoFailure(message: "已保存配置回查不匹配。", outcomeUnknown: true) }
-            }
-            let runtime = try await call(.core, ["proxies"])["proxies"]
-            let original = try MihomoGroupEngine.document(draft.source)
-            guard original.names.filter({ !draft.document.names.contains($0) }).allSatisfy({ runtime[$0] == .null }) else {
-                throw MihomoFailure(message: "已删除分组仍在运行配置中。", outcomeUnknown: true)
-            }
-            guard draft.document.groups.allSatisfy({ group in
-                let actual = runtime[group["name"].text]
-                let type = ["select": "Selector", "url-test": "URLTest", "fallback": "Fallback", "load-balance": "LoadBalance"][group["type"].text]
-                return actual["all"].array != nil && (type == nil || actual["type"].text == type)
-            }) else { throw MihomoFailure(message: "运行分组回查不匹配。", outcomeUnknown: true) }
-            if let ruleVerification {
-                guard let rules = try await call(.core, ["rules"])["rules"].array, ruleVerification.matches(rules) else {
-                    throw MihomoFailure(message: "运行规则内容或顺序回查不匹配。", outcomeUnknown: true)
-                }
-            }
+            guard result["activeId"].text == draft.profileID else { throw MihomoFailure(message: "服务端未确认本次应用的配置。") }
+            acknowledged = true
+            return try await verifyAppliedGroups(draft, patch: patch, verification: verification)
         } catch {
-            if dispatched, !((error as? MihomoFailure)?.status.map { (400..<500).contains($0) } ?? false) {
-                throw MihomoFailure(message: "配置的最终应用结果未确认，草稿已保留。请核对远端状态，勿直接重复应用。", outcomeUnknown: true)
-            }
-            throw error
+            if !acknowledged, let status = (error as? MihomoFailure)?.status, (400..<500).contains(status) { throw error }
+            let reason = (error as? MihomoFailure)?.message ?? "保存或状态回查的网络请求未完成。"
+            throw MihomoFailure(message: (acknowledged ? "服务端已确认应用，但后续核对未通过：" : "保存与重启请求的最终结果未确认：")
+                + reason + " 草稿已保留，可重新核对；不会重复保存或重启。", outcomeUnknown: true)
         }
+    }
+    /// Read-only recovery after a response is lost or a post-apply check fails.
+    /// Reuses the original kernel/rule evidence instead of submitting the patch again.
+    func verifyAppliedGroups(_ draft: MihomoGroupDraft, patch: MihomoJSON, verification: MihomoGroupApplyVerification) async throws -> MihomoGroupDraft {
+        let saved: MihomoGroupDraft
+        do { saved = try await groupSnapshot() }
+        catch { throw MihomoFailure(message: "已保存配置读取失败：" + error.localizedDescription) }
+        guard saved.profileID == draft.profileID else { throw MihomoFailure(message: "当前基础配置已变化。") }
+        for operation in patch["operations"].array ?? [] {
+            let key = operation["target"]["path"].array?.first?.text ?? ""
+            guard saved.document.data[key] == draft.document.data[key] else { throw MihomoFailure(message: "已保存配置的「\(key)」与草稿不一致。") }
+        }
+        do { try await verifyKernel(command: "restart", before: verification.beforeKernel) }
+        catch { throw MihomoFailure(message: "保存内容一致，但内核重启或内核 API 可用状态尚未确认。") }
+        let runtime: MihomoJSON
+        do { runtime = try await call(.core, ["proxies"])["proxies"] }
+        catch { throw MihomoFailure(message: "运行分组读取失败：" + error.localizedDescription) }
+        let original = try MihomoGroupEngine.document(draft.source)
+        guard original.names.filter({ !draft.document.names.contains($0) }).allSatisfy({ runtime[$0] == .null }) else {
+            throw MihomoFailure(message: "已删除分组仍在运行配置中。")
+        }
+        for group in draft.document.groups {
+            let actual = runtime[group["name"].text]
+            let type = ["select": "Selector", "url-test": "URLTest", "fallback": "Fallback", "load-balance": "LoadBalance"][group["type"].text]
+            guard actual["all"].array != nil, type == nil || actual["type"].text == type else {
+                throw MihomoFailure(message: "运行分组「\(group["name"].text)」未找到或类型与草稿不一致。")
+            }
+        }
+        if let rules = verification.rules {
+            let runtimeRules: [MihomoJSON]?
+            do { runtimeRules = try await call(.core, ["rules"])["rules"].array }
+            catch { throw MihomoFailure(message: "运行规则读取失败：" + error.localizedDescription) }
+            guard let runtimeRules, rules.matches(runtimeRules) else {
+                throw MihomoFailure(message: "运行规则内容或顺序与草稿不一致。")
+            }
+        }
+        return saved
     }
 }

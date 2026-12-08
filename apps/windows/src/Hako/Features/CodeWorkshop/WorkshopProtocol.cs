@@ -45,15 +45,14 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
     private readonly bool ownsUsage;
     internal Func<string, JsonElement, CancellationToken, Task<object?>>? DirectCall { get; set; }
     internal CommandTasks? Commands { get; }
-    internal Task<WorkshopBuildQueue> ReadBuildQueueAsync(string project, string thread, string? excluded, CancellationToken token) =>
-        workshop.ReadBuildQueueAsync(project, thread, excluded, token);
     internal WorkshopDispatcher(string dataDirectory, bool commandsOnly = false, bool prewarmWorkers = false, CodexUsage? usage = null)
     {
         directory = dataDirectory;
         ownsUsage = usage is null;
         this.usage = usage ?? new CodexUsage(cachePath: System.IO.Path.Combine(directory, "codex-usage.json"));
         workshop = new CodeWorkshop(System.IO.Path.Combine(dataDirectory, "code-workshop"),
-            workerWarmCount: prewarmWorkers && !commandsOnly ? WorkshopWorkers.DefaultWarmCount : 0);
+            workerWarmCount: prewarmWorkers && !commandsOnly ? WorkshopWorkers.DefaultWarmCount : 0,
+            resumeAfterUpdate: prewarmWorkers && !commandsOnly);
         if (commandsOnly) Commands = new CommandTasks(dataDirectory, workshop);
     }
     public async ValueTask DisposeAsync()

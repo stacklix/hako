@@ -24,6 +24,7 @@ const marketCalendarsSQL = `CREATE TABLE market_trading_calendars (
 	updated_at TEXT NOT NULL,
 	updated_by TEXT NOT NULL,
 	revision INTEGER NOT NULL CHECK(revision>0),
+	` + investmentAuditColumnDefinitions + `,
 	PRIMARY KEY(market,year)
 ) WITHOUT ROWID`
 

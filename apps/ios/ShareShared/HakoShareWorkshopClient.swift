@@ -34,10 +34,7 @@ final class HakoShareWorkshopClient {
 
     init(route: HakoShareRoute) {
         self.route = route
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 120
-        session = URLSession(configuration: configuration, delegate: HakoShareNoRedirect(), delegateQueue: nil)
+        session = HTTPTransport.makeSession(requestTimeout: 30, resourceTimeout: 120, delegate: HakoShareNoRedirect())
     }
 
     func close() { socket?.cancel(with: .goingAway, reason: nil); socket = nil; session.invalidateAndCancel() }

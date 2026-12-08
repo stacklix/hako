@@ -79,6 +79,13 @@ struct RouterConnection: Codable, Equatable, Sendable {
         }
         return try result.normalized()
     }
+    func accessPresentation(route: RouterRoute?, publicConnection: HakoPublicConnection?) -> RouterAccessPresentation {
+        if route == .local || route == .frp || !usesPublicConnection {
+            return .init(address: localAddress ?? "", title: route.map { HakoPublicConnection.connectionLabel(name: $0.title, address: localAddress ?? "") })
+        }
+        return .init(address: publicConnection?.address ?? "",
+                     title: publicConnection?.displayLabel ?? "尚未选择公网入口")
+    }
     static let reservedHeaderNames: Set<String> = ["host", "content-length", "content-type", "accept", "referer", "connection", "transfer-encoding", "cookie", "x-proxy"]
     static func decodeStored(_ data: Data?) throws -> Self? {
         guard let data else { return nil }
@@ -135,6 +142,11 @@ struct RouterConnection: Codable, Equatable, Sendable {
         guard let value = url.url else { throw RouterFailure(message: "路由器访问地址无效。") }
         return value.absoluteString
     }
+}
+
+struct RouterAccessPresentation: Equatable {
+    let address: String
+    let title: String?
 }
 
 enum RouterRoute: String, Codable, CaseIterable, Sendable {

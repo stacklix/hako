@@ -136,8 +136,24 @@ run_group() {
       ;;
     global-proxy)
       # Test global proxy routing and traffic accounting
-      swiftc GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyTraffic.swift Tests/GlobalProxyTests.swift -o "$test_output/hako-global-proxy-tests"
+      swiftc GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyTraffic.swift Tests/GlobalProxyTests.swift -o "$test_output/hako-global-proxy-tests"
       "$test_output/hako-global-proxy-tests"
+      proxy_crypto_flags=()
+      if [[ "$(uname -s)" == Linux ]]; then
+        proxy_crypto_flags+=(-I Tests/ProxyProtocolSupport)
+        if [[ -n "${HAKO_PROXY_OPENSSL_ROOT:-}" ]]; then
+          proxy_crypto_flags+=(-Xcc "-I$HAKO_PROXY_OPENSSL_ROOT/usr/include" -Xcc "-I$HAKO_PROXY_OPENSSL_ROOT/usr/include/x86_64-linux-gnu" -L "$HAKO_PROXY_OPENSSL_ROOT/usr/lib/x86_64-linux-gnu")
+        fi
+      fi
+      swiftc "${proxy_crypto_flags[@]}" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift PacketTunnel/ProxyProtocolCrypto.swift PacketTunnel/ProxyProtocolWire.swift Tests/ProxyProtocolTests.swift -o "$test_output/hako-proxy-protocol-tests"
+      "$test_output/hako-proxy-protocol-tests"
+      if [[ "$(uname -s)" == Darwin || -n "${HAKO_IOS_SDK:-}" ]]; then
+        ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+        ios_resource_flags=()
+        if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+        swiftc -swift-version 5 -typecheck -application-extension -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyTraffic.swift GlobalProxyShared/ProxySharedStore.swift PacketTunnel/ProxyProtocolCrypto.swift PacketTunnel/ProxyProtocolWire.swift PacketTunnel/ProxyProtocolRelay.swift PacketTunnel/ProxyEndpointProbe.swift PacketTunnel/PacketTunnelProvider.swift Tests/Fixtures/ProxyPacketBridgeContract.swift
+        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyTraffic.swift GlobalProxyShared/ProxySharedStore.swift Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/HakoFormTextInput.swift Hako/Shared/UI/HakoUnderlineTabs.swift Hako/Shared/UI/SettingsSheet.swift Hako/Features/GlobalProxy/GlobalProxyStore.swift Hako/Features/GlobalProxy/GlobalProxySettingsView.swift Hako/Features/GlobalProxy/GlobalProxyBypassView.swift Hako/Features/GlobalProxy/GlobalProxyClientEditor.swift Hako/Features/GlobalProxy/GlobalProxyView.swift Hako/Features/GlobalProxy/GlobalProxyTrafficView.swift Tests/Fixtures/GlobalProxyHostContracts.swift
+      fi
       ;;
     assistant-format)
       # Test shared assistant reply formatting
@@ -505,6 +521,16 @@ run_group() {
       "$test_output/hako-notification-registry-tests"
       swiftc ShareShared/HakoHTTPUserAgent.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Tests/HakoLogTests.swift -o "$test_output/hako-log-tests"
       "$test_output/hako-log-tests"
+      if [[ "$(uname -s)" == "Darwin" || -n "${HAKO_IOS_SDK:-}" ]]; then
+        ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+        ios_resource_flags=()
+        if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+        swiftc -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/logs-ios-modules" \
+          Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/Logging/HakoDiagnosticStore.swift \
+          Hako/Shared/Infrastructure/HakoClipboard.swift Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift \
+          Hako/Shared/UI/HakoDeleteConfirmation.swift Hako/Shared/UI/SettingsSheet.swift \
+          Hako/Shared/Infrastructure/Logging/HakoLogsView.swift
+      fi
       ;;
     victoria-logs)
       # Test VictoriaLogs queries and connection policies
@@ -563,6 +589,25 @@ run_group() {
       # Test Mihomo group editing
       swiftc Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Tests/MihomoGroupTests.swift -o "$test_output/hako-mihomo-group-tests"
       "$test_output/hako-mihomo-group-tests"
+      swiftc Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoListenerModel.swift Hako/Features/Mihomo/MihomoListenerFileModel.swift Hako/Features/Mihomo/MihomoFileDifference.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/MihomoListenerTests.swift -o "$test_output/hako-mihomo-listener-tests"
+      "$test_output/hako-mihomo-listener-tests"
+      if [[ "$(uname -s)" == "Darwin" || -n "${HAKO_IOS_SDK:-}" ]]; then
+        ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+        ios_resource_flags=()
+        if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" "${ios_resource_flags[@]}" -module-cache-path "$test_output/ios-modules" \
+          Hako/Shared/Infrastructure/Tokens/HakoRouteTokenVault.swift \
+          Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoListenerModel.swift \
+          Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoTrafficModel.swift Hako/Features/Mihomo/MihomoNodePresentation.swift \
+          Hako/Features/Mihomo/MihomoTrendHistory.swift Hako/Features/Mihomo/MihomoStatisticsView.swift Hako/Shared/UI/HakoLabeledValue.swift \
+          Hako/Features/Mihomo/MihomoView.swift \
+          Hako/Features/Mihomo/MihomoConnectionsView.swift \
+          Hako/Features/Mihomo/MihomoGroupEngine.swift Hako/Features/Mihomo/MihomoGroupWorkspace.swift \
+          Hako/Features/Mihomo/MihomoStyle.swift Hako/Features/Mihomo/MihomoGroupViews.swift Hako/Features/Mihomo/MihomoRuleViews.swift \
+          Hako/Features/Mihomo/MihomoListenerViews.swift Hako/Features/Mihomo/MihomoListenerFileModel.swift Hako/Features/Mihomo/MihomoListenerFileWorkspace.swift Hako/Features/Mihomo/MihomoFileDifference.swift Hako/Features/Mihomo/MihomoFileComparisonView.swift Hako/Features/Mihomo/MihomoConfigurationView.swift \
+          Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/HakoFormTextInput.swift \
+          Hako/Shared/UI/HakoReorderRow.swift Hako/Shared/UI/SettingsSheet.swift Tests/Fixtures/MihomoUIHostContracts.swift
+      fi
       ;;
     mihomo-rules)
       # Test Mihomo rule editing and verification
@@ -571,13 +616,15 @@ run_group() {
       ;;
     mihomo-rule-api)
       # Test Mihomo rule API verification
-      swiftc ShareShared/HakoHTTPUserAgent.swift "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoRuleAPITests.swift -o "$test_output/hako-mihomo-rule-api-tests"
+      swiftc ShareShared/HakoHTTPUserAgent.swift "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Hako/Features/Mihomo/MihomoListenerModel.swift Hako/Features/Mihomo/MihomoListenerFileModel.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoRuleAPITests.swift -o "$test_output/hako-mihomo-rule-api-tests"
       "$test_output/hako-mihomo-rule-api-tests"
       ;;
     mihomo-group-api)
       # Test Mihomo group API verification
-      swiftc ShareShared/HakoHTTPUserAgent.swift "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoGroupAPITests.swift -o "$test_output/hako-mihomo-group-api-tests"
+      swiftc ShareShared/HakoHTTPUserAgent.swift "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Hako/Features/Mihomo/MihomoListenerModel.swift Hako/Features/Mihomo/MihomoListenerFileModel.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Tests/MihomoGroupAPITests.swift -o "$test_output/hako-mihomo-group-api-tests"
       "$test_output/hako-mihomo-group-api-tests"
+      swiftc ShareShared/HakoHTTPUserAgent.swift "${route_sources[@]}" "${route_storage_sources[@]}" Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/FRP/FRPHTTPLineAccess.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Features/Mihomo/MihomoProtocol.swift Hako/Features/Mihomo/MihomoClient.swift Hako/Features/Mihomo/MihomoActions.swift Hako/Features/Mihomo/MihomoGroupModel.swift Hako/Features/Mihomo/MihomoRuleModel.swift Hako/Features/Mihomo/MihomoRuleVerification.swift Hako/Features/Mihomo/MihomoGroupOperations.swift Hako/Features/Mihomo/MihomoListenerModel.swift Hako/Features/Mihomo/MihomoListenerFileModel.swift Tests/Fixtures/MihomoGroupEngineStub.swift Tests/Fixtures/ConnectionFRPStub.swift Hako/Features/Mihomo/MihomoListenerFile.swift Tests/MihomoListenerFileAPITests.swift -o "$test_output/hako-mihomo-listener-file-api-tests"
+      "$test_output/hako-mihomo-listener-file-api-tests"
       ;;
     mihomo)
       # Test Mihomo APIs and pinned connection policies

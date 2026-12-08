@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,73 +175,18 @@ func TestInvestmentAuditTimestampTransactionRollbackAndBusinessTimes(t *testing.
 	}
 }
 
-func makeInvestmentSchema10(t *testing.T, path string) {
-	t.Helper()
+func TestInvestmentAuditTimestampsReopenPreservesTimes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.sqlite")
 	db, err := openInvestmentDB(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	type times struct{ created, updated sql.NullString }
+	before := map[string]times{}
 	for _, table := range investmentAuditTables() {
 		insertAuditTestRow(t, db, table)
-		for _, suffix := range []string{"_audit_insert", "_audit_update"} {
-			if _, err := db.Exec("DROP TRIGGER " + table.name + suffix); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, column := range strings.Fields(investmentAuditColumns) {
-			if _, err := db.Exec("ALTER TABLE " + table.name + " DROP COLUMN " + column); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if _, err := db.Exec("PRAGMA user_version=10"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE market_daily_prices SET price='123.4567',revision=7,is_final=1;
-		UPDATE investment_events SET amount='12.34',created_at='2024-01-02',updated_at='2024-01-03';
-		UPDATE investment_daily_snapshots SET status='complete',computed_revision=105`); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestInvestmentAuditTimestampUpgradePreservesOldRowsAndDoesNotInventTimes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.sqlite")
-	makeInvestmentSchema10(t, path)
-	db, err := openInvestmentDB(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for _, table := range investmentAuditTables() {
 		c, u := auditTimes(t, db, table.name)
-		if c.Valid || u.Valid {
-			t.Fatal("upgrade fabricated historical times", table.name, c, u)
-		}
-	}
-	var price, businessCreated, businessUpdated, status string
-	var rowRevision, computedRevision int
-	if err := db.QueryRow("SELECT price,revision FROM market_daily_prices").Scan(&price, &rowRevision); err != nil || price != "123.4567" || rowRevision != 7 {
-		t.Fatal("upgrade changed an existing quote", price, rowRevision, err)
-	}
-	if err := db.QueryRow("SELECT created_at,updated_at FROM investment_events").Scan(&businessCreated, &businessUpdated); err != nil || businessCreated != "2024-01-02" || businessUpdated != "2024-01-03" {
-		t.Fatal("upgrade changed existing event times", businessCreated, businessUpdated, err)
-	}
-	if err := db.QueryRow("SELECT status,computed_revision FROM investment_daily_snapshots").Scan(&status, &computedRevision); err != nil || status != "complete" || computedRevision != 105 {
-		t.Fatal("upgrade changed an existing snapshot", status, computedRevision, err)
-	}
-	if _, err := db.Exec("UPDATE market_daily_prices SET price='100'"); err != nil {
-		t.Fatal(err)
-	}
-	c, u := auditTimes(t, db, "market_daily_prices")
-	if c.Valid || !u.Valid {
-		t.Fatal("old creation time must stay unknown, update must be recorded", c, u)
-	}
-	var generation, revision int
-	var dirty, through sql.NullString
-	if err := db.QueryRow("SELECT generation,revision,snapshot_dirty_from,snapshot_through FROM investment_books").Scan(&generation, &revision, &dirty, &through); err != nil ||
-		generation != 0 || revision != 0 || dirty.Valid || through.Valid {
-		t.Fatal("upgrade invalidated ledger or snapshots", generation, revision, dirty, through, err)
+		before[table.name] = times{c, u}
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -252,34 +196,21 @@ func TestInvestmentAuditTimestampUpgradePreservesOldRowsAndDoesNotInventTimes(t 
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ac, au := auditTimes(t, db, "market_daily_prices")
-	if ac != c || au != u {
-		t.Fatal("reopening changed audit times", ac, au)
-	}
-}
-
-func TestInvestmentAuditTimestampUpgradeRollsBackOnFailure(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.sqlite")
-	makeInvestmentSchema10(t, path)
-	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(path), "investment.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("DROP TABLE market_trading_calendars"); err != nil {
-		t.Fatal(err)
-	}
-	if opened, err := openInvestmentDB(path); err == nil {
-		opened.Close()
-		t.Fatal("incomplete schema was upgraded")
-	}
-	var version, auditColumns int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
-		t.Fatal(version, err)
-	}
-	for _, table := range investmentTables {
-		if err := db.QueryRow(fmt.Sprintf("SELECT count(*) FROM pragma_table_info('%s') WHERE name LIKE 'db_%%_at'", table.name)).Scan(&auditColumns); err != nil || auditColumns != 0 {
-			t.Fatal("failed migration left partial columns", table.name, auditColumns, err)
+	for _, table := range investmentAuditTables() {
+		c, u := auditTimes(t, db, table.name)
+		if before[table.name] != (times{c, u}) {
+			t.Fatal("reopening changed database times", table.name, c, u)
 		}
+	}
+	// Previously migrated rows may legitimately have unknown creation times.
+	if _, err := db.Exec("UPDATE market_daily_prices SET db_created_at=NULL,db_updated_at=NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE market_daily_prices SET price='100'"); err != nil {
+		t.Fatal(err)
+	}
+	c, u := auditTimes(t, db, "market_daily_prices")
+	if c.Valid || !u.Valid {
+		t.Fatal("update must record its own time and preserve unknown creation time", c, u)
 	}
 }

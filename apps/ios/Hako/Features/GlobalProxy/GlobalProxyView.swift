@@ -4,6 +4,7 @@ import Combine
 struct GlobalProxyView: View {
     @StateObject private var store = GlobalProxyStore.shared
     @State private var settings = false
+    @State private var bypass = false
     @State private var modeMenu = false
     @Environment(\.scenePhase) private var scenePhase
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -13,15 +14,15 @@ struct GlobalProxyView: View {
             VStack(alignment: .leading, spacing: 22) {
                 hero.zIndex(2)
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack { Text(store.connected ? "当前连接" : "连接入口"); Spacer(); Text("SOCKS5") }.font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    HStack { Text(store.connected ? "当前连接" : "连接入口"); Spacer(); Text(store.selectedClient == nil ? "未选择" : endpoint.protocolKind.title) }.font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 4)
                     VStack(spacing: 0) {
                         Button { settings = true } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "arrow.left.arrow.right").font(.title2).frame(width: 44, height: 44)
                                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(store.selectedScope.title + " Mihomo").font(.headline)
-                                    Text(store.configuration[store.selectedScope].host.isEmpty ? "尚未配置" : store.actualAddress)
+                                    Text(store.selectedClient?.name ?? "请选择\(store.selectedScope.title)客户端").font(.headline)
+                                    Text(store.selectedClient == nil ? "前往客户端列表添加或选择" : store.actualAddress)
                                         .font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                                         .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                                 }
@@ -39,12 +40,36 @@ struct GlobalProxyView: View {
                         Divider().padding(.horizontal, 18)
                         HStack {
                             Text("身份认证"); Spacer()
-                            Text(store.configuration[store.selectedScope].authentication ? "已启用" : "未启用").foregroundStyle(.secondary)
+                            Text(store.selectedClient == nil ? "未选择" : endpoint.authenticationEnabled ? "已启用" : "未启用").foregroundStyle(.secondary)
                         }.padding(18)
                     }.background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17))
+                    if endpoint.hasInsecurePassword(in: store.selectedScope) {
+                        Label("公网 SOCKS5 密码传输不安全，建议更换加密协议。", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(HakoStyle.adaptive(0x8b4e00, 0xffd293)).padding(.horizontal, 4)
+                    } else if endpoint.protocolKind == .trojan {
+                        Text("TLS 加密 · 服务器证书校验已开启").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    } else if endpoint.protocolKind == .shadowsocks {
+                        Text(endpoint.shadowsocks.cipher.rawValue + " · 加密传输").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    }
                     Text("已按 Hako 的可信 Wi-Fi 判断选择\(store.selectedScope.title)入口。")
                         .font(.footnote).foregroundStyle(.secondary).hiddenConditionally(store.configuration.mode != .automatic)
                 }
+                Button { settings = true } label: {
+                    HStack {
+                        Text("管理客户端"); Spacer()
+                        Text("内网 \(store.configuration.clients(in: .local).count) · 公网 \(store.configuration.clients(in: .publicServer).count)").foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                    }.font(.subheadline).padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 13))
+                }.buttonStyle(.plain)
+                Button { bypass = true } label: {
+                    HStack {
+                        Text("排除规则"); Spacer()
+                        Text("内置规则 · 自定义 \(store.bypass.rules.count) 条").foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                    }.font(.subheadline).padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 13))
+                }.buttonStyle(.plain)
                 Text("网络切换后自动重新连接，锁屏或切换应用后保持连接。\n首次连接需允许 Hako 添加 VPN 配置。")
                     .font(.footnote).foregroundStyle(.secondary).lineSpacing(5).padding(.horizontal, 4)
             }.padding(20)
@@ -59,6 +84,7 @@ struct GlobalProxyView: View {
             }
         }
         .sheet(isPresented: $settings) { GlobalProxySettingsView(store: store) }
+        .sheet(isPresented: $bypass) { GlobalProxyBypassView(store: store) }
         .task { await store.load(); store.synchronizeTrustedWiFi() }
         .onReceive(timer) { _ in if scenePhase == .active { store.refresh() } }
         .onChange(of: scenePhase) { _, value in if value == .active { store.refresh(); store.synchronizeTrustedWiFi() } }
@@ -70,6 +96,7 @@ struct GlobalProxyView: View {
     private var networkTitle: String {
         LocalNetworkService.shared.isLocal ? "可信 Wi-Fi · 内网" : "公网网络环境"
     }
+    private var endpoint: ProxyEndpoint { store.selectedClient?.endpoint ?? ProxyEndpoint() }
     private var hero: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center) {
@@ -106,7 +133,8 @@ struct GlobalProxyView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Button { modeMenu = false; Task { await store.toggle() } } label: { Text(store.active ? "断开连接" : "连接代理") }
-                .buttonStyle(HakoActionButtonStyle(primary: !store.active)).disabled(store.busy || store.status == .disconnecting)
+                .buttonStyle(HakoActionButtonStyle(primary: !store.active))
+                .disabled(store.busy || store.status == .disconnecting || (!store.active && store.selectedClient == nil))
             Divider()
             HStack(alignment: .top, spacing: 16) {
                 trafficColumn("↑ 上传", rate: store.connected ? store.traffic.samples.last?.upload ?? 0 : 0, count: store.traffic.session.bytes.upload)

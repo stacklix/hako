@@ -53,7 +53,7 @@ final class ProxyPacketBridge {
                 self.stopTimer?.cancel(); self.stopTimer = nil
                 if self.stopping { let reply = self.stopReply; self.stopReply = nil; reply?() }
                 else {
-                    let error = ProxyFailure("SOCKS5 转发内核已停止（\(code)）。")
+                    let error = ProxyFailure("代理转发内核已停止（\(code)）。")
                     if self.ready { self.failure?(error) } else { completion(error) }
                 }
             }

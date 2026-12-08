@@ -30,6 +30,7 @@ internal sealed class WorkshopJob
     public string? Message { get; set; }
     public long StartedAt { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     public bool Submitted { get; set; }
+    public bool UserStopped { get; set; }
     public string? RootId { get; set; }
     public string InputMessage { get; set; } = "";
     public bool IsCompaction { get; set; }
@@ -747,6 +748,7 @@ internal sealed partial class CodeWorkshop
             {
                 queued.State = "paused"; queued.Revision++; Persist(queued); AppendFollowup(queued);
             }
+            root.UserStopped = true; job.UserStopped = true; Persist(root); Persist(job);
             if (!job.Active || job.StopRequested) return Summary(job);
             job.StopRequested = true;
             job.WorkerWait.Cancel();

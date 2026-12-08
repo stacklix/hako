@@ -16,48 +16,72 @@ struct MihomoRuleManagementView: View {
     @State private var discard = false
     @State private var search = ""
     @State private var sorting = false
-    private var values: [String] { workspace.document.ruleValues }
-    private var indices: [Int] { values.indices.filter { search.isEmpty || values[$0].localizedCaseInsensitiveContains(search) } }
+    @State private var ruleIndex = MihomoRuleSearchIndex(values: [])
+    @State private var rows: [MihomoRuleListEntry] = []
+    @State private var indexedRules = MihomoJSON.null
+    @State private var indexRevision = UUID()
+    @State private var filteredRevision = UUID()
+    @State private var filtering = false
+    private var ruleSource: MihomoJSON { workspace.document.data["rules"] }
+    private struct SearchRequest: Equatable { let query: String; let revision: UUID }
     var body: some View {
         SettingsSheet(title: "管理规则", isBusy: workspace.working) {
             List {
+                let sourceCurrent = indexedRules == ruleSource && filteredRevision == indexRevision
+                let editable = workspace.editable && !workspace.working && sourceCurrent
+                let canSort = sorting && search.isEmpty && rows.count == ruleIndex.entries.count && editable
+                let lastRow = rows.last?.id
                 Section {
                     HStack {
                         Text(workspace.draft?.profileName ?? "尚未读取"); Spacer()
                         Text(workspace.changes.isEmpty ? "当前配置" : "有未应用草稿").font(.caption).foregroundStyle(.secondary)
                     }.mihomoSeparator()
+                    LabeledContent("保存方式", value: "托管配置修改").mihomoSeparator()
                     HakoFormTextInput(title: "搜索规则", placeholder: "匹配内容、类型或目标策略", text: $search).disabled(sorting)
                 }
                 if let error = workspace.error { Section { MihomoNotice(text: error, error: true) } }
+                if workspace.canRecheck {
+                    Section {
+                        Button("重新核对应用结果") { Task { await workspace.recheck(store) } }
+                            .buttonStyle(HakoActionButtonStyle(primary: false)).hakoFormRow()
+                    }
+                }
                 if let message = workspace.message { Section { MihomoNotice(text: message) } }
                 Section {
-                    ForEach(indices, id: \.self) { index in
-                        ruleRow(index)
-                            .moveDisabled(!sorting || MihomoRuleEntry.isMatch(values[index]))
+                    ForEach(rows) { row in
+                        ruleRow(row, enabled: editable, showsSeparator: row.id != lastRow)
+                            .moveDisabled(!canSort || row.isMatch)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if !MihomoRuleEntry.isMatch(values[index]) {
-                                    Button("删除", role: .destructive) { deleting = .init(index: index, raw: values[index]) }
-                                        .disabled(!workspace.editable || workspace.working)
+                                if !row.isMatch {
+                                    Button { deleting = .init(index: row.id, raw: row.raw) } label: { Label("删除", systemImage: "trash") }
+                                        .buttonStyle(.automatic).tint(.red).disabled(!editable)
                                 }
                             }
                     }.onMove { offsets, target in
+                        guard canSort else { return }
                         do { try workspace.moveRules(from: offsets, to: target) } catch { workspace.error = error.localizedDescription }
                     }
-                    if indices.isEmpty { Text(values.isEmpty ? "暂无规则，通过右上角加号新增。" : "没有匹配的规则").foregroundStyle(.secondary) }
+                    if rows.isEmpty {
+                        Text(!sourceCurrent || filtering ? "正在筛选规则…" : ruleIndex.entries.isEmpty ? "暂无规则，通过右上角加号新增。" : "没有匹配的规则")
+                            .foregroundStyle(.secondary)
+                    }
                 } header: {
                     HStack {
-                        Text("\(indices.count) / \(values.count) 条 · 从上到下匹配"); Spacer()
+                        Text("\(rows.count) / \(ruleIndex.entries.count) 条 · 从上到下匹配")
+                        if filtering || !sourceCurrent { ProgressView().controlSize(.mini) }
+                        Spacer()
                         Button(sorting ? "完成排序" : "排序") { search = ""; sorting.toggle() }.textCase(nil)
-                            .disabled(!workspace.editable || workspace.working)
+                            .disabled(!editable)
                     }
                 } footer: {
                     Text(sorting ? "拖动调整匹配顺序，兜底规则固定末尾。" : "点按编辑，左滑删除。规则集这里只编辑引用，不展开规则集内部条目。")
                 }
                 Section {
                     Button("重新读取远端配置") { Task { await workspace.load(store) } }.disabled(workspace.working)
-                    if !workspace.changes.isEmpty { Button("放弃配置草稿", role: .destructive) { discard = true }.disabled(workspace.working) }
+                    if workspace.canDiscard { Button("丢弃草稿", role: .destructive) { discard = true }.disabled(workspace.working) }
                 } footer: { Text("规则与分组共用当前配置草稿。保存草稿不影响运行配置；应用时统一检查完整配置、引用及覆盖层冲突。") }
             }
+            .transaction { $0.animation = nil }
             .environment(\.editMode, .constant(sorting ? .active : .inactive))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -77,9 +101,26 @@ struct MihomoRuleManagementView: View {
         .task {
             await workspace.load(store)
             if workspace.editable, let index = initialIndex {
-                if values.indices.contains(index), values[index] == initialRule { edit(index) }
-                else { workspace.error = "规则在打开前已变化，请从当前列表重新选择。" }
+                edit(index, expected: initialRule)
             }
+        }
+        .task(id: ruleSource) {
+            let source = ruleSource
+            let values = source.array?.map(\.text) ?? []
+            let result = await Task.detached(priority: .userInitiated) { MihomoRuleSearchIndex(values: values) }.value
+            guard !Task.isCancelled else { return }
+            ruleIndex = result; indexedRules = source; indexRevision = UUID()
+        }
+        .task(id: SearchRequest(query: search, revision: indexRevision)) {
+            filtering = true
+            let index = ruleIndex, query = search, revision = indexRevision
+            do {
+                if !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                let result = await Task.detached(priority: .userInitiated) { index.matching(query) }.value
+                try Task.checkCancellation()
+                rows = result; filteredRevision = revision; filtering = false
+            } catch is CancellationError { }
+            catch { filtering = false }
         }
         .sheet(item: $editing) { item in MihomoRuleEditor(workspace: workspace, initial: item.form) }
         .sheet(item: $readOnly) { item in
@@ -102,22 +143,25 @@ struct MihomoRuleManagementView: View {
             Button("放弃草稿", role: .destructive) { do { try workspace.discard() } catch { workspace.error = error.localizedDescription } }
         } message: { Text("撤销规则和分组的全部未应用变更，当前运行配置不受影响。") }
     }
-    private func ruleRow(_ index: Int) -> some View {
-        let raw = values[index]
-        return Button { edit(index) } label: {
+    private func ruleRow(_ row: MihomoRuleListEntry, enabled: Bool, showsSeparator: Bool) -> some View {
+        Button { edit(row.id, expected: row.raw) } label: {
             HStack(alignment: .top, spacing: 12) {
-                Text("\(index + 1)").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 18)
+                Text("\(row.id + 1)").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 18)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(MihomoRuleEntry.title(raw)).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(MihomoRuleEntry.detail(raw)).font(.caption).foregroundStyle(.secondary)
+                    Text(row.title).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(row.detail).font(.caption).foregroundStyle(.secondary)
                 }
-                if MihomoRuleEntry.isMatch(raw) { Text("兜底").font(.caption2).foregroundStyle(.secondary) }
+                if row.isMatch { Text("兜底").font(.caption2).foregroundStyle(.secondary) }
                 else if !sorting { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(!workspace.editable || workspace.working)
-            .hakoReorderRow(showsSeparator: index != indices.last)
+        }.buttonStyle(.plain).disabled(!enabled)
+            .hakoReorderRow(showsSeparator: showsSeparator)
     }
-    private func edit(_ index: Int) {
+    private func edit(_ index: Int, expected: String?) {
+        let values = workspace.document.ruleValues
+        guard values.indices.contains(index), expected == nil || values[index] == expected else {
+            workspace.error = "规则在打开前已变化，请从当前列表重新选择。"; return
+        }
         do { editing = .init(form: try MihomoRuleForm(rule: values[index], index: index)) }
         catch { readOnly = .init(raw: values[index], reason: error.localizedDescription) }
     }

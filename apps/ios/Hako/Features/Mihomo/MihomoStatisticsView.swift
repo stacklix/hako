@@ -5,21 +5,18 @@ enum MihomoStatisticsSection: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-struct MihomoTrafficSelection: Identifiable {
-    let kind: MihomoTrafficKind
-    let key: String
-    var id: String { kind.rawValue + ":" + key }
-}
-
 struct MihomoStatisticsView: View {
     @ObservedObject var store: MihomoStore
     @Binding var section: MihomoStatisticsSection
     @Binding var filter: MihomoConnectionFilter
-    let openDetail: (MihomoTrafficKind, String) -> Void
+    let openConnections: (MihomoConnectionFilter) -> Void
     var samplingActive = false
     @State private var scope = false
+    @State private var aliasSelection: MihomoDeviceAliasSelection?
     @State private var history = MihomoTrendHistory()
     @State private var paused = false
+    @State private var expandedDomainID: String?
+    @State private var expandedDeviceID: String?
     private var sampling: Bool { samplingActive && section == .trends && !paused }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -36,13 +33,19 @@ struct MihomoStatisticsView: View {
         }
         .onChange(of: section) { _, value in if value != .connections { filter = .init() } }
         .onChange(of: sampling) { _, _ in history.interrupt() }
-        .onChange(of: store.connection?.id) { _, _ in history = .init(); paused = false }
+        .onChange(of: store.connection?.id) { _, _ in
+            history = .init(); paused = false; expandedDomainID = nil; expandedDeviceID = nil
+        }
+        .onChange(of: filter.sourceIP) { _, _ in expandedDomainID = nil }
         .onChange(of: store.updated["connections"]) { _, time in
             guard sampling, let time, let snapshot = store.data["connections"] else { return }
             history.append(snapshot, at: time, uptime: ProcessInfo.processInfo.systemUptime)
         }
         .onChange(of: store.errors["connections"]) { _, error in if error != nil { history.interrupt() } }
         .onChange(of: store.errors["route"]) { _, error in if error != nil { history.interrupt() } }
+        .sheet(item: $aliasSelection) { selection in
+            MihomoDeviceAliasView(store: store, ip: selection.ip, connectionID: selection.connectionID)
+        }
         .sheet(isPresented: $scope) {
             SettingsSheet(title: "统计范围") {
                 VStack(alignment: .leading, spacing: 18) {
@@ -56,6 +59,9 @@ struct MihomoStatisticsView: View {
     private func summaries(_ kind: MihomoTrafficKind) -> some View {
         let connections = kind == .domains ? store.connections.filter { filter.sourceIP == nil || MihomoTraffic.sourceIP($0) == filter.sourceIP } : store.connections
         let values = MihomoTraffic.summaries(connections, kind: kind)
+        let grouped = Dictionary(grouping: connections, by: {
+            kind == .domains ? MihomoTraffic.domain($0).id : MihomoTraffic.sourceIP($0)
+        })
         let known = values.filter { !$0.id.isEmpty }.count
         return VStack(alignment: .leading, spacing: 14) {
             if kind == .domains { MihomoSourceFilter(store: store, selection: $filter.sourceIP).mihomoCard() }
@@ -67,8 +73,21 @@ struct MihomoStatisticsView: View {
             }
             LazyVStack(spacing: 0) {
                 ForEach(values) { value in
-                    MihomoTrafficSummaryRow(store: store, value: value, kind: kind) { openDetail(kind, value.id) }
-                        .padding(.vertical, 8)
+                    if kind == .domains {
+                        MihomoDomainSummaryRow(store: store, value: value,
+                            connections: grouped[value.id] ?? [], sourceIP: filter.sourceIP,
+                            expanded: expandedDomainID == value.id,
+                            toggle: { expandedDomainID = expandedDomainID == value.id ? nil : value.id },
+                            openConnections: openConnections)
+                            .padding(.vertical, 8)
+                    } else {
+                        MihomoDeviceSummaryRow(store: store, value: value,
+                            connections: grouped[value.id] ?? [], expanded: expandedDeviceID == value.id,
+                            toggle: { expandedDeviceID = expandedDeviceID == value.id ? nil : value.id },
+                            openConnections: openConnections) {
+                                aliasSelection = .init(ip: value.id, connectionID: store.connection?.id ?? "")
+                            }.padding(.vertical, 8)
+                    }
                     if value.id != values.last?.id { Divider() }
                 }
                 if values.isEmpty { Text("暂无活跃连接数据").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20) }
@@ -81,99 +100,108 @@ struct MihomoStatisticsView: View {
     }
 }
 
-private struct MihomoTrafficSummaryRow: View {
+private struct MihomoDomainSummaryRow: View {
     @ObservedObject var store: MihomoStore
     let value: MihomoTrafficSummary
-    let kind: MihomoTrafficKind
-    let action: () -> Void
+    let connections: [MihomoJSON]
+    let sourceIP: String?
+    let expanded: Bool
+    let toggle: () -> Void
+    let openConnections: (MihomoConnectionFilter) -> Void
+
     var body: some View {
-        MihomoMenuRow(title: kind == .devices ? store.deviceName(value.id) : value.title,
-            detail: details, action: action)
-    }
-    private var details: String {
-        let context = kind == .devices && store.deviceName(value.id) != value.id && !value.id.isEmpty ? value.id + " · " : ""
-        if kind == .domains { return "\(value.sourceIPs.count) 个来源 IP · \(value.count) 条连接 · \(MihomoFormat.bytes(value.total))" }
-        return context + "\(value.count) 条连接 · ↓ \(MihomoFormat.bytes(value.download)) / ↑ \(MihomoFormat.bytes(value.upload))"
+        VStack(alignment: .leading, spacing: 14) {
+            MihomoMenuRow(title: value.title,
+                detail: "\(value.sourceIPs.count) 个来源 IP · \(value.count) 条连接 · \(MihomoFormat.bytes(value.total))",
+                symbol: expanded ? "chevron.up" : "chevron.down") {
+                    toggle()
+                }
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+                .accessibilityHint(expanded ? "轻点收起域名流量详情" : "轻点展开域名流量详情")
+            if expanded {
+                VStack(alignment: .leading, spacing: 14) {
+                    LabeledContent("下载", value: MihomoFormat.bytes(value.download))
+                    LabeledContent("上传", value: MihomoFormat.bytes(value.upload))
+                    Divider()
+                    Text("来源 IP").font(.subheadline.weight(.medium))
+                    ForEach(MihomoTraffic.summaries(connections, kind: .devices)) { source in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(store.deviceName(source.id)).font(.subheadline).textSelection(.enabled)
+                            if !source.id.isEmpty && store.deviceName(source.id) != source.id {
+                                Text(source.id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                            Text("\(source.count) 条连接 · ↓ \(MihomoFormat.bytes(source.download)) / ↑ \(MihomoFormat.bytes(source.upload))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Button("查看对应连接") {
+                        openConnections(.init(sourceIP: sourceIP, domainID: value.id))
+                    }.buttonStyle(HakoActionButtonStyle(primary: false))
+                }.mihomoExpandedDetails()
+            }
+        }
     }
 }
 
-struct MihomoTrafficDetailView: View {
+private struct MihomoDeviceSummaryRow: View {
     @ObservedObject var store: MihomoStore
-    let selection: MihomoTrafficSelection
+    let value: MihomoTrafficSummary
+    let connections: [MihomoJSON]
+    let expanded: Bool
+    let toggle: () -> Void
     let openConnections: (MihomoConnectionFilter) -> Void
-    @State private var aliasEditor = false
-    @Environment(\.scenePhase) private var phase
-    private var filter: MihomoConnectionFilter {
-        selection.kind == .devices ? .init(sourceIP: selection.key) : .init(domainID: selection.key)
+    let editAlias: () -> Void
+
+    private var details: String {
+        let context = !value.id.isEmpty && store.deviceName(value.id) != value.id ? value.id + " · " : ""
+        return context + "\(value.count) 条连接 · ↓ \(MihomoFormat.bytes(value.download)) / ↑ \(MihomoFormat.bytes(value.upload))"
     }
-    private var connections: [MihomoJSON] { store.connections.filter { filter.matches($0) } }
-    private var summary: MihomoTrafficSummary? { MihomoTraffic.summaries(connections, kind: selection.kind).first }
-    private var title: String {
-        if selection.kind == .devices { return store.deviceName(selection.key) }
-        if let summary { return summary.title }
-        if selection.key.hasPrefix("host:") { return String(selection.key.dropFirst(5)) }
-        let ip = String(selection.key.dropFirst(3))
-        return ip.isEmpty ? "未提供目标" : "未识别域名 · " + ip
-    }
-    private struct RefreshKey: Equatable { let phase: ScenePhase; let editing: Bool; let revision: UUID }
+
     var body: some View {
-        SettingsSheet(title: selection.kind == .devices ? "设备详情" : "域名流量") {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(title).font(.headline).textSelection(.enabled)
-                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
-                        if selection.kind == .devices {
-                            Text("来源 IP · " + (selection.key.isEmpty ? "未提供" : selection.key)).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
-                        }
-                        LabeledContent("活跃连接", value: "\(connections.count)")
-                        LabeledContent("下载", value: MihomoFormat.bytes(summary?.download ?? 0))
-                        LabeledContent("上传", value: MihomoFormat.bytes(summary?.upload ?? 0))
-                        if connections.isEmpty { Text("已不在最新活跃连接快照中，历史总量未采集。").font(.footnote).foregroundStyle(.secondary) }
-                    }.mihomoCard()
-                    if selection.kind == .devices { deviceDetails } else { domainDetails }
-                    Button("查看对应连接") { openConnections(filter) }
-                        .buttonStyle(HakoActionButtonStyle()).disabled(connections.isEmpty)
-                    Text(MihomoTraffic.scope).font(.footnote).foregroundStyle(.secondary)
-                    MihomoErrorBanner(store: store, tab: .connections)
-                }.padding(20)
-            }.background(MihomoStyle.background)
-        }
-        .sheet(isPresented: $aliasEditor) {
-            MihomoDeviceAliasView(store: store, ip: selection.key, connectionID: store.connection?.id ?? "")
-        }
-        .task(id: RefreshKey(phase: phase, editing: aliasEditor, revision: store.revision)) {
-            guard phase == .active, !aliasEditor else { return }
-            while !Task.isCancelled {
-                await store.refresh(.connections)
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            }
-        }
-    }
-    private var deviceDetails: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("设备名称：当前接口未提供；备注仅存本机，不作为设备身份。").font(.footnote).foregroundStyle(.secondary)
-            Button("编辑本机备注") { aliasEditor = true }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(selection.key.isEmpty)
-            Text("当前访问目标").font(.headline)
-            ForEach(MihomoTraffic.summaries(connections, kind: .domains)) { value in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(value.title).font(.subheadline).textSelection(.enabled)
-                    Text("\(value.count) 条连接 · \(MihomoFormat.bytes(value.total))").font(.caption).foregroundStyle(.secondary)
-                }.mihomoCard()
+            MihomoMenuRow(title: store.deviceName(value.id), detail: details,
+                symbol: expanded ? "chevron.up" : "chevron.down") {
+                    toggle()
+                }
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+                .accessibilityHint(expanded ? "轻点收起设备流量详情" : "轻点展开设备流量详情")
+            if expanded {
+                VStack(alignment: .leading, spacing: 14) {
+                    LabeledContent("来源 IP", value: value.id.isEmpty ? "未提供" : value.id).textSelection(.enabled)
+                    LabeledContent("下载", value: MihomoFormat.bytes(value.download))
+                    LabeledContent("上传", value: MihomoFormat.bytes(value.upload))
+                    Button("编辑本机备注", action: editAlias)
+                        .buttonStyle(HakoActionButtonStyle(primary: false)).disabled(value.id.isEmpty)
+                    Divider()
+                    Text("当前访问目标").font(.subheadline.weight(.medium))
+                    ForEach(MihomoTraffic.summaries(connections, kind: .domains)) { target in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(target.title).font(.subheadline).textSelection(.enabled)
+                            Text("\(target.count) 条连接 · ↓ \(MihomoFormat.bytes(target.download)) / ↑ \(MihomoFormat.bytes(target.upload))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Button("查看对应连接") {
+                        openConnections(.init(sourceIP: value.id))
+                    }.buttonStyle(HakoActionButtonStyle(primary: false))
+                }.mihomoExpandedDetails()
             }
         }
     }
-    private var domainDetails: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("来源 IP").font(.headline)
-            ForEach(MihomoTraffic.summaries(connections, kind: .devices)) { value in
-                MihomoTrafficSummaryRow(store: store, value: value, kind: .devices) {
-                    var next = filter; next.sourceIP = value.id; openConnections(next)
-                }.mihomoCard()
-            }
-        }
+}
+
+private extension View {
+    func mihomoExpandedDetails() -> some View {
+        font(.subheadline).padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HakoStyle.adaptive(0xf1f1f5, 0x343438), in: RoundedRectangle(cornerRadius: 12))
     }
+}
+
+private struct MihomoDeviceAliasSelection: Identifiable {
+    let ip: String
+    let connectionID: String
+    var id: String { connectionID + ":" + ip }
 }
 
 private struct MihomoDeviceAliasView: View {

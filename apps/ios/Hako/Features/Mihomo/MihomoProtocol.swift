@@ -208,6 +208,16 @@ struct MihomoProfile: Identifiable, Equatable, Sendable {
 }
 
 enum MihomoFormat {
+    static func uptime(_ state: MihomoJSON, now: Date = .now) -> String? {
+        guard state["status"].text == "running", let start = state["startedAt"].number, start.isFinite, start > 0 else { return nil }
+        let elapsed = floor(now.timeIntervalSince1970 - start / 1000)
+        guard elapsed.isFinite, elapsed >= 0, elapsed < Double(Int.max) else { return nil }
+        let total = Int(elapsed), days = total / 86400, hours = total / 3600 % 24, minutes = total / 60 % 60, seconds = total % 60
+        if days > 0 { return "\(days) 天 \(hours) 小时 \(minutes) 分 \(seconds) 秒" }
+        if hours > 0 { return "\(hours) 小时 \(minutes) 分 \(seconds) 秒" }
+        if minutes > 0 { return "\(minutes) 分 \(seconds) 秒" }
+        return "\(seconds) 秒"
+    }
     static func bytes(_ n: Double) -> String {
         guard n.isFinite, n >= 0 else { return "—" }
         if n == 0 { return "0 B" }

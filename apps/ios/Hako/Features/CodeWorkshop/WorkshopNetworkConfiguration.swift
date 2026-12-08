@@ -72,7 +72,7 @@ enum WorkshopNetworkConfiguration {
             guard let publicConnection, let selectedURL = URL(string: publicConnection.address) else { throw HakoPublicConnectionError.missing }
             url = selectedURL; title = publicConnection.name
         }
-        return title + " · " + (url.host ?? "") + (url.port.map { ":\($0)" } ?? "")
+        return HakoPublicConnection.connectionLabel(name: title, address: url.absoluteString)
     }
     static func routeTokenMaterial(profiles: [WorkshopConnectionProfile], readToken: (String) throws -> String) -> Data {
         let ids = Set(profiles.filter(\.publicEnabled).compactMap { (try? $0.routeIdentity.validated())?.appID }).sorted()

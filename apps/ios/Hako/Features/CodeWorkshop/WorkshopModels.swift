@@ -951,6 +951,22 @@ struct WorkshopFollowupState: Codable, Identifiable, Equatable, Sendable {
     let imageIds: [String]
     var editable: Bool { state == "queued" || state == "paused" }
 
+    static func reconciling(_ statuses: [Self], with entries: [WorkshopEntry]) -> [Self] {
+        let pending: Set<String> = ["pending", "queued", "paused", "steering", "unknown"]
+        let consumed: Set<String> = ["starting", "running", "waiting", "finishing", "sent", "completed", "steered"]
+        return statuses.map { status in
+            guard pending.contains(status.state) else { return status }
+            let messages = entries.filter { $0.id == status.id && $0.role == "user" }
+            let state: String
+            if messages.contains(where: { $0.kind != "followup" }) { state = "sent" }
+            else if let receipt = messages.first(where: { consumed.contains($0.state) }) { state = receipt.state }
+            else { return status }
+            // A matching native item or accepted receipt is stronger than a
+            // waiting summary. Keep its revision and attachment identities.
+            return Self(id: status.id, state: state, revision: status.revision, imageIds: status.imageIds)
+        }
+    }
+
     static func merging(_ updates: [Self], into current: [Self]) -> [Self] {
         var result = current
         for update in updates {

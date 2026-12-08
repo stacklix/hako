@@ -1,5 +1,5 @@
 // YAML syntax only. Native Swift owns group editing and all network operations.
-import { parseDocument } from 'yaml';
+import { parseDocument, stringify } from 'yaml';
 
 function canonical(v) {
   if (v === undefined) return 'undefined';
@@ -22,7 +22,16 @@ function parse(text) {
 }
 export function dispatch(input) {
   try {
-    const args=JSON.parse(input),before=parse(args.source);
+    const args=JSON.parse(input);
+    if(args.command==='section') {
+      const source=args.source.trim()?args.source:'{}';
+      parse(source);
+      if(!['listeners'].includes(args.key)||!Array.isArray(args.value)) throw Error('invalid-section');
+      const doc=parseDocument(source,{uniqueKeys:true});doc.set(args.key,JSON.parse(canonical(args.value)));
+      return JSON.stringify({ok:true,source:doc.toString()});
+    }
+    if(args.command==='format') return JSON.stringify({ok:true,source:stringify(JSON.parse(canonical(args.data)),{lineWidth:0})});
+    const before=parse(args.source);
     if(args.command==='parse') return JSON.stringify({ok:true,data:before,revision:hash(before)});
     if(args.command!=='patch') throw Error('invalid-command');
     const after=args.data;

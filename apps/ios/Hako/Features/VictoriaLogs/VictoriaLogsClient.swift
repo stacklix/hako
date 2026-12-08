@@ -47,6 +47,9 @@ struct VLogsOperation: Sendable {
     let session: URLSession
     let route: FRPHTTPRoute?
     let routeTitle: String
+    var displayRouteTitle: String {
+        publicAuthentication ? HakoPublicConnection.connectionLabel(name: routeTitle, address: endpoint.address) : routeTitle
+    }
     var publicAuthentication = false
     var secrets: [String] { [username, password, token] + endpoint.headers.map(\.value) }
     private func diagnosticContext(_ request: URLRequest) -> String {

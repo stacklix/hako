@@ -29,8 +29,15 @@ struct MihomoGroupManagementView: View {
                         Text(workspace.changes.isEmpty ? "已应用" : "待应用 \(workspace.changes.count) 项")
                             .font(.caption).foregroundStyle(.secondary)
                     }.mihomoSeparator()
-                } footer: { Text("分组修改保存在当前配置的覆盖层中，订阅更新后继续保留。保存草稿不会改变运行配置。") }
+                    LabeledContent("保存方式", value: "托管配置修改").mihomoSeparator()
+                } footer: { Text("规则与分组共用配置草稿。远程订阅的修改保存为托管差异补丁，应用前检查冲突并校验完整配置。") }
                 if let error = workspace.error { Section { MihomoNotice(text: error, error: true) } }
+                if workspace.canRecheck {
+                    Section {
+                        Button("重新核对应用结果") { Task { await workspace.recheck(store) } }
+                            .buttonStyle(HakoActionButtonStyle(primary: false)).hakoFormRow()
+                    }
+                }
                 if let message = workspace.message { Section { MihomoNotice(text: message) } }
                 Section("策略组 · \(workspace.document.groups.count)") {
                     ForEach(workspace.document.groups, id: \.groupName) { group in
@@ -49,14 +56,15 @@ struct MihomoGroupManagementView: View {
                             }
                         }.mihomoSeparator().disabled(!workspace.editable || workspace.working)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button("删除", role: .destructive) { deleting = .init(id: group.groupName) }
+                                Button { deleting = .init(id: group.groupName) } label: { Label("删除", systemImage: "trash") }
+                                    .buttonStyle(.automatic).tint(.red)
                                     .disabled(!workspace.editable || workspace.working)
                             }
                     }
                 }
                 Section {
                     Button("重新读取远端配置") { Task { await workspace.load(store) } }.disabled(workspace.working)
-                    if !workspace.changes.isEmpty { Button("丢弃草稿", role: .destructive) { discard = true }.disabled(workspace.working) }
+                    if workspace.canDiscard { Button("丢弃草稿", role: .destructive) { discard = true }.disabled(workspace.working) }
                 } footer: { Text("编辑已有分组会保留未修改字段。删除或重命名时，同时检查规则、其他分组和出站引用。") }
             }
             .toolbar {
@@ -318,16 +326,24 @@ struct MihomoGroupReview: View {
                 Section(workspace.draft?.profileName ?? "当前配置") {
                     ForEach(Array(workspace.changes.enumerated()), id: \.offset) { _, text in Text(text).mihomoSeparator() }
                 }
+                if let after = workspace.previewSource, let draft = workspace.draft {
+                    MihomoFileComparisonView(name: "规则与分组 · 编辑配置", before: draft.source, after: after)
+                }
                 Section {
-                    Text("服务端合成预览已通过。确认后执行内核校验、保存覆盖层并重启，再回查配置、运行分组及本次变更的规则顺序。现有连接可能短暂中断。")
+                    Text("服务端配置预览已通过。确认后校验完整配置，保存托管修改并重启内核，再回查分组和规则顺序。现有连接可能短暂中断。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let error = workspace.error { Section { MihomoNotice(text: error, error: true) } }
             }.safeAreaInset(edge: .bottom) {
                 HStack(spacing: 12) {
                     Button("继续编辑") { dismiss() }.buttonStyle(HakoActionButtonStyle(primary: false))
-                    Button("确认应用") { Task { await workspace.apply(store); if workspace.changes.isEmpty { dismiss() } } }
-                        .buttonStyle(HakoActionButtonStyle()).disabled(!workspace.previewReady || !workspace.canApply)
+                    if workspace.canRecheck {
+                        Button("重新核对") { Task { await workspace.recheck(store); if workspace.changes.isEmpty { dismiss() } } }
+                            .buttonStyle(HakoActionButtonStyle())
+                    } else {
+                        Button("确认应用") { Task { await workspace.apply(store); if workspace.changes.isEmpty { dismiss() } } }
+                            .buttonStyle(HakoActionButtonStyle()).disabled(!workspace.previewReady || !workspace.canApply)
+                    }
                 }.disabled(workspace.working).padding(20).background(MihomoStyle.background)
             }
         }

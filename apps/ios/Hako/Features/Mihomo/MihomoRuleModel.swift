@@ -149,6 +149,36 @@ enum MihomoRuleEntry {
     }
 }
 
+struct MihomoRuleListEntry: Identifiable, Equatable, Sendable {
+    let id: Int
+    let raw: String
+    let title: String
+    let detail: String
+    let isMatch: Bool
+    let searchText: String
+}
+
+/// Parse each rule once per document change, never once per row per keystroke.
+struct MihomoRuleSearchIndex: Sendable {
+    let entries: [MihomoRuleListEntry]
+    init(values: [String]) {
+        let locale = Locale.current
+        entries = values.enumerated().map { index, raw in
+            let parts = MihomoGroupDocument.ruleFields(raw)
+            let match = parts.first?.uppercased() == "MATCH"
+            let title = match ? "未匹配流量" : parts.count > 1 ? parts[1] : raw
+            let policy = MihomoGroupDocument.policyIndex(parts).map { parts[$0] } ?? "子规则"
+            let detail = (parts.first ?? "未知类型") + " → " + policy
+            return .init(id: index, raw: raw, title: title, detail: detail, isMatch: match,
+                         searchText: (raw + "\n" + title + "\n" + detail).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale))
+        }
+    }
+    func matching(_ query: String) -> [MihomoRuleListEntry] {
+        let text = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        return text.isEmpty ? entries : entries.filter { $0.searchText.contains(text) }
+    }
+}
+
 extension MihomoGroupDocument {
     var ruleValues: [String] { data["rules"].array?.map(\.text) ?? [] }
     var ruleTargets: [String] { Array(Set(Array(Self.builtins) + names + nodes.map { $0["name"].text })).sorted() }

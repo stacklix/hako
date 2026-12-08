@@ -17,11 +17,17 @@ enum ProxySharedStore {
         return directory.appendingPathComponent(name)
     }
     static func loadConfiguration() throws -> ProxyConfiguration {
-        let path = try url("configuration.json")
+        let path = try url("configuration-v2.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return ProxyConfiguration() }
-        return try JSONDecoder().decode(ProxyConfiguration.self, from: Data(contentsOf: path))
+        return try JSONDecoder().decode(ProxyConfiguration.self, from: Data(contentsOf: path)).validated()
     }
-    static func saveConfiguration(_ value: ProxyConfiguration) throws { try write(value, name: "configuration.json") }
+    static func saveConfiguration(_ value: ProxyConfiguration) throws { try write(value, name: "configuration-v2.json") }
+    static func loadBypass() throws -> ProxyBypassConfiguration {
+        let path = try url("bypass-rules.json")
+        guard FileManager.default.fileExists(atPath: path.path) else { return .init() }
+        return try JSONDecoder().decode(ProxyBypassConfiguration.self, from: Data(contentsOf: path)).validated()
+    }
+    static func saveBypass(_ value: ProxyBypassConfiguration) throws { try write(value.validated(), name: "bypass-rules.json") }
     static func loadTraffic() throws -> ProxyTrafficLedger {
         let path = try url("traffic.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return ProxyTrafficLedger() }

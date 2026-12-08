@@ -61,7 +61,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
 
     public CodeWorkshop(string storage, string? root = null, string? codexHome = null,
         Func<CancellationToken, Task<CodexAppServer>>? startServer = null, Func<string, CodexWriterState>? readWriter = null,
-        int workerLimit = WorkshopWorkers.DefaultLimit, TimeSpan? workerIdleTimeout = null, int workerWarmCount = 0)
+        int workerLimit = WorkshopWorkers.DefaultLimit, TimeSpan? workerIdleTimeout = null, int workerWarmCount = 0, bool resumeAfterUpdate = false)
     {
         this.startServer = startServer ?? (token => CodexAppServer.StartAsync(token));
         this.storage = Path.GetFullPath(storage);
@@ -72,6 +72,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
         this.readWriter = readWriter ?? (thread => CodexWriterLock.Read(home, thread));
         workers = new(this.startServer, workerLimit, workerIdleTimeout, warmCount: workerWarmCount,
             log: (method, elapsed, outcome) => queryLog.Write(method, 0, elapsed, outcome));
+        if (resumeAfterUpdate) updateResumeWorker = Task.Run(ResumeAfterUpdateLoopAsync);
     }
 
     private void RecoverJobs()
@@ -727,6 +728,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await stopping.CancelAsync();
+        await updateResumeWorker;
         if (takeovers is not null) await takeovers.DrainAsync();
         Task[] running;
         lock (gate) running = jobs.Values.Select(job => job.Worker)

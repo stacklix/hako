@@ -1,5 +1,10 @@
 import Foundation
 
+struct MihomoGroupApplyVerification: Sendable {
+    let beforeKernel: MihomoJSON
+    let rules: MihomoRuleVerification?
+}
+
 /// /rules reports compiled rule names/payloads rather than YAML expressions.
 /// Reuse the verified pre-write runtime representation for retained predicates;
 /// derive new simple predicates, then verify the full ordered runtime snapshot.

@@ -44,6 +44,12 @@ private struct HakoFormInputFocusRegion: UIViewRepresentable {
     func updateUIView(_ view: HakoFormInputFocusRegionView, context: Context) { view.editable = enabled }
 }
 
+extension View {
+    func hakoFormInputFocusRegion(enabled: Bool) -> some View {
+        background { HakoFormInputFocusRegion(enabled: enabled) }
+    }
+}
+
 private final class HakoFormInputFocusRegionView: UIView {
     static let regions = NSHashTable<HakoFormInputFocusRegionView>.weakObjects()
     var editable = true

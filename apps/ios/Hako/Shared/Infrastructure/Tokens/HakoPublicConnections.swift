@@ -5,6 +5,14 @@ struct HakoPublicConnection: Codable, Equatable, Identifiable, Sendable {
     var name = ""
     var address = ""
 
+    var displayLabel: String { Self.connectionLabel(name: name, address: address) }
+    static func connectionLabel(name: String, address: String) -> String {
+        guard let url = URL(string: address), let host = url.host, !host.isEmpty else { return name }
+        let authority = (host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host)
+            + (url.port.map { ":\($0)" } ?? "")
+        return name + " · " + authority
+    }
+
     func normalized() throws -> Self {
         var value = self
         value.name = name.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -156,10 +156,10 @@ internal sealed partial class CodeWorkshop
                     Group(root).Any(value => value.State is "unknown" or "steering"))
                     throw new WorkshopException("codex_busy", "请先核对已有任务的状态。");
                 var previousWorker = job.Worker;
-                root.StopRequested = false; Persist(root);
+                root.StopRequested = false; root.UserStopped = false; Persist(root);
                 job.Commands[requestId] = identity; job.Revision++; job.State = "starting";
                 job.StartedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(); job.FinishedAt = 0;
-                job.ThreadId = root.ThreadId; job.StopRequested = false; job.Submitted = false;
+                job.ThreadId = root.ThreadId; job.StopRequested = false; job.UserStopped = false; job.Submitted = false;
                 job.Outcome = "completed";
                 job.Completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 Persist(job); AppendFollowup(job);

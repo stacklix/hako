@@ -140,15 +140,12 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")
 	if err == nil {
-		err = upgradeInvestmentTimestamps(db)
-	}
-	if err == nil {
 		err = dbschema.InitializeVersion(db, investmentSchemaVersion, func(tx *sql.Tx) error {
 			if _, err := tx.Exec(`CREATE TABLE investment_books (
 				owner_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '我的投资',
 				timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai', generation INTEGER NOT NULL DEFAULT 0,
-				revision INTEGER NOT NULL DEFAULT 0, snapshot_dirty_from TEXT, snapshot_through TEXT
-			)`); err != nil {
+				revision INTEGER NOT NULL DEFAULT 0, snapshot_dirty_from TEXT, snapshot_through TEXT,
+				` + investmentAuditColumnDefinitions + `)`); err != nil {
 				return err
 			}
 			for _, table := range investmentTables {
@@ -170,7 +167,7 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 					}
 					definitions = append(definitions, definition)
 				}
-				definitions = append(definitions, "PRIMARY KEY("+strings.Join(table.storageKeys(), ",")+")")
+				definitions = append(definitions, investmentAuditColumnDefinitions, "PRIMARY KEY("+strings.Join(table.storageKeys(), ",")+")")
 				if _, err := tx.Exec("CREATE TABLE " + table.name + " (" + strings.Join(definitions, ",") + ") WITHOUT ROWID"); err != nil {
 					return err
 				}
@@ -185,7 +182,7 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 			if _, err = tx.Exec(marketCalendarsSQL); err != nil {
 				return err
 			}
-			return addInvestmentAuditTimestamps(tx)
+			return createInvestmentAuditTriggers(tx)
 		})
 	}
 	if err != nil {

@@ -65,15 +65,29 @@ struct HakoShareInboxTests {
     }
 
     private static func testConnectionFailures() {
-        let route = HakoShareRoute(id: "computer:public", name: "N100 · 外网", baseURL: URL(string: "https://example.com")!,
+        let route = HakoShareRoute(id: "computer:public", name: "N100 · 外网", baseURL: URL(string: "https://example.com:8443")!,
             headers: ["X-App-Token": "do-not-expose"], computerID: "computer", local: false)
         let tls = NSError(domain: NSURLErrorDomain, code: URLError.secureConnectionFailed.rawValue, userInfo: [
             NSLocalizedDescriptionKey: "https://example.com/?token=do-not-expose",
-            NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: -9807)
+            NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: -9807),
+            "_kCFStreamErrorDomainKey": 3, "_kCFStreamErrorCodeKey": -9807
         ])
         let message = HakoShareConnectionFailure.message(tls, route: route)
         precondition(message.contains("TLS") && message.contains("NSURLErrorDomain -1200") && message.contains("-9807"))
+        precondition(message.contains("example.com:8443") && message.contains("CFStream 3/-9807"),
+                     "A share failure must identify its actual endpoint and numeric TLS diagnostics")
         precondition(!message.contains("do-not-expose") && !message.contains("https://"), "Network diagnostics must not echo authenticated URLs")
+        let changedRoute = HakoShareRoute(id: route.id, name: route.name,
+            baseURL: URL(string: "https://another.example.net:9443")!, headers: route.headers,
+            computerID: route.computerID, local: false)
+        let changedMessage = HakoShareConnectionFailure.message(tls, route: changedRoute)
+        precondition(changedMessage.contains("another.example.net:9443") && !changedMessage.contains("example.com"),
+                     "Changing the configured endpoint must update the failure hint even when the route ID is unchanged")
+        let untrustedFields = NSError(domain: NSURLErrorDomain, code: URLError.secureConnectionFailed.rawValue, userInfo: [
+            "_kCFStreamErrorDomainKey": "do-not-expose", "_kCFStreamErrorCodeKey": "do-not-expose"
+        ])
+        precondition(!HakoShareConnectionFailure.message(untrustedFields, route: route).contains("do-not-expose"),
+                     "Only numeric CFStream metadata may be displayed")
         let cert = HakoShareConnectionFailure.message(URLError(.serverCertificateUntrusted), route: route)
         precondition(cert.contains("证书") && cert.contains("信任链"))
         let auth = HakoShareConnectionFailure.message(tls, route: route, status: 401)

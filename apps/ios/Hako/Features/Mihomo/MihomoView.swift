@@ -1,5 +1,19 @@
 import SwiftUI
 
+extension View {
+    func mihomoRestartConfirmation(store: MihomoStore, isPresented: Binding<Bool>, tab: MihomoTab) -> some View {
+        alert("重启内核", isPresented: isPresented) {
+            Button("取消", role: .cancel) { }
+            Button("重启内核", role: .destructive) {
+                guard !store.busy else { return }
+                Task { _ = await store.perform(.kernel("restart"), tab: tab) }
+            }.disabled(store.busy)
+        } message: {
+            Text("此操作影响远端内核，代理连接可能中断。")
+        }
+    }
+}
+
 struct MihomoActionSheet: View {
     @ObservedObject var store: MihomoStore
     let action: MihomoAction

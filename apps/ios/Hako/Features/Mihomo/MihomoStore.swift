@@ -25,12 +25,12 @@ import Combine
         publicConnectionChanges = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.revision = UUID(); self.refreshID = nil; self.loading = false
+                self.revision = UUID(); self.refreshState.invalidate(); self.loading = false
             }
         }
     }
     private var resetPreferencesLoaded = false
-    private var refreshID: UUID?
+    private var refreshState = MihomoRefreshState()
     private var messageDismissal: Task<Void, Never>?
     private func clearMessage() {
         messageDismissal?.cancel()
@@ -73,7 +73,7 @@ import Combine
     }
     func withGroupAccess<T>(_ action: (MihomoOperation) async throws -> T) async throws -> T {
         guard !busy else { throw MihomoFailure(message: "请等待当前操作完成。") }
-        revision = UUID(); refreshID = nil; loading = false; busy = true; clearMessage()
+        revision = UUID(); refreshState.invalidate(); loading = false; busy = true; clearMessage()
         defer { busy = false }
         return try await action(try await operation())
     }
@@ -136,7 +136,7 @@ import Combine
         guard !busy else { throw MihomoFailure(message: "请等待当前操作完成。") }
         try MihomoCredentials.save(next)
         configuration = next
-        if reset { revision = UUID(); refreshID = nil; loading = false; data = [:]; errors = [:]; updated = [:]; routeTitle = "尚未连接"; clearMessage(); operationError = nil }
+        if reset { revision = UUID(); refreshState.invalidate(); loading = false; data = [:]; errors = [:]; updated = [:]; routeTitle = "尚未连接"; clearMessage(); operationError = nil }
     }
     func save(_ value: MihomoConnection) throws {
         let value = try value.normalized()
@@ -173,13 +173,13 @@ import Combine
         do { try persist(next, reset: false) } catch { operationError = error.localizedDescription }
     }
     func refresh(_ tab: MihomoTab) async {
-        guard !loading, !busy, connection != nil else { return }
-        let generation = revision, token = UUID(); refreshID = token; loading = true
-        defer { if refreshID == token { loading = false; refreshID = nil } }
+        guard !busy, connection != nil, !Task.isCancelled else { return }
+        let generation = revision, token = refreshState.begin(); loading = true
+        defer { if refreshState.finish(token) { loading = false } }
         do {
             let operation = try await operation()
-            guard revision == generation else { return }
-            routeTitle = operation.routeTitle
+            guard revision == generation, refreshState.owns(token) else { return }
+            routeTitle = operation.displayRouteTitle
             let resources: [(String, MihomoOperation.API, [String])]
             switch tab {
             case .overview: resources = [("version", .core, ["version"]), ("configs", .core, ["configs"]), ("connections", .core, ["connections"]), ("proxies", .core, ["proxies"]), ("rules", .core, ["rules"]), ("profiles", .control, ["profiles"]), ("kernel", .control, ["kernel", "status"])]
@@ -193,21 +193,24 @@ import Combine
                 do {
                     let value = try await operation.call(api, path)
                     try Task.checkCancellation()
-                    guard revision == generation else { return }
+                    guard revision == generation, refreshState.owns(token) else { return }
                     if key == "profiles", value.array == nil { throw MihomoFailure(message: "配置列表格式错误。") }
                     if key == "connections", MihomoTrendHistory.connections(value) == nil { throw MihomoFailure(message: "连接列表格式错误。") }
                     if key == "rules", value["rules"].array == nil { throw MihomoFailure(message: "规则响应格式错误。") }
                     data[key] = value; errors[key] = nil; updated[key] = .now
                 } catch is CancellationError { return }
-                catch { if revision == generation { errors[key] = error.localizedDescription } }
+                catch {
+                    guard revision == generation, refreshState.owns(token) else { return }
+                    errors[key] = error.localizedDescription
+                }
             }
-            errors["route"] = nil
+            if revision == generation, refreshState.owns(token) { errors["route"] = nil }
         } catch is CancellationError { }
-        catch { if revision == generation { errors["route"] = error.localizedDescription } }
+        catch { if revision == generation, refreshState.owns(token) { errors["route"] = error.localizedDescription } }
     }
     func perform(_ action: MihomoAction, tab: MihomoTab) async -> Bool {
         guard !busy else { return false }
-        revision = UUID(); refreshID = nil; loading = false
+        revision = UUID(); refreshState.invalidate(); loading = false
         busy = true; clearMessage(); operationError = nil
         let generation = revision
         var succeeded = false

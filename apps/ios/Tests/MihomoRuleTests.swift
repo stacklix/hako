@@ -5,6 +5,16 @@ import Foundation
     static func fails(_ action: () throws -> Void) { do { try action(); preconditionFailure("Expected rejection") } catch { } }
     static func runtime(_ type: String, _ payload: String, _ target: String) -> MihomoJSON { .fields(["type": type, "payload": payload, "proxy": target]) }
     static func main() throws {
+        let searchable = (0..<10000).map { "DOMAIN,node-\($0).example,\($0.isMultiple(of: 2) ? "Proxy" : "DIRECT")" } + ["MATCH,DIRECT"]
+        let index = MihomoRuleSearchIndex(values: searchable)
+        precondition(index.entries.count == 10001 && index.matching("").count == 10001)
+        precondition(index.matching("NODE-9999.EXAMPLE").map(\.id) == [9999])
+        precondition(index.matching("direct").count == 5001)
+        precondition(index.matching("不存在的规则").isEmpty)
+        precondition(index.entries.last?.isMatch == true && index.entries.last?.title == "未匹配流量")
+        let duplicateIndex = MihomoRuleSearchIndex(values: ["DOMAIN,相同.example,Proxy", "DOMAIN,相同.example,Proxy"])
+        precondition(duplicateIndex.matching("相同").map(\.id) == [0, 1])
+        precondition(duplicateIndex.entries[0].detail == "DOMAIN → Proxy")
         let data = try decode(#"{"proxies":[{"name":"node","type":"ss","password":"fixture-preserved"}],"proxy-groups":[{"name":"Proxy","type":"select","proxies":["DIRECT"]}],"rule-providers":{"direct":{"type":"file","path":"fixture.yaml"}},"rules":["DOMAIN,keep.example,DIRECT","AND,((DOMAIN,a.example),(NETWORK,tcp)),Proxy,no-resolve","MATCH,Proxy"],"unknown":{"keep":true}}"#)
         var doc = MihomoGroupDocument(data: data)
         var form = MihomoRuleForm(document: doc); form.payload = "new.example"; form.position = 0

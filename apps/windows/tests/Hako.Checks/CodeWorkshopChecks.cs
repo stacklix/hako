@@ -47,7 +47,6 @@ internal static class CodeWorkshopChecks
 
     public static async Task RunAsync()
     {
-        await WorkshopBuildChecks.RunAsync();
         await RunArtifactPagingAsync(streaming: true);
         await WorkshopWorktreeChecks.RunAsync();
         WorkshopTaskProgressChecks.Run();
@@ -192,6 +191,8 @@ internal static class CodeWorkshopChecks
         var storage = Path.Combine(directory, "state");
         try
         {
+            await WorkshopUpdateResumeChecks.RunAsync(directory, code, project, FixtureThread,
+                token => Start(token, scenario: "update-resume"), token => Start(token, scenario: "recovery-older"));
             await WorkshopAccessChecks.RunAsync(directory, code, FixtureThread, token => Start(token), token => Start(token, scenario: "slow-turn"));
             await WorkshopAccessChecks.CheckAcquisitionAsync(directory, code, project, FixtureThread,
                 token => Start(token, scenario: "writer-acquisition"));
@@ -1153,6 +1154,12 @@ internal static class CodeWorkshopChecks
             }
             if (method == "turn/start")
             {
+                if (scenario == "update-resume")
+                {
+                    File.AppendAllText(Path.Combine(project, ".update-inputs.jsonl"), CodexJson.Field(input, "params").GetRawText() + "\n");
+                    Write(new { method = "turn/completed", @params = new { threadId = FixtureThread, turn = new { id = turnId, status = "completed" } } });
+                    continue;
+                }
                 if (scenario == "artifact-stream")
                 {
                     var path = Path.Combine(project, "stream-card.html");

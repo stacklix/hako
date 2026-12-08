@@ -9,6 +9,7 @@ import (
 // Database audit times are separate from client-supplied event/calendar times.
 // They are deliberately absent from investmentTable.fields and write payloads.
 const investmentAuditColumns = "db_created_at db_updated_at"
+const investmentAuditColumnDefinitions = "db_created_at TEXT,db_updated_at TEXT"
 
 func investmentAuditTables() []investmentTable {
 	tables := append([]investmentTable{}, investmentTables...)
@@ -39,39 +40,11 @@ func investmentAuditTriggers(table investmentTable) string {
 		table.name, strings.Join(columns, ","), table.name, table.name, now, strings.Join(where, " AND "))
 }
 
-func addInvestmentAuditTimestamps(tx *sql.Tx) error {
+func createInvestmentAuditTriggers(tx *sql.Tx) error {
 	for _, table := range investmentAuditTables() {
-		for _, column := range strings.Fields(investmentAuditColumns) {
-			// Existing rows stay NULL: the original database write times are unknown.
-			if _, err := tx.Exec("ALTER TABLE " + table.name + " ADD COLUMN " + column + " TEXT"); err != nil {
-				return err
-			}
-		}
 		if _, err := tx.Exec(investmentAuditTriggers(table)); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func upgradeInvestmentTimestamps(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version != 10 {
-		return nil
-	}
-	if err := addInvestmentAuditTimestamps(tx); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", investmentSchemaVersion)); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

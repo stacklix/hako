@@ -52,7 +52,10 @@ private final class MihomoTestStorage: SecretStorage {
         if fail { throw URLError(.cannotWriteToFile) }
         locked = accessibility == .whenUnlocked; values[account] = data
     }
-    func delete(account: String) throws { values[account] = nil }
+    func delete(account: String) throws {
+        if fail { throw URLError(.cannotWriteToFile) }
+        values[account] = nil
+    }
     func accounts() throws -> [String] { Array(values.keys) }
 }
 
@@ -60,6 +63,8 @@ private final class MihomoTestStorage: SecretStorage {
     static func main() async throws {
         try RouteTokenFixture.install(publicAddress: "https://core.example")
         readErrors()
+        refreshOwnership()
+        kernelUptime()
         try MihomoTrafficChecks.run()
         MihomoNodePresentationChecks.run()
         subscriptionUsage()
@@ -92,6 +97,50 @@ private final class MihomoTestStorage: SecretStorage {
         storage.fail = false
         let retained = try MihomoCredentials.loadGroupDraft(connectionID: "one", profileID: "profile", storage: storage)
         precondition(retained == draft)
+        try MihomoCredentials.saveGroupDraft(draft, connectionID: "two", storage: storage)
+        try MihomoCredentials.saveListenerFileDraft(draft, connectionID: "one", storage: storage)
+        storage.fail = true
+        do { try MihomoCredentials.clearGroupDraft(connectionID: "one", profileID: "profile", storage: storage); preconditionFailure() } catch { }
+        do { try MihomoCredentials.clearListenerFileDraft(connectionID: "one", profileID: "profile", storage: storage); preconditionFailure() } catch { }
+        storage.fail = false
+        let beforeClear = try MihomoCredentials.loadGroupDraft(connectionID: "one", profileID: "profile", storage: storage)
+        precondition(beforeClear == draft)
+        try MihomoCredentials.clearGroupDraft(connectionID: "one", profileID: "profile", storage: storage)
+        let cleared = try MihomoCredentials.loadGroupDraft(connectionID: "one", profileID: "profile", storage: storage)
+        precondition(cleared == nil)
+        let otherRetained = try MihomoCredentials.loadGroupDraft(connectionID: "two", profileID: "profile", storage: storage)
+        precondition(otherRetained == draft)
+        let listenerRetained = try MihomoCredentials.loadListenerFileDraft(connectionID: "one", profileID: "profile", storage: storage)
+        precondition(listenerRetained == draft)
+        try MihomoCredentials.clearListenerFileDraft(connectionID: "one", profileID: "profile", storage: storage)
+        let listenerCleared = try MihomoCredentials.loadListenerFileDraft(connectionID: "one", profileID: "profile", storage: storage)
+        precondition(listenerCleared == nil)
+    }
+    static func refreshOwnership() {
+        var state = MihomoRefreshState()
+        let overview = state.begin()
+        let subscriptions = state.begin() // The prior screen's cancellation has not completed yet.
+        precondition(!state.owns(overview) && state.owns(subscriptions))
+        precondition(!state.finish(overview) && state.owns(subscriptions))
+        precondition(state.finish(subscriptions) && !state.owns(subscriptions))
+        let routing = state.begin()
+        state.invalidate() // Starting an edit/apply invalidates in-flight reads.
+        precondition(!state.owns(routing) && !state.finish(routing))
+        let afterEditing = state.begin()
+        precondition(state.owns(afterEditing) && state.finish(afterEditing))
+    }
+    static func kernelUptime() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func state(_ seconds: Double) -> MihomoJSON {
+            .object(["status": .string("running"), "startedAt": .number((now.timeIntervalSince1970 - seconds) * 1000)])
+        }
+        precondition(MihomoFormat.uptime(state(0), now: now) == "0 秒")
+        precondition(MihomoFormat.uptime(state(61), now: now) == "1 分 1 秒")
+        precondition(MihomoFormat.uptime(state(3661), now: now) == "1 小时 1 分 1 秒")
+        precondition(MihomoFormat.uptime(state(90061), now: now) == "1 天 1 小时 1 分 1 秒")
+        precondition(MihomoFormat.uptime(state(-1), now: now) == nil)
+        precondition(MihomoFormat.uptime(.fields(["status": "stopped"]), now: now) == nil)
+        precondition(MihomoFormat.uptime(.fields(["status": "running"]), now: now) == nil)
     }
     static func readErrors() {
         let message = "服务端请求失败（HTTP 503）；请检查参数及服务端状态。"

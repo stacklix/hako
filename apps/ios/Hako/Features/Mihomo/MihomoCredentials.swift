@@ -23,6 +23,19 @@ enum MihomoCredentials {
     static func saveGroupDraft(_ draft: MihomoGroupDraft, connectionID: String, storage: any SecretStorage = Self.storage) throws {
         try storage.save(JSONEncoder().encode(draft), account: "group-draft-" + connectionID + "-" + draft.profileID, accessibility: .whenUnlocked)
     }
+    static func clearGroupDraft(connectionID: String, profileID: String, storage: any SecretStorage = Self.storage) throws {
+        try storage.delete(account: "group-draft-" + connectionID + "-" + profileID)
+    }
+    static func loadListenerFileDraft(connectionID: String, profileID: String, storage: any SecretStorage = Self.storage) throws -> MihomoGroupDraft? {
+        guard let data = try storage.read(account: "listener-file-draft-" + connectionID + "-" + profileID) else { return nil }
+        return try JSONDecoder().decode(MihomoGroupDraft.self, from: data)
+    }
+    static func saveListenerFileDraft(_ draft: MihomoGroupDraft, connectionID: String, storage: any SecretStorage = Self.storage) throws {
+        try storage.save(JSONEncoder().encode(draft), account: "listener-file-draft-" + connectionID + "-" + draft.profileID, accessibility: .whenUnlocked)
+    }
+    static func clearListenerFileDraft(connectionID: String, profileID: String, storage: any SecretStorage = Self.storage) throws {
+        try storage.delete(account: "listener-file-draft-" + connectionID + "-" + profileID)
+    }
     static func load(storage: any SecretStorage = Self.storage) throws -> MihomoConfiguration {
         guard let data = try storage.read(account: "configuration") else { return MihomoConfiguration() }
         return try JSONDecoder().decode(MihomoConfiguration.self, from: data)

@@ -54,6 +54,9 @@ struct MihomoOperation: Sendable {
     let session: URLSession
     let route: FRPHTTPRoute?
     let routeTitle: String
+    var displayRouteTitle: String {
+        publicAuthentication ? HakoPublicConnection.connectionLabel(name: routeTitle, address: endpoint.core) : routeTitle
+    }
     let publicAuthentication: Bool
     let routeIdentities: [API: HakoRouteIdentity]
     private var secrets: [String] { [secret, controlToken] + endpoint.headerSecrets }

@@ -79,7 +79,18 @@ enum HakoShareConnectionFailure {
            [NSOSStatusErrorDomain, NSPOSIXErrorDomain, "kCFErrorDomainCFNetwork"].contains(underlying.domain) {
             codes += "；\(underlying.domain) \(underlying.code)"
         }
-        return reason + "（\(codes)）"
+        if let domain = failure.userInfo["_kCFStreamErrorDomainKey"] as? NSNumber,
+           let code = failure.userInfo["_kCFStreamErrorCodeKey"] as? NSNumber {
+            codes += "；CFStream \(domain.intValue)/\(code.intValue)"
+        }
+        // Show the endpoint being used by this process, without credentials,
+        // paths or query strings from the request or NSError.
+        let endpoint: String
+        if let host = route.baseURL.host {
+            let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+            endpoint = "\n连接入口：\(name):\(route.baseURL.port ?? (route.baseURL.scheme == "https" ? 443 : 80))"
+        } else { endpoint = "" }
+        return reason + "（\(codes)）" + endpoint
     }
 }
 

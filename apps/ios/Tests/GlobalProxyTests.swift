@@ -2,6 +2,34 @@ import Foundation
 
 @main struct GlobalProxyTests {
     static func main() throws {
+        let custom = try ProxyBypassConfiguration(rules: [
+            .init(kind: .domain, value: " API.Example.Com. "),
+            .init(kind: .domainSuffix, value: "example.org"),
+            .init(kind: .ip, value: "203.0.113.10"),
+            .init(kind: .cidr, value: "203.0.113.128/25"),
+            .init(kind: .cidr, value: "2001:db8:1234::/48")
+        ]).validated()
+        let outside = ProxyBypassPolicy(configuration: custom, proxyHosts: ["Proxy.Example.Net", "2001:db8::1"], localNetwork: false)
+        for host in ["proxy.example.net.", "api.example.com", "EXAMPLE.ORG", "a.b.example.org", "203.0.113.10", "203.0.113.128", "203.0.113.255", "2001:db8:1234::9"] {
+            precondition(outside.isDirect(host), "Expected direct destination: \(host)")
+        }
+        for host in ["evil-example.org", "example.org.attacker.test", "other.example.com", "203.0.113.127", "203.0.114.1", "2001:db8:1235::1", "192.168.1.1", "fd00::1"] {
+            precondition(!outside.isDirect(host), "Unexpected direct destination: \(host)")
+        }
+        let inside = ProxyBypassPolicy(configuration: .init(), proxyHosts: [], localNetwork: true)
+        for host in ["10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.255.255", "169.254.1.1", "127.0.0.1", "fc00::1", "fdff::1", "fe80::1", "::1", "::ffff:192.168.1.1"] {
+            precondition(inside.isDirect(host), "Expected LAN address: \(host)")
+        }
+        for host in ["172.15.255.255", "172.32.0.0", "192.169.0.1", "8.8.8.8", "2001:db8::1", "fe00::1", "198.19.0.5"] { precondition(!inside.isDirect(host)) }
+        for (kind, value) in [(ProxyBypassKind.domain, "https://example.com"), (.domain, "a..com"), (.domain, "*.example.com"), (.domain, "-a.com"), (.ip, "256.1.2.3"), (.cidr, "10.0.0.0/33"), (.cidr, "::/129"), (.cidr, "10.0.0.0/-1")] {
+            do { _ = try ProxyBypassRule(kind: kind, value: value).validated(); preconditionFailure("Invalid bypass rule accepted") } catch { }
+        }
+        let zero = ProxyIPNetwork("0.0.0.0/0")!
+        precondition(zero.contains(ProxyIPAddress("203.0.113.255")!) && !zero.contains(ProxyIPAddress("2001:db8::1")!))
+        let exact = ProxyIPNetwork("2001:db8::1/128")!
+        precondition(exact.contains(ProxyIPAddress("2001:db8::1")!) && !exact.contains(ProxyIPAddress("2001:db8::2")!))
+        let bypassRoundTrip = try JSONDecoder().decode(ProxyBypassConfiguration.self, from: JSONEncoder().encode(custom))
+        precondition(bypassRoundTrip == custom)
         var config = ProxyConfiguration()
         config.trustedSSIDs = ["Home", "é"]
         precondition(config.scope(ssid: "Home", wifi: true) == .local)
@@ -10,8 +38,10 @@ import Foundation
         precondition(config.scope(ssid: "Guest", wifi: true) == .publicServer)
         config.mode = .local
         precondition(config.scope(ssid: nil, wifi: false) == .local)
+        precondition(!config.isTrustedNetwork(ssid: nil, wifi: false))
         config.mode = .publicServer
         precondition(config.scope(ssid: "Home", wifi: true) == .publicServer)
+        precondition(config.isTrustedNetwork(ssid: "Home", wifi: true))
         var endpoint = ProxyEndpoint(host: "  mihomo.example.com ", port: "7890", authentication: true, username: "u\nname", password: "pass\nword: 'value'")
         let validated = try endpoint.validated()
         precondition(validated.host == "mihomo.example.com")
@@ -62,7 +92,8 @@ import Foundation
         // An unconfigured public endpoint must explain the automatic selection,
         // while trusted Wi-Fi and manual local mode use the saved local endpoint.
         var localOnly = ProxyConfiguration()
-        localOnly.local = ProxyEndpoint(host: "192.168.0.2", port: "7890")
+        let localClient = ProxyClient(scope: .local, name: "家中", endpoint: ProxyEndpoint(host: "192.168.0.2", port: "7890"))
+        try localOnly.add(localClient)
         localOnly.trustedSSIDs = ["Home"]
         func failureMessage(_ configuration: ProxyConfiguration, scope: ProxyScope) -> String {
             do { _ = try configuration.validatedEndpoint(for: scope); preconditionFailure("Accepted missing or invalid endpoint") }
@@ -72,26 +103,84 @@ import Foundation
             let scope = localOnly.scope(ssid: ssid, wifi: true)
             precondition(scope == .publicServer)
             let message = failureMessage(localOnly, scope: scope)
-            precondition(message.contains("未识别到可信 Wi-Fi") && message.contains("填写公网地址和端口"))
+            precondition(message.contains("未识别到可信 Wi-Fi") && message.contains("添加并选择公网客户端"))
             precondition(message.contains("连接方式改为「内网」"))
         }
         let trustedScope = localOnly.scope(ssid: "Home", wifi: true)
         let trustedEndpoint = try localOnly.validatedEndpoint(for: trustedScope)
-        precondition(trustedEndpoint == localOnly.local)
+        precondition(trustedEndpoint == localClient.endpoint)
         let startupScope = localOnly.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime)
         let startupEndpoint = try localOnly.validatedEndpoint(for: startupScope)
-        precondition(startupEndpoint == localOnly.local)
+        precondition(startupEndpoint == localClient.endpoint)
         localOnly.mode = .local
         let manualScope = localOnly.scope(ssid: nil, wifi: false)
         let manualEndpoint = try localOnly.validatedEndpoint(for: manualScope)
-        precondition(manualEndpoint == localOnly.local)
-        localOnly.local.port = "0"
-        precondition(failureMessage(localOnly, scope: .local).hasPrefix("内网代理配置无效："))
-        localOnly.local.host = "  "
-        precondition(failureMessage(localOnly, scope: .local).contains("填写内网地址和端口"))
+        precondition(manualEndpoint == localClient.endpoint)
+        // Corrupted persisted endpoint data must fail before a tunnel starts.
+        var malformed = try JSONSerialization.jsonObject(with: JSONEncoder().encode(localOnly)) as! [String: Any]
+        var malformedClients = malformed["clients"] as! [[String: Any]]
+        var malformedEndpoint = malformedClients[0]["endpoint"] as! [String: Any]
+        malformedEndpoint["port"] = "0"; malformedClients[0]["endpoint"] = malformedEndpoint; malformed["clients"] = malformedClients
+        let invalid = try JSONDecoder().decode(ProxyConfiguration.self, from: JSONSerialization.data(withJSONObject: malformed))
+        precondition(failureMessage(invalid, scope: .local).hasPrefix("内网代理配置无效："))
+        localOnly.remove(localClient.id)
+        precondition(failureMessage(localOnly, scope: .local).contains("添加并选择内网客户端"))
         localOnly.mode = .publicServer
         let publicMessage = failureMessage(localOnly, scope: .publicServer)
         precondition(publicMessage.contains("当前使用公网入口") && !publicMessage.contains("自动模式"))
+
+        var multi = ProxyConfiguration()
+        try multi.add(localClient)
+        var trojan = ProxyEndpoint(host: "proxy.example.com", protocolKind: .trojan)
+        trojan.connectionPort = "443"
+        trojan.trojan.password = "trojan-secret"
+        let publicClient = ProxyClient(scope: .publicServer, name: "香港", endpoint: trojan)
+        let alternate = ProxyClient(scope: .publicServer, name: "备用", endpoint: trojan)
+        try multi.add(publicClient); try multi.add(alternate)
+        precondition(multi.clients(in: .local).count == 1 && multi.clients(in: .publicServer).count == 2)
+        precondition(multi.selectedClient(in: .publicServer)?.id == publicClient.id)
+        try multi.select(alternate.id, in: .publicServer)
+        precondition(multi.selectedClient(in: .local)?.id == localClient.id)
+        do { try multi.select(localClient.id, in: .publicServer); preconditionFailure("Cross-scope selection accepted") } catch { }
+        let unchanged = multi
+        let moved = ProxyClient(id: alternate.id, scope: .local, name: alternate.name, endpoint: alternate.endpoint)
+        do { try multi.update(moved); preconditionFailure("Moved an existing client") } catch { }
+        precondition(multi == unchanged)
+        do { try multi.add(alternate); preconditionFailure("Duplicate client ID accepted") } catch { }
+        var renamed = alternate; renamed.name = "  日本 · 备用  "; try multi.update(renamed)
+        precondition(multi.selectedClient(in: .publicServer)?.name == "日本 · 备用")
+        precondition(!multi.changesConnection(comparedTo: unchanged, activeScope: .publicServer))
+        var changed = multi; var changedClient = changed.selectedClient(in: .publicServer)!
+        changedClient.endpoint.host = "other.example.com"; try changed.update(changedClient)
+        precondition(changed.changesConnection(comparedTo: multi, activeScope: .publicServer))
+        precondition(!changed.changesConnection(comparedTo: multi, activeScope: .local))
+        let selectedEndpoint = try multi.validatedEndpoint(for: .publicServer), expectedTrojan = try trojan.validated()
+        precondition(selectedEndpoint == expectedTrojan)
+        let decoded = try JSONDecoder().decode(ProxyConfiguration.self, from: JSONEncoder().encode(multi)).validated()
+        precondition(decoded == multi)
+        multi.remove(publicClient.id); precondition(multi.selectedClient(in: .publicServer)?.id == alternate.id)
+        multi.remove(alternate.id); precondition(multi.selectedClient(in: .publicServer) == nil)
+        precondition(multi.selectedClient(in: .local)?.id == localClient.id)
+        try multi.add(publicClient); precondition(multi.selectedClient(in: .publicServer)?.id == publicClient.id)
+        for name in ["", "  ", "name\nline", String(repeating: "字", count: 41)] {
+            do { try multi.add(ProxyClient(scope: .local, name: name, endpoint: localClient.endpoint)); preconditionFailure("Invalid client name accepted") } catch { }
+        }
+        var protocols = ProxyEndpoint(host: "proxy.example.com", port: "7890", authentication: true, username: "u", password: "socks")
+        precondition(protocols.hasInsecurePassword(in: .publicServer) && !protocols.hasInsecurePassword(in: .local))
+        protocols.authentication = false; precondition(!protocols.hasInsecurePassword(in: .publicServer))
+        protocols.authentication = true; protocols.password = ""; precondition(!protocols.hasInsecurePassword(in: .publicServer))
+        protocols.password = "socks"; protocols.protocolKind = .trojan
+        precondition(!protocols.hasInsecurePassword(in: .publicServer) && protocols.connectionPort.isEmpty)
+        protocols.connectionPort = "443"
+        do { _ = try protocols.validated(); preconditionFailure("Empty Trojan password accepted") } catch { }
+        protocols.connectionPassword = "tls"; precondition(protocols.tlsServerName == protocols.host)
+        protocols.trojan.serverName = " tls.example.com "; let tls = try protocols.validated(); precondition(tls.tlsServerName == "tls.example.com")
+        protocols.trojan.serverName = "https://wrong"; do { _ = try protocols.validated(); preconditionFailure("Invalid SNI accepted") } catch { }
+        protocols.protocolKind = .shadowsocks; precondition(protocols.connectionPort.isEmpty)
+        protocols.connectionPort = "8388"
+        protocols.connectionPassword = "ss"; _ = try protocols.validated()
+        protocols.shadowsocks.cipher = .aes256GCM
+        protocols.protocolKind = .socks5; precondition(protocols.connectionPort == "7890" && protocols.connectionPassword == "socks")
 
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
         func date(_ value: String) -> Date { ISO8601DateFormatter().date(from: value)! }

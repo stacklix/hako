@@ -1,5 +1,19 @@
 import Foundation
 
+// The latest screen owns the refresh even if a cancelled request is still
+// unwinding. An older response must never finish or overwrite its successor.
+struct MihomoRefreshState {
+    private var current: UUID?
+    mutating func begin() -> UUID { let token = UUID(); current = token; return token }
+    func owns(_ token: UUID) -> Bool { current == token }
+    mutating func invalidate() { current = nil }
+    mutating func finish(_ token: UUID) -> Bool {
+        guard owns(token) else { return false }
+        current = nil
+        return true
+    }
+}
+
 enum MihomoTab: String, CaseIterable, Identifiable {
     case overview = "概览", nodes = "线路", subscriptions = "订阅", connections = "连接", more = "设置", routing = "分流"
     var id: Self { self }

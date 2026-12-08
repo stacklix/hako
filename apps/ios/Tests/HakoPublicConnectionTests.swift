@@ -5,6 +5,9 @@ import Foundation
         do { try body(); fatalError("Expected rejection") } catch { }
     }
     static func main() throws {
+        precondition(HakoPublicConnection(name: "公网直连", address: "https://pod.example:8443/base").displayLabel == "公网直连 · pod.example:8443")
+        precondition(HakoPublicConnection(name: "IPv6", address: "https://[2001:db8::1]:8443").displayLabel == "IPv6 · [2001:db8::1]:8443")
+        precondition(HakoPublicConnection(name: "入口", address: "https://gateway.example").displayLabel == "入口 · gateway.example")
         let storage = RouteTokenMemoryStorage()
         HakoRouteTokens.configure(storage: storage)
         let vault = HakoRouteTokens.publicConnections

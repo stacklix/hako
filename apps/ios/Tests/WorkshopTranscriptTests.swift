@@ -149,6 +149,14 @@ import Foundation
             precondition(unresolved == [queued.id])
             precondition(WorkshopTranscriptMerge.missingCanonicalUsers(unresolved, in: [reply, tool]),
                 "Overlapping a cached tool cannot stop paging before the accepted answer's canonical item")
+            var refresh = WorkshopHistoryRefresh()
+            refresh.request()
+            let refreshRevision = refresh.revision
+            let laggingHistory = WorkshopTranscriptMerge.history(cached, page: [reply, tool])
+            refresh.complete(refreshRevision,
+                missingCanonicalUsers: WorkshopTranscriptMerge.missingCanonicalUsers(unresolved, in: laggingHistory))
+            precondition(refresh.pending,
+                "A successful but lagging history read must keep reconciliation pending until the accepted user item arrives")
             precondition(WorkshopTranscriptMerge.unresolvedSteers(in: cached, followups: []).isEmpty,
                 "An actually queued answer must not force history reads or be treated as consumed")
             let canonical = WorkshopEntry(kind: "item", id: queued.id, text: queued.text, role: "user", state: "", truncated: false,
@@ -163,6 +171,9 @@ import Foundation
                 "Canonical reconciliation must remove the stale Queued row without losing the question link")
             precondition(WorkshopTranscriptMerge.unresolvedSteers(in: merged, followups: [accepted]).isEmpty,
                 "A reconciled answer must not keep triggering history pagination")
+            refresh.complete(refreshRevision,
+                missingCanonicalUsers: WorkshopTranscriptMerge.missingCanonicalUsers(unresolved, in: merged))
+            precondition(!refresh.pending, "Canonical user reconciliation must release the same live stream to continue")
             precondition(WorkshopTranscriptMerge.history(merged, page: page) == merged,
                 "Replaying the canonical page must preserve the corrected order")
             // Followup summaries can arrive ahead of their paged queue receipt.
@@ -567,6 +578,20 @@ import Foundation
         let localImageIDs = [UUID().uuidString, UUID().uuidString]
         let steerAcknowledgement = WorkshopFollowupState(id: queuedFirst.id, state: "steered", revision: 1, imageIds: localImageIDs)
         let staleQueueSnapshot = WorkshopFollowupState(id: queuedFirst.id, state: "queued", revision: 0, imageIds: [])
+        let acceptedEvent = WorkshopEntry(kind: "followup", id: queuedFirst.id, text: queuedFirst.text,
+            role: "user", state: "steered", truncated: false)
+        let eventFirst = WorkshopFollowupState.reconciling([staleQueueSnapshot], with: [acceptedEvent])
+        precondition(eventFirst.first?.state == "steered" && eventFirst.first?.editable == false,
+            "An accepted stream receipt must override lagging queued metadata and disable queue actions")
+        precondition(WorkshopTranscriptPresentation(entries: [acceptedEvent, laterReply], followups: [staleQueueSnapshot]).queued.isEmpty,
+            "Rendering must not downgrade an accepted raw receipt using stale metadata")
+        let nativeInput = WorkshopEntry(kind: "item", id: queuedFirst.id, text: queuedFirst.text, role: "user",
+            state: "", truncated: false, turnId: "same-turn")
+        let canonicalStatuses = WorkshopFollowupState.reconciling([staleQueueSnapshot], with: [nativeInput, laterReply])
+        precondition(canonicalStatuses.first?.state == "sent" && canonicalStatuses.first?.editable == false,
+            "A canonical user item with the request ID must settle a stale queue summary without resending")
+        precondition(WorkshopFollowupState.reconciling([staleQueueSnapshot], with: [laterReply]) == [staleQueueSnapshot],
+            "An assistant reply alone cannot prove a particular queued message was consumed")
         let acknowledged = WorkshopFollowupState.merging([staleQueueSnapshot], into: [steerAcknowledgement])
         let afterSteer = WorkshopTranscriptPresentation(entries: mixed, followups: acknowledged)
         precondition(afterSteer.queued == [queuedSecond] && afterSteer.history.contains(where: { $0.id == queuedFirst.id }),
@@ -617,13 +642,13 @@ import Foundation
             refresh.request()
             let inFlight = refresh.revision
             refresh.request() // The task finishes while the head read is running.
-            refresh.complete(inFlight)
+            refresh.complete(inFlight, missingCanonicalUsers: false)
             precondition(refresh.pending, "A pre-completion history read must not clear the final refresh")
-            refresh.complete(refresh.revision)
+            refresh.complete(refresh.revision, missingCanonicalUsers: false)
             precondition(!refresh.pending, "One post-completion head read satisfies the refresh")
             let loaded = refresh.revision
             refresh.request() // Completion is observed after the first read finishes.
-            refresh.complete(loaded)
+            refresh.complete(loaded, missingCanonicalUsers: false)
             precondition(refresh.pending, "The other completion/read ordering must also retain the refresh")
         }
         do {

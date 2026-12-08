@@ -229,6 +229,14 @@ private struct VLogsOverviewRequestRow: View {
                     .foregroundStyle((Int(record["status"]) ?? 0) >= 500 ? Color.red : Color.primary)
             }
             .font(.subheadline)
+            if record["status"] == "401" && (!record["service"].isEmpty || !record["request.host"].isEmpty) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !record["service"].isEmpty { destination("服务", value: record["service"]) }
+                    if !record["request.host"].isEmpty { destination("域名", value: record["request.host"]) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
             HStack {
                 Text(record.time?.formatted(date: .numeric, time: .standard) ?? record["_time"])
                     .foregroundStyle(.secondary)
@@ -243,5 +251,14 @@ private struct VLogsOverviewRequestRow: View {
         .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    private func destination(_ title: String, value: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(title + "：").fixedSize()
+            Text(value)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

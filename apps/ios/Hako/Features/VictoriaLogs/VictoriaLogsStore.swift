@@ -212,7 +212,7 @@ import Combine
                 sources = sourceResult; self.groups = groups
                 summary = VLogsSummary(statuses: statusResult, groups: groups); summaryScope = selected; updated = .now; overviewMetrics = metricResult
             }
-            routeTitle = operation.routeTitle
+            routeTitle = operation.displayRouteTitle
         } catch {
             if !HTTPTransport.isTaskCancellation(error), revision == generation, requestID == token, query == selected {
                 self.error = error.localizedDescription

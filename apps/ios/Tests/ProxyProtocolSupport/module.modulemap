@@ -1,0 +1,5 @@
+module ProxyOpenSSL [system] {
+    header "openssl-shim.h"
+    link "crypto"
+    export *
+}

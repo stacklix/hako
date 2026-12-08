@@ -162,9 +162,16 @@ struct QinglongRecordEditor: View {
                                  showsSchedule: item == nil || item?.raw["schedule_type"].text == "crontab")
             if let error { QinglongNotice(text: error, error: true) }
             if let item = persistedItem {
-                if resource != .envs { Button(item.disabled ? "启用" : "禁用") { action = item.disabled ? "enable" : "disable" }.buttonStyle(QinglongSecondaryButtonStyle()).disabled(store.busy) }
-                HakoDeleteButton(title: "删除\(resource.title)") { action = "delete" }
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden).disabled(store.busy)
+                Section {
+                    if resource != .envs {
+                        Button(item.disabled ? "启用" : "禁用") { action = item.disabled ? "enable" : "disable" }
+                            .buttonStyle(HakoActionButtonStyle(primary: false))
+                            .disabled(store.busy).hakoFormRow(alignment: .center)
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    }
+                    HakoDeleteButton(title: "删除\(resource.title)") { action = "delete" }
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden).disabled(store.busy)
+                }
             }
         }
         .sheet(isPresented: Binding(get: { action != nil }, set: { if !$0 { action = nil } }), onDismiss: {
