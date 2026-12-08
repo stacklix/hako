@@ -18,13 +18,26 @@ private final class ListenerFileAPI: URLProtocol, @unchecked Sendable {
         creates = 0; updates = 0; activations = 0; changedBase = false
     }
     static func json(_ value: Any) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]), as: UTF8.self) }
+    static func requestBody(_ request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        // URLSession may hand URLProtocol a stream instead of an in-memory body.
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            precondition(count >= 0, "Failed to read fixture request body")
+            if count == 0 { return data }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+    }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.lock.lock(); defer { Self.lock.unlock() }
         let path = request.url!.path, method = request.httpMethod ?? "GET"
         precondition(request.value(forHTTPHeaderField:"Authorization") == (path.hasPrefix("/api/control") ? "Bearer control-fixture" : "Bearer core-fixture"))
-        let payload = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String:Any] } ?? [:]
+        let payload = (try? JSONSerialization.jsonObject(with: Self.requestBody(request))) as? [String:Any] ?? [:]
         var status = 200, body: Any = [:]
         if path.hasSuffix("/profiles"), method == "POST" {
             Self.creates += 1
@@ -66,6 +79,13 @@ private final class ListenerFileAPI: URLProtocol, @unchecked Sendable {
 
 @main struct MihomoListenerFileAPITests {
     static func main() async throws {
+        let body = Data(#"{"name":"listeners","type":"merge","baseProfileId":"p","content":"{}\n"}"#.utf8)
+        for streamed in [false, true] {
+            var request = URLRequest(url: URL(string: "https://control.invalid/api/control/profiles")!)
+            if streamed { request.httpBodyStream = InputStream(data: body) }
+            else { request.httpBody = body }
+            precondition(ListenerFileAPI.requestBody(request) == body)
+        }
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ListenerFileAPI.self]
         let session = URLSession(configuration:config); defer { session.invalidateAndCancel() }
         let operation = MihomoOperation(endpoint:.init(core:"https://core.invalid",control:"https://control.invalid"),secret:"core-fixture",controlToken:"control-fixture",session:session,route:nil,routeTitle:"fixture",publicAuthentication:true,routeIdentities:[.core:MihomoConnection(routeInstanceID:"home").routeIdentity("core"),.control:MihomoConnection(routeInstanceID:"home").routeIdentity("control")])
