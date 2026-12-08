@@ -135,10 +135,10 @@
     return running(session.localView || selected === view ? view.state : session.state) ||
       (Number.isFinite(updatedAt) && updatedAt > 0 && updatedAt >= Math.floor(Date.now() / 1000) - 30 * 60);
   }
-  function rememberAcceptedSession(view) {
+  function rememberAcceptedSession(view, newOperation) {
     if (!view.operation) return;
     const now = Math.floor(Date.now() / 1000);
-    localCatalog.set(view,{acceptedAt:now,updatedAt:now,order:++localCatalogOrder});
+    localCatalog.set(view,{acceptedAt:now,updatedAt:now,newOperation,order:++localCatalogOrder});
     collapsed.delete(view.app.id);
   }
   function sidebarSessions() {
@@ -228,7 +228,7 @@
       loadedPage = true; observeSessions(pc, result.sessions); applications = result.applications;
       for (const [view,receipt] of localCatalog) {
         if (view.computer !== pc) continue;
-        const indexed = result.sessions.find(item => item.applicationId === view.app.id && item.operationId === view.operation && item.lastSentAt >= receipt.acceptedAt && (!view.thread || item.id === view.thread));
+        const indexed = result.sessions.find(item => item.applicationId === view.app.id && item.operationId === view.operation && (receipt.newOperation || item.lastSentAt >= receipt.acceptedAt) && (!view.thread || item.id === view.thread));
         if (indexed) {
           const bound = bindConversationThread(view,indexed.id); localCatalog.delete(view);
           if (bound && current(view)) drawControls(view);
@@ -960,7 +960,7 @@
         }
         if (view.title === '新会话') view.title = view.name || pending.draft.slice(0, 80) || '图片任务';
       }
-      rememberAcceptedSession(view);
+      rememberAcceptedSession(view,pending.method === 'turn.start');
       view.pending = null; view.questionId = '';
       if (view.draft === pending.draft) view.draft = '';
       view.attachments = view.attachments.filter(file => !pending.attachments.includes(file));

@@ -1375,9 +1375,10 @@ test('accepted sessions without a native thread can be reopened and multiple new
   assert.equal(descendants(w.el('workshop-projects'),'workshop-session').length,2,'Binding a native thread replaces the provisional row');
 });
 
-test('the catalog can bind a pending new session before its event stream supplies a thread ID', async () => {
+test('the catalog binds a pending new session even when the computer clock is behind and no event has supplied its thread ID', async () => {
   const w=await newCatalogFixture(false);await w.createNew();w.el('workshop-tab-active').events.click();await w.send('等待原生会话');
-  w.index([{id:'native-thread',applicationId:'app',title:'原生会话已确认',operationId:'new-operation-1',state:'running',lastSentAt:Math.floor(Date.now()/1000),updatedAt:Math.floor(Date.now()/1000)}]);
+  const computerNow=Math.floor(Date.now()/1000)-60;
+  w.index([{id:'native-thread',applicationId:'app',title:'原生会话已确认',operationId:'new-operation-1',state:'running',lastSentAt:computerNow,updatedAt:computerNow}]);
   await w.el('workshop-refresh').events.click();await tick();
   const rows=descendants(w.el('workshop-projects'),'workshop-session');assert.equal(rows.length,1);
   await rows[0].events.click();
