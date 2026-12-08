@@ -42,6 +42,7 @@ final class StockTradeClient: StockTradeAccess, @unchecked Sendable {
               var parts = URLComponents(string: route.address) else { throw StockTradeFailure.configuration }
         // Each segment is separately encoded; callers cannot inject another origin or query.
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        if !parts.percentEncodedPath.hasSuffix("/cerno") { parts.percentEncodedPath += "/cerno" }
         parts.percentEncodedPath += "/api/v1/" + path.map { $0.addingPercentEncoding(withAllowedCharacters: allowed)! }.joined(separator: "/")
         parts.queryItems = query.isEmpty ? nil : query
         guard let url = parts.url else { throw StockTradeFailure.configuration }

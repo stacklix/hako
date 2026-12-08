@@ -29,20 +29,10 @@ struct StockTradeConnectionSettingsView: View {
         let publicRevision: UUID
     }
     private var request: MetadataRequest { .init(connection: draft, local: store.networkIsLocal, reload: reload, publicRevision: publicRevision) }
-    private var selected: StockTradeRoute? { try? draft.route(isLocal: store.networkIsLocal) }
     private var busy: Bool { store.authenticating || store.loading || testing }
 
     var body: some View {
         StockTradeScreen {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("当前访问 · " + (selected?.title ?? (store.networkIsLocal ? "内网直连" : "公网连接")))
-                    .font(.caption).foregroundStyle(.secondary)
-                if let selected { Text(selected.address).font(.subheadline).textSelection(.enabled) }
-                else { Text(store.networkIsLocal ? "请配置内网地址；不会改用公网。" : "请开启公网连接，并在主应用选择公网地址。")
-                    .font(.footnote).foregroundStyle(.orange) }
-                Text(store.networkIsLocal ? "登录、续期和选股请求均通过内网访问。" : "离开可信内网后，通过公网访问。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             HakoUnderlineTabs(title: "网络地址配置", options: [false, true], selection: $local) { $0 ? "内网" : "公网" }
             addressFields.disabled(busy)
             Button(action: test) { HakoConnectionTestLabel(local: local, testing: testing, feedback: feedback[local]) }

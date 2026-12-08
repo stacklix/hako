@@ -284,7 +284,7 @@ private final class StockTradeTestSecrets: SecretStorage {
         let request = try client.request(["auth","native","complete"],method:"POST",body:Data("{}".utf8),token:"own-token")
         precondition(request.value(forHTTPHeaderField:"Authorization") == "Bearer own-token")
         for name in ["Origin","Sec-Fetch-Site","X-Proxy","Cookie"] { precondition(request.value(forHTTPHeaderField:name) == nil) }
-        precondition(request.url?.absoluteString == "https://trade.test/api/v1/auth/native/complete")
+        precondition(request.url?.absoluteString == "https://trade.test/cerno/api/v1/auth/native/complete")
 
         let pathSuite = "stocktrade.paths." + UUID().uuidString
         let pathDefaults = UserDefaults(suiteName: pathSuite)!

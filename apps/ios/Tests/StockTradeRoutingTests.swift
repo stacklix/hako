@@ -43,18 +43,24 @@ private final class StockTradeRequestProtocol: URLProtocol {
     static func main() async throws {
         try RouteTokenFixture.install()
         defer { HakoRouteTokens.configure() }
-        let roots = ["https://example.com", "https://example.com/"]
-        let bases = roots + ["https://example.com/cerno", "https://example.com/cerno/", "https://example.com/apps/cerno/"]
+        let bases = [
+            ("https://example.com", "/cerno"),
+            ("https://example.com/", "/cerno"),
+            ("https://example.com/cerno", "/cerno"),
+            ("https://example.com/cerno/", "/cerno"),
+            ("https://example.com/apps/cerno/", "/apps/cerno"),
+            ("https://example.com/apps", "/apps/cerno"),
+            ("https://example.com/cerno-proxy", "/cerno-proxy/cerno")
+        ]
         let endpoints = [["meta"], ["auth", "native", "start"], ["auth", "native", "complete"], ["auth", "session"], ["selection", "latest"], ["stocks", "600519.SH", "bars"], ["alerts"]]
-        for base in bases {
+        for (base, prefix) in bases {
             try RouteTokenFixture.usePublicAddress(base)
             let connection = try StockTradeConnection(publicEnabled: true, routeAuthenticationEnabled: true).normalized()
             let client = try StockTradeClient(connection: connection)
             for endpoint in endpoints {
                 let request = try client.request(endpoint, query: [.init(name: "cursor", value: "a/b?x=y")], token: "application-token")
                 let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
-                let prefix = URLComponents(string: client.route.address)!.path
-                precondition(components.path == prefix + "/api/v1/" + endpoint.joined(separator: "/"), "Base path must cover every endpoint")
+                precondition(components.path == prefix + "/api/v1/" + endpoint.joined(separator: "/"), "Every endpoint must use the Cerno namespace exactly once")
                 precondition(components.host == "example.com" && components.queryItems == [.init(name: "cursor", value: "a/b?x=y")])
                 precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer application-token")
                 precondition(request.value(forHTTPHeaderField: "X-App-Id") == "cerno")
@@ -122,7 +128,7 @@ private final class StockTradeRequestProtocol: URLProtocol {
         config.protocolClasses = [StockTradeRequestProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let connection = StockTradeConnection(publicEnabled: true, routeAuthenticationEnabled: true, localAddress: "http://192.168.0.10:8004/cerno", allowHTTP: true)
+        let connection = StockTradeConnection(publicEnabled: true, routeAuthenticationEnabled: true, localAddress: "http://192.168.0.10:8004", allowHTTP: true)
         let route = try connection.route(isLocal: true)
         let client = try StockTradeClient(connection: connection, route: route, session: session)
         for endpoint in [["meta"], ["auth", "native", "start"], ["auth", "native", "refresh"], ["runs", "latest"]] {
