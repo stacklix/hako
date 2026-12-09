@@ -97,8 +97,10 @@ body:not(.is-authenticated) .login{width:100%;max-width:none;margin:0;padding:22
 .qr-overlay button:hover{background:#1c503e}
 
 .admin-subnav { display: grid; gap: 4px; padding-left: 15px; }
+#main-navigation>nav{flex:1;min-height:0;overflow-y:auto;align-content:start}
 .admin-subnav a { font-size: .9em; }
-aside nav > a[aria-current="true"] { font-weight: 650; }
+.nav-group-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:14px 10px;border:0;border-radius:8px;background:transparent;color:#e3ece4;text-align:left;font-size:13px;font-weight:400}
+.nav-group-toggle:hover{background:#2e4b40}.nav-group-toggle[aria-current="true"]{font-weight:650}.nav-group-arrow{flex:none;opacity:.75;transition:transform .15s}.nav-group-toggle[aria-expanded="true"] .nav-group-arrow{transform:rotate(90deg)}
 .notifications-frame { width: 100%; height: max(560px, calc(100dvh - 155px)); border: 0; display: block; }
 
 .investment-card { min-width: 0; }

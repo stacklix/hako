@@ -78,18 +78,21 @@ for (const [path, page, title] of [
   ['/consilium/', 'agents', '设备管理 · 总览'],
   ['/consilium/agents', 'agents', '设备管理 · 总览'],
   ['/consilium/agents/overview', 'agents', '设备管理 · 总览'],
+  ['/consilium/agents/terminal', 'agents', '设备管理 · 终端'],
   ['/consilium/applications', 'applications', '应用管理']
 ]) {
   test(`${path} opens only its page and refreshes only its data`, async () => {
     const {document, calls, timers, context} = await openPage(path);
     const get = id => document.getElementById(id);
     assert.equal(get('dashboard').hidden, false);
-    assert.equal(get('agents-page').hidden, page !== 'agents');
+    const terminal = path.endsWith('/terminal');
+    assert.equal(get('agents-page').hidden, page !== 'agents' || terminal);
+    assert.equal(get('terminal-page').hidden, !terminal);
     assert.equal(get('applications-page').hidden, page !== 'applications');
     assert.equal(get(`nav-${page}`).attributes['aria-current'], page === 'agents' ? 'true' : 'page');
     if (page === 'agents') {
       assert.equal(get('agents-subnav').hidden, false);
-      assert.equal(get('nav-agents-overview').attributes['aria-current'], 'page');
+      assert.equal(get('nav-agents-' + (terminal ? 'terminal' : 'overview')).attributes['aria-current'], 'page');
     }
     assert.equal(get('page-title').textContent, title);
     assert.equal(document.title, `${title} · Sora 管理控制台`);
@@ -123,15 +126,32 @@ test('notification gateway opens the requested second-level menu after Hako logi
   assert.equal(get('notifications-frame').dataset.route, 'about:blank');
 });
 
+test('parent navigation toggles second-level menus without navigating or fetching', async () => {
+  const {document, calls, context} = await openPage('/consilium/agents/terminal');
+  const before = [...calls], href = context.window.location.href;
+  for (const [page, panel] of Object.entries({agents:'agents-subnav',notifications:'notification-subnav',investment:'investment-subnav',system:'system-subnav'})) {
+    const button=document.getElementById('nav-'+page), submenu=document.getElementById(panel);
+    const expanded=button.attributes['aria-expanded']==='true';
+    button.events.click();
+    assert.equal(submenu.hidden, expanded);
+    assert.equal(button.attributes['aria-expanded'], String(!expanded));
+    button.events.click();
+    assert.equal(submenu.hidden, !expanded);
+    assert.equal(context.window.location.href, href);
+  }
+  assert.deepEqual(calls, before);
+  assert.equal(document.getElementById('terminal-page').hidden, false);
+});
+
 test('SPA navigation switches page data and clears old menu selection without resetting terminals', async () => {
   const {document, calls, context} = await openPage('/consilium/agents/overview');
   let resets = 0;
-  context.window.hakoTerminal = {reset() { resets++; }};
+  context.window.hakoTerminal = {reset() { resets++; }, setVisible() {}};
   const navigate = path => context.window.hakoNavigation.navigate(path);
   assert.equal(navigate('/consilium/applications'), true);
   await new Promise(setImmediate);
   assert.equal(context.window.location.pathname, '/consilium/applications');
-  assert.equal(document.getElementById('agents-subnav').hidden, true);
+  assert.equal(document.getElementById('agents-page').hidden, true);
   assert.equal(document.getElementById('nav-agents-overview').attributes['aria-current'], undefined);
   assert.equal(document.getElementById('nav-applications').attributes['aria-current'], 'page');
   assert.equal(navigate('/consilium/notifications/messages?channel=apns'), true);
@@ -286,7 +306,7 @@ test('data management shows database tables, queries rows and switches to struct
   const {document, calls, context} = await openPage('/consilium/system/data');
   assert.deepEqual(calls, ['/consilium/api/session', '/consilium/api/system/databases', '/consilium/api/system/databases/main/query']);
   assert.equal(document.getElementById('system-page').hidden, false);
-  assert.equal(document.getElementById('nav-system').attributes['aria-current'], 'page');
+  assert.equal(document.getElementById('nav-system').attributes['aria-current'], 'true');
   assert.equal(document.getElementById('page-title').textContent, '系统管理 · 数据管理');
   assert.equal(document.getElementById('system-subnav').hidden, false);
   assert.equal(document.getElementById('nav-system-data').attributes['aria-current'], 'page');

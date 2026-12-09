@@ -202,7 +202,7 @@ func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 	f := newFixture(t, true)
 	a := loginAdmin(f)
 	var spaPolicy string
-	for _, route := range []string{"/consilium/", "/consilium/agents", "/consilium/agents/overview", "/consilium/applications", "/consilium/workshop", "/consilium/notifications/channels", "/consilium/investment/accounts", "/consilium/system/data"} {
+	for _, route := range []string{"/consilium/", "/consilium/agents", "/consilium/agents/overview", "/consilium/agents/terminal", "/consilium/applications", "/consilium/workshop", "/consilium/notifications/channels", "/consilium/investment/accounts", "/consilium/system/data"} {
 		status, data, res := a.request("GET", route, nil, "", "")
 		policy := res.Header.Get("Content-Security-Policy")
 		if status != 200 || !bytes.Contains(data, []byte(`id="terminal-resume"`)) || !strings.Contains(policy, "frame-src 'self' blob:") || !strings.Contains(policy, "https: wss:") {

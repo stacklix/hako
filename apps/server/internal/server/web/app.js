@@ -12,11 +12,25 @@ $('nav-collapse').addEventListener('click', () => setNavigationCollapsed(true));
 $('nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
 $('workshop-nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
 setNavigationCollapsed(navigationCollapsed);
+const navigationGroups = {agents:'agents-subnav', notifications:'notification-subnav', investment:'investment-subnav', system:'system-subnav'};
+function expandNavigationGroup(page, expanded) {
+  if (expanded) for (const other of Object.keys(navigationGroups)) {
+    if (other === page) continue;
+    $(navigationGroups[other]).hidden = true;
+    $('nav-' + other).setAttribute('aria-expanded', 'false');
+  }
+  $(navigationGroups[page]).hidden = !expanded;
+  $('nav-' + page).setAttribute('aria-expanded', String(expanded));
+}
+for (const page of Object.keys(navigationGroups)) $('nav-' + page).addEventListener('click', () => {
+  expandNavigationGroup(page, $('nav-' + page).getAttribute('aria-expanded') !== 'true');
+});
 const notificationPages = {overview:'工作台', channels:'通知渠道', messages:'消息中心', webhooks:'Webhooks'};
 const investmentPages = {overview:'总览', accounts:'账户', watchlist:'关注', 'balance-sheet':'资产负债'};
 const adminPages = {
   '/consilium/workshop': {id: 'workshop', title: '代码工坊', description: '连接执行电脑，在项目中继续你的编程会话。'},
   '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '管理设备、查看在线状态与调用设备能力。'},
+  '/consilium/agents/terminal': {id: 'agents', view: 'terminal', title: '设备管理 · 终端', description: '选择设备，通过 Agent 通道连接 SSH；切换页面后会话继续保持。'},
   '/consilium/applications': {id: 'applications', title: '应用管理', description: '创建应用、管理 SK 与扫码登录授权。'},
   '/consilium/system': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'},
   '/consilium/system/data': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'}
@@ -55,20 +69,21 @@ function showNotificationFrame(visible) {
 }
 function showPage() {
   const agents = currentPage === 'agents';
-  $('agents-page').hidden = !agents;
-  $('agents-subnav').hidden = !agents;
+  const terminal = agents && adminPage.view === 'terminal';
+  $('agents-page').hidden = !agents || terminal;
+  $('terminal-page').hidden = !terminal;
+  document.body.classList.toggle('is-terminal-management', terminal);
+  window.hakoTerminal?.setVisible(terminal);
   $('workshop-page').hidden = currentPage !== 'workshop';
   $('applications-page').hidden = currentPage !== 'applications';
   $('system-page').hidden = currentPage !== 'system';
-  $('system-subnav').hidden = currentPage !== 'system';
   document.body.classList.toggle('is-data-management', currentPage === 'system');
   $('notifications-page').hidden = !notificationPage;
-  $('notification-subnav').hidden = !notificationPage;
   $('investment-page').hidden = !investmentPage;
-  $('investment-subnav').hidden = !investmentPage;
-  for (const link of document.querySelectorAll('#main-navigation a[aria-current]')) link.removeAttribute('aria-current');
-  $('nav-' + currentPage).setAttribute('aria-current', agents || notificationPage || investmentPage ? 'true' : 'page');
-  if (agents) $('nav-agents-overview').setAttribute('aria-current', 'page');
+  if (navigationGroups[currentPage]) expandNavigationGroup(currentPage, true);
+  for (const link of document.querySelectorAll('#main-navigation [aria-current]')) link.removeAttribute('aria-current');
+  $('nav-' + currentPage).setAttribute('aria-current', navigationGroups[currentPage] ? 'true' : 'page');
+  if (agents) $('nav-agents-' + (terminal ? 'terminal' : 'overview')).setAttribute('aria-current', 'page');
   if (notificationPage) $('nav-notifications-' + notificationPage).setAttribute('aria-current', 'page');
   if (investmentPage) $('nav-investment-' + investmentPage).setAttribute('aria-current', 'page');
   if (currentPage === 'system') $('nav-system-data').setAttribute('aria-current', 'page');

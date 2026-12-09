@@ -8,6 +8,7 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
   const browser=await chromium.launch({headless:true,...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{})});
   try{
     const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],requests=[],documents=[];
+    let inventory=[{id:'PC',name:'N100',online:true,lastSeen:new Date().toISOString(),keyId:'test-key',publicKeyPem:'fixture',capabilities:[]},{id:'PC2',name:'DevBox',online:true,capabilities:[]}];
     const origin='https://'+randomUUID()+'.invalid';
     page.on('pageerror',error=>errors.push(String(error)));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
@@ -40,7 +41,7 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
       if(url.pathname.startsWith('/consilium/api/')){
         requests.push({path:url.pathname,body:route.request().postData()});
         const data=url.pathname.endsWith('/session')?{csrfToken:'browser-csrf-fixture',username:'Test administrator'}:
-          url.pathname.endsWith('/agents')?{agents:[{id:'PC',name:'N100',online:true,lastSeen:new Date().toISOString(),keyId:'test-key',publicKeyPem:'fixture',capabilities:[]}]}:
+          url.pathname.endsWith('/agents')?{agents:inventory}:
           url.pathname.endsWith('/applications')?{applications:[]}:
           url.pathname.endsWith('/system/databases')?{databases:[]}:
           url.pathname.includes('/investment/')?{tables:{}}:
@@ -60,7 +61,21 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     });
     await page.goto(origin+'/consilium/agents');
     const documentIdentity=await page.evaluate(()=>window.documentIdentity);
-    await page.getByRole('button',{name:'终端',exact:true}).click();
+    await page.locator('#nav-agents-terminal').click();
+    await page.waitForURL('**/consilium/agents/terminal');
+    assert.equal(await page.locator('#nav-agents-terminal').getAttribute('aria-current'),'page');
+    assert.equal(await page.locator('dialog#terminal-workspace').count(),0,'Terminal is an inline second-level page');
+    const terminalURL=page.url();
+    await page.locator('#nav-agents .nav-group-arrow').click();
+    assert.equal(await page.locator('#agents-subnav').isVisible(),false);
+    assert.equal(page.url(),terminalURL);
+    await page.locator('#nav-agents').press('Enter');
+    assert.equal(await page.locator('#agents-subnav').isVisible(),true);
+    assert.equal(page.url(),terminalURL);
+    await page.locator('#terminal-agent').selectOption('PC2');
+    await page.waitForURL('**/consilium/agents/terminal?agent=PC2');
+    await page.locator('#terminal-agent').selectOption('PC');
+    await page.waitForURL('**/consilium/agents/terminal?agent=PC');
     const workspace=page.locator('#terminal-workspace'),editor=page.locator('#terminal-editor');
     await page.getByRole('button',{name:'＋ 新增连接'}).click();
     await page.locator('#terminal-name').fill('本机 SSH');await page.locator('#terminal-username').fill('developer');
@@ -76,6 +91,10 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
       console.error(JSON.stringify({errors,status:await page.locator('#terminal-status').textContent(),editorError:await page.locator('#terminal-editor-error').textContent(),sockets:await page.evaluate(()=>window.terminalSockets.length)}));throw error;
     });
     assert.equal(await page.evaluate(()=>window.terminalSockets.length),1);
+    await page.goBack();await page.waitForURL('**/consilium/agents/terminal?agent=PC2');
+    assert.equal(await page.locator('#terminal-trust').isVisible(),false,'Trust prompts belong to their selected device');
+    await page.goForward();await page.waitForURL('**/consilium/agents/terminal?agent=PC');
+    await page.locator('#terminal-trust').waitFor({state:'visible'});
     await page.getByRole('button',{name:'信任并继续'}).click();
     await page.waitForFunction(()=>document.getElementById('terminal-status').textContent==='已连接');
     await page.waitForFunction(()=>document.querySelector('.terminal-pane:not([hidden])')?.textContent.includes('中文输出'));
@@ -100,10 +119,24 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await page.keyboard.type('first-shell');
     assert.ok(await page.evaluate(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[1].sent.filter(Array.isArray).flat())).includes('first-shell')));
     assert.ok(!await page.evaluate(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[2].sent.filter(Array.isArray).flat())).includes('first-shell')));
-    await page.getByRole('button',{name:'收起终端'}).click();
+    await page.locator('#terminal-agent').selectOption('PC2');
+    await page.waitForURL('**/consilium/agents/terminal?agent=PC2');
+    assert.equal(await page.locator('.terminal-connection').count(),0,'Device connection settings are isolated');
+    assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2);
+    await page.locator('#terminal-agent').selectOption('PC');
+    await page.waitForURL('**/consilium/agents/terminal?agent=PC');
+    assert.equal(await page.getByRole('tab').count(),2);
+    await page.getByRole('tab').first().click();
+    await page.locator('#nav-agents-overview').click();
     assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2);
     // Navigate all primary sections, including notification links inside its React frame.
-    for(const id of ['nav-applications','nav-investment','nav-investment-accounts','nav-system','nav-workshop','nav-notifications']){
+    for(const [parent,id] of [[null,'nav-applications'],['nav-investment','nav-investment-overview'],[null,'nav-investment-accounts'],['nav-system','nav-system-data'],[null,'nav-workshop'],['nav-notifications','nav-notifications-overview']]){
+      if(parent){
+        const before=page.url();
+        await page.locator('#'+parent).click();
+        assert.equal(page.url(),before,'Parent menus only expand');
+        assert.equal(await page.locator('#'+parent).getAttribute('aria-expanded'),'true');
+      }
       await page.locator('#'+id).click();
       assert.equal(await page.evaluate(()=>window.documentIdentity),documentIdentity);
       assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2);
@@ -113,15 +146,14 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await frame.getByRole('button',{name:'配置渠道',exact:true}).click();
     await page.waitForURL('**/consilium/notifications/channels');
     assert.equal(await page.evaluate(()=>window.documentIdentity),documentIdentity);
-    await page.goBack();await page.waitForURL('**/consilium/notifications');
+    await page.goBack();await page.waitForURL('**/consilium/notifications/overview');
     await page.goForward();await page.waitForURL('**/consilium/notifications/channels');
     await page.locator('#terminal-resume').click();
     await page.keyboard.type('after-navigation');
     await page.waitForFunction(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[1].sent.filter(Array.isArray).flat())).includes('after-navigation'));
     // Data continues to arrive through the original connection while its workspace is hidden.
-    await page.getByRole('button',{name:'收起终端'}).click();
+    await page.locator('#nav-agents-overview').click();
     await page.evaluate(()=>window.terminalSockets[1].emit(new TextEncoder().encode('\r\nbackground output preserved\r\n').buffer));
-    await page.locator('#nav-agents').click();
     await page.waitForURL('**/consilium/agents/overview');
     assert.equal(await page.locator('#nav-agents-overview').getAttribute('aria-current'),'page');
     assert.equal(await page.locator('#page-title').textContent(),'设备管理 · 总览');
@@ -146,7 +178,8 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await page.getByRole('button',{name:'测试连接',exact:true}).click();await page.locator('#terminal-trust').waitFor({state:'visible'});
     await page.getByRole('button',{name:'信任并继续'}).click();await page.waitForFunction(()=>document.getElementById('terminal-status').textContent.includes('测试成功'));
     const probe=await page.evaluate(()=>window.terminalSockets.at(-1).sent.find(x=>x.host));assert.equal(probe.authentication,'password');assert.equal(probe.probe,true);assert.ok(!('privateKeyPath' in probe));
-    await page.reload();await page.getByRole('button',{name:'终端',exact:true}).click();
+    await page.reload();await page.locator('#terminal-agent').waitFor({state:'visible'});
+    await page.waitForFunction(()=>!document.getElementById('terminal-add').disabled);
     assert.equal(await page.locator('.terminal-connection').count(),2);assert.equal(await page.evaluate(()=>window.terminalSockets.length),0);
     await page.locator('.terminal-connection').first().getByRole('button',{name:'连接',exact:true}).click();
     await page.locator('#terminal-password').fill('logout-fixture-password');await editor.getByRole('button',{name:'保存并连接'}).click();
@@ -155,7 +188,17 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     assert.equal(await page.evaluate(()=>window.terminalSockets.every(socket=>socket.readyState===3)),true);
     assert.equal(await page.locator('.terminal-pane').count(),0);
     assert.ok(requests.every(r=>!r.body?.includes('browser-fixture-password')),'Connection saving must not upload passwords');
+    await page.goto(origin+'/consilium/agents/terminal?agent=missing');
+    await page.waitForFunction(()=>document.getElementById('terminal-status').textContent.includes('不存在'));
+    assert.equal(await page.locator('#terminal-add').isDisabled(),true);
+    assert.equal(await page.evaluate(()=>window.terminalSockets.length),0);
+    inventory=[];
+    await page.goto(origin+'/consilium/agents/terminal');
+    await page.waitForFunction(()=>document.getElementById('terminal-status').textContent.includes('还没有设备'));
+    assert.equal(await page.locator('#terminal-agent').isDisabled(),true);
+    assert.equal(await page.locator('#terminal-add').isDisabled(),true);
+    assert.equal(await page.evaluate(()=>window.terminalSockets.length),0);
     assert.deepEqual(errors,[]);
-    console.log('PASS: SPA primary/secondary navigation, notification-frame navigation, history, persistent SSH input/output, password-only login, local persistence, real xterm rendering, paste, resize, independent shells, reload and logout.');
+    console.log('PASS: expandable parent menus, inline terminal second-level page, device selection, SPA history, persistent SSH input/output, local settings isolation, real xterm rendering, paste, resize, independent shells, reload and logout.');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

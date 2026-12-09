@@ -7,10 +7,10 @@
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
-  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true">‹</button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><a id="nav-agents" href="/consilium/agents/overview">设备管理 <span>Agent</span></a>
-    <div id="agents-subnav" class="admin-subnav" role="group" aria-label="设备管理二级菜单" hidden><a id="nav-agents-overview" href="/consilium/agents/overview">总览</a></div>
+  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true">‹</button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><button id="nav-agents" class="nav-group-toggle" type="button" aria-controls="agents-subnav" aria-expanded="false"><span>设备管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
+    <div id="agents-subnav" class="admin-subnav" role="group" aria-label="设备管理二级菜单" hidden><a id="nav-agents-overview" href="/consilium/agents/overview">总览</a><a id="nav-agents-terminal" href="/consilium/agents/terminal">终端</a></div>
     <a id="nav-applications" href="/consilium/applications">应用管理 <span>Apps</span></a>
-    <a id="nav-notifications" href="/consilium/notifications">通知网关 <span>Push</span></a>
+    <button id="nav-notifications" class="nav-group-toggle" type="button" aria-controls="notification-subnav" aria-expanded="false"><span>通知网关</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="notification-subnav" class="admin-subnav" role="group" aria-label="通知网关二级菜单" hidden>
       <a id="nav-notifications-overview" href="/consilium/notifications/overview">工作台</a>
       <a id="nav-notifications-channels" href="/consilium/notifications/channels">通知渠道</a>
@@ -18,13 +18,13 @@
       <a id="nav-notifications-webhooks" href="/consilium/notifications/webhooks">Webhooks</a>
     </div>
     <a id="nav-workshop" href="/consilium/workshop">代码工坊 <span>Code</span></a>
-    <a id="nav-investment" href="/consilium/investment">投资记账 <span>Invest</span></a>
+    <button id="nav-investment" class="nav-group-toggle" type="button" aria-controls="investment-subnav" aria-expanded="false"><span>投资记账</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="investment-subnav" class="admin-subnav" role="group" aria-label="投资记账二级菜单" hidden>
       <a id="nav-investment-overview" href="/consilium/investment/overview">总览</a>
       <a id="nav-investment-accounts" href="/consilium/investment/accounts">账户</a>
       <a id="nav-investment-watchlist" href="/consilium/investment/watchlist">关注</a>
       <a id="nav-investment-balance-sheet" href="/consilium/investment/balance-sheet">资产负债</a>
-    </div><a id="nav-system" href="/consilium/system/data">系统管理 <span>System</span></a><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><p class="aside-footer">让设备与应用彼此连接。<br>Sora Server</p><div id="account-bar" hidden><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
+    </div><button id="nav-system" class="nav-group-toggle" type="button" aria-controls="system-subnav" aria-expanded="false"><span>系统管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><p class="aside-footer">让设备与应用彼此连接。<br>Sora Server</p><div id="account-bar" hidden><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
   <main>
     <header class="dashboard-header"><div class="dashboard-title"><button id="nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><div><p class="eyebrow">SORA SERVER</p><h1 id="page-title" tabindex="-1">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div></div></header>
     <div id="notice" role="status" aria-live="polite" hidden></div>
@@ -131,6 +131,15 @@
       <section id="notifications-page" hidden>
         <iframe id="notifications-frame" class="notifications-frame" title="通知网关"></iframe>
       </section>
+      <section id="terminal-page" hidden aria-label="设备终端">
+        <section id="terminal-workspace" aria-labelledby="terminal-heading">
+          <header class="terminal-header"><div><p id="terminal-device" class="eyebrow"></p><h2 id="terminal-heading">SSH 终端</h2></div><div class="terminal-header-actions"><label class="terminal-agent-field">设备<select id="terminal-agent" aria-label="选择终端设备" disabled><option value="">正在读取设备…</option></select></label><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger" disabled>断开全部</button></div></header>
+          <div class="terminal-layout">
+            <section class="terminal-sidebar" aria-label="SSH 连接管理"><div class="terminal-sidebar-heading"><strong>已保存连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" class="primary" disabled>＋ 新增连接</button><p class="terminal-local-note">配置仅保存在当前浏览器，按账号和设备隔离。127.0.0.1 指向所选 Kage 电脑。</p></section>
+            <section class="terminal-main" aria-label="终端工作区"><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div><div class="terminal-banner"><span id="terminal-status" class="terminal-status" role="status">正在读取设备…</span><button id="terminal-reconnect" type="button" hidden>重新连接</button></div><div id="terminal-stage" class="terminal-stage"><div id="terminal-empty" class="terminal-empty"><strong>连接你的设备</strong><p>选择设备和左侧连接，或添加一个 SSH 目标。<br>通过 Sora 的 Agent 通道连接 Kage。</p></div></div><footer class="terminal-footer"><span>切换页面或设备会保留连接；刷新网页后结束会话。</span><span>Ctrl + C 中断 · Ctrl + Shift + C / V 复制粘贴</span></footer></section>
+          </div>
+        </section>
+      </section>
       <div id="agents-page" hidden>
       <div class="stats"><div class="card"><p>在线设备</p><strong id="online-count">—</strong><span class="muted">长连接已建立</span></div><div class="card"><p>设备代理</p><strong id="agent-count">—</strong><span class="muted">已登记设备</span></div></div>
       <div class="refresh-row"><span id="updated" class="muted">正在加载…</span><button id="refresh" class="quiet">刷新状态 ↻</button></div>
@@ -229,13 +238,6 @@
 </dialog>
 <dialog id="workshop-preview-dialog"><div class="section-heading"><h2 id="workshop-preview-title">原型预览</h2><button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button></div><p class="muted">静态预览。页面脚本和外部网络资源已隔离。</p><iframe id="workshop-preview-frame" title="原型静态预览" sandbox="" referrerpolicy="no-referrer"></iframe></dialog>
 <button id="terminal-resume" class="terminal-resume" type="button" hidden aria-label="返回终端工作区">终端 <span id="terminal-global-count"></span></button>
-<dialog id="terminal-workspace" aria-labelledby="terminal-heading">
-  <header class="terminal-header"><div><p id="terminal-device" class="eyebrow"></p><h2 id="terminal-heading">终端</h2></div><div class="terminal-header-actions"><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger">断开全部</button><button id="terminal-minimize" type="button" class="quiet">收起终端</button></div></header>
-  <div class="terminal-layout">
-    <section class="terminal-sidebar" aria-label="SSH 连接管理"><div class="terminal-sidebar-heading"><strong>已保存连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" class="primary">＋ 新增连接</button><p class="terminal-local-note">配置仅保存在当前浏览器，按账号和设备隔离。127.0.0.1 指向所选 Kage 电脑。</p></section>
-    <section class="terminal-main" aria-label="终端工作区"><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div><div class="terminal-banner"><span id="terminal-status" class="terminal-status" role="status"></span><button id="terminal-reconnect" type="button" hidden>重新连接</button></div><div id="terminal-stage" class="terminal-stage"><div id="terminal-empty" class="terminal-empty"><strong>连接你的设备</strong><p>选择左侧连接，或添加一个 SSH 目标。<br>通过 Sora 的 Agent 通道连接 Kage。</p></div></div><footer class="terminal-footer"><span>切换会话或收起窗口会保留连接；刷新网页后结束会话。</span><span>Ctrl + C 中断 · Ctrl + Shift + C / V 复制粘贴</span></footer></section>
-  </div>
-</dialog>
 <dialog id="terminal-editor" aria-labelledby="terminal-editor-heading">
   <div class="section-heading"><h2 id="terminal-editor-heading">新增连接</h2><button id="terminal-editor-close" type="button" class="quiet" aria-label="关闭连接编辑">✕</button></div>
   <form id="terminal-form">

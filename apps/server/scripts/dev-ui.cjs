@@ -24,7 +24,7 @@ const assets = new Map([
   ['terminal-xterm.js', 'text/javascript'], ['terminal-xterm.css', 'text/css'], ['terminal-fit.js', 'text/javascript'],
   ['terminal-vendor-LICENSE.txt', 'text/plain']
 ]);
-const page = /^\/consilium\/(?:|agents(?:\/overview)?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|watchlist|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
+const page = /^\/consilium\/(?:|agents(?:\/(?:overview|terminal))?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|watchlist|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
 const server = http.createServer((req, res) => {
   const origin = [...origins].find(value => new URL(value).host === req.headers.host && (!req.headers.origin || req.headers.origin === value));
   if (!origin || req.headers['sec-fetch-site'] === 'cross-site') {

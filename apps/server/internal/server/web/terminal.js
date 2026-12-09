@@ -2,7 +2,9 @@
 (() => {
   const local=window.hakoTerminalLocal, get=id=>document.getElementById(id), workspace=get('terminal-workspace'), editor=get('terminal-editor'), trust=get('terminal-trust');
   const records=new Map(), encoder=new TextEncoder();
-  let agent=null, scope=null, configuration=null, selected=null, editing=null, account=null;
+  let agent=null, scope=null, configuration=null, selected=null, editing=null, account=null, catalog=[], loaded=false;
+  const visible=()=>!get('terminal-page').hidden&&!get('dashboard').hidden;
+  const terminalPath=id=>'/consilium/agents/terminal'+(id?'?agent='+encodeURIComponent(id):'');
   const live=record=>['connecting','ready','trust'].includes(record.state);
   function message(value){get('terminal-status').textContent=value;}
   function report(error){message(error.message || String(error));}
@@ -26,7 +28,7 @@
     if(!configuration.connections.length){const empty=document.createElement('p');empty.className='terminal-local-note';empty.textContent='还没有保存的连接。';list.append(empty);}
   }
   function renderTabs(){
-    get('terminal-resume').hidden=records.size===0;
+    get('terminal-resume').hidden=records.size===0||visible();
     get('terminal-global-count').textContent=[...records.values()].filter(live).length+' 个活动会话';
     const tabs=get('terminal-tabs');tabs.replaceChildren();
     const current=[...records.values()].filter(r=>r.agentID===agent?.id);
@@ -42,14 +44,14 @@
     for(const record of records.values())record.pane.hidden=record.id!==selected;
     get('terminal-empty').hidden=current.length>0;
     const record=records.get(selected);
-    message(record?.message || '选择左侧连接，开始 SSH 会话。');
+    message(record?.message || (agent?'选择左侧连接，开始 SSH 会话。':!loaded?'正在读取设备…':catalog.length?'所选设备不存在，请重新选择。':'还没有设备，请在总览中登记 Agent。'));
     get('terminal-reconnect').hidden=!record||live(record);
   }
   function stateTitle(record){return {connecting:'连接中',ready:'已连接',trust:'待确认主机',tested:'测试通过',failed:'失败',closed:'已断开'}[record.state];}
   function select(id){
     selected=id;renderTabs();const record=records.get(id);
-    if(record&&workspace.open)record.term.focus();
-    requestAnimationFrame(()=>{if(record&&records.has(id)&&selected===id&&workspace.open&&!editor.open&&!trust.open){record.fit.fit();record.transport?.resize(record.term.cols,record.term.rows);}});
+    if(record&&visible())record.term.focus();
+    requestAnimationFrame(()=>{if(record&&records.has(id)&&selected===id&&visible()&&!editor.open&&!trust.open){record.fit.fit();record.transport?.resize(record.term.cols,record.term.rows);record.term.focus();}});
   }
   function edit(connection){
     if(!scope)return;
@@ -117,9 +119,9 @@
         onState:(state,message,offered)=>{
           if(record.transport!==transport)return;
           record.state=state;record.message=message;record.offered=offered;record.term.options.disableStdin=state!=='ready';
-          if(state==='ready'){record.transport.resize(record.term.cols,record.term.rows);if(selected===record.id&&workspace.open&&!editor.open&&!trust.open)record.term.focus();}
+          if(state==='ready'){record.transport.resize(record.term.cols,record.term.rows);if(selected===record.id&&visible()&&!editor.open&&!trust.open)record.term.focus();}
           if(state==='tested')record.term.writeln('\r\n连接测试成功。');
-          if(record.agentID===agent?.id)renderTabs();if(state==='trust')showTrust();
+          renderTabs();if(state==='trust')showTrust();
         }});
       record.transport=transport;
     }catch(error){record.state='failed';record.message=error.message;renderTabs();}
@@ -132,8 +134,8 @@
     renderTabs();
   }
   function showTrust(){
-    if(trust.open)return;
-    const record=[...records.values()].find(r=>r.state==='trust');if(!record)return;
+    if(trust.open||!visible())return;
+    const record=[...records.values()].find(r=>r.agentID===agent?.id&&r.state==='trust');if(!record)return;
     trust.dataset.session=record.id;get('terminal-trust-target').textContent=`${record.connection.username}@${record.connection.host}:${record.connection.port}`;
     get('terminal-trust-fingerprint').textContent=record.offered;get('terminal-trust-error').hidden=true;trust.showModal();
   }
@@ -156,23 +158,44 @@
   editor.addEventListener('close',()=>{get('terminal-password').value='';editing=null;});
   get('terminal-delete').addEventListener('click',()=>{if(!confirm('删除此连接？已经打开的会话会保留。'))return;try{local.remove(scope,editing.id);reload();editor.close();}catch(error){get('terminal-editor-error').textContent=error.message;get('terminal-editor-error').hidden=false;}});
   get('terminal-forget-fingerprint').addEventListener('click',()=>{if(confirm('清除已信任指纹？下次连接需要重新确认主机身份。')){editing.fingerprint='';renderFingerprint();}});
-  get('terminal-minimize').addEventListener('click',()=>workspace.close());
-  get('terminal-resume').addEventListener('click',()=>{if(agent){if(!workspace.open)workspace.showModal();if(selected)select(selected);}});
+  get('terminal-resume').addEventListener('click',()=>window.hakoNavigation.navigate(terminalPath(agent?.id)));
+  get('terminal-agent').addEventListener('change',()=>window.hakoNavigation.navigate(terminalPath(get('terminal-agent').value)));
   get('terminal-disconnect-all').addEventListener('click',()=>{if(confirm('断开当前设备的全部终端会话？'))for(const record of [...records.values()])if(record.agentID===agent.id)close(record.id);});
   get('terminal-reconnect').addEventListener('click',()=>{const record=records.get(selected);if(!record||live(record))return;record.term.reset();connect(record);});
-  const observer=new ResizeObserver(()=>{const record=records.get(selected);if(workspace.open&&record){record.fit.fit();}});observer.observe(get('terminal-stage'));
+  const observer=new ResizeObserver(()=>{const record=records.get(selected);if(visible()&&record){record.fit.fit();}});observer.observe(get('terminal-stage'));
   window.addEventListener('storage',event=>{if(scope&&event.key===local.storageKey(scope))try{reload();}catch(error){report(error);}});
-  function reset(){for(const record of records.values()){record.transport?.close();record.term.dispose();record.pane.remove();record.connection.password='';}records.clear();selected=null;agent=null;scope=null;configuration=null;editing=null;get('terminal-password').value='';get('terminal-resume').hidden=true;for(const dialog of [trust,editor,workspace])if(dialog.open)dialog.close();}
+  function reset(){for(const record of records.values()){record.transport?.close();record.term.dispose();record.pane.remove();record.connection.password='';}records.clear();selected=null;agent=null;scope=null;configuration=null;editing=null;account=null;catalog=[];loaded=false;get('terminal-password').value='';get('terminal-resume').hidden=true;get('terminal-add').disabled=true;get('terminal-agent').disabled=true;for(const id of ['terminal-connections','terminal-tabs','terminal-agent'])get(id).replaceChildren();for(const dialog of [trust,editor])if(dialog.open)dialog.close();}
+  function ensureAccount(){const value=get('account').textContent;if(account!==value){reset();account=value;}}
+  function chooseDevice(){
+    const requested=window.location.pathname==='/consilium/agents/terminal'?new URLSearchParams(window.location.search).get('agent'):null;
+    const value=requested?catalog.find(x=>x.id===requested):catalog.find(x=>x.id===agent?.id)||catalog.find(x=>x.online)||catalog[0];
+    if(agent?.id!==value?.id)for(const dialog of [trust,editor])if(dialog.open)dialog.close();
+    agent=value?{...value}:null;scope=agent?{account,agentID:agent.id}:null;configuration=null;
+    get('terminal-device').textContent=agent?agent.name+' · '+agent.id:'';
+    const picker=get('terminal-agent');picker.replaceChildren();picker.disabled=!catalog.length;
+    if(!agent){const option=document.createElement('option');option.value='';option.textContent=!loaded?'正在读取设备…':catalog.length?'请选择设备':'没有设备';picker.append(option);}
+    for(const value of catalog){const option=document.createElement('option');option.value=value.id;option.textContent=value.name+' · '+(value.online?'在线':'离线');picker.append(option);}
+    picker.value=agent?.id||'';get('terminal-add').disabled=!agent;
+    if(records.get(selected)?.agentID!==agent?.id)selected=[...records.values()].filter(r=>r.agentID===agent?.id).at(-1)?.id||null;
+    get('terminal-connections').replaceChildren();get('terminal-connection-count').textContent='0';
+    renderTabs();
+    if(scope){try{reload();}catch(error){get('terminal-add').disabled=true;report(error);}}
+  }
   window.addEventListener('pagehide',reset);
   window.hakoTerminal={
     open(value){
-      if(account!==get('account').textContent){reset();account=get('account').textContent;}
-      agent={...value};scope={account,agentID:agent.id};
-      get('terminal-device').textContent=agent.name+' · '+agent.id;
-      reload();selected=[...records.values()].filter(r=>r.agentID===agent.id).at(-1)?.id || null;renderTabs();
-      if(!workspace.open)workspace.showModal();if(selected)select(selected);
+      ensureAccount();
+      window.hakoNavigation.navigate(terminalPath(value.id));
     },
     reset,
-    updateAgents(agents){if(agent){const value=agents.find(x=>x.id===agent.id);agent.online=value?.online===true;if(!agent.online){for(const record of records.values())if(record.agentID===agent.id&&live(record)){record.transport?.close();record.state='closed';record.message='设备已离线。';}renderTabs();}}}
+    setVisible(yes){
+      if(yes){ensureAccount();chooseDevice();showTrust();if(selected)select(selected);}
+      else {for(const dialog of [trust,editor])if(dialog.open)dialog.close();renderTabs();}
+    },
+    updateAgents(agents){
+      ensureAccount();catalog=agents.map(value=>({...value}));loaded=true;
+      for(const record of records.values())if(live(record)&&!catalog.some(x=>x.id===record.agentID&&x.online)){record.transport?.close();record.state='closed';record.message='设备已离线。';}
+      chooseDevice();
+    }
   };
 })();
