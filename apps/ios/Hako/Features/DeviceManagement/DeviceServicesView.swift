@@ -6,9 +6,11 @@ struct DeviceServicesView: View {
     let loaded: Bool
     @ObservedObject private var client = DeviceManagementClient.shared
     @State private var starting: Set<String> = []
+    @State private var stopping: Set<String> = []
     @State private var requestIDs: [String: String] = [:]
     @State private var messages: [String: String] = [:]
     @State private var expandedServiceID: String?
+    @State private var serviceToStop: String?
     private var online: Bool { agent.online }
 
     var body: some View {
@@ -32,6 +34,18 @@ struct DeviceServicesView: View {
                     .font(.footnote).foregroundStyle(.secondary).devicePagePanel()
             }
         }
+        .alert("关闭服务？", isPresented: Binding(get: { serviceToStop != nil }, set: { if !$0 { serviceToStop = nil } }), presenting: serviceToStop) { name in
+            Button("取消", role: .cancel) { serviceToStop = nil }
+            Button("关闭服务", role: .destructive) {
+                serviceToStop = nil
+                if let service = entry?.result?.decode(DeviceServiceSnapshot.self)?.services.first(where: { $0.name == name }) {
+                    Task { await operate(service, stopping: true) }
+                }
+            }
+        } message: { name in
+            Text("将停止 \(name)，当前连接可能中断。")
+        }
+        .onChange(of: agent.id) { _, _ in serviceToStop = nil }
     }
 
     @ViewBuilder private func services(_ snapshot: DeviceServiceSnapshot) -> some View {
@@ -50,9 +64,6 @@ struct DeviceServicesView: View {
         }
         ForEach(snapshot.services) { service in
             serviceRow(service).devicePagePanel()
-                .contentShape(Rectangle())
-                .onTapGesture { toggleDetails(service) }
-                .accessibilityAction(named: "展开或收起服务详情") { toggleDetails(service) }
         }
         ForEach(Array(snapshot.warnings.enumerated()), id: \.offset) { _, warning in
             Text(warning).font(.caption).foregroundStyle(.orange)
@@ -65,25 +76,22 @@ struct DeviceServicesView: View {
 
     private func serviceRow(_ service: DeviceServiceStatus) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Text(service.name).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                serviceControl(service)
+            }
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(service.name).font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 12)
+                HStack(spacing: 10) {
+                    serviceMetadata(service)
                     statusBadge(service.status)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(service.name).font(.subheadline.weight(.semibold))
+                    serviceMetadata(service)
                     statusBadge(service.status)
                 }
             }
-            HStack(spacing: 12) {
-                Text("端口 \(service.port.formatted(.number.grouping(.never)))")
-                if let http = service.http, let code = http.statusCode {
-                    Text("HTTP \(code.formatted(.number.grouping(.never)))")
-                    Text("\(http.elapsedMs) ms")
-                }
-            }
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             if let description = service.description, !description.isEmpty {
                 Text(description).font(.footnote).foregroundStyle(.secondary)
             }
@@ -91,9 +99,9 @@ struct DeviceServicesView: View {
                 Text(failure).font(.footnote).foregroundStyle(.orange)
             }
             if service.status == .stopped || service.status == .unknown {
-                if let startup = service.startup {
+                if let startup = service.startup, ["starting", "failed", "unknown"].contains(startup.state) {
                     Text(startup.message).font(.footnote).foregroundStyle(.secondary)
-                } else if !service.canStart && service.status == .stopped {
+                } else if service.startup == nil && !service.canStart && service.status == .stopped && !isOperating(service) {
                     Text("尚未登记启动命令，请在设备的 server.json 中填写 startCommand。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -101,23 +109,24 @@ struct DeviceServicesView: View {
             if let message = messages[service.name] {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
-            if service.status == .stopped || starting.contains(service.name) {
-                Button {
-                    Task { await start(service) }
-                } label: {
-                    Label(starting.contains(service.name) ? "正在启动并检查…" : "启动服务", systemImage: "play.fill")
-                }
-                .buttonStyle(HakoActionButtonStyle())
-                .disabled(!online || !service.canStart || starting.contains(service.name)
-                    || agent.capabilities?.contains(where: { $0.name == DeviceServiceCommand.start && $0.version == 1 }) != true)
+            if let shutdown = service.shutdown, ["stopping", "failed", "unknown"].contains(shutdown.state) {
+                Text(shutdown.message).font(.footnote).foregroundStyle(.secondary)
             }
             if !service.processes.isEmpty {
-                HStack {
-                    Text("监听进程 · \(service.processes.count)")
-                    Spacer()
-                    Image(systemName: expandedServiceID == service.id ? "chevron.down" : "chevron.right")
-                        .accessibilityHidden(true)
+                Divider()
+                Button {
+                    toggleDetails(service)
+                } label: {
+                    HStack {
+                        Text("监听进程 · \(service.processes.count)")
+                        Spacer()
+                        Image(systemName: expandedServiceID == service.id ? "chevron.down" : "chevron.right")
+                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .font(.footnote).foregroundStyle(HakoStyle.text)
                 .accessibilityValue(expandedServiceID == service.id ? "已展开" : "已收起")
                 if expandedServiceID == service.id {
@@ -138,8 +147,68 @@ struct DeviceServicesView: View {
                     }
                     .font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
+            } else if service.status == .stopped {
+                Divider()
+                Text("当前没有监听进程")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
         }
+    }
+
+    private func serviceMetadata(_ service: DeviceServiceStatus) -> some View {
+        HStack(spacing: 12) {
+            Text("端口 \(service.port.formatted(.number.grouping(.never)))")
+            if let http = service.http, let code = http.statusCode {
+                Text("HTTP \(code.formatted(.number.grouping(.never)))")
+                Text("\(http.elapsedMs) ms")
+            }
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }
+
+    private func isOperating(_ service: DeviceServiceStatus) -> Bool {
+        starting.contains(service.name) || stopping.contains(service.name)
+            || (service.status == .stopped && service.startup?.state == "starting")
+            || service.shutdown?.state == "stopping"
+    }
+
+    @ViewBuilder private func serviceControl(_ service: DeviceServiceStatus) -> some View {
+        if isOperating(service) {
+            ProgressView().controlSize(.small)
+                .frame(width: 44, height: 44)
+                .accessibilityLabel(stopping.contains(service.name) || service.shutdown?.state == "stopping" ? "正在关闭服务" : "正在启动服务")
+        } else if service.status == .stopped {
+            Button {
+                Task { await operate(service, stopping: false) }
+            } label: {
+                Image(systemName: "play.fill").font(.system(size: 15, weight: .medium))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(HakoStyle.text)
+            .accessibilityLabel("启动 \(service.name)")
+            .opacity(canOperate(service, stopping: false) ? 1 : 0.35)
+            .disabled(!canOperate(service, stopping: false))
+        } else if service.status != .unknown {
+            Button(role: .destructive) {
+                serviceToStop = service.name
+            } label: {
+                Image(systemName: "stop.fill").font(.system(size: 15, weight: .medium))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(.red)
+            .accessibilityLabel("关闭 \(service.name)")
+            .accessibilityHint("关闭前需要确认")
+            .opacity(canOperate(service, stopping: true) ? 1 : 0.35)
+            .disabled(!canOperate(service, stopping: true))
+        }
+    }
+
+    private func canOperate(_ service: DeviceServiceStatus, stopping: Bool) -> Bool {
+        online && (stopping ? service.canStop : service.canStart)
+            && agent.capabilities?.contains(where: {
+                $0.name == (stopping ? DeviceServiceCommand.stop : DeviceServiceCommand.start) && $0.version == 1
+            }) == true
     }
 
     private func toggleDetails(_ service: DeviceServiceStatus) {
@@ -147,35 +216,41 @@ struct DeviceServicesView: View {
         expandedServiceID = expandedServiceID == service.id ? nil : service.id
     }
 
-    @MainActor private func start(_ service: DeviceServiceStatus) async {
-        guard service.canStart, online, !starting.contains(service.name) else { return }
-        starting.insert(service.name)
-        defer { starting.remove(service.name) }
+    @MainActor private func operate(_ service: DeviceServiceStatus, stopping isStopping: Bool) async {
+        guard canOperate(service, stopping: isStopping),
+              !starting.contains(service.name), !stopping.contains(service.name) else { return }
+        if isStopping { stopping.insert(service.name) } else { starting.insert(service.name) }
+        defer { if isStopping { stopping.remove(service.name) } else { starting.remove(service.name) } }
         let context = client.requestContext
-        let requestID = requestIDs[service.name] ?? UUID().uuidString.lowercased()
-        requestIDs[service.name] = requestID
+        let requestKey = (isStopping ? "stop:" : "start:") + service.name
+        let requestID = requestIDs[requestKey] ?? UUID().uuidString.lowercased()
+        requestIDs[requestKey] = requestID
         messages[service.name] = nil
         do {
-            let reply = try await client.invokeAgent(agent, method: DeviceServiceCommand.start, version: 1,
+            let reply = try await client.invokeAgent(agent, method: isStopping ? DeviceServiceCommand.stop : DeviceServiceCommand.start, version: 1,
                 params: ["name": service.name, "requestId": requestID], as: DeviceServiceStartReply.self)
             guard context == client.requestContext, reply.name == service.name, reply.requestId == requestID else { return }
             messages[service.name] = reply.message
-            if ["failed", "exited", "already_listening"].contains(reply.state) { requestIDs[service.name] = nil }
+            if ["failed", "exited", "already_listening", "already_stopped"].contains(reply.state) { requestIDs[requestKey] = nil }
             for attempt in 0..<8 {
                 guard context == client.requestContext, !Task.isCancelled, await client.refreshServices(agent) else { return }
                 let snapshot = client.deviceData[agent.id]?.entries[DeviceServiceCommand.status]?.result?.decode(DeviceServiceSnapshot.self)
-                if let current = snapshot?.services.first(where: { $0.name == service.name }),
-                   current.status != .stopped || ["failed", "exited", "unknown"].contains(current.startup?.state ?? "") {
-                    messages[service.name] = nil
-                    if current.status != .stopped || current.startup?.state != "unknown" { requestIDs[service.name] = nil }
-                    return
+                if let current = snapshot?.services.first(where: { $0.name == service.name }) {
+                    let operation = isStopping ? current.shutdown : current.startup
+                    let reachedTarget = isStopping ? current.status == .stopped : current.status != .stopped && current.status != .unknown
+                    if reachedTarget || ["failed", "exited", "unknown"].contains(operation?.state ?? "") {
+                        messages[service.name] = nil
+                        if reachedTarget || operation?.state != "unknown" { requestIDs[requestKey] = nil }
+                        return
+                    }
                 }
                 if attempt < 7 { try await Task.sleep(for: .seconds(2)) }
             }
-            messages[service.name] = "启动命令已提交，端口尚未监听。可稍后下拉刷新或查看设备上的启动日志。"
+            messages[service.name] = isStopping ? "关闭命令已提交，端口仍在监听。可稍后下拉刷新或查看设备上的执行日志。"
+                : "启动命令已提交，端口尚未监听。可稍后下拉刷新或查看设备上的启动日志。"
         } catch {
             guard context == client.requestContext else { return }
-            if error is ConsoleAgentError { requestIDs[service.name] = nil }
+            if error is ConsoleAgentError { requestIDs[requestKey] = nil }
             messages[service.name] = error.localizedDescription + " 请先刷新确认服务状态。"
             await client.refreshServices(agent)
         }

@@ -15,7 +15,8 @@ namespace Hako.Platform;
 
 public sealed record ServiceHttpStatus(string Url, int? StatusCode, long ElapsedMs, string? Failure);
 public sealed record RegisteredServiceStatus(string Name, int Port, string? Description, string Status,
-    ListenerProcess[] Processes, ServiceHttpStatus? Http, bool CanStart = false, ServiceStartupStatus? Startup = null);
+    ListenerProcess[] Processes, ServiceHttpStatus? Http, bool CanStart = false, ServiceStartupStatus? Startup = null,
+    bool CanStop = false, ServiceStartupStatus? Shutdown = null);
 public sealed record RegisteredServiceSnapshot(string CollectedAt, RegisteredServiceStatus[] Services, string[] Warnings);
 
 // Probe hosts come from the OS listener table, never from arbitrary URLs in JSON.
@@ -24,7 +25,7 @@ public sealed partial class RegisteredServices : IDisposable
 {
     public const string Command = "admin.services.status";
     private const int MaximumRegistryBytes = 256 * 1024;
-    private sealed record Registration(string Name, int Port, string? Description, string? StartCommand, string? WorkingDirectory, string? HealthPath);
+    private sealed record Registration(string Name, int Port, string? Description, string? StartCommand, string? StopCommand, string? WorkingDirectory, string? HealthPath);
     private readonly string registryPath;
     private readonly Func<CancellationToken, Task<ListenerSnapshot>>? readListeners;
     private readonly HttpClient client;
@@ -92,8 +93,11 @@ public sealed partial class RegisteredServices : IDisposable
         {
             var registration = registrations.First(item => item.Name == service.Name);
             var startup = ReadStartup(service.Name);
+            var shutdown = ReadStartup(service.Name, stopping: true);
             return service with { CanStart = registration.StartCommand is not null && service.Status == "stopped"
-                && startup?.State is not ("starting" or "unknown"), Startup = startup };
+                && startup?.State is not ("starting" or "unknown") && shutdown?.State is not ("stopping" or "unknown"), Startup = startup,
+                CanStop = registration.StopCommand is not null && !incomplete && service.Processes.Length > 0
+                    && service.Status != "unknown" && shutdown?.State is not ("stopping" or "unknown"), Shutdown = shutdown };
         }).ToArray();
         var result = new RegisteredServiceSnapshot(DateTimeOffset.UtcNow.ToString("O"), services, listeners.Warnings);
         if (JsonSerializer.SerializeToUtf8Bytes(result, AgentConnection.Json).Length > 48 * 1024)
@@ -140,12 +144,18 @@ public sealed partial class RegisteredServices : IDisposable
                         throw InvalidRegistry();
                     description = text;
                 }
-                string? command = null, directory = null;
+                string? command = null, stopCommand = null, directory = null;
                 if (entry.TryGetProperty("startCommand", out var startup) && startup.ValueKind != JsonValueKind.Null)
                 {
                     if (startup.ValueKind != JsonValueKind.String || startup.GetString() is not { } text
                         || string.IsNullOrWhiteSpace(text) || text.Length > 8192 || text.Contains('\0')) throw InvalidRegistry();
                     command = text;
+                }
+                if (entry.TryGetProperty("stopCommand", out var shutdown) && shutdown.ValueKind != JsonValueKind.Null)
+                {
+                    if (shutdown.ValueKind != JsonValueKind.String || shutdown.GetString() is not { } text
+                        || string.IsNullOrWhiteSpace(text) || text.Length > 8192 || text.Contains('\0')) throw InvalidRegistry();
+                    stopCommand = text;
                 }
                 if (entry.TryGetProperty("workingDirectory", out var location) && location.ValueKind != JsonValueKind.Null)
                 {
@@ -162,7 +172,7 @@ public sealed partial class RegisteredServices : IDisposable
                         throw new AgentActionException("registry_invalid", "healthPath 必须是以 / 开头的路径，不能包含主机、查询参数、片段或控制字符（最多 1000 字符）。");
                     healthPath = text;
                 }
-                result.Add(new(name, port, description, command, directory, healthPath));
+                result.Add(new(name, port, description, command, stopCommand, directory, healthPath));
             }
             return result.ToArray();
         }
@@ -202,5 +212,5 @@ public sealed partial class RegisteredServices : IDisposable
         finally { if (entered) probes.Release(); }
     }
 
-    public void Dispose() { client.Dispose(); probes.Dispose(); }
+    public void Dispose() { client.Dispose(); probes.Dispose(); DisposeExecutions(); }
 }

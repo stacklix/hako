@@ -84,10 +84,11 @@ public partial class MonitorView : UserControl, IDisposable
             var snapshot = await guardian.AdminAsync<RegisteredServiceSnapshot>(RegisteredServices.Command, new { }, lifetime.Token);
             Services.ItemsSource = snapshot.Services.Select(service => new
             {
-                service.Name, service.CanStart,
+                service.Name, service.CanStart, service.CanStop,
                 Title = $"{service.Name} · {service.Port} · {ServiceState(service.Status)}" +
                     (service.Http?.StatusCode is int code ? $" · HTTP {code} · {service.Http.ElapsedMs} ms" : ""),
                 Detail = (service.Description is { Length: > 0 } description ? description + "\n" : "") +
+                    (service.Shutdown is { } shutdown ? shutdown.Message + "\n" : "") +
                     (service.Startup is { } startup && service.Status == "stopped" ? startup.Message + "\n" : "") +
                     (!service.CanStart && service.Status == "stopped" && service.Startup is null ? "尚未登记 startCommand 启动命令。\n" : "") +
                     (service.Http is { } http ? $"探测地址：{http.Url}\n" + (http.Failure is { } failure ? failure + "\n" : "") : "") +
@@ -105,17 +106,21 @@ public partial class MonitorView : UserControl, IDisposable
         finally { RefreshServices.IsEnabled = true; }
     }
     private async void StartServiceClick(object sender, RoutedEventArgs e)
+        => await OperateServiceAsync(sender, stopping: false);
+    private async void StopServiceClick(object sender, RoutedEventArgs e)
+        => await OperateServiceAsync(sender, stopping: true);
+    private async Task OperateServiceAsync(object sender, bool stopping)
     {
         if (sender is not Button { Tag: string name } button) return;
         button.IsEnabled = false;
         try
         {
-            var reply = await guardian.AdminAsync<ServiceStartReply>(RegisteredServices.StartCommand, new { name, requestId = Guid.NewGuid().ToString("D") }, lifetime.Token);
+            var reply = await guardian.AdminAsync<ServiceStartReply>(stopping ? RegisteredServices.StopCommand : RegisteredServices.StartCommand, new { name, requestId = Guid.NewGuid().ToString("D") }, lifetime.Token);
             await ReadServicesAsync();
             ServiceStatus.Text += "\n" + reply.Message;
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { ServiceStatus.Text = "启动请求失败：" + error.Message + " 请先刷新确认状态。"; }
+        catch (Exception error) { ServiceStatus.Text = (stopping ? "关闭" : "启动") + "请求失败：" + error.Message + " 请先刷新确认状态。"; }
     }
     private static string ServiceState(string status) => status switch
     {

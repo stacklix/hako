@@ -138,23 +138,25 @@ Windows Agent 在约 1 秒采样窗口前后读取 `GetIfTable2` 的 64 位收�
 
 最新版本来自守护进程配置的发布源，只查询发布元数据，不下载或安装产物。`latestCheckState` 为 `available`、`no_release` 或 `unavailable`；后两种情况下最新版本和构建号为空，不使用当前版本代替。成功检查缓存 5 分钟，查询失败缓存 30 秒。此信息属于设备管理，不加入主应用设置或服务端业务协议。
 
-### 服务监控与手工启动
+### 服务监控与手工启停
 
-设备详情的「服务」页签（标题「服务监控」）通过 `admin.services.status` v1 由守护进程读取用户目录的 `.codex/server.json`。参数为 `{}`，独立于 `query.all`；开启实时刷新后约每 10 秒更新。每次查询重新读取文件，登记增删即时生效。Windows 本机设备管理的「服务监控」页签也通过守护进程调用这两项管理能力。
+设备详情的「服务」页签（标题「服务监控」）通过 `admin.services.status` v1 由守护进程读取用户目录的 `.codex/server.json`。参数为 `{}`，独立于 `query.all`；开启实时刷新后约每 10 秒更新。每次查询重新读取文件，登记增删即时生效。Windows 本机「服务监控」和 iOS「服务」页均通过守护进程查询和执行已登记的启停命令。
 
-登记格式为 `{"version":1,"services":[{"name":"example","port":8000,"description":"示例服务","workingDirectory":"C:\\apps\\example","startCommand":"python server.py --port 8000"}]}`。每个服务必须登记唯一名称、端口和可重复使用的 PowerShell 启动命令 `startCommand`，需要相对路径时登记绝对 `workingDirectory`。启动命令应固定绑定已登记端口，不存密码、Token 等秘密。没有启动命令的条目仍可监控，不能通过页面启动。Agent 不根据脚本名猜测启动命令，也不在页面接收任意命令或可执行路径。
+登记格式为 `{"version":1,"services":[{"name":"example","port":8000,"description":"Example service","workingDirectory":"C:\\apps\\example","startCommand":"node server.js --port 8000"}]}`。`startCommand` 是 Windows 可执行文件命令行，Kage 直接创建该进程，不隐式启动 PowerShell 或 cmd。程序路径含空格时使用双引号；参数中的变量、分号、管道和重定向符不由 shell 展开。需要执行脚本时显式登记解释器，例如 `powershell.exe -NoProfile -File script.ps1`。相对程序或脚本路径以绝对 `workingDirectory` 为基准，裸程序名从 PATH 查找。命令应固定绑定登记端口，不存密码、Token 等秘密。没有启动命令的条目仍可监控。Agent 不根据脚本名猜测命令，也不在页面接收任意命令或可执行路径。
 
 服务可登记 `"healthPath":"/health"` 指定 HTTP 健康检查路径。该字段须为以单个 `/` 开头的路径（最多 1000 字符），不能包含主机、查询参数、片段、反斜杠或控制字符。未指定时检查根路径 `/`。路径不替换登记端口或实际监听 IP，也不会在探测失败后改用其他路径。
 
-查询返回 `collectedAt,services,warnings`。服务字段为 `name,port,description,status,processes,http,canStart,startup`；`processes` 复用监听端口的进程结构，按登记端口匹配当前 TCP 监听者，并不验证该进程一定由登记命令启动。`http` 包含 `url,statusCode,elapsedMs,failure`；地址取自操作系统实际监听 IP，通配地址转换为相同地址族的回环地址，支持仅绑定局域网地址的服务。使用 HTTP GET、只读取响应头、不跟随重定向、不使用代理、Cookie 或登录凭据；每项检查预算 3 秒，最多 8 个 HTTP 探测并发。
+查询返回 `collectedAt,services,warnings`。服务字段为 `name,port,description,status,processes,http,canStart,startup,canStop,shutdown`；`processes` 复用监听端口的进程结构，按登记端口匹配当前 TCP 监听者，并不验证该进程一定由登记命令启动。`http` 包含 `url,statusCode,elapsedMs,failure`；地址取自操作系统实际监听 IP，通配地址转换为相同地址族的回环地址，支持仅绑定局域网地址的服务。使用 HTTP GET、只读取响应头、不跟随重定向、不使用代理、Cookie 或登录凭据；每项检查预算 3 秒，最多 8 个 HTTP 探测并发。
 
 `status` 为 `responding`（收到 100–499 响应）、`http_error`（5xx）、`unreachable`（仍有监听，但 HTTP 失败或超时）、`stopped`（未监听）或 `unknown`（无法确认）。401、403、404 仍表示 HTTP 服务有响应；HTTPS-only 或非 HTTP 端口可能显示探测失败，不等同于进程停止。`healthPath` 只选择检测地址，不改变状态分类；页面显示实际 HTTP 状态码，HTTP 响应不代替业务健康检查。部分 TCP 表读取失败时，未发现的服务标记未知，避免误判停机；登记文件缺失、损坏或不可读返回明确错误，不当作空列表。最多 128 项、登记文件最多 256 KiB、结果最多 48 KiB，超限显式报错。
 
 Agent 的局域网代码工坊监听端口同时提供 `GET /health`，返回 HTTP 200、`Content-Type: application/json` 和 `{"status":"ok"}`，并禁止缓存、关闭本次 HTTP 连接。该端点仅表示本地监听服务可响应，不检查云端连接或工坊任务；沿用局域网来源及原生客户端限制。共享监听实现的独立命令执行器仍须携带任务凭据，健康路由不绕过鉴权。WebSocket 路径 `/workshop/v1` 与事件订阅路径保持原有行为。登记该局域网服务时配置 `"healthPath":"/health"`。
 
-`admin.services.start` v1 参数为 `{"name":"example","requestId":"UUID"}`，仅在用户点击「启动服务」时调用，不参与聚合查询或实时采集。Agent 在登记表同目录持有 `server.json.lock` 独占文件句柄，重新核对登记命令、工作目录和 TCP 端口；已有监听或状态不明时不启动。命令使用隐藏的独立 PowerShell 进程执行。启动意图、幂等回执、退出码和日志保存于本机 Agent 数据区域的 `service-starts`，不放入公开目录；命令及日志不通过监控接口上传。同一 requestId 在 Agent 重启后仍不会重复执行；同一服务有未确认的启动时拒绝创建第二个进程。
+`admin.services.start` v1 参数为 `{"name":"example","requestId":"UUID"}`，仅在用户点击「启动服务」时调用，不参与聚合查询或实时采集。Agent 在登记表同目录持有 `server.json.lock` 独占文件句柄，重新核对登记命令、工作目录和 TCP 端口；已有监听或状态不明时不启动。程序以隐藏窗口直接运行，进程句柄和有界请求去重缓存只保存在当前守护进程内存中；不回写登记表，不持久化 PID、状态、时间或退出回执。守护进程重启后通过实际监听端口阻止重复启动，不恢复已结束操作的历史结果。标准输出和错误直接写入本机私有日志，父进程退出不关闭服务持有的日志句柄。命令及日志不通过监控接口上传。
 
 启动响应的 `starting` 只表示命令已提交。iOS 随后查询实际端口与 HTTP 状态；命令失败、命令已结束但未监听、结果不确定分别提示。断线不终止已提交的服务，也不自动重试启动动作。通过刷新查询结果确认，不将“已提交”显示为“服务已正常运行”。服务端复用通用能力转发，无新增路由。
+
+可选的 `stopCommand` 使用相同的直接执行规则。`admin.services.stop` v1 使用相同的 `name,requestId` 参数，页面不能传入任意命令或 PID。仅登记了关闭命令、当前端口在监听且监听信息完整时启用「关闭服务」。Agent 在持锁后重新读取登记和端口，只执行该条目自己的命令；关闭程序负责核对进程身份及停止子进程，不应按端口直接终止未经验证的程序。当前守护进程内去重重复请求，关闭未确认时阻止重新启动。`shutdown` 包含 `state,message,requestedAt`，均为内存中的当前操作结果。`stopping` 只表示已提交，最终以端口停止监听为准；未监听返回 `already_stopped`。关闭服务保留其登记与端口预留，不向配置文件回写运行状态。
 
 ### 监听端口
 

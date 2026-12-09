@@ -3,6 +3,7 @@ import Foundation
 enum DeviceServiceCommand {
     static let status = "admin.services.status"
     static let start = "admin.services.start"
+    static let stop = "admin.services.stop"
 }
 
 struct DeviceServiceSnapshot: Decodable {
@@ -38,12 +39,17 @@ struct DeviceServiceStatus: Decodable, Identifiable {
     let http: DeviceServiceHTTP?
     let canStart: Bool
     let startup: DeviceServiceStartup?
+    let canStop: Bool
+    let shutdown: DeviceServiceStartup?
     var id: String { name }
     var isValid: Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, (1...65535).contains(port),
               Set(processes.map(\.id)).count == processes.count, processes.allSatisfy(\.isValid),
               http == nil || http!.isValid,
-              !canStart || (status == .stopped && startup?.state != "starting" && startup?.state != "unknown") else { return false }
+              !canStart || (status == .stopped && startup?.state != "starting" && startup?.state != "unknown"
+                  && shutdown?.state != "stopping" && shutdown?.state != "unknown"),
+              !canStop || (status != .stopped && status != .unknown && !processes.isEmpty
+                  && shutdown?.state != "stopping" && shutdown?.state != "unknown") else { return false }
         switch status {
         case .responding: return !processes.isEmpty && http?.statusCode.map { (100..<500).contains($0) } == true
         case .httpError: return !processes.isEmpty && http?.statusCode.map { (500...599).contains($0) } == true

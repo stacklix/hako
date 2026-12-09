@@ -58,6 +58,7 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        if (args.Length > 1 && args[0] == "--service-process-fixture") return await ServiceCommandChecks.FixtureAsync(args.Skip(1).ToArray());
         // Listener fixtures must not inherit this computer's persistent bind IP.
         Environment.SetEnvironmentVariable("KAGE_DIRECT_BIND_ADDRESS", "::");
         try
@@ -298,7 +299,7 @@ internal static class Program
             if (!dispatcher.Capabilities.SequenceEqual(AgentDispatcher.MainCapabilities))
                 throw new Exception("Guardian's forwarding manifest differs from the main dispatcher");
             await UserFileChecks.RunAsync();
-            foreach (var method in new[] { RegisteredServices.Command, RegisteredServices.StartCommand })
+            foreach (var method in new[] { RegisteredServices.Command, RegisteredServices.StartCommand, RegisteredServices.StopCommand })
             {
                 try { await dispatcher.InvokeAsync(method, 1, JsonSerializer.SerializeToElement(new { }), default); throw new Exception("Main process accepted admin"); }
                 catch (AgentActionException error) when (error.Code == "unsupported_method") { }

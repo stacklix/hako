@@ -13,7 +13,7 @@ internal sealed class GuardianDispatcher(string profile, RegisteredServices? reg
     private readonly RegisteredServices services = registeredServices ?? new RegisteredServices();
     private readonly AgentVersions versions = agentVersions ?? new AgentVersions(profile);
     public IReadOnlyList<AgentCapability> Capabilities => [.. AgentDispatcher.MainCapabilities,
-        new(RegisteredServices.Command, 1), new(RegisteredServices.StartCommand, 1), new(AgentVersions.Command, 1)];
+        new(RegisteredServices.Command, 1), new(RegisteredServices.StartCommand, 1), new(RegisteredServices.StopCommand, 1), new(AgentVersions.Command, 1)];
 
     public async Task<object?> InvokeAsync(string method, int version, JsonElement parameters, CancellationToken token)
     {
@@ -25,11 +25,11 @@ internal sealed class GuardianDispatcher(string profile, RegisteredServices? reg
             if (parameters.EnumerateObject().Any()) throw new AgentActionException("invalid_params", "admin.services.status 不接受参数。");
             return await services.ReadAsync(token);
         }
-        if (method == RegisteredServices.StartCommand)
+        if (method == RegisteredServices.StartCommand || method == RegisteredServices.StopCommand)
         {
             if (System.IO.File.Exists(AgentGuardianControl.FileFor(profile, "stop")))
-                throw new AgentActionException("guardian_stopping", "守护进程正在退出，请稍后再启动服务。");
-            return await services.StartAsync(parameters, token);
+                throw new AgentActionException("guardian_stopping", "守护进程正在退出，请稍后再操作服务。");
+            return method == RegisteredServices.StopCommand ? await services.StopAsync(parameters, token) : await services.StartAsync(parameters, token);
         }
         if (method == AgentVersions.Command)
         {

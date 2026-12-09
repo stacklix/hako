@@ -54,7 +54,10 @@
        <Expander Header="{Binding Title}" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
         <StackPanel Margin="16,8,0,8">
          <TextBlock Text="{Binding Detail}" TextWrapping="Wrap"/>
-         <Button Content="启动服务" Tag="{Binding Name}" IsEnabled="{Binding CanStart}" Click="StartServiceClick" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+          <Button Content="启动服务" Tag="{Binding Name}" IsEnabled="{Binding CanStart}" Click="StartServiceClick" Margin="0,0,12,0"/>
+          <Button Content="关闭服务" Tag="{Binding Name}" IsEnabled="{Binding CanStop}" Click="StopServiceClick"/>
+         </StackPanel>
         </StackPanel>
        </Expander>
       </DataTemplate>

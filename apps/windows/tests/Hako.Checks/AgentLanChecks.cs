@@ -80,7 +80,7 @@ internal static class AgentLanChecks
             var result = await Send(Body("query.fixture"));
             if (result.GetProperty("id").GetString() != id || result.GetProperty("result").GetProperty("value").GetString() != "局域网数据")
                 throw new Exception("LAN encryption or correlation failed.");
-            foreach (var method in new[] { "action.sms.send", "admin.services.start" })
+            foreach (var method in new[] { "action.sms.send", "admin.services.start", "admin.services.stop" })
                 if ((await Send(Body(method))).GetProperty("error").GetProperty("code").GetString() != "query_only")
                     throw new Exception("LAN executed a non-query command.");
             if (dispatcher.Calls != 1) throw new Exception("Rejected LAN action reached the dispatcher.");

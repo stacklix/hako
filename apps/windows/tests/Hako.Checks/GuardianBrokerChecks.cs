@@ -62,7 +62,7 @@ internal static class GuardianBrokerChecks
         var registry = Path.Combine(profile, "server.json");
         var marker = Path.Combine(profile, "started.txt");
         var registryData = new { version = 1, services = new[] { new { name = "fixture", port = 8100,
-            startCommand = "Add-Content -LiteralPath '" + marker.Replace("'", "''") + "' -Value started", workingDirectory = profile } } };
+            startCommand = ServiceCommandChecks.Command("emit", marker), workingDirectory = profile } } };
         await File.WriteAllTextAsync(registry, JsonSerializer.Serialize(registryData), token);
         var services = new RegisteredServices(registry, _ => Task.FromResult(new ListenerSnapshot(DateTimeOffset.UtcNow.ToString("O"), [], [])),
             startupDirectory: Path.Combine(profile, "starts"));
@@ -134,10 +134,14 @@ internal static class GuardianBrokerChecks
             if (snapshot.Services.Length != 1 || !snapshot.Services[0].CanStart) throw new Exception("Guardian lost service monitor while main stopped");
             var request = JsonSerializer.SerializeToElement(new { name = "fixture", requestId = Guid.NewGuid().ToString("D") });
             await dispatcher.InvokeAsync(RegisteredServices.StartCommand, 1, request, token);
-            while (!File.Exists(marker) || Directory.GetFiles(Path.Combine(profile, "starts"), "*.exit", SearchOption.AllDirectories).Length == 0)
+            while (!File.Exists(marker) || (await services.ReadAsync(token)).Services[0].Startup?.State == "starting")
                 await Task.Delay(50, token);
             await dispatcher.InvokeAsync(RegisteredServices.StartCommand, 1, request, token);
             if (File.ReadAllLines(marker).Length != 1 || calls != before) throw new Exception("Admin was forwarded or duplicate start executed");
+            var stopReply = (ServiceStartReply)(await dispatcher.InvokeAsync(RegisteredServices.StopCommand, 1,
+                JsonSerializer.SerializeToElement(new { name = "fixture", requestId = Guid.NewGuid().ToString("D") }), token))!;
+            if (stopReply.State != "already_stopped" || calls != before || !dispatcher.Capabilities.Any(item => item.Name == RegisteredServices.StopCommand))
+                throw new Exception("Service stops must remain in guardian administration without the main process");
             await Expect("unsupported_method", async () => await dispatcher.InvokeAsync("admin.unknown.execute", 1, empty, token));
             await Expect("unsupported_method", async () => await dispatcher.InvokeAsync(RegisteredServices.Command, 2, empty, token));
             await Expect("invalid_params", async () => await dispatcher.InvokeAsync(RegisteredServices.Command, 1, request, token));

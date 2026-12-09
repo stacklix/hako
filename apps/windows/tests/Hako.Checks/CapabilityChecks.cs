@@ -80,13 +80,13 @@ internal static class CapabilityChecks
             throw new Exception("On-demand Codex query did not return the known fixture's user count and token usage");
         var json = JsonSerializer.SerializeToElement(data, AgentConnection.Json).GetProperty("data");
         if (json.GetProperty("query.system.metrics").TryGetProperty("error", out _) ||
-            json.TryGetProperty("action.network.http.check", out _) || json.TryGetProperty(RegisteredServices.StartCommand, out _)
+            json.TryGetProperty("action.network.http.check", out _) || json.TryGetProperty(RegisteredServices.StartCommand, out _) || json.TryGetProperty(RegisteredServices.StopCommand, out _)
             || json.TryGetProperty("query.git.repositories", out _))
             throw new Exception("Query result alternatives/actions are invalid");
         var nullResult = JsonSerializer.SerializeToElement(new CapabilityData(1, JsonSerializer.SerializeToElement<object?>(null)), AgentConnection.Json);
         if (nullResult.GetProperty("result").ValueKind != JsonValueKind.Null || nullResult.TryGetProperty("error", out _))
             throw new Exception("Null query result was lost");
-        foreach (var method in new[] { "query.all", "query.system.metrics", "query.codex.usage", "query.network.listeners", ProcessMetrics.Command, RegisteredServices.Command, RegisteredServices.StartCommand, "action.network.http.check" })
+        foreach (var method in new[] { "query.all", "query.system.metrics", "query.codex.usage", "query.network.listeners", ProcessMetrics.Command, RegisteredServices.Command, RegisteredServices.StartCommand, RegisteredServices.StopCommand, "action.network.http.check" })
         {
             try { await real.InvokeAsync(method, 2, empty.RootElement, CancellationToken.None); throw new Exception("Unsupported version accepted"); }
             catch (AgentActionException e) when (e.Code == "unsupported_method") { }

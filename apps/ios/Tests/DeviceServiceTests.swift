@@ -2,7 +2,8 @@ import Foundation
 
 @main struct DeviceServiceTests {
     static func main() throws {
-        precondition(DeviceServiceCommand.status == "admin.services.status" && DeviceServiceCommand.start == "admin.services.start")
+        precondition(DeviceServiceCommand.status == "admin.services.status" && DeviceServiceCommand.start == "admin.services.start"
+            && DeviceServiceCommand.stop == "admin.services.stop")
         var device = ConsoleDeviceData()
         device.entries[DeviceServiceCommand.status] = ConsoleCapabilityData(version: 1, result: .string("guardian"))
         device.entries["query.system.metrics"] = ConsoleCapabilityData(version: 1, result: .string("new live sample"))
@@ -27,11 +28,11 @@ import Foundation
         func snapshot(_ services: String) throws -> DeviceServiceSnapshot {
             try decoder.decode(DeviceServiceSnapshot.self, from: Data("{\"collectedAt\":\"2026-11-15T10:00:00Z\",\"services\":\(services),\"warnings\":[]}".utf8))
         }
-        let responding = #"{"name":"chore","port":8000,"description":"截图服务","status":"responding","processes":[{"processId":1,"processName":"python","addresses":["0.0.0.0"]}],"http":{"url":"http://127.0.0.1:8000/","statusCode":404,"elapsedMs":5},"canStart":false}"#
-        let stopped = #"{"name":"workbench","port":8003,"status":"stopped","processes":[],"canStart":true}"#
+        let responding = #"{"name":"chore","port":8000,"description":"Image service","status":"responding","processes":[{"processId":1,"processName":"python","addresses":["0.0.0.0"]}],"http":{"url":"http://127.0.0.1:8000/","statusCode":404,"elapsedMs":5},"canStart":false,"canStop":true}"#
+        let stopped = #"{"name":"workbench","port":8003,"status":"stopped","processes":[],"canStart":true,"canStop":false}"#
         let valid = try snapshot("[\(responding),\(stopped)]")
         precondition(valid.isValid && valid.services[0].status.title == "已响应")
-        precondition(valid.services[0].http?.statusCode == 404 && valid.services[1].canStart)
+        precondition(valid.services[0].http?.statusCode == 404 && valid.services[0].canStop && valid.services[1].canStart)
         let empty = try snapshot("[]")
         precondition(empty.isValid)
         for invalid in [
@@ -39,7 +40,10 @@ import Foundation
             responding.replacingOccurrences(of: "404", with: "503"),
             responding.replacingOccurrences(of: #""elapsedMs":5"#, with: #""elapsedMs":-1"#),
             responding.replacingOccurrences(of: #""canStart":false"#, with: #""canStart":true"#),
-            stopped.replacingOccurrences(of: #""canStart":true"#, with: #""canStart":true,"startup":{"state":"starting","message":"正在启动","requestedAt":"now"}"#)
+            stopped.replacingOccurrences(of: #""canStart":true"#, with: #""canStart":true,"startup":{"state":"starting","message":"正在启动","requestedAt":"now"}"#),
+            stopped.replacingOccurrences(of: #""canStop":false"#, with: #""canStop":true"#),
+            stopped.replacingOccurrences(of: #""canStart":true"#, with: #""canStart":true,"shutdown":{"state":"stopping","message":"Stopping","requestedAt":"now"}"#),
+            responding.replacingOccurrences(of: #""canStop":true"#, with: #""canStop":true,"shutdown":{"state":"stopping","message":"Stopping","requestedAt":"now"}"#)
         ] {
             let value = try snapshot("[\(invalid)]")
             precondition(!value.isValid)
@@ -56,6 +60,12 @@ import Foundation
         let reply = try decoder.decode(DeviceServiceStartReply.self,
             from: Data(#"{"name":"chore","requestId":"test-id","state":"starting","message":"已提交启动命令"}"#.utf8))
         precondition(reply.state == "starting", "A submitted command must not be presented as a running service")
+        let stopReply = try decoder.decode(DeviceServiceStartReply.self,
+            from: Data(#"{"name":"chore","requestId":"test-id","state":"stopping","message":"Stop submitted"}"#.utf8))
+        precondition(stopReply.state == "stopping", "A submitted stop must not be presented as a stopped service")
+        let stopping = responding.replacingOccurrences(of: #""canStop":true"#, with: #""canStop":false,"shutdown":{"state":"stopping","message":"Stopping","requestedAt":"now"}"#)
+        let stoppingSnapshot = try snapshot("[\(stopping)]")
+        precondition(stoppingSnapshot.isValid)
         print("Service monitoring HTTP status, validation, duplicate IDs, startup availability and start receipt tests passed")
     }
 }
