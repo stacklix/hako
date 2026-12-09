@@ -26,6 +26,8 @@
     if(!configuration.connections.length){const empty=document.createElement('p');empty.className='terminal-local-note';empty.textContent='还没有保存的连接。';list.append(empty);}
   }
   function renderTabs(){
+    get('terminal-resume').hidden=records.size===0;
+    get('terminal-global-count').textContent=[...records.values()].filter(live).length+' 个活动会话';
     const tabs=get('terminal-tabs');tabs.replaceChildren();
     const current=[...records.values()].filter(r=>r.agentID===agent?.id);
     get('terminal-session-count').textContent=`${current.filter(live).length} / 8 个活动会话`;
@@ -155,11 +157,12 @@
   get('terminal-delete').addEventListener('click',()=>{if(!confirm('删除此连接？已经打开的会话会保留。'))return;try{local.remove(scope,editing.id);reload();editor.close();}catch(error){get('terminal-editor-error').textContent=error.message;get('terminal-editor-error').hidden=false;}});
   get('terminal-forget-fingerprint').addEventListener('click',()=>{if(confirm('清除已信任指纹？下次连接需要重新确认主机身份。')){editing.fingerprint='';renderFingerprint();}});
   get('terminal-minimize').addEventListener('click',()=>workspace.close());
+  get('terminal-resume').addEventListener('click',()=>{if(agent){if(!workspace.open)workspace.showModal();if(selected)select(selected);}});
   get('terminal-disconnect-all').addEventListener('click',()=>{if(confirm('断开当前设备的全部终端会话？'))for(const record of [...records.values()])if(record.agentID===agent.id)close(record.id);});
   get('terminal-reconnect').addEventListener('click',()=>{const record=records.get(selected);if(!record||live(record))return;record.term.reset();connect(record);});
   const observer=new ResizeObserver(()=>{const record=records.get(selected);if(workspace.open&&record){record.fit.fit();}});observer.observe(get('terminal-stage'));
   window.addEventListener('storage',event=>{if(scope&&event.key===local.storageKey(scope))try{reload();}catch(error){report(error);}});
-  function reset(){for(const record of records.values()){record.transport?.close();record.term.dispose();record.pane.remove();record.connection.password='';}records.clear();selected=null;agent=null;scope=null;configuration=null;editing=null;get('terminal-password').value='';for(const dialog of [trust,editor,workspace])if(dialog.open)dialog.close();}
+  function reset(){for(const record of records.values()){record.transport?.close();record.term.dispose();record.pane.remove();record.connection.password='';}records.clear();selected=null;agent=null;scope=null;configuration=null;editing=null;get('terminal-password').value='';get('terminal-resume').hidden=true;for(const dialog of [trust,editor,workspace])if(dialog.open)dialog.close();}
   window.addEventListener('pagehide',reset);
   window.hakoTerminal={
     open(value){

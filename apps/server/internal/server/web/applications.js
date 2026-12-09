@@ -1,10 +1,11 @@
 'use strict';
 Object.assign(messages, { invalid_application_details:'请填写应用名称和有效的根地址：支持 HTTPS 或局域网 HTTP，不含路径、查询或片段。', too_many_applications:'最多支持 64 个应用。', application_not_found:'应用已不存在，请刷新列表。' });
-let applicationsRefreshing = false;
+let applicationsRefreshing = false, applicationsEpoch = 0;
 let editingApplication = null;
 function updateApplicationOIDCOptions() { $('application-oidc-options').hidden = !$('application-oidc').checked; }
 $('application-oidc').addEventListener('change', updateApplicationOIDCOptions);
 function resetApplications() {
+  applicationsEpoch++; applicationsRefreshing = false;
   $('application-dialog').close(); $('application-secret-dialog').close();
   $('application-configuration').value = ''; $('application-secret-title').textContent = '';
   $('application-list').replaceChildren(); $('application-error').hidden = true;
@@ -17,8 +18,10 @@ function showApplicationSecret(result) {
 async function refreshApplications() {
   if (currentPage !== 'applications' || !csrf || applicationsRefreshing) return;
   applicationsRefreshing = true;
+  const epoch = applicationsEpoch;
   try {
     const result = await api('applications');
+    if (epoch !== applicationsEpoch) return;
     $('application-list').replaceChildren();
     if (!result.applications.length) { empty('application-list', '还没有应用。创建后，将生成的配置复制到对应应用。'); return; }
     for (const app of result.applications) {
@@ -54,8 +57,8 @@ async function refreshApplications() {
       }, 'danger'));
       row.append(info, buttons); $('application-list').append(row);
     }
-  } catch (error) { notice(error.message); }
-  finally { applicationsRefreshing = false; }
+  } catch (error) { if (epoch === applicationsEpoch) notice(error.message); }
+  finally { if (epoch === applicationsEpoch) applicationsRefreshing = false; }
 }
 $('applications-refresh').addEventListener('click', refreshApplications);
 $('application-create').addEventListener('click', () => { editingApplication = null; $('application-dialog-title').textContent = '创建应用'; $('application-form').reset(); updateApplicationOIDCOptions(); $('application-name').disabled = false; $('application-origin').disabled = false; $('application-submit').textContent = '创建应用并生成 SK'; $('application-error').hidden = true; $('application-dialog').showModal(); });

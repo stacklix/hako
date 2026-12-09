@@ -38,6 +38,7 @@ func (s *Server) adminRoutes() {
 		pages["/consilium/"+file] = file
 	}
 	pages["/consilium/system/data"] = "index.html"
+	pages["/consilium/agents/overview"] = "index.html"
 	pages["/consilium/system-data.js"] = "system-data.js"
 	pages["/consilium/system-data.css"] = "system-data.css"
 	pages["/consilium/marked.js"] = "marked.js"
@@ -49,7 +50,7 @@ func (s *Server) adminRoutes() {
 				return
 			}
 			adminHeaders(w)
-			if route == "/consilium/" || route == "/consilium/agents" {
+			if file == "index.html" {
 				// xterm's DOM renderer generates font/theme styles at runtime.
 				policy := strings.Replace(w.Header().Get("Content-Security-Policy"), "style-src 'self'", "style-src 'self' 'unsafe-inline'", 1)
 				endpoint, _ := url.Parse(s.config.PublicURL)
@@ -58,14 +59,10 @@ func (s *Server) adminRoutes() {
 				} else {
 					endpoint.Scheme = "ws"
 				}
-				w.Header().Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+endpoint.String(), 1))
-			}
-			if route == "/consilium/workshop" {
-				w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "img-src 'self'", "img-src 'self' blob: data:", 1)+"; frame-src blob:")
-				w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "connect-src 'self'", "connect-src 'self' https:", 1))
-			}
-			if route == "/consilium/notifications" || strings.HasPrefix(route, "/consilium/notifications/") {
-				w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; frame-src 'self'")
+				// Every entry route serves the same SPA and must allow its workspaces.
+				policy = strings.Replace(policy, "connect-src 'self'", "connect-src 'self' https: "+endpoint.String(), 1)
+				policy = strings.Replace(policy, "img-src 'self'", "img-src 'self' blob: data:", 1)
+				w.Header().Set("Content-Security-Policy", policy+"; frame-src 'self' blob:")
 			}
 			data, _ := adminFiles.ReadFile("web/" + file)
 			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}[path.Ext(file)])

@@ -7,9 +7,12 @@ async function openPage(pathname, investmentData) {
   const elements = new Map(), calls = [], timers = [];
   let ready;
   class TestNode {
-    constructor() { this.hidden = false; this.value = ''; this.attributes = {}; this.children = []; this.dataset = {}; this.events = {}; }
+    constructor() { this.hidden = false; this.value = ''; this.attributes = {}; this.children = []; this.dataset = {}; this.events = {}; this.contentWindow = {location:{replace() {}}}; }
     addEventListener(name, callback) { this.events[name] = callback; }
     setAttribute(name, value) { this.attributes[name] = value; }
+    getAttribute(name) { return this.attributes[name]; }
+    removeAttribute(name) { delete this.attributes[name]; }
+    focus() {}
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     get firstChild() { return this.children[0]; }
@@ -26,11 +29,13 @@ async function openPage(pathname, investmentData) {
     createElement: element,
     createElementNS(namespaceURI) { return Object.assign(element(), {namespaceURI}); },
     createTextNode(text) { const result = element(); result.textContent = text; return result; },
-    querySelectorAll() { return []; },
+    querySelectorAll() { return [...elements.entries()].filter(([id, el]) => id.startsWith('nav-') && el.attributes['aria-current']).map(([, el]) => el); },
     addEventListener(event, callback) { if (event === 'DOMContentLoaded') ready = callback; }
   };
-  const context = vm.createContext({document, window: {location: {pathname}},
-    AbortSignal, URLSearchParams, Node: TestNode, clearTimeout() {}, clearInterval() {},
+  const location = new URL(pathname, 'https://sora.test');
+  const context = vm.createContext({document, window: {location, addEventListener() {}, scrollTo() {},
+    history: {pushState(state, title, path) { location.href = new URL(path, location).href; }}},
+    AbortSignal, URL, URLSearchParams, Node: TestNode, clearTimeout() {}, clearInterval() {},
     setInterval(callback) { timers.push(callback); },
     fetch: async (url, options) => {
       calls.push(url);
@@ -70,8 +75,9 @@ async function openPage(pathname, investmentData) {
 }
 
 for (const [path, page, title] of [
-  ['/consilium/', 'agents', '设备代理'],
-  ['/consilium/agents', 'agents', '设备代理'],
+  ['/consilium/', 'agents', '设备管理 · 总览'],
+  ['/consilium/agents', 'agents', '设备管理 · 总览'],
+  ['/consilium/agents/overview', 'agents', '设备管理 · 总览'],
   ['/consilium/applications', 'applications', '应用管理']
 ]) {
   test(`${path} opens only its page and refreshes only its data`, async () => {
@@ -80,7 +86,11 @@ for (const [path, page, title] of [
     assert.equal(get('dashboard').hidden, false);
     assert.equal(get('agents-page').hidden, page !== 'agents');
     assert.equal(get('applications-page').hidden, page !== 'applications');
-    assert.equal(get(`nav-${page}`).attributes['aria-current'], 'page');
+    assert.equal(get(`nav-${page}`).attributes['aria-current'], page === 'agents' ? 'true' : 'page');
+    if (page === 'agents') {
+      assert.equal(get('agents-subnav').hidden, false);
+      assert.equal(get('nav-agents-overview').attributes['aria-current'], 'page');
+    }
     assert.equal(get('page-title').textContent, title);
     assert.equal(document.title, `${title} · Sora 管理控制台`);
     const endpoint = page === 'agents' ? '/consilium/api/agents' : '/consilium/api/applications';
@@ -107,10 +117,47 @@ test('notification gateway opens the requested second-level menu after Hako logi
   assert.equal(get('notification-subnav').hidden, false);
   assert.equal(get('notifications-page').hidden, false);
   assert.equal(get('nav-notifications-webhooks').attributes['aria-current'], 'page');
-  assert.equal(get('notifications-frame').attributes.src, '/consilium/notifications-ui/?view=webhooks');
+  assert.equal(get('notifications-frame').dataset.route, '/consilium/notifications-ui/?view=webhooks');
   assert.deepEqual(calls, ['/consilium/api/session']);
   context.loggedIn(false);
-  assert.equal(get('notifications-frame').attributes.src, 'about:blank');
+  assert.equal(get('notifications-frame').dataset.route, 'about:blank');
+});
+
+test('SPA navigation switches page data and clears old menu selection without resetting terminals', async () => {
+  const {document, calls, context} = await openPage('/consilium/agents/overview');
+  let resets = 0;
+  context.window.hakoTerminal = {reset() { resets++; }};
+  const navigate = path => context.window.hakoNavigation.navigate(path);
+  assert.equal(navigate('/consilium/applications'), true);
+  await new Promise(setImmediate);
+  assert.equal(context.window.location.pathname, '/consilium/applications');
+  assert.equal(document.getElementById('agents-subnav').hidden, true);
+  assert.equal(document.getElementById('nav-agents-overview').attributes['aria-current'], undefined);
+  assert.equal(document.getElementById('nav-applications').attributes['aria-current'], 'page');
+  assert.equal(navigate('/consilium/notifications/messages?channel=apns'), true);
+  assert.equal(document.getElementById('notifications-frame').dataset.route, '/consilium/notifications-ui/?view=messages&channel=apns');
+  assert.equal(navigate('/consilium/agents/overview'), true);
+  await new Promise(setImmediate);
+  assert.equal(document.getElementById('notifications-frame').dataset.route, 'about:blank');
+  assert.equal(calls.filter(url => url.endsWith('/session')).length, 1);
+  assert.equal(resets, 0);
+  assert.equal(navigate('/consilium/api/agents'), false);
+  assert.equal(navigate('https://other.test/consilium/agents'), false);
+  context.loggedIn(false);
+  assert.equal(resets, 1);
+});
+
+test('late application data cannot reappear after logout on another SPA page', async () => {
+  const {document, context} = await openPage('/consilium/agents');
+  let finish;
+  const nativeFetch = context.fetch;
+  context.fetch = (url, options) => url.endsWith('/applications') ? new Promise(resolve => { finish = resolve; }) : nativeFetch(url, options);
+  context.window.hakoNavigation.navigate('/consilium/applications');
+  context.window.hakoNavigation.navigate('/consilium/agents/overview');
+  context.loggedIn(false);
+  finish({ok:true, json:async () => ({applications:[{id:'late',name:'late session'}]})});
+  await new Promise(setImmediate);
+  assert.equal(document.getElementById('application-list').children.length, 0);
 });
 
 const investmentData = {tables: {
@@ -160,6 +207,24 @@ for (const [view, title, contents] of [
     assert.equal(get('investment-content').children.length, 0);
   });
 }
+
+test('switching investment subpages rejects late results from the previous route', async () => {
+  const {document, context} = await openPage('/consilium/agents', investmentData);
+  let finish;
+  const nativeFetch = context.fetch;
+  context.fetch = (url, options) => url.endsWith('/investment/overview') ? new Promise(resolve => { finish = resolve; }) : nativeFetch(url, options);
+  context.window.hakoNavigation.navigate('/consilium/investment/overview');
+  context.window.hakoNavigation.navigate('/consilium/investment/accounts');
+  await new Promise(setImmediate);
+  const current = document.getElementById('investment-content').children[0];
+  finish({ok:true, json:async () => ({tables:{}})});
+  await new Promise(setImmediate);
+  assert.equal(document.getElementById('investment-content').children[0], current);
+  assert.equal(document.getElementById('page-title').textContent, '投资记账 · 账户');
+  context.window.hakoNavigation.navigate('/consilium/applications');
+  context.loggedIn(false);
+  assert.equal(document.getElementById('investment-content').children.length, 0);
+});
 
 test('investment pages keep the latest complete snapshot while a newer day is pending', async () => {
   const data = structuredClone(investmentData);

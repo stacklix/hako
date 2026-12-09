@@ -148,6 +148,10 @@ docker compose up -d
 
 编辑配置时保留 `init` 生成的 `masterKey`。容器使用非 root 用户、只读根文件系统、宿主机数据目录挂载、健康检查和自动重启。Windows Docker 或其他 UID 映射环境需要相应设置权限，确保容器 UID 10001 可读写 `data/`、可读 `config/` 中的配置与公钥。
 
+## Web 管理控制台
+
+管理控制台采用 SPA 导航，页面切换与浏览器前进、后退均保留当前网页和 SSH 会话。「设备管理 → 总览」展示设备列表、在线状态和能力操作，入口为 `/consilium/agents/overview`。打开终端后可收起窗口，在任意管理页面使用右下角终端入口返回，已有连接与输出持续保留；刷新、关闭网页或退出登录会结束会话。
+
 ## 通知网关
 
 登录 Sora 管理后台，打开「通知网关」。工作台、通知渠道、消息中心和 Webhooks 使用同一个 Sora 管理会话。通知 API、SQLite 队列和平台投递由 Sora Go 服务处理。Node.js 24 只用于构建前端资源。原生运行前，在 `web/notifications/` 执行 `npm ci && npm run build`。从 `apps/server/` 启动时默认加载 `web/notifications/dist/web`，也可以用 `HAKO_NOTIFICATION_WEB_DIR` 指定产物路径。

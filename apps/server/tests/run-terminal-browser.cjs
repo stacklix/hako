@@ -3,14 +3,17 @@ const assert=require('node:assert/strict');
 const {readFileSync,mkdirSync}=require('node:fs');
 const path=require('node:path'),{randomUUID}=require('node:crypto');
 const web=path.resolve(__dirname,'../internal/server/web');
+const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
 (async()=>{
   const browser=await chromium.launch({headless:true,...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{})});
   try{
-    const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],requests=[];
+    const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],requests=[],documents=[];
     const origin='https://'+randomUUID()+'.invalid';
     page.on('pageerror',error=>errors.push(String(error)));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
     await page.addInitScript(()=>{
+      window.documentIdentity=crypto.randomUUID();
+      window.EventSource=class { close(){} };
       window.terminalSockets=[];
       class Socket {
         constructor(url){this.url=url;this.sent=[];this.bufferedAmount=0;this.readyState=0;window.terminalSockets.push(this);setTimeout(()=>{if(this.readyState!==3){this.readyState=1;this.onopen?.();}},5);}
@@ -33,17 +36,30 @@ const web=path.resolve(__dirname,'../internal/server/web');
     });
     await page.route('**/*',route=>{
       const url=new URL(route.request().url()),name=url.pathname.split('/').pop();
+      if(route.request().isNavigationRequest()&&route.request().frame()===page.mainFrame())documents.push(url.pathname);
       if(url.pathname.startsWith('/consilium/api/')){
         requests.push({path:url.pathname,body:route.request().postData()});
         const data=url.pathname.endsWith('/session')?{csrfToken:'browser-csrf-fixture',username:'Test administrator'}:
-          url.pathname.endsWith('/agents')?{agents:[{id:'PC',name:'N100',online:true,lastSeen:new Date().toISOString(),keyId:'test-key',publicKeyPem:'fixture',capabilities:[]}]}:{};
+          url.pathname.endsWith('/agents')?{agents:[{id:'PC',name:'N100',online:true,lastSeen:new Date().toISOString(),keyId:'test-key',publicKeyPem:'fixture',capabilities:[]}]}:
+          url.pathname.endsWith('/applications')?{applications:[]}:
+          url.pathname.endsWith('/system/databases')?{databases:[]}:
+          url.pathname.includes('/investment/')?{tables:{}}:
+          url.pathname.endsWith('/notifications/overview')?{channels:[],activity:[],recentMessages:[],receivedToday:0,sentToday:0,failedToday:0,webhooks:0}:
+          url.pathname.endsWith('/channels/wechat')?{connection:null}:
+          url.pathname.endsWith('/channels/apns')?{devices:[],bundleIds:[]}:
+          url.pathname.endsWith('/bots')?[]:{};
         return route.fulfill({json:data});
       }
-      if(url.pathname==='/consilium/agents')return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ${origin.replace('https:','wss:')}; img-src 'self'; base-uri 'none'; form-action 'self'`},body:readFileSync(path.join(web,'index.html'))});
+      if(url.pathname.startsWith('/consilium/notifications-ui/')){
+        const name=url.pathname.slice('/consilium/notifications-ui/'.length)||'index.html';
+        return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.svg')?'image/svg+xml':'text/html',body:readFileSync(path.join(notifications,name))});
+      }
+      if(!name.includes('.'))return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: ${origin.replace('https:','wss:')}; img-src 'self' blob: data:; frame-src 'self' blob:; base-uri 'none'; form-action 'self'`},body:readFileSync(path.join(web,'index.html'))});
       if(/^[a-z-]+\.(js|css|svg)$/.test(name))return route.fulfill({contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'image/svg+xml',body:readFileSync(path.join(web,name))});
       return route.abort();
     });
     await page.goto(origin+'/consilium/agents');
+    const documentIdentity=await page.evaluate(()=>window.documentIdentity);
     await page.getByRole('button',{name:'终端',exact:true}).click();
     const workspace=page.locator('#terminal-workspace'),editor=page.locator('#terminal-editor');
     await page.getByRole('button',{name:'＋ 新增连接'}).click();
@@ -86,7 +102,32 @@ const web=path.resolve(__dirname,'../internal/server/web');
     assert.ok(!await page.evaluate(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[2].sent.filter(Array.isArray).flat())).includes('first-shell')));
     await page.getByRole('button',{name:'收起终端'}).click();
     assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2);
-    await page.getByRole('button',{name:'终端',exact:true}).click();
+    // Navigate all primary sections, including notification links inside its React frame.
+    for(const id of ['nav-applications','nav-investment','nav-investment-accounts','nav-system','nav-workshop','nav-notifications']){
+      await page.locator('#'+id).click();
+      assert.equal(await page.evaluate(()=>window.documentIdentity),documentIdentity);
+      assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2);
+      assert.equal(await page.locator('#terminal-resume').isVisible(),true);
+    }
+    const frame=page.frameLocator('#notifications-frame');
+    await frame.getByRole('button',{name:'配置渠道',exact:true}).click();
+    await page.waitForURL('**/consilium/notifications/channels');
+    assert.equal(await page.evaluate(()=>window.documentIdentity),documentIdentity);
+    await page.goBack();await page.waitForURL('**/consilium/notifications');
+    await page.goForward();await page.waitForURL('**/consilium/notifications/channels');
+    await page.locator('#terminal-resume').click();
+    await page.keyboard.type('after-navigation');
+    await page.waitForFunction(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[1].sent.filter(Array.isArray).flat())).includes('after-navigation'));
+    // Data continues to arrive through the original connection while its workspace is hidden.
+    await page.getByRole('button',{name:'收起终端'}).click();
+    await page.evaluate(()=>window.terminalSockets[1].emit(new TextEncoder().encode('\r\nbackground output preserved\r\n').buffer));
+    await page.locator('#nav-agents').click();
+    await page.waitForURL('**/consilium/agents/overview');
+    assert.equal(await page.locator('#nav-agents-overview').getAttribute('aria-current'),'page');
+    assert.equal(await page.locator('#page-title').textContent(),'设备管理 · 总览');
+    await page.locator('#terminal-resume').click();
+    await page.waitForFunction(()=>document.querySelector('.terminal-pane:not([hidden])')?.textContent.includes('background output preserved'));
+    assert.deepEqual(documents,['/consilium/agents'],'SPA navigation must not load another top-level document');
     if(process.env.TERMINAL_SCREENSHOT_DIR){
       mkdirSync(process.env.TERMINAL_SCREENSHOT_DIR,{recursive:true});
       const d=new Date(),p=(v,n=2)=>String(v).padStart(n,'0');
@@ -115,6 +156,6 @@ const web=path.resolve(__dirname,'../internal/server/web');
     assert.equal(await page.locator('.terminal-pane').count(),0);
     assert.ok(requests.every(r=>!r.body?.includes('browser-fixture-password')),'Connection saving must not upload passwords');
     assert.deepEqual(errors,[]);
-    console.log('PASS: password-only login, local persistence, secret opt-in, host trust, real xterm rendering, UTF-8 input/output, paste, resize, independent shells, minimize, connection probe, reload and logout.');
+    console.log('PASS: SPA primary/secondary navigation, notification-frame navigation, history, persistent SSH input/output, password-only login, local persistence, real xterm rendering, paste, resize, independent shells, reload and logout.');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

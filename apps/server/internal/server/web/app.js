@@ -13,26 +13,36 @@ $('nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
 $('workshop-nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
 setNavigationCollapsed(navigationCollapsed);
 const notificationPages = {overview:'工作台', channels:'通知渠道', messages:'消息中心', webhooks:'Webhooks'};
-const notificationPath = /^\/consilium\/notifications(?:\/(overview|channels|bots|messages|webhooks|settings))?$/.exec(window.location.pathname);
-const notificationView = notificationPath?.[1] || 'overview';
-const notificationPage = notificationPath ? (['bots', 'settings'].includes(notificationView) ? 'channels' : notificationView) : null;
 const investmentPages = {overview:'总览', accounts:'账户', watchlist:'关注', 'balance-sheet':'资产负债'};
-const investmentPath = /^\/consilium\/investment(?:\/(overview|accounts|watchlist|balance-sheet))?$/.exec(window.location.pathname);
-const investmentPage = investmentPath ? investmentPath[1] || 'overview' : null;
 const adminPages = {
   '/consilium/workshop': {id: 'workshop', title: '代码工坊', description: '连接执行电脑，在项目中继续你的编程会话。'},
-  '/consilium/agents': {id: 'agents', title: '设备代理', description: '管理设备、查看在线状态与调用设备能力。'},
+  '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '管理设备、查看在线状态与调用设备能力。'},
   '/consilium/applications': {id: 'applications', title: '应用管理', description: '创建应用、管理 SK 与扫码登录授权。'},
   '/consilium/system': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'},
   '/consilium/system/data': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'}
 };
-const adminPage = adminPages[window.location.pathname] ?? adminPages['/consilium/agents'];
-const currentPage = notificationPage ? 'notifications' : investmentPage ? 'investment' : adminPage.id;
+function resolveAdminRoute(pathname) {
+  const notifications = /^\/consilium\/notifications(?:\/(overview|channels|bots|messages|webhooks|settings))?$/.exec(pathname);
+  const investments = /^\/consilium\/investment(?:\/(overview|accounts|watchlist|balance-sheet))?$/.exec(pathname);
+  const page = adminPages[pathname] || (['/consilium/', '/consilium/agents/overview'].includes(pathname) ? adminPages['/consilium/agents'] : null);
+  if (!notifications && !investments && !page) return null;
+  const view = notifications?.[1] || 'overview';
+  return {adminPage: page, currentPage: notifications ? 'notifications' : investments ? 'investment' : page.id,
+    notificationPage: notifications ? (['bots', 'settings'].includes(view) ? 'channels' : view) : null,
+    investmentPage: investments ? investments[1] || 'overview' : null};
+}
+let {adminPage, currentPage, notificationPage, investmentPage} = resolveAdminRoute(window.location.pathname);
 
 function showNotificationFrame(visible) {
   const frame = $('notifications-frame');
+  const replace = source => {
+    if (frame.dataset.route === source) return;
+    frame.dataset.route = source;
+    // The shell owns browser history; iframe navigation must not add extra entries.
+    frame.contentWindow.location.replace(source);
+  };
   if (!visible || !notificationPage) {
-    if (notificationPage) frame.setAttribute('src', 'about:blank');
+    replace('about:blank');
     return;
   }
   const query = new URLSearchParams({view: notificationPage});
@@ -40,11 +50,13 @@ function showNotificationFrame(visible) {
   if (bot) query.set('bot', bot);
   const channel = new URLSearchParams(window.location.search).get('channel');
   if (notificationPage === 'messages' && (channel === 'wechat' || channel === 'apns')) query.set('channel', channel);
-  frame.setAttribute('src', '/consilium/notifications-ui/?' + query);
+  const source = '/consilium/notifications-ui/?' + query;
+  replace(source);
 }
 function showPage() {
   const agents = currentPage === 'agents';
   $('agents-page').hidden = !agents;
+  $('agents-subnav').hidden = !agents;
   $('workshop-page').hidden = currentPage !== 'workshop';
   $('applications-page').hidden = currentPage !== 'applications';
   $('system-page').hidden = currentPage !== 'system';
@@ -54,7 +66,9 @@ function showPage() {
   $('notification-subnav').hidden = !notificationPage;
   $('investment-page').hidden = !investmentPage;
   $('investment-subnav').hidden = !investmentPage;
-  $('nav-' + currentPage).setAttribute('aria-current', notificationPage || investmentPage ? 'true' : 'page');
+  for (const link of document.querySelectorAll('#main-navigation a[aria-current]')) link.removeAttribute('aria-current');
+  $('nav-' + currentPage).setAttribute('aria-current', agents || notificationPage || investmentPage ? 'true' : 'page');
+  if (agents) $('nav-agents-overview').setAttribute('aria-current', 'page');
   if (notificationPage) $('nav-notifications-' + notificationPage).setAttribute('aria-current', 'page');
   if (investmentPage) $('nav-investment-' + investmentPage).setAttribute('aria-current', 'page');
   if (currentPage === 'system') $('nav-system-data').setAttribute('aria-current', 'page');
@@ -64,6 +78,46 @@ function showPage() {
     investmentPage ? '查看 iOS 已同步的投资账本。' : adminPage.description;
   document.title = $('page-title').textContent + ' · Sora 管理控制台';
 }
+function loadCurrentPage() {
+  if (!csrf) return;
+  showNotificationFrame(true);
+  void refresh().catch(e => notice(e.message));
+  void refreshApplications();
+  void refreshDatabaseSchemas();
+  if (investmentPage) void refreshInvestment();
+  if (currentPage === 'workshop') void window.hakoWorkshop?.start();
+}
+function navigateAdmin(url, push = true) {
+  const route = resolveAdminRoute(url.pathname);
+  if (!route) return false;
+  if (push && url.href === window.location.href) return true;
+  if (push) window.history.pushState(null, '', url.pathname + url.search + url.hash);
+  if (investmentPage !== route.investmentPage) resetInvestment();
+  ({adminPage, currentPage, notificationPage, investmentPage} = route);
+  notice('');
+  if (csrf) {
+    showPage(); loadCurrentPage();
+    $('page-title').focus({preventScroll:true});
+    if (push) window.scrollTo(0, 0);
+  }
+  return true;
+}
+document.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !csrf) return;
+  const link = event.target.closest?.('a[href]');
+  if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
+  const url = new URL(link.href, window.location.href);
+  if (url.origin !== window.location.origin || !resolveAdminRoute(url.pathname)) return;
+  if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return;
+  event.preventDefault(); navigateAdmin(url);
+});
+window.addEventListener('popstate', () => navigateAdmin(new URL(window.location.href), false));
+window.hakoNavigation = {
+  navigate(path) {
+    const url = new URL(path, window.location.href);
+    return url.origin === window.location.origin && navigateAdmin(url);
+  }
+};
 let csrf = '', agentListing = null, selectedKey = null, refreshing = false;
 let qrRequest = null, qrTimer = null, qrCountdown = null, qrGeneration = 0, qrStarting = false;
 let requestAgentId = null;
@@ -89,20 +143,17 @@ function loggedIn(yes) {
   $('landing-grid').hidden = yes;
   $('dashboard').hidden = !yes;
   $('account-bar').hidden = !yes;
-  showNotificationFrame(yes);
   if (yes) {
     showPage();
     stopQr();
-    refreshApplications();
-    refreshDatabaseSchemas();
-    if (investmentPage) refreshInvestment();
-    if (currentPage === 'workshop') void window.hakoWorkshop?.start();
+    loadCurrentPage();
   } else {
+    showNotificationFrame(false);
     document.title = 'Sora · 让设备与应用彼此连接';
     csrf = '';
     resetApplications();
     resetDatabaseManager();
-    if (investmentPage) resetInvestment();
+    resetInvestment();
     window.hakoWorkshop?.reset();
     window.hakoTerminal?.reset();
     agentListing = null;
@@ -176,9 +227,12 @@ function drawAgents() {
 }
 async function refresh() {
   if (currentPage !== 'agents' || refreshing || !csrf) return;
+  const session = csrf;
   refreshing = true;
   try {
-    agentListing = await api('agents');
+    const result = await api('agents');
+    if (csrf !== session) return;
+    agentListing = result;
     window.hakoTerminal?.updateAgents(agentListing.agents);
     $('online-count').textContent = agentListing.agents.filter(a => a.online).length;
     $('agent-count').textContent = agentListing.agents.length;
@@ -223,7 +277,7 @@ async function startQr() {
           try { result = await api('login/requests/' + request.id + '/complete','POST',{}); }
           catch (error) { try { result = await api('session'); } catch { throw error; } }
           if (generation !== qrGeneration) return;
-          csrf = result.csrfToken; $('account').textContent = result.username; loggedIn(true); notice(''); await refresh(); return;
+          csrf = result.csrfToken; $('account').textContent = result.username; loggedIn(true); notice(''); return;
         }
         $('qr-status').textContent = state.status === 'scanned' ? '已扫码，请在 Console 核对确认码并批准' : '等待 Console 扫码';
         qrTimer = setTimeout(poll,request.pollIntervalMs);
@@ -288,7 +342,6 @@ async function checkSession() {
   csrf = result.csrfToken;
   $('account').textContent = result.username;
   loggedIn(true);
-  refresh().catch(e => notice(e.message));
 }
 $('session-retry').addEventListener('click', checkSession);
 document.addEventListener('DOMContentLoaded', checkSession, {once:true});

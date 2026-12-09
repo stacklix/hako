@@ -30,13 +30,12 @@ export function App() {
     if (botId) params.set('bot', botId);
     if (channel) params.set('channel', channel);
     const url = '/consilium/notifications/' + page + (params.size ? '?' + params : '');
-    if (page !== route.page) {
-      host.location.assign(url);
+    if (host !== window) {
+      (host as Window & { hakoNavigation: { navigate(path: string): boolean } }).hakoNavigation.navigate(url);
       return;
     }
-    // Keep the admin shell, session and event stream mounted when switching channels.
-    if (host === window) params.set('view', page);
-    const target = host === window ? location.pathname + '?' + params : url;
+    params.set('view', page);
+    const target = location.pathname + '?' + params;
     if (target !== host.location.pathname + host.location.search) host.history.pushState(null, '', target);
     setRoute({ page, botId, channel });
   };

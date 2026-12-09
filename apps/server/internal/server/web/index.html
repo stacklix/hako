@@ -7,7 +7,9 @@
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
-  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true">‹</button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><a id="nav-agents" href="/consilium/agents">设备代理 <span>Agent</span></a><a id="nav-applications" href="/consilium/applications">应用管理 <span>Apps</span></a>
+  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true">‹</button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><a id="nav-agents" href="/consilium/agents/overview">设备管理 <span>Agent</span></a>
+    <div id="agents-subnav" class="admin-subnav" role="group" aria-label="设备管理二级菜单" hidden><a id="nav-agents-overview" href="/consilium/agents/overview">总览</a></div>
+    <a id="nav-applications" href="/consilium/applications">应用管理 <span>Apps</span></a>
     <a id="nav-notifications" href="/consilium/notifications">通知网关 <span>Push</span></a>
     <div id="notification-subnav" class="admin-subnav" role="group" aria-label="通知网关二级菜单" hidden>
       <a id="nav-notifications-overview" href="/consilium/notifications/overview">工作台</a>
@@ -24,7 +26,7 @@
       <a id="nav-investment-balance-sheet" href="/consilium/investment/balance-sheet">资产负债</a>
     </div><a id="nav-system" href="/consilium/system/data">系统管理 <span>System</span></a><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><p class="aside-footer">让设备与应用彼此连接。<br>Sora Server</p><div id="account-bar" hidden><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
   <main>
-    <header class="dashboard-header"><div class="dashboard-title"><button id="nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><div><p class="eyebrow">SORA SERVER</p><h1 id="page-title">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div></div></header>
+    <header class="dashboard-header"><div class="dashboard-title"><button id="nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><div><p class="eyebrow">SORA SERVER</p><h1 id="page-title" tabindex="-1">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div></div></header>
     <div id="notice" role="status" aria-live="polite" hidden></div>
     <div id="session-check">
       <p id="session-status" class="muted" role="status">正在检查管理会话…</p>
@@ -226,6 +228,7 @@
   <div class="section-heading"><strong id="workshop-command-task-state"></strong><div><button id="workshop-command-copy" type="button" class="quiet" hidden>填入此命令</button><button id="workshop-command-stop" type="button" class="danger" hidden>停止命令</button></div></div><pre id="workshop-command-output" tabindex="0" aria-label="命令日志"></pre>
 </dialog>
 <dialog id="workshop-preview-dialog"><div class="section-heading"><h2 id="workshop-preview-title">原型预览</h2><button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button></div><p class="muted">静态预览。页面脚本和外部网络资源已隔离。</p><iframe id="workshop-preview-frame" title="原型静态预览" sandbox="" referrerpolicy="no-referrer"></iframe></dialog>
+<button id="terminal-resume" class="terminal-resume" type="button" hidden aria-label="返回终端工作区">终端 <span id="terminal-global-count"></span></button>
 <dialog id="terminal-workspace" aria-labelledby="terminal-heading">
   <header class="terminal-header"><div><p id="terminal-device" class="eyebrow"></p><h2 id="terminal-heading">终端</h2></div><div class="terminal-header-actions"><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger">断开全部</button><button id="terminal-minimize" type="button" class="quiet">收起终端</button></div></header>
   <div class="terminal-layout">

@@ -40,16 +40,17 @@ function resetInvestment() {
 }
 
 async function refreshInvestment() {
-  if (!csrf || $('investment-refresh').disabled) return;
+  if (!csrf || !investmentPage || $('investment-refresh').disabled) return;
   const request = ++investmentRequest;
+  const page = investmentPage;
   const status = $('investment-status');
   $('investment-refresh').disabled = true;
   status.textContent = '正在读取投资账本…';
   try {
-    const data = await api('investment/' + investmentPage);
+    const data = await api('investment/' + page);
     if (request !== investmentRequest) return;
     const render = {overview: investmentOverview, accounts: investmentAccounts,
-      watchlist: investmentWatchlist, 'balance-sheet': investmentBalanceSheet}[investmentPage];
+      watchlist: investmentWatchlist, 'balance-sheet': investmentBalanceSheet}[page];
     $('investment-content').replaceChildren(...render(data.tables));
     const snapshotStatus = data.dirtyFrom ? ` · ${data.dirtyFrom} 起的历史快照待 iOS 重算` : '';
     status.textContent = '只读 · 显示服务端已保存的数据' + snapshotStatus;
