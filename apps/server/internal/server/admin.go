@@ -34,6 +34,9 @@ func (s *Server) adminRoutes() {
 	for view := range investmentAdminTables {
 		pages["/consilium/investment/"+view] = "index.html"
 	}
+	for _, file := range []string{"terminal.js", "terminal-connection.js", "terminal.css", "terminal-xterm.js", "terminal-xterm.css", "terminal-fit.js", "terminal-vendor-LICENSE.txt"} {
+		pages["/consilium/"+file] = file
+	}
 	pages["/consilium/system/data"] = "index.html"
 	pages["/consilium/system-data.js"] = "system-data.js"
 	pages["/consilium/system-data.css"] = "system-data.css"
@@ -46,6 +49,17 @@ func (s *Server) adminRoutes() {
 				return
 			}
 			adminHeaders(w)
+			if route == "/consilium/" || route == "/consilium/agents" {
+				// xterm's DOM renderer generates font/theme styles at runtime.
+				policy := strings.Replace(w.Header().Get("Content-Security-Policy"), "style-src 'self'", "style-src 'self' 'unsafe-inline'", 1)
+				endpoint, _ := url.Parse(s.config.PublicURL)
+				if endpoint.Scheme == "https" {
+					endpoint.Scheme = "wss"
+				} else {
+					endpoint.Scheme = "ws"
+				}
+				w.Header().Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+endpoint.String(), 1))
+			}
 			if route == "/consilium/workshop" {
 				w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "img-src 'self'", "img-src 'self' blob: data:", 1)+"; frame-src blob:")
 				w.Header().Set("Content-Security-Policy", strings.Replace(w.Header().Get("Content-Security-Policy"), "connect-src 'self'", "connect-src 'self' https:", 1))
@@ -54,7 +68,7 @@ func (s *Server) adminRoutes() {
 				w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; frame-src 'self'")
 			}
 			data, _ := adminFiles.ReadFile("web/" + file)
-			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}[path.Ext(file)])
+			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}[path.Ext(file)])
 			_, _ = w.Write(data)
 		})
 	}
@@ -67,6 +81,7 @@ func (s *Server) adminRoutes() {
 	s.mux.HandleFunc("GET /consilium/api/session", s.admin(s.adminCurrent))
 	s.mux.HandleFunc("POST /consilium/api/logout", s.admin(s.adminLogout))
 	s.mux.HandleFunc("GET /consilium/api/agents", s.admin(s.adminAgents))
+	s.mux.HandleFunc("GET /consilium/api/agents/{id}/terminal", s.admin(s.adminTerminal))
 	s.mux.HandleFunc("POST /consilium/api/agents", s.admin(s.registerAgent))
 	s.mux.HandleFunc("PATCH /consilium/api/agents/{id}/data-query", s.admin(s.adminAgentDataPermission))
 	s.mux.HandleFunc("DELETE /consilium/api/agents/{id}", s.admin(s.adminDeleteAgent))

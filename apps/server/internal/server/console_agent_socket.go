@@ -75,7 +75,7 @@ func (s *Server) consoleAgentSocket(w http.ResponseWriter, r *http.Request) {
 		return ws.WriteJSON(value) == nil
 	}
 	if id := r.PathValue("terminalID"); id != "" {
-		s.streamSSH(ctx, id, ws, valid)
+		s.streamSSH(ctx, id, ws, valid, nil)
 		return
 	}
 	if !valid() || !write(map[string]string{"type": "ready"}) {

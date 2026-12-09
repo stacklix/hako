@@ -86,6 +86,18 @@ Agent 信封使用 `{type:"ssh_open",id}`、`{type:"ssh_data",id,kind,data}` 和
 
 Swift 的 `device-cards` 测试组覆盖入口、连接校验和密码提示；Windows 的 `agent-ssh` 检查参数及安装前协议要求，`agent-ssh-fixture <fixture.exe>` 使用 `apps/windows/tests/ssh-fixture/main.go` 验证真实 SSH 的主机身份先于认证、密码与设备私钥登录、多 Shell 隔离和测试连接。服务端竞争检测覆盖不透明帧转发、并发上限及单会话关闭。
 
+### Sora Web 终端
+
+Sora「设备代理」的「终端」入口打开桌面终端工作区，左侧管理 SSH 连接，顶部切换独立会话。同一连接可以打开多个 Shell，切换会话或收起窗口保留连接；关闭标签只结束对应通道，刷新网页、退出登录或 Agent 断开后结束相关连接。Web 与 iOS 共用每台 Agent 的 8 个 SSH 会话上限。
+
+浏览器使用同源 `GET /consilium/api/agents/{id}/terminal` WebSocket。入口验证现有管理员 Cookie、严格 Origin 和会话期限，升级后先接收 `{"csrfToken":"当前管理会话的 CSRF"}`，5 秒内验证成功才打开 Agent 通道。URL 不携带凭据。后续复用终端协议 2 的文本控制帧与二进制输入输出，经现有 Sora–Kage Agent 连接转发，不新增 Kage 公网监听或 Caddy 鉴权配置。原生 DPoP 入口保持独立。连接期间持续校验管理员及批准它的 Console 会话；实际客户端输入延长空闲期限，输出和心跳不延长。
+
+Web 终端只提供账号密码登录。连接配置按 Sora 来源、账号和设备 ID 隔离，仅保存到当前浏览器 localStorage。密码默认只保存在当前页面内存，明确勾选「记住」后才随连接在本地保存。服务端不提供连接配置存储接口。主机、端口变化会清除原指纹，首次连接确认指纹后保存并重新连接，指纹不匹配时中止；配置在等待确认期间被编辑或删除，不覆盖新配置。测试连接使用 `probe:true`，不创建 Shell。
+
+终端使用本地固定版本 xterm.js 6.0.0 与 FitAddon 0.11.0，许可证和 npm SHA-512 完整性记录保留在 `terminal-vendor-LICENSE.txt`，不在运行时从 CDN 加载。输入排队上限 256 KiB，按最多 4 KiB 分块，尺寸变化合并发送；未确认输入不在断线后自动重放，也不自动重建 Shell。待渲染输出超过 1 MiB 时关闭该会话，避免慢页面无限积压。终端 DOM 渲染器的动态样式仅在设备页开放，脚本仍限制同源。
+
+`web-terminal.test.cjs` 覆盖浏览器配置隔离、凭据选择保存、指纹握手、输入和尺寸控制及断线不重放；`admin_terminal_test.go` 使用实际 WebSocket 验证鉴权、业务内容不透明转发、原生/Web 隔离、共享配额和登录撤销。`tests/run-terminal-browser.cjs` 使用真实 xterm 渲染器和确定性传输夹具检查桌面交互；运行环境需提供 Playwright 和 Chromium，可通过 `CHROME_BIN` 指定浏览器，`TERMINAL_SCREENSHOT_DIR` 指定截图目录。
+
 ## 通用设备调用
 
 iOS 发送 WebSocket `request` 消息，原有 Console HTTP 接口 `POST /api/v1/agents/{id}/requests` 仍可用，两者使用 DPoP 认证。网页使用 `POST /consilium/api/agents/{id}/requests`，沿用 Cookie/CSRF 认证，正文上限 16 KiB。当前设备实现要求命令为 JSON 对象，包含 `method`、`version`、对象 `params`，由设备拒绝额外业务顶层字段；服务端只要求可转发的 JSON 对象信封。

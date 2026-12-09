@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
-</head>
+<link rel="stylesheet" href="/consilium/terminal-xterm.css"><link rel="stylesheet" href="/consilium/terminal.css"><script src="/consilium/terminal-xterm.js" defer></script><script src="/consilium/terminal-fit.js" defer></script><script src="/consilium/terminal-connection.js" defer></script><script src="/consilium/terminal.js" defer></script></head>
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
@@ -226,4 +226,26 @@
   <div class="section-heading"><strong id="workshop-command-task-state"></strong><div><button id="workshop-command-copy" type="button" class="quiet" hidden>填入此命令</button><button id="workshop-command-stop" type="button" class="danger" hidden>停止命令</button></div></div><pre id="workshop-command-output" tabindex="0" aria-label="命令日志"></pre>
 </dialog>
 <dialog id="workshop-preview-dialog"><div class="section-heading"><h2 id="workshop-preview-title">原型预览</h2><button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button></div><p class="muted">静态预览。页面脚本和外部网络资源已隔离。</p><iframe id="workshop-preview-frame" title="原型静态预览" sandbox="" referrerpolicy="no-referrer"></iframe></dialog>
+<dialog id="terminal-workspace" aria-labelledby="terminal-heading">
+  <header class="terminal-header"><div><p id="terminal-device" class="eyebrow"></p><h2 id="terminal-heading">终端</h2></div><div class="terminal-header-actions"><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger">断开全部</button><button id="terminal-minimize" type="button" class="quiet">收起终端</button></div></header>
+  <div class="terminal-layout">
+    <section class="terminal-sidebar" aria-label="SSH 连接管理"><div class="terminal-sidebar-heading"><strong>已保存连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" class="primary">＋ 新增连接</button><p class="terminal-local-note">配置仅保存在当前浏览器，按账号和设备隔离。127.0.0.1 指向所选 Kage 电脑。</p></section>
+    <section class="terminal-main" aria-label="终端工作区"><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div><div class="terminal-banner"><span id="terminal-status" class="terminal-status" role="status"></span><button id="terminal-reconnect" type="button" hidden>重新连接</button></div><div id="terminal-stage" class="terminal-stage"><div id="terminal-empty" class="terminal-empty"><strong>连接你的设备</strong><p>选择左侧连接，或添加一个 SSH 目标。<br>通过 Sora 的 Agent 通道连接 Kage。</p></div></div><footer class="terminal-footer"><span>切换会话或收起窗口会保留连接；刷新网页后结束会话。</span><span>Ctrl + C 中断 · Ctrl + Shift + C / V 复制粘贴</span></footer></section>
+  </div>
+</dialog>
+<dialog id="terminal-editor" aria-labelledby="terminal-editor-heading">
+  <div class="section-heading"><h2 id="terminal-editor-heading">新增连接</h2><button id="terminal-editor-close" type="button" class="quiet" aria-label="关闭连接编辑">✕</button></div>
+  <form id="terminal-form">
+    <label>连接名称<input id="terminal-name" required maxlength="80" autocomplete="off" placeholder="例如：本机 PowerShell"></label>
+    <div class="terminal-fields"><label>SSH 主机<input id="terminal-host" required maxlength="253" autocomplete="off" spellcheck="false" placeholder="127.0.0.1"></label><label>端口<input id="terminal-port" type="number" min="1" max="65535" required value="22"></label></div>
+    <label>用户名<input id="terminal-username" required maxlength="256" autocomplete="off" spellcheck="false"></label>
+    <label>SSH 密码<input id="terminal-password" type="password" maxlength="4096" autocomplete="new-password" placeholder="不记住时，每次连接输入"></label>
+    <label class="terminal-check"><input id="terminal-remember" type="checkbox">在此浏览器记住 SSH 密码</label>
+    <label class="terminal-check"><input id="terminal-default" type="checkbox">设为当前设备的默认连接</label>
+    <div class="terminal-fingerprint"><span id="terminal-saved-fingerprint"></span><button id="terminal-forget-fingerprint" type="button" class="quiet">清除信任</button></div>
+    <p id="terminal-editor-error" class="terminal-form-error" role="alert" hidden></p>
+    <div class="terminal-editor-buttons"><div><button id="terminal-delete" type="button" class="danger" hidden>删除连接</button><button id="terminal-test" type="button">测试连接</button></div><div><button type="submit" name="intent" value="save">保存</button><button type="submit" name="intent" value="connect" class="primary">保存并连接</button></div></div>
+  </form>
+</dialog>
+<dialog id="terminal-trust" aria-labelledby="terminal-trust-heading"><h2 id="terminal-trust-heading">确认 SSH 主机指纹</h2><p id="terminal-trust-target"></p><code id="terminal-trust-fingerprint"></code><p class="muted">请与目标主机核对指纹。确认后保存在当前浏览器，并重新连接。指纹变化时不会自动信任。</p><p id="terminal-trust-error" class="terminal-form-error" role="alert" hidden></p><div class="terminal-dialog-actions"><button id="terminal-trust-cancel" type="button">取消</button><button id="terminal-trust-confirm" type="button" class="primary">信任并继续</button></div></dialog>
 </body></html>

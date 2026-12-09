@@ -37,6 +37,11 @@ jobs:
       - run: node --check internal/server/web/workshop-markdown.js
       - run: node --check internal/server/web/workshop-connection.js
       - run: node --check internal/server/web/workshop-commands.js
+      - run: node --check internal/server/web/terminal-connection.js
+      - run: node --check internal/server/web/terminal.js
+      - run: node --check internal/server/web/terminal-xterm.js
+      - run: node --check internal/server/web/terminal-fit.js
+      - run: node --check scripts/dev-ui.cjs
       - run: node --test tests/*.test.cjs
       - run: go test -race ./...
       - run: bash scripts/publish.sh

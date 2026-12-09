@@ -19,7 +19,10 @@ const assets = new Map([
   ['system-data.js', 'text/javascript'], ['system-data.css', 'text/css'], ['style.css', 'text/css'],
   ['workshop.js', 'text/javascript'], ['workshop-commands.js', 'text/javascript'],
   ['marked.js', 'text/javascript'], ['workshop-markdown.js', 'text/javascript'],
-  ['workshop-connection.js', 'text/javascript'], ['workshop.css', 'text/css'], ['sora-logo.svg', 'image/svg+xml']
+  ['workshop-connection.js', 'text/javascript'], ['workshop.css', 'text/css'], ['sora-logo.svg', 'image/svg+xml'],
+  ['terminal.js', 'text/javascript'], ['terminal-connection.js', 'text/javascript'], ['terminal.css', 'text/css'],
+  ['terminal-xterm.js', 'text/javascript'], ['terminal-xterm.css', 'text/css'], ['terminal-fit.js', 'text/javascript'],
+  ['terminal-vendor-LICENSE.txt', 'text/plain']
 ]);
 const page = /^\/consilium\/(?:|agents|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|watchlist|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
 const server = http.createServer((req, res) => {
@@ -42,7 +45,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && page.test(url.pathname)) file = 'index.html';
   else if (req.method === 'GET' && url.pathname.startsWith('/consilium/') && assets.has(url.pathname.slice('/consilium/'.length))) file = url.pathname.slice('/consilium/'.length);
   if (file) {
-    res.writeHead(200, {'Content-Type': (file === 'index.html' ? 'text/html' : assets.get(file)) + '; charset=utf-8', 'Cache-Control':'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https:; img-src 'self' blob: data:; frame-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", 'X-Content-Type-Options':'nosniff'});
+    res.writeHead(200, {'Content-Type': (file === 'index.html' ? 'text/html' : assets.get(file)) + '; charset=utf-8', 'Cache-Control':'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' blob: data:; frame-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", 'X-Content-Type-Options':'nosniff'});
     fs.createReadStream(path.join(web, file)).on('error', () => res.destroy()).pipe(res); return;
   }
   const headers = {...req.headers, host:upstream.host};
@@ -57,5 +60,22 @@ const server = http.createServer((req, res) => {
   req.on('aborted', () => proxy.destroy());
   res.on('close', () => { if (!res.writableFinished) proxy.destroy(); });
   req.pipe(proxy);
+});
+server.on('upgrade', (req, socket, head) => {
+  const origin = [...origins].find(value => new URL(value).host === req.headers.host && req.headers.origin === value);
+  if (!origin || req.headers['sec-fetch-site'] === 'cross-site' || !/^\/consilium\/api\/agents\/[A-Za-z0-9_-]+\/terminal$/.test(req.url)) {
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
+  }
+  const proxy = https.request(new URL(req.url, upstream), {headers:{...req.headers,host:upstream.host,origin:upstream.origin}});
+  proxy.on('upgrade', (response, remote, remoteHead) => {
+    const headers=[];for(let i=0;i<response.rawHeaders.length;i+=2)headers.push(response.rawHeaders[i]+': '+response.rawHeaders[i+1]);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\n'+headers.join('\r\n')+'\r\n\r\n');
+    if(remoteHead.length)socket.write(remoteHead);if(head.length)remote.write(head);
+    remote.on('error',()=>socket.destroy());socket.on('error',()=>remote.destroy());
+    remote.on('close',()=>socket.destroy());socket.on('close',()=>remote.destroy());
+    socket.pipe(remote);remote.pipe(socket);
+  });
+  proxy.on('response',response=>{socket.end(`HTTP/1.1 ${response.statusCode} Terminal unavailable\r\nConnection: close\r\n\r\n`);response.resume();});
+  proxy.on('error',()=>socket.destroy());socket.on('error',()=>proxy.destroy());proxy.end();
 });
 server.listen(port, bind, () => console.log(`Sora UI: ${localOrigin}/consilium/`));

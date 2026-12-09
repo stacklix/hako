@@ -11,7 +11,7 @@ import (
 
 // Relay terminal streams without decoding targets, credentials, commands,
 // authentication results, host keys or device errors.
-func (s *Server) streamSSH(ctx context.Context, agentID string, ws *websocket.Conn, valid func() bool) {
+func (s *Server) streamSSH(ctx context.Context, agentID string, ws *websocket.Conn, valid func() bool, onInput func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	write := func(kind int, data []byte) error {
@@ -53,6 +53,9 @@ func (s *Server) streamSSH(ctx context.Context, agentID string, ws *websocket.Co
 			kind, data, err := ws.ReadMessage()
 			if err != nil || !valid() || channel.Send(kind, data) != nil {
 				return
+			}
+			if onInput != nil {
+				onInput()
 			}
 		}
 	}()

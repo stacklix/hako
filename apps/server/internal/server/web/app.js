@@ -104,6 +104,7 @@ function loggedIn(yes) {
     resetDatabaseManager();
     if (investmentPage) resetInvestment();
     window.hakoWorkshop?.reset();
+    window.hakoTerminal?.reset();
     agentListing = null;
     requestAgentId = null;
     $('request-dialog').close();
@@ -154,6 +155,9 @@ function drawAgents() {
     info.append(title,node('p',`${agent.id} · 最近活动 ${date(agent.lastSeen)}`,'device-meta'),node('p','公钥指纹 ' + agent.keyId,'device-meta'));
     info.append(node('p', Array.isArray(agent.capabilities) ? `已声明 ${agent.capabilities.length} 项能力` : '能力清单尚未获取', 'device-meta'));
     const actions = node('div',undefined,'device-actions');
+    const terminal = action('终端', () => window.hakoTerminal.open(agent));
+    terminal.disabled = !agent.online;
+    actions.append(terminal);
     const invoke = action('调用能力', () => showCommands(agent));
     invoke.disabled = !agent.online || !Array.isArray(agent.capabilities) || !agent.capabilities.length;
     info.append(node('p', '线上投资数据查询：' + (agent.dataQueryEnabled ? '已开启（只读）' : '未开启'), 'device-meta'));
@@ -175,6 +179,7 @@ async function refresh() {
   refreshing = true;
   try {
     agentListing = await api('agents');
+    window.hakoTerminal?.updateAgents(agentListing.agents);
     $('online-count').textContent = agentListing.agents.filter(a => a.online).length;
     $('agent-count').textContent = agentListing.agents.length;
     $('updated').textContent = '状态更新于 ' + date(agentListing.updatedAt);
