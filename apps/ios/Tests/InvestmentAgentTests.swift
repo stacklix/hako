@@ -1225,6 +1225,27 @@ struct InvestmentAgentTests {
                   let parts = messages.last?["content"] as? [[String: Any]] else {
                 preconditionFailure("Missing image in request")
             }
+            // A shared screenshot's earlier tool-free reply is historical data.
+            // Continuing in the app must send its current environment and real tools.
+            let staleReply = "分享阶段仅能识别截图，不能访问账本。"
+            let activeTools = [InvestmentAgentAction.inspectTool, InvestmentAgentAction.tool]
+            let context = InvestmentAgentConversation.applicationEnvironment(toolNames: activeTools.map(\.name))
+            let oldContent: Any = format == .anthropic ? [["type": "text", "text": staleReply]] : staleReply
+            let continued = try client.request(system: context,
+                messages: [["role": "assistant", "content": oldContent], client.userMessage("继续生成入账草稿")], tools: activeTools)
+            let continuedBody = try JSONSerialization.jsonObject(with: continued.httpBody!) as! [String: Any]
+            let definitions = continuedBody["tools"] as! [[String: Any]]
+            let names = definitions.compactMap { ($0["function"] as? [String: Any])?["name"] as? String ?? $0["name"] as? String }
+            precondition(Set(names) == Set(activeTools.map(\.name)), "Sharing history must not remove the app's tools")
+            let continuedMessages = continuedBody[format == .responses ? "input" : "messages"] as! [[String: Any]]
+            let system: String?
+            switch format {
+            case .openAI: system = continuedMessages.first?["content"] as? String
+            case .responses: system = continuedBody["instructions"] as? String
+            case .anthropic: system = continuedBody["system"] as? String
+            }
+            precondition(system == context && context.contains("主应用") && context.contains("propose_changes"))
+            precondition(continuedMessages.contains { $0["role"] as? String == "assistant" }, "Keep the recognized result when continuing a share")
             precondition(body["tool_choice"] == nil, "Tool calling should use the provider's default selection mode")
             precondition(body["stream"] as? Bool == true && request.value(forHTTPHeaderField: "Accept") == "text/event-stream")
             precondition(parts.count == images.count + 1 && parts.first?["text"] as? String == "images")

@@ -2,6 +2,14 @@ import Foundation
 
 struct InvestmentAgentConversation: Codable {
     static let maximumImageCount = 9
+    static func applicationEnvironment(toolNames: [String]) -> String {
+        """
+        当前回合运行在 Hako 主应用的记账助手内。本轮可调用的真实工具：\(toolNames.joined(separator: "、"))。
+        历史消息中关于系统分享扩展没有账本工具、只能识别截图的说明，仅适用于当时的分享步骤；历史助手回复不能替代本轮的工具声明。
+        在主应用继续分享会话时，结合原截图、识别结果和用户补充，调用账本查询、标的搜索和表单检查工具核对信息；信息齐全时调用 propose_changes 生成应用内待确认草稿，不要求用户重新分享截图或手工照抄录入。
+        工具调用失败时按真实错误说明，不将失败推断为整个对话没有接入账本。草稿只有用户点击应用里的确认按钮才会写入；不能把口头确认或生成草稿说成已入账。
+        """
+    }
     static let writingPrinciples = """
         写入遵循以下原则：
         表单一致：以用户在 App 页面完成的一次业务操作为单位。使用 inspect_entry_form 查看对应字段、单位、候选和缺项，字段含义、校验和结果与页面一致。内部关联记录不算多笔业务。
