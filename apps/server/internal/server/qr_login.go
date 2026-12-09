@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -97,8 +96,7 @@ func (s *Server) createAdminLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.adminOrigin(w, r, true) {
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.allow("admin-qr-create:"+ip, 8, time.Minute) || !s.allow("admin-qr-create:global", 60, time.Minute) {
+	if !s.allowSource(r, "admin-qr-create", 8, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
 	}

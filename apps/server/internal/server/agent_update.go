@@ -14,7 +14,7 @@ import (
 // This endpoint authenticates only upgrade receipts. It never registers a peer
 // or replaces the live Agent connection during a program update.
 func (s *Server) agentUpdateNotification(w http.ResponseWriter, r *http.Request) {
-	if !s.allow("agent-update-auth:"+s.loginClientIP(r), 60, time.Minute) {
+	if !s.allowSource(r, "agent-update-auth", 60, time.Minute) {
 		reject(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}

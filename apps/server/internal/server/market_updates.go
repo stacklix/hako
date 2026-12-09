@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -125,8 +124,7 @@ func marketLastClose(now time.Time, instrument investmentRow) string {
 }
 
 func (s *Server) marketUpdateTargets(w http.ResponseWriter, r *http.Request) {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.allow("public-market:"+ip, 120, time.Minute) {
+	if !s.allowSource(r, "public-market", 120, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
 	}

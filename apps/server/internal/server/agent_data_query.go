@@ -51,7 +51,7 @@ func (s *Server) agentDataQuery(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "native_agent_required")
 		return
 	}
-	if !s.allow("agent-data-auth:"+s.loginClientIP(r), 60, time.Minute) {
+	if !s.allowSource(r, "agent-data-auth", 60, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
 	}

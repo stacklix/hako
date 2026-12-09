@@ -153,13 +153,9 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 		if !s.adminOrigin(w, r, mutation) {
 			return
 		}
-		if !s.allow("admin-api", 600, time.Minute) {
-			reject(w, 429, "rate_limited")
-			return
-		}
 		cookie, err := r.Cookie(s.adminCookieName())
 		if err != nil {
-			reject(w, 401, "admin_login_required")
+			s.rejectAuthentication(w, r, "admin-api", 600, "admin_login_required")
 			return
 		}
 		s.adminMu.Lock()
@@ -169,12 +165,17 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 			delete(s.adminSessions, id)
 			s.adminMu.Unlock()
 			s.adminCookie(w, "", -1)
-			reject(w, 401, "admin_login_required")
+			s.rejectAuthentication(w, r, "admin-api", 600, "admin_login_required")
 			return
 		}
 		if mutation && !equal(ss.CSRF, r.Header.Get("X-CSRF-Token")) {
 			s.adminMu.Unlock()
 			reject(w, 403, "invalid_csrf")
+			return
+		}
+		if !s.allow("admin-api:"+id, 600, time.Minute) {
+			s.adminMu.Unlock()
+			reject(w, 429, "rate_limited")
 			return
 		}
 		// Passive polling does not extend an idle administrator's session.

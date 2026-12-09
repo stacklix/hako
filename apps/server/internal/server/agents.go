@@ -18,7 +18,7 @@ import (
 
 func (s *Server) agentSocket(w http.ResponseWriter, r *http.Request) {
 	hub := &s.agentHub
-	if !s.allow("ws:"+r.URL.Path, 30, time.Minute) {
+	if !s.allowSource(r, "agent-handshake", 30, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
 	}
@@ -75,6 +75,10 @@ func (s *Server) agentSocket(w http.ResponseWriter, r *http.Request) {
 	hash := sha256.Sum256(payload)
 	if err != nil || rsa.VerifyPSS(configured.key, crypto.SHA256, hash[:], signature, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) != nil {
 		authFail()
+		return
+	}
+	if !s.allow("agent-connect:"+configured.ID, 30, time.Minute) {
+		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "rate limited"), time.Now().Add(time.Second))
 		return
 	}
 	// Serialize the final trust check and online registration with key deletion.

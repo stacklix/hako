@@ -86,15 +86,14 @@ func (s *Server) validApplicationRequest(req *adminLoginRequest) bool {
 }
 
 func (s *Server) appClient(w http.ResponseWriter, r *http.Request) (AuthClientConfig, bool) {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.allow("app-auth:"+ip, 360, time.Minute) {
-		reject(w, 429, "rate_limited")
-		return AuthClientConfig{}, false
-	}
 	c, ok := s.authClient(r.Header.Get("X-Hako-Client"))
 	secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || !validLoginID(secret) || !equal(digest(secret), c.SecretHash) || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
-		reject(w, 401, "invalid_application")
+		s.rejectAuthentication(w, r, "app-auth", 360, "invalid_application")
+		return AuthClientConfig{}, false
+	}
+	if !s.allow("app-auth:"+c.ID, 360, time.Minute) {
+		reject(w, 429, "rate_limited")
 		return AuthClientConfig{}, false
 	}
 	return c, true

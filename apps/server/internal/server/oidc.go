@@ -200,6 +200,13 @@ func oidcError(w http.ResponseWriter, status int, code string) {
 	}
 	respond(w, status, map[string]string{"error": code})
 }
+func (s *Server) oidcAuthenticationError(w http.ResponseWriter, r *http.Request, scope string, max int, code string) {
+	if !s.allowSource(r, scope, max, time.Minute) {
+		oidcError(w, 429, "temporarily_unavailable")
+		return
+	}
+	oidcError(w, 401, code)
+}
 func (s *Server) oidcRedirect(w http.ResponseWriter, r *http.Request, a oidcAuthorization, key, value string) {
 	u, _ := url.Parse(a.Redirect)
 	// Chrome applies form-action to the final redirect too. Permit only this registered
@@ -217,7 +224,7 @@ func (s *Server) oidcRedirect(w http.ResponseWriter, r *http.Request, a oidcAuth
 var pkceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 
 func (s *Server) oidcAuthorize(w http.ResponseWriter, r *http.Request) {
-	if !s.allow("oidc-authorize:"+s.loginClientIP(r), 20, time.Minute) || !s.allow("oidc-authorize:global", 120, time.Minute) {
+	if !s.allowSource(r, "oidc-authorize", 20, time.Minute) {
 		oidcError(w, 429, "temporarily_unavailable")
 		return
 	}
@@ -501,10 +508,6 @@ func (s *Server) invalidateOIDCLocked(id string) {
 	}
 }
 func (s *Server) oidcToken(w http.ResponseWriter, r *http.Request) {
-	if !s.allow("oidc-token:"+s.loginClientIP(r), 120, time.Minute) {
-		oidcError(w, 429, "temporarily_unavailable")
-		return
-	}
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/x-www-form-urlencoded" || r.URL.RawQuery != "" {
 		oidcError(w, 400, "invalid_request")
 		return
@@ -532,17 +535,17 @@ func (s *Server) oidcToken(w http.ResponseWriter, r *http.Request) {
 		var ok bool
 		id, secret, ok = r.BasicAuth()
 		if !ok {
-			oidcError(w, 401, "invalid_client")
+			s.oidcAuthenticationError(w, r, "oidc-token", 120, "invalid_client")
 			return
 		}
 		id, e = url.QueryUnescape(id)
 		if e != nil {
-			oidcError(w, 401, "invalid_client")
+			s.oidcAuthenticationError(w, r, "oidc-token", 120, "invalid_client")
 			return
 		}
 		secret, e = url.QueryUnescape(secret)
 		if e != nil {
-			oidcError(w, 401, "invalid_client")
+			s.oidcAuthenticationError(w, r, "oidc-token", 120, "invalid_client")
 			return
 		}
 		method = "client_secret_basic"
@@ -550,7 +553,11 @@ func (s *Server) oidcToken(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.authClient(id)
 	if !ok || c.OIDC == nil || !c.OIDC.Enabled || c.OIDC.AuthMethod != method || !validLoginID(secret) || !equal(digest(secret), c.SecretHash) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Sora OIDC"`)
-		oidcError(w, 401, "invalid_client")
+		s.oidcAuthenticationError(w, r, "oidc-token", 120, "invalid_client")
+		return
+	}
+	if !s.allow("oidc-token:"+c.ID, 120, time.Minute) {
+		oidcError(w, 429, "temporarily_unavailable")
 		return
 	}
 	if v.Get("grant_type") != "authorization_code" {
@@ -622,10 +629,6 @@ func (s *Server) oidcIdentity(scope string) map[string]any {
 	return result
 }
 func (s *Server) oidcUserInfo(w http.ResponseWriter, r *http.Request) {
-	if !s.allow("oidc-userinfo:"+s.loginClientIP(r), 240, time.Minute) {
-		oidcError(w, 429, "temporarily_unavailable")
-		return
-	}
 	if r.URL.RawQuery != "" {
 		oidcError(w, 400, "invalid_request")
 		return
@@ -637,7 +640,11 @@ func (s *Server) oidcUserInfo(w http.ResponseWriter, r *http.Request) {
 	g, ok := s.oidc.access[digest(token)]
 	if len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(h, "Bearer ") || !validLoginID(token) || !ok || !s.validOIDCGrant(g) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-		oidcError(w, 401, "invalid_token")
+		s.oidcAuthenticationError(w, r, "oidc-userinfo", 240, "invalid_token")
+		return
+	}
+	if !s.allow("oidc-userinfo:"+g.ID, 240, time.Minute) {
+		oidcError(w, 429, "temporarily_unavailable")
 		return
 	}
 	respond(w, 200, s.oidcIdentity(g.Auth.Scope))

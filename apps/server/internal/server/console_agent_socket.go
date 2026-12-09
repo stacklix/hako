@@ -130,7 +130,7 @@ func (s *Server) consoleAgentSocket(w http.ResponseWriter, r *http.Request) {
 			if !valid() {
 				return
 			}
-			if inFlight == cap(replies) || !s.allow("api", 600, time.Minute) {
+			if inFlight == cap(replies) || !s.allow("api:"+sessionID, 600, time.Minute) {
 				reply := agentAPIFailure(429, "too_many_requests")
 				if !write(consoleAgentReply{"reply", command.ID, reply.Status, reply.Body}) {
 					return

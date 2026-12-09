@@ -29,7 +29,7 @@ func (s *Server) commandAgentSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workshopWorkerSocket(w http.ResponseWriter, r *http.Request, hub *workshop.Hub, terminals bool) {
-	if !s.allow("workshop-auth", 30, time.Minute) {
+	if !s.allowSource(r, "workshop-handshake:"+r.URL.Path, 30, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
 	}
@@ -92,6 +92,10 @@ func (s *Server) workshopWorkerSocket(w http.ResponseWriter, r *http.Request, hu
 	hash := sha256.Sum256(payload)
 	if err != nil || rsa.VerifyPSS(configured.key, crypto.SHA256, hash[:], signature, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) != nil {
 		fail()
+		return
+	}
+	if !s.allow("workshop-connect:"+role+":"+configured.ID, 30, time.Minute) {
+		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "rate limited"), time.Now().Add(time.Second))
 		return
 	}
 	s.registryMu.Lock()
@@ -393,7 +397,7 @@ func (s *Server) workshopClientSocket(w http.ResponseWriter, r *http.Request) {
 					}
 					continue
 				}
-				if _, exists := subscriptions[command.ID]; exists || len(subscriptions) >= 16 || !s.allow("workshop-api", 600, time.Minute) {
+				if _, exists := subscriptions[command.ID]; exists || len(subscriptions) >= 16 || !s.allow("workshop-api:"+sessionID, 600, time.Minute) {
 					if !write(workshopFailure(command.ID, "workshop_busy", "代码工坊订阅已满。")) {
 						return
 					}
@@ -448,7 +452,7 @@ func (s *Server) workshopClientSocket(w http.ResponseWriter, r *http.Request) {
 				}(command)
 				continue
 			}
-			if inFlight >= 16 || !s.allow("workshop-api", 600, time.Minute) {
+			if inFlight >= 16 || !s.allow("workshop-api:"+sessionID, 600, time.Minute) {
 				if !write(workshopFailure(command.ID, "workshop_busy", "代码工坊请求已满。")) {
 					return
 				}

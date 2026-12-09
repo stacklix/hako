@@ -67,6 +67,7 @@ type Server struct {
 	commandHub          workshop.Hub
 	workshopRequests    chan struct{}
 	limits              map[string]bucket
+	sourceLimits        map[string]bucket
 	requests            chan struct{}
 	registry            atomic.Pointer[Registry]
 	registryMu          sync.Mutex
@@ -106,7 +107,7 @@ func New(config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{config: config, store: st, mux: http.NewServeMux(), limits: map[string]bucket{}, requests: make(chan struct{}, 32), workshopRequests: make(chan struct{}, 32), adminSessions: map[string]adminSession{}, adminLogins: map[string]*adminLoginRequest{}}
+	s := &Server{config: config, store: st, mux: http.NewServeMux(), limits: map[string]bucket{}, sourceLimits: map[string]bucket{}, requests: make(chan struct{}, 32), workshopRequests: make(chan struct{}, 32), adminSessions: map[string]adminSession{}, adminLogins: map[string]*adminLoginRequest{}}
 	s.trustedProxies = proxies
 	diagnosticPath := ""
 	if config.Database != "" && config.Database != ":memory:" {
@@ -255,39 +256,37 @@ func decodeJSON(body io.Reader, value any) bool {
 	return d.Decode(value) == nil && d.Decode(new(any)) == io.EOF
 }
 
-func (s *Server) allow(key string, max int, interval time.Duration) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	for k, b := range s.limits {
-		if now.After(b.until) {
-			delete(s.limits, k)
-		}
-	}
-	b := s.limits[key]
-	if now.After(b.until) {
-		b = bucket{until: now.Add(interval)}
-	}
-	if b.count >= max || len(s.limits) >= 4096 {
-		return false
-	}
-	b.count++
-	s.limits[key] = b
-	return true
-}
-
 func (s *Server) preauth(w http.ResponseWriter, r *http.Request) (proof, bool) {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.allow("auth:"+ip, 12, time.Minute) || !s.allow("auth:global", 30, time.Minute) {
+	// First login has no bearer credential yet. Bound proof work per source,
+	// while registered devices have separate successful-login budgets below.
+	if !s.allowSource(r, "auth-preauth", 12, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return proof{}, false
 	}
 	p, err := verifyProof(r, s.config.PublicURL, "", time.Now())
+	if err == nil && !s.trustedConsole(p.Thumb) {
+		err = errors.New("untrusted_console")
+	}
 	if err == nil {
-		err = s.store.update(func(st *state) error { return consumeProof(st, p, time.Now()) })
+		err = s.store.update(func(st *state) error {
+			if !trustedConsoleState(st, p.Thumb) {
+				return errInvalidSession
+			}
+			if err := consumeProof(st, p, time.Now()); err != nil {
+				return err
+			}
+			if !s.allow("auth:"+p.Thumb, 30, time.Minute) {
+				return errRateLimited
+			}
+			return nil
+		})
+	}
+	if errors.Is(err, errRateLimited) {
+		reject(w, 429, "rate_limited")
+		return proof{}, false
 	}
 	if err != nil {
-		reject(w, 401, "invalid_device_proof")
+		s.rejectAuthentication(w, r, "auth", 12, "invalid_device_proof")
 		return proof{}, false
 	}
 	return p, true
@@ -327,13 +326,8 @@ func (s *Server) newSession(st *state, d device) tokens {
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
-	if !s.allow("refresh", 120, time.Minute) {
-		reject(w, 429, "rate_limited")
-		return
-	}
-	p, err := verifyProof(r, s.config.PublicURL, "", time.Now())
-	if err != nil {
-		reject(w, 401, "invalid_device_proof")
+	if r.Header.Get("DPoP") == "" {
+		s.rejectAuthentication(w, r, "refresh", 120, "invalid_device_proof")
 		return
 	}
 	var c struct {
@@ -349,6 +343,21 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		reject(w, 400, "invalid_rotation_id")
 		return
 	}
+	known := false
+	s.store.inspect(func(st state) {
+		ss := st.Sessions[c.SessionID]
+		hash := digest(c.RefreshToken)
+		known = ss != nil && ss.DeviceID == c.DeviceID && (equal(hash, ss.RefreshHash) || equal(hash, ss.PreviousHash))
+	})
+	if !known && s.sourceLimited(r, "refresh", 120) {
+		reject(w, 429, "rate_limited")
+		return
+	}
+	p, err := verifyProof(r, s.config.PublicURL, "", time.Now())
+	if err != nil {
+		s.rejectAuthentication(w, r, "refresh", 120, "invalid_device_proof")
+		return
+	}
 	var result tokens
 	revoked := false
 	err = s.store.update(func(st *state) error {
@@ -358,6 +367,9 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := consumeProof(st, p, time.Now()); err != nil {
 			return err
+		}
+		if !s.allow("refresh:"+ss.ID, 120, time.Minute) {
+			return errRateLimited
 		}
 		hash := digest(c.RefreshToken)
 		if equal(hash, ss.RefreshHash) {
@@ -377,8 +389,12 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		result = s.issue(st, ss)
 		return nil
 	})
+	if errors.Is(err, errRateLimited) {
+		reject(w, 429, "rate_limited")
+		return
+	}
 	if errors.Is(err, errProofReplay) {
-		reject(w, 401, "invalid_device_proof")
+		s.rejectAuthentication(w, r, "refresh", 120, "invalid_device_proof")
 		return
 	}
 	if err != nil && !errors.Is(err, errInvalidSession) {
@@ -386,26 +402,31 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || revoked {
-		reject(w, 401, "session_revoked")
+		s.rejectAuthentication(w, r, "refresh", 120, "session_revoked")
 		return
 	}
 	respond(w, 200, result)
 }
 
 func (s *Server) authorized(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if !s.allow("api", 600, time.Minute) {
-		reject(w, 429, "rate_limited")
-		return "", false
-	}
 	auth := strings.SplitN(r.Header.Get("Authorization"), " ", 2)
 	if len(auth) != 2 || auth[0] != "DPoP" || len(auth[1]) > 256 {
-		reject(w, 401, "invalid_session")
+		s.rejectAuthentication(w, r, "api", 600, "invalid_session")
 		return "", false
 	}
 	token := auth[1]
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		reject(w, 401, "invalid_session")
+		s.rejectAuthentication(w, r, "api", 600, "invalid_session")
+		return "", false
+	}
+	known := false
+	s.store.inspect(func(st state) {
+		ss := st.Sessions[parts[0]]
+		known = ss != nil && ss.DeviceID == r.Header.Get("X-Hako-Device") && ss.Access[digest(token)] > time.Now().Unix()
+	})
+	if !known {
+		s.rejectAuthentication(w, r, "api", 600, "invalid_session")
 		return "", false
 	}
 	p, err := verifyProof(r, s.config.PublicURL, token, time.Now())
@@ -415,11 +436,21 @@ func (s *Server) authorized(w http.ResponseWriter, r *http.Request) (string, boo
 			if !exists || ss.DeviceID != r.Header.Get("X-Hako-Device") || ss.Thumb != p.Thumb || !trustedConsoleState(st, p.Thumb) || ss.Access[digest(token)] <= time.Now().Unix() {
 				return errors.New("invalid_session")
 			}
-			return consumeProof(st, p, time.Now())
+			if err := consumeProof(st, p, time.Now()); err != nil {
+				return err
+			}
+			if !s.allow("api:"+ss.ID, 600, time.Minute) {
+				return errRateLimited
+			}
+			return nil
 		})
 	}
+	if errors.Is(err, errRateLimited) {
+		reject(w, 429, "rate_limited")
+		return "", false
+	}
 	if err != nil {
-		reject(w, 401, "invalid_session_or_proof")
+		s.rejectAuthentication(w, r, "api", 600, "invalid_session_or_proof")
 		return "", false
 	}
 	return parts[0], true

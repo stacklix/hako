@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -201,8 +200,7 @@ func readTradingCalendars(ctx context.Context, tx *sql.Tx) ([]tradingCalendar, e
 }
 
 func (s *Server) readMarketCalendars(w http.ResponseWriter, r *http.Request) {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.allow("public-calendars:"+ip, 120, time.Minute) {
+	if !s.allowSource(r, "public-calendars", 120, time.Minute) {
 		reject(w, 429, "rate_limited")
 		return
 	}

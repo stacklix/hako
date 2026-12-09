@@ -134,7 +134,7 @@ func (s *Server) notificationWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		limit = 300
 	}
-	if !s.allow("notification-"+r.Method+":"+ip, limit, time.Minute) {
+	if !s.allowSource(r, "notification-"+r.Method, limit, time.Minute) {
 		w.Header().Set("Retry-After", "60")
 		respond(w, http.StatusTooManyRequests, map[string]string{"code": "RATE_LIMITED", "message": "请求过于频繁，请稍后重试"})
 		return
