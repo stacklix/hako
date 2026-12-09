@@ -134,7 +134,6 @@ struct AssistantInputBar: View {
             .accessibilityValue("已添加 \(imageCount) 张，最多 \(maximumImages) 张")
             .disabled(!allowsPhotos) }
             VStack(alignment: .leading, spacing: 3) {
-                Text("消息").font(.caption2).foregroundStyle(.secondary)
                 TextField(prompt, text: $text, axis: .vertical)
                 .font(.body).lineLimit(1...5)
                 .fixedSize(horizontal: false, vertical: true)
