@@ -16,6 +16,7 @@ struct SwissArmyKnifeView: View { var body: some View { EmptyView() } }
 struct SportsView: View { var body: some View { EmptyView() } }
 struct UsageEntry: View { var body: some View { EmptyView() } }
 struct InvestmentView: View { var body: some View { EmptyView() } }
+struct InvestmentReferenceView: View { var body: some View { EmptyView() } }
 struct CryptoView: View { var body: some View { EmptyView() } }
 struct StockTradeView: View { var body: some View { EmptyView() } }
 struct AgentSettingsSheet: View { var body: some View { EmptyView() } }

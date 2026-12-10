@@ -5,7 +5,7 @@ import CryptoKit
     @MainActor static func main() async throws {
         let expected: [[HakoApplications.Application]] = [
             [.codeWorkshop, .swissArmyKnife, .globalProxy], [.headplane, .router, .qinglong, .mihomo, .victoriaLogs, .cloudServers, .containers, .devices],
-            [.investment, .crypto, .stockTrade], [.sports, .usage]
+            [.investment, .investmentReference, .crypto, .stockTrade], [.sports, .usage]
         ]
         for (category, applications) in zip(HakoApplications.Category.allCases, expected) {
             precondition(category.applications == applications, "Existing home categories/order must remain stable")
@@ -15,7 +15,7 @@ import CryptoKit
             }
         }
         let visible = HakoApplications.modules.compactMap(\.application)
-        precondition(visible.count == 16 && Set(visible).count == 16)
+        precondition(visible.count == 17 && Set(visible).count == 17)
         precondition(HakoApplications.Application.qinglong.icon == .asset("QinglongIcon"))
         let shortcuts = HakoShortcutRegistry()
         HakoApplications.registerShortcuts(in: shortcuts)
@@ -34,7 +34,7 @@ import CryptoKit
         for definition in definitions { precondition(HakoApplications.credentialValidators.supports(definition), definition.id) }
         precondition(HakoApplications.credentialValidators.identifiers.count == 6)
         try await providers()
-        print("Application composition: 16 pages, order/icons, no clipboard history collection, all capabilities and module credential declarations and existing v1 records passed")
+        print("Application composition: 17 pages, order/icons, no clipboard history collection, all capabilities and module credential declarations and existing v1 records passed")
     }
 
     private static func verifyExistingRecords(_ definitions: [HakoTokenDefinition]) throws {

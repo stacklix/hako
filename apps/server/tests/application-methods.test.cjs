@@ -16,7 +16,7 @@ function page(application) {
     return elements.get(id);
   }
   const context = vm.createContext({$, messages: {}, csrf: 'test', currentPage: 'applications',
-    date: x => x, notice() {}, empty() {}, confirm: () => true,
+    date: x => x, notice() {}, empty() {}, window: {hakoDialogs: {confirm: async () => true}},
     node: (tag, text) => ({tag, text, children: [], append(...nodes) { this.children.push(...nodes); }}),
     action: (text, fn) => ({text, fn}),
     navigator: {clipboard: {writeText: async () => {}}},

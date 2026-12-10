@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
-<link rel="stylesheet" href="/consilium/terminal-xterm.css"><link rel="stylesheet" href="/consilium/terminal.css"><script src="/consilium/terminal-xterm.js" defer></script><script src="/consilium/terminal-fit.js" defer></script><script src="/consilium/terminal-connection.js" defer></script><script src="/consilium/terminal.js" defer></script></head>
+<script src="/consilium/connection-backup.js" defer></script><link rel="stylesheet" href="/consilium/terminal-xterm.css"><link rel="stylesheet" href="/consilium/terminal.css"><script src="/consilium/terminal-xterm.js" defer></script><script src="/consilium/terminal-fit.js" defer></script><script src="/consilium/terminal-connection.js" defer></script><script src="/consilium/terminal.js" defer></script></head>
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
@@ -133,9 +133,9 @@
       </section>
       <section id="terminal-page" hidden aria-label="设备终端">
         <section id="terminal-workspace" aria-labelledby="terminal-heading">
-          <header class="terminal-header"><div><p id="terminal-device" class="eyebrow"></p><h2 id="terminal-heading">SSH 终端</h2></div><div class="terminal-header-actions"><label class="terminal-agent-field">设备<select id="terminal-agent" aria-label="选择终端设备" disabled><option value="">正在读取设备…</option></select></label><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger" disabled>断开全部</button></div></header>
+          <header class="terminal-header"><div class="terminal-heading-group"><button id="terminal-nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><h2 id="terminal-heading">终端</h2><p id="terminal-device" class="eyebrow"></p></div><div class="terminal-header-actions"><label class="terminal-agent-field">设备<select id="terminal-agent" aria-label="选择终端设备" disabled><option value="">正在读取设备…</option></select></label><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger" disabled>断开全部</button></div></header>
           <div class="terminal-layout">
-            <section class="terminal-sidebar" aria-label="SSH 连接管理"><div class="terminal-sidebar-heading"><strong>已保存连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" class="primary" disabled>＋ 新增连接</button><p class="terminal-local-note">配置仅保存在当前浏览器，按账号和设备隔离。127.0.0.1 指向所选 Kage 电脑。</p></section>
+            <section class="terminal-sidebar" aria-label="SSH 连接管理"><div class="terminal-sidebar-heading"><strong>已保存连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" class="primary" disabled>＋ 新增连接</button><div class="connection-backup-actions"><button id="terminal-backup-save" type="button" disabled>保存配置到后台</button><button id="terminal-backup-pull" type="button" disabled>从后台拉取</button></div><p id="terminal-backup-status" class="terminal-local-note" role="status" aria-live="polite"></p><p class="terminal-local-note">配置按账号和设备隔离，可使用密码加密备份到后台。拉取按连接 ID 覆盖，本地其他连接保留。127.0.0.1 指向所选 Kage 电脑。</p></section>
             <section class="terminal-main" aria-label="终端工作区"><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div><div class="terminal-banner"><span id="terminal-status" class="terminal-status" role="status">正在读取设备…</span><button id="terminal-reconnect" type="button" hidden>重新连接</button></div><div id="terminal-stage" class="terminal-stage"><div id="terminal-empty" class="terminal-empty"><strong>连接你的设备</strong><p>选择设备和左侧连接，或添加一个 SSH 目标。<br>通过 Sora 的 Agent 通道连接 Kage。</p></div></div><footer class="terminal-footer"><span>切换页面或设备会保留连接；刷新网页后结束会话。</span><span>Ctrl + C 中断 · Ctrl + Shift + C / V 复制粘贴</span></footer></section>
           </div>
         </section>
@@ -203,7 +203,9 @@
     <div class="workshop-connections-heading"><div><h3>执行电脑</h3><p class="muted">选择连接，切换当前使用的电脑。</p></div><button id="workshop-connection-add" type="button" class="primary">＋ 添加连接</button></div>
     <div id="workshop-connection-list" class="workshop-connection-list" aria-label="已保存的连接"></div>
     <p id="workshop-connection-list-status" class="muted" role="status"></p>
-    <p class="workshop-connection-note muted">连接凭据仅保存在当前浏览器，清除浏览器数据后需要重新配置。</p>
+    <div class="connection-backup-actions"><button id="workshop-backup-save" type="button">保存配置到后台</button><button id="workshop-backup-pull" type="button">从后台拉取</button></div>
+    <p id="workshop-backup-status" class="muted" role="status" aria-live="polite"></p>
+    <p class="workshop-connection-note muted">连接在当前浏览器使用。手动保存到后台时使用本次输入的密码加密并覆盖备份；拉取按连接 ID 覆盖，本地其他连接保留。</p>
   </div>
   <div id="workshop-config-defaults-panel" hidden><p class="muted">默认设置保存在当前浏览器，新会话可以单独调整。</p>
   <form id="workshop-defaults-form">
@@ -243,14 +245,24 @@
   <form id="terminal-form">
     <label>连接名称<input id="terminal-name" required maxlength="80" autocomplete="off" placeholder="例如：本机 PowerShell"></label>
     <div class="terminal-fields"><label>SSH 主机<input id="terminal-host" required maxlength="253" autocomplete="off" spellcheck="false" placeholder="127.0.0.1"></label><label>端口<input id="terminal-port" type="number" min="1" max="65535" required value="22"></label></div>
-    <label>用户名<input id="terminal-username" required maxlength="256" autocomplete="off" spellcheck="false"></label>
-    <label>SSH 密码<input id="terminal-password" type="password" maxlength="4096" autocomplete="new-password" placeholder="不记住时，每次连接输入"></label>
-    <label class="terminal-check"><input id="terminal-remember" type="checkbox">在此浏览器记住 SSH 密码</label>
-    <label class="terminal-check"><input id="terminal-default" type="checkbox">设为当前设备的默认连接</label>
+    <div class="terminal-credentials"><label>用户名<input id="terminal-username" required maxlength="256" autocomplete="off" spellcheck="false"></label><label>SSH 密码<input id="terminal-password" type="password" maxlength="4096" autocomplete="new-password" placeholder="不记住时，每次连接输入"></label></div>
+    <div class="terminal-options"><label class="terminal-check"><input id="terminal-remember" type="checkbox">在此浏览器记住 SSH 密码</label><label class="terminal-check"><input id="terminal-default" type="checkbox">设为当前设备的默认连接</label></div>
     <div class="terminal-fingerprint"><span id="terminal-saved-fingerprint"></span><button id="terminal-forget-fingerprint" type="button" class="quiet">清除信任</button></div>
     <p id="terminal-editor-error" class="terminal-form-error" role="alert" hidden></p>
     <div class="terminal-editor-buttons"><div><button id="terminal-delete" type="button" class="danger" hidden>删除连接</button><button id="terminal-test" type="button">测试连接</button></div><div><button type="submit" name="intent" value="save">保存</button><button type="submit" name="intent" value="connect" class="primary">保存并连接</button></div></div>
   </form>
 </dialog>
 <dialog id="terminal-trust" aria-labelledby="terminal-trust-heading"><h2 id="terminal-trust-heading">确认 SSH 主机指纹</h2><p id="terminal-trust-target"></p><code id="terminal-trust-fingerprint"></code><p class="muted">请与目标主机核对指纹。确认后保存在当前浏览器，并重新连接。指纹变化时不会自动信任。</p><p id="terminal-trust-error" class="terminal-form-error" role="alert" hidden></p><div class="terminal-dialog-actions"><button id="terminal-trust-cancel" type="button">取消</button><button id="terminal-trust-confirm" type="button" class="primary">信任并继续</button></div></dialog>
+<dialog id="app-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message">
+  <form id="app-dialog-form">
+    <h2 id="app-dialog-title">确认操作</h2><p id="app-dialog-message"></p>
+    <label id="app-dialog-field" hidden><span id="app-dialog-field-name">内容</span><textarea id="app-dialog-input" rows="5" maxlength="4000"></textarea></label>
+    <div id="app-dialog-password-fields" hidden>
+      <label class="backup-password-field"><span>备份密码</span><input id="app-dialog-password" type="password" maxlength="1024" autocomplete="off" spellcheck="false"></label>
+      <label id="app-dialog-password-confirm-field" class="backup-password-field"><span>再次输入密码</span><input id="app-dialog-password-confirm" type="password" maxlength="1024" autocomplete="off" spellcheck="false"></label>
+      <p id="app-dialog-error" class="error" role="alert" hidden></p>
+    </div>
+    <div class="app-dialog-actions"><button id="app-dialog-cancel" type="button">取消</button><button id="app-dialog-submit" type="submit" class="primary">确认</button></div>
+  </form>
+</dialog>
 </body></html>

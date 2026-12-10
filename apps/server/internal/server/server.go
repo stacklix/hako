@@ -194,6 +194,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit := int64(16 * 1024)
+	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/consilium/api/connection-backups/") {
+		limit = connectionBackupBodyLimit
+	}
 	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/requests") &&
 		(strings.HasPrefix(r.URL.Path, "/api/v1/agents/") || strings.HasPrefix(r.URL.Path, "/api/v1/proxy/") || strings.HasPrefix(r.URL.Path, "/consilium/api/agents/")) {
 		limit = agent.MaxRequestBytes

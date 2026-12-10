@@ -28,7 +28,14 @@ actor MarketAPIRequestGate {
     static let shared = MarketAPIRequestGate()
     typealias Response = (Data, URLResponse)
     private struct Scope: Hashable { let channel: MarketAPIChannel; let credential: String; let operation: String }
-    private struct RequestKey: Hashable { let request: URLRequest; let session: ObjectIdentifier }
+    private struct RequestKey: Hashable {
+        let request: URLRequest
+        // Foundation request equality omits the HTTP body and headers.
+        // Tushare sends API, symbol, date range and credentials in the body.
+        let body: Data?
+        let headers: [String: String]
+        let session: ObjectIdentifier
+    }
     private final class Flight {
         let id = UUID()
         var task: Task<Void, Never>?
@@ -63,7 +70,8 @@ actor MarketAPIRequestGate {
     func data(for request: URLRequest, session: URLSession,
               send: @escaping @Sendable () async throws -> Response) async throws -> Response {
         guard let channel = MarketAPIChannel.matching(request.url?.host) else { return try await send() }
-        let key = RequestKey(request: request, session: ObjectIdentifier(session))
+        let key = RequestKey(request: request, body: request.httpBody,
+                             headers: request.allHTTPHeaderFields ?? [:], session: ObjectIdentifier(session))
         let waiter = UUID()
         let response = try await withTaskCancellationHandler {
             try Task.checkCancellation()

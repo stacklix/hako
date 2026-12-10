@@ -3,30 +3,41 @@
   const local=window.hakoTerminalLocal, get=id=>document.getElementById(id), workspace=get('terminal-workspace'), editor=get('terminal-editor'), trust=get('terminal-trust');
   const records=new Map(), encoder=new TextEncoder();
   let agent=null, scope=null, configuration=null, selected=null, editing=null, account=null, catalog=[], loaded=false;
+  let backupBusy=false;
   const visible=()=>!get('terminal-page').hidden&&!get('dashboard').hidden;
+  const canFocus=()=>visible()&&!editor.open&&!trust.open&&!get('app-dialog').open&&!get('terminal-connections').querySelector('details[open]');
   const terminalPath=id=>'/consilium/agents/terminal'+(id?'?agent='+encodeURIComponent(id):'');
   const live=record=>['connecting','ready','trust'].includes(record.state);
-  function message(value){get('terminal-status').textContent=value;}
+  function message(value){get('terminal-status').textContent=value;get('terminal-status').closest('.terminal-banner').hidden=!value||value==='已连接';}
   function report(error){message(error.message || String(error));}
   function labelButton(title, callback, className='quiet'){
     const button=document.createElement('button');button.type='button';button.className=className;button.textContent=title;
     button.addEventListener('click',()=>{try{callback();}catch(error){report(error);}});return button;
   }
-  function reload(){configuration=local.load(scope);renderConnections();}
+  function reload(){const next=local.load(scope);const changed=JSON.stringify(next)!==JSON.stringify(configuration);configuration=next;if(changed)renderConnections();}
+  function closeConnectionMenus(except){for(const menu of get('terminal-connections').querySelectorAll('details[open]'))if(menu!==except)menu.open=false;}
   function renderConnections(){
     const list=get('terminal-connections');list.replaceChildren();get('terminal-connection-count').textContent=configuration.connections.length;
     for(const connection of configuration.connections){
       const row=document.createElement('div');row.className='terminal-connection';
-      const open=labelButton('',()=>connectSaved(connection));open.setAttribute('aria-label','连接 '+connection.name);
-      const name=document.createElement('strong');name.textContent=connection.name+(configuration.defaultID===connection.id?' · 默认':'');
-      const target=document.createElement('small');target.textContent=`${connection.username}@${connection.host}:${connection.port}`;
-      const auth=document.createElement('small');auth.textContent='账号密码登录';
-      open.append(name,target,auth);const actions=document.createElement('div');actions.className='terminal-connection-actions';
-      actions.append(labelButton('连接',()=>connectSaved(connection)),labelButton('编辑',()=>edit(connection)));
-      row.append(open,actions);list.append(row);
+      const info=document.createElement('div');info.className='terminal-connection-info';
+      const name=document.createElement('strong');name.textContent=connection.name;name.title=connection.name;
+      const target=document.createElement('small');target.textContent=`${connection.username}@${connection.host}`;target.title=target.textContent;
+      info.append(name,target);
+      const menu=document.createElement('details');menu.className='terminal-connection-menu';
+      const more=document.createElement('summary');more.textContent='⋯';more.setAttribute('aria-label','更多操作 '+connection.name);more.title='更多操作';
+      const actions=document.createElement('div');actions.className='terminal-connection-actions';
+      actions.append(labelButton('连接',()=>{menu.open=false;connectSaved(connection);}),labelButton('编辑',()=>{menu.open=false;edit(connection);}));
+      menu.append(more,actions);menu.addEventListener('toggle',()=>{
+        if(!menu.open)return;closeConnectionMenus(menu);menu.classList.remove('opens-up');
+        if(actions.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom)menu.classList.add('opens-up');
+      });
+      row.append(info,menu);list.append(row);
     }
     if(!configuration.connections.length){const empty=document.createElement('p');empty.className='terminal-local-note';empty.textContent='还没有保存的连接。';list.append(empty);}
   }
+  document.addEventListener('click',event=>{if(!event.target.closest?.('.terminal-connection-menu'))closeConnectionMenus();});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=get('terminal-connections').querySelector('details[open]');if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary').focus();}}});
   function renderTabs(){
     get('terminal-resume').hidden=records.size===0||visible();
     get('terminal-global-count').textContent=[...records.values()].filter(live).length+' 个活动会话';
@@ -50,8 +61,8 @@
   function stateTitle(record){return {connecting:'连接中',ready:'已连接',trust:'待确认主机',tested:'测试通过',failed:'失败',closed:'已断开'}[record.state];}
   function select(id){
     selected=id;renderTabs();const record=records.get(id);
-    if(record&&visible())record.term.focus();
-    requestAnimationFrame(()=>{if(record&&records.has(id)&&selected===id&&visible()&&!editor.open&&!trust.open){record.fit.fit();record.transport?.resize(record.term.cols,record.term.rows);record.term.focus();}});
+    if(record&&canFocus())record.term.focus();
+    requestAnimationFrame(()=>{if(record&&records.has(id)&&selected===id&&visible()&&!editor.open&&!trust.open){record.fit.fit();record.transport?.resize(record.term.cols,record.term.rows);if(canFocus())record.term.focus();}});
   }
   function edit(connection){
     if(!scope)return;
@@ -119,7 +130,7 @@
         onState:(state,message,offered)=>{
           if(record.transport!==transport)return;
           record.state=state;record.message=message;record.offered=offered;record.term.options.disableStdin=state!=='ready';
-          if(state==='ready'){record.transport.resize(record.term.cols,record.term.rows);if(selected===record.id&&visible()&&!editor.open&&!trust.open)record.term.focus();}
+          if(state==='ready'){record.transport.resize(record.term.cols,record.term.rows);if(selected===record.id&&canFocus())record.term.focus();}
           if(state==='tested')record.term.writeln('\r\n连接测试成功。');
           renderTabs();if(state==='trust')showTrust();
         }});
@@ -156,28 +167,45 @@
   get('terminal-test').addEventListener('click',()=>saveForm('test'));
   get('terminal-editor-close').addEventListener('click',()=>editor.close());
   editor.addEventListener('close',()=>{get('terminal-password').value='';editing=null;});
-  get('terminal-delete').addEventListener('click',()=>{if(!confirm('删除此连接？已经打开的会话会保留。'))return;try{local.remove(scope,editing.id);reload();editor.close();}catch(error){get('terminal-editor-error').textContent=error.message;get('terminal-editor-error').hidden=false;}});
-  get('terminal-forget-fingerprint').addEventListener('click',()=>{if(confirm('清除已信任指纹？下次连接需要重新确认主机身份。')){editing.fingerprint='';renderFingerprint();}});
+  get('terminal-delete').addEventListener('click',async()=>{const id=editing?.id,owner=scope;if(!id||!await window.hakoDialogs.confirm('删除此连接？已经打开的会话会保留。',{title:'删除 SSH 连接',confirmLabel:'删除',danger:true}))return;if(scope?.account!==owner.account||scope?.agentID!==owner.agentID||editing?.id!==id)return;try{local.remove(owner,id);reload();editor.close();}catch(error){get('terminal-editor-error').textContent=error.message;get('terminal-editor-error').hidden=false;}});
+  get('terminal-forget-fingerprint').addEventListener('click',async()=>{const target=editing;if(await window.hakoDialogs.confirm('清除已信任指纹？下次连接需要重新确认主机身份。',{title:'清除主机信任',confirmLabel:'清除信任',danger:true})&&editing===target){editing.fingerprint='';renderFingerprint();}});
   get('terminal-resume').addEventListener('click',()=>window.hakoNavigation.navigate(terminalPath(agent?.id)));
   get('terminal-agent').addEventListener('change',()=>window.hakoNavigation.navigate(terminalPath(get('terminal-agent').value)));
-  get('terminal-disconnect-all').addEventListener('click',()=>{if(confirm('断开当前设备的全部终端会话？'))for(const record of [...records.values()])if(record.agentID===agent.id)close(record.id);});
+  get('terminal-disconnect-all').addEventListener('click',async()=>{const id=agent?.id;if(id&&await window.hakoDialogs.confirm('断开当前设备的全部终端会话？',{title:'断开终端会话',confirmLabel:'断开全部',danger:true}))for(const record of [...records.values()])if(record.agentID===id)close(record.id);});
   get('terminal-reconnect').addEventListener('click',()=>{const record=records.get(selected);if(!record||live(record))return;record.term.reset();connect(record);});
   const observer=new ResizeObserver(()=>{const record=records.get(selected);if(visible()&&record){record.fit.fit();}});observer.observe(get('terminal-stage'));
   window.addEventListener('storage',event=>{if(scope&&event.key===local.storageKey(scope))try{reload();}catch(error){report(error);}});
   function reset(){for(const record of records.values()){record.transport?.close();record.term.dispose();record.pane.remove();record.connection.password='';}records.clear();selected=null;agent=null;scope=null;configuration=null;editing=null;account=null;catalog=[];loaded=false;get('terminal-password').value='';get('terminal-resume').hidden=true;get('terminal-add').disabled=true;get('terminal-agent').disabled=true;for(const id of ['terminal-connections','terminal-tabs','terminal-agent'])get(id).replaceChildren();for(const dialog of [trust,editor])if(dialog.open)dialog.close();}
   function ensureAccount(){const value=get('account').textContent;if(account!==value){reset();account=value;}}
+  async function backupConnections(operation){
+    if(!scope||backupBusy)return;
+    backupBusy=true;
+    const owner={...scope}, buttons=[get('terminal-backup-save'),get('terminal-backup-pull')];
+    buttons.forEach(button=>{button.disabled=true;});
+    try{
+      await window.hakoConnectionBackup.run({operation,kind:'terminal',scope:owner.agentID,
+        current:()=>visible()&&scope?.account===owner.account&&scope?.agentID===owner.agentID,
+        snapshot:()=>local.exportBackup(owner),
+        restore:value=>{const count=local.importBackup(owner,value);reload();return count;},
+        status:message=>{get('terminal-backup-status').textContent=message;}});
+    }finally{backupBusy=false;buttons.forEach(button=>{button.disabled=!scope;});}
+  }
+  get('terminal-backup-save').addEventListener('click',()=>backupConnections('save'));
+  get('terminal-backup-pull').addEventListener('click',()=>backupConnections('pull'));
   function chooseDevice(){
     const requested=window.location.pathname==='/consilium/agents/terminal'?new URLSearchParams(window.location.search).get('agent'):null;
     const value=requested?catalog.find(x=>x.id===requested):catalog.find(x=>x.id===agent?.id)||catalog.find(x=>x.online)||catalog[0];
-    if(agent?.id!==value?.id)for(const dialog of [trust,editor])if(dialog.open)dialog.close();
-    agent=value?{...value}:null;scope=agent?{account,agentID:agent.id}:null;configuration=null;
+    const changed=agent?.id!==value?.id;
+    if(changed){configuration=null;get('terminal-backup-status').textContent='';get('terminal-connections').replaceChildren();get('terminal-connection-count').textContent='0';for(const dialog of [trust,editor])if(dialog.open)dialog.close();}
+    agent=value?{...value}:null;scope=agent?{account,agentID:agent.id}:null;
     get('terminal-device').textContent=agent?agent.name+' · '+agent.id:'';
     const picker=get('terminal-agent');picker.replaceChildren();picker.disabled=!catalog.length;
     if(!agent){const option=document.createElement('option');option.value='';option.textContent=!loaded?'正在读取设备…':catalog.length?'请选择设备':'没有设备';picker.append(option);}
     for(const value of catalog){const option=document.createElement('option');option.value=value.id;option.textContent=value.name+' · '+(value.online?'在线':'离线');picker.append(option);}
     picker.value=agent?.id||'';get('terminal-add').disabled=!agent;
+    for(const id of ['terminal-backup-save','terminal-backup-pull'])get(id).disabled=!agent||backupBusy;
     if(records.get(selected)?.agentID!==agent?.id)selected=[...records.values()].filter(r=>r.agentID===agent?.id).at(-1)?.id||null;
-    get('terminal-connections').replaceChildren();get('terminal-connection-count').textContent='0';
+    if(!scope){get('terminal-connections').replaceChildren();get('terminal-connection-count').textContent='0';}
     renderTabs();
     if(scope){try{reload();}catch(error){get('terminal-add').disabled=true;report(error);}}
   }
@@ -190,7 +218,7 @@
     reset,
     setVisible(yes){
       if(yes){ensureAccount();chooseDevice();showTrust();if(selected)select(selected);}
-      else {for(const dialog of [trust,editor])if(dialog.open)dialog.close();renderTabs();}
+      else {closeConnectionMenus();for(const dialog of [trust,editor])if(dialog.open)dialog.close();renderTabs();}
     },
     updateAgents(agents){
       ensureAccount();catalog=agents.map(value=>({...value}));loaded=true;

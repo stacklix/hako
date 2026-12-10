@@ -97,6 +97,7 @@ body:not(.is-authenticated) .login{width:100%;max-width:none;margin:0;padding:22
 .qr-overlay button:hover{background:#1c503e}
 
 .admin-subnav { display: grid; gap: 4px; padding-left: 15px; }
+#app-dialog{width:460px;max-width:calc(100vw - 64px);padding:24px}#app-dialog h2{margin:0;font-size:18px}#app-dialog-message{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;color:var(--muted);margin:14px 0 22px}#app-dialog-field{margin:0 0 20px}#app-dialog-input{min-height:140px;resize:vertical}.app-dialog-actions{display:flex;justify-content:flex-end;gap:10px}.app-dialog-danger{color:#fff;background:var(--danger);border-color:var(--danger)}.app-dialog-danger:hover{background:#92332e}
 #main-navigation>nav{flex:1;min-height:0;overflow-y:auto;align-content:start}
 .admin-subnav a { font-size: .9em; }
 .nav-group-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:14px 10px;border:0;border-radius:8px;background:transparent;color:#e3ece4;text-align:left;font-size:13px;font-weight:400}
@@ -162,6 +163,7 @@ body:not(.is-authenticated) .login{width:100%;max-width:none;margin:0;padding:22
 .login-legal-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 18px;margin-top:18px;font-size:12px}.login-legal-links a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
 
 /* The signed-in account belongs to the primary navigation. */
+.connection-backup-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.connection-backup-actions button{font-size:13px}.backup-password-field{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;cursor:text;margin:12px 0}.backup-password-field:focus-within{border-color:var(--accent,#53745a);box-shadow:0 0 0 2px #53745a18}.backup-password-field input{width:100%;margin:0}
 aside #account-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;padding:16px 0 0;border-top:1px solid #ffffff2b;min-width:0;color:#eff5ed;font-size:12px}
 aside #account{min-width:0;overflow-wrap:anywhere}
 aside #account-bar button{flex:none;color:inherit;border-color:#ffffff40;padding:7px 10px;font-size:11px}

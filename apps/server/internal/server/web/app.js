@@ -1,16 +1,83 @@
 'use strict';
 const $ = id => document.getElementById(id);
+window.hakoDialogs = (() => {
+  const dialog = $('app-dialog'), queue = [];
+  let active = null;
+  const cancelled = request => ['prompt','password'].includes(request.kind) ? null : false;
+  function next() {
+    if (active || !queue.length) return;
+    active = queue.shift();
+    const {kind, message, options} = active;
+    $('app-dialog-title').textContent = options.title || (kind === 'confirm' ? '确认操作' : kind === 'prompt' ? '编辑内容' : '提示');
+    $('app-dialog-message').textContent = message;
+    $('app-dialog-field').hidden = kind !== 'prompt';
+    $('app-dialog-field-name').textContent = options.inputLabel || '内容';
+    $('app-dialog-input').value = options.value || '';
+    $('app-dialog-input').maxLength = options.maxLength || 4000;
+    $('app-dialog-password-fields').hidden = kind !== 'password';
+    $('app-dialog-password').value = '';
+    $('app-dialog-password-confirm').value = '';
+    $('app-dialog-password-confirm-field').hidden = !options.confirmPassword;
+    $('app-dialog-password').required = kind === 'password';
+    $('app-dialog-password-confirm').required = kind === 'password' && !!options.confirmPassword;
+    $('app-dialog-error').hidden = true;
+    $('app-dialog-cancel').hidden = kind === 'alert';
+    $('app-dialog-submit').textContent = options.confirmLabel || (kind === 'prompt' ? '保存' : '确认');
+    $('app-dialog-submit').className = options.danger ? 'app-dialog-danger' : 'primary';
+    dialog.setAttribute('role', kind === 'alert' ? 'alertdialog' : 'dialog');
+    dialog.showModal();
+    if (kind === 'password') $('app-dialog-password').focus();
+    else if (kind === 'prompt') $('app-dialog-input').focus();
+    else (kind === 'alert' ? $('app-dialog-submit') : $('app-dialog-cancel')).focus();
+  }
+  function finish(value) {
+    const request = active;
+    if (!request) return;
+    active = null;
+    $('app-dialog-input').value = '';
+    $('app-dialog-password').value = '';
+    $('app-dialog-password-confirm').value = '';
+    dialog.close();
+    request.resolve(value);
+    queueMicrotask(next);
+  }
+  function open(kind, message, options = {}) {
+    return new Promise(resolve => { queue.push({kind, message, options, resolve}); next(); });
+  }
+  function cancelAll() {
+    for (const request of queue.splice(0)) request.resolve(cancelled(request));
+    if (active) finish(cancelled(active));
+  }
+  $('app-dialog-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!active) return;
+    if (active.kind === 'password') {
+      const value = $('app-dialog-password').value;
+      if (!value || value.length > 1024 || (active.options.confirmPassword && value !== $('app-dialog-password-confirm').value)) {
+        $('app-dialog-error').textContent = !value ? '请输入备份密码。' : value.length > 1024 ? '密码最多 1024 个字符。' : '两次输入的密码不一致。';
+        $('app-dialog-error').hidden = false;
+        return;
+      }
+      finish(value);
+    } else finish(active.kind === 'prompt' ? $('app-dialog-input').value : true);
+  });
+  $('app-dialog-cancel').addEventListener('click', () => { if (active) finish(cancelled(active)); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); if (active) finish(cancelled(active)); });
+  window.addEventListener('pagehide', cancelAll);
+  return {confirm: (message, options) => open('confirm', message, options), alert: (message, options) => open('alert', message, options), prompt: (message, options) => open('prompt', message, options), password: (message, options) => open('password', message, options), cancelAll};
+})();
 let navigationCollapsed = false;
 try { navigationCollapsed = localStorage.getItem('hako.navigation.collapsed.v1') === '1'; } catch {}
 function setNavigationCollapsed(value) {
   navigationCollapsed = value; document.body.classList.toggle('nav-collapsed', value);
-  for (const id of ['nav-expand', 'workshop-nav-expand']) { $(id).hidden = !value; $(id).setAttribute('aria-expanded', String(!value)); }
+  for (const id of ['nav-expand', 'workshop-nav-expand', 'terminal-nav-expand']) { $(id).hidden = !value; $(id).setAttribute('aria-expanded', String(!value)); }
   $('nav-collapse').setAttribute('aria-expanded', String(!value));
   try { localStorage.setItem('hako.navigation.collapsed.v1', value ? '1' : '0'); } catch {}
 }
 $('nav-collapse').addEventListener('click', () => setNavigationCollapsed(true));
 $('nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
 $('workshop-nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
+$('terminal-nav-expand').addEventListener('click', () => setNavigationCollapsed(false));
 setNavigationCollapsed(navigationCollapsed);
 const navigationGroups = {agents:'agents-subnav', notifications:'notification-subnav', investment:'investment-subnav', system:'system-subnav'};
 function expandNavigationGroup(page, expanded) {
@@ -106,6 +173,8 @@ function navigateAdmin(url, push = true) {
   const route = resolveAdminRoute(url.pathname);
   if (!route) return false;
   if (push && url.href === window.location.href) return true;
+  window.hakoDialogs.cancelAll();
+  window.hakoConnectionBackup?.cancel();
   if (push) window.history.pushState(null, '', url.pathname + url.search + url.hash);
   if (investmentPage !== route.investmentPage) resetInvestment();
   ({adminPage, currentPage, notificationPage, investmentPage} = route);
@@ -163,6 +232,8 @@ function loggedIn(yes) {
     stopQr();
     loadCurrentPage();
   } else {
+    window.hakoDialogs.cancelAll();
+    window.hakoConnectionBackup?.cancel();
     showNotificationFrame(false);
     document.title = 'Sora · 让设备与应用彼此连接';
     csrf = '';
@@ -178,11 +249,11 @@ function loggedIn(yes) {
     $('key-dialog').close();
   }
 }
-async function api(path, method = 'GET', data, passive = false) {
+async function api(path, method = 'GET', data, passive = false, signal) {
   const headers = { 'Content-Type':'application/json' };
   if (passive) headers['X-Hako-Passive'] = '1';
   if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf;
-  const response = await fetch('/consilium/api/' + path, { method, headers, credentials:'same-origin', cache:'no-store', body:data === undefined ? undefined : JSON.stringify(data), signal:AbortSignal.timeout(20000) });
+  const response = await fetch('/consilium/api/' + path, { method, headers, credentials:'same-origin', cache:'no-store', body:data === undefined ? undefined : JSON.stringify(data), signal:signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && path !== 'session' && !path.startsWith('login/')) {
@@ -228,7 +299,7 @@ function drawAgents() {
     invoke.disabled = !agent.online || !Array.isArray(agent.capabilities) || !agent.capabilities.length;
     info.append(node('p', '线上投资数据查询：' + (agent.dataQueryEnabled ? '已开启（只读）' : '未开启'), 'device-meta'));
     const dataPermission = action(agent.dataQueryEnabled ? '关闭数据查询' : '开启数据查询', async () => {
-      if (!agent.dataQueryEnabled && !confirm(`允许「${agent.name}」通过 CLI 读取线上全部投资账本数据和表结构？仅允许只读查询，不包含认证、通知等其他数据库。`)) return;
+      if (!agent.dataQueryEnabled && !await window.hakoDialogs.confirm(`允许「${agent.name}」通过 CLI 读取线上全部投资账本数据和表结构？仅允许只读查询，不包含认证、通知等其他数据库。`, {title:'开启数据查询',confirmLabel:'开启'})) return;
       dataPermission.disabled = true;
       try {
         await api('agents/' + encodeURIComponent(agent.id) + '/data-query', 'PATCH', {enabled: !agent.dataQueryEnabled});
@@ -236,7 +307,7 @@ function drawAgents() {
       } catch (e) { notice(e.message); } finally { dataPermission.disabled = false; }
     });
     actions.append(dataPermission);
-    actions.append(invoke,action('公钥',() => showKey(agent.name,agent.publicKeyPem,agent.id + '.public.pem')),action('移除',async () => { if (!confirm(`移除「${agent.name}」？当前连接将立即断开。`)) return; await api('agents/' + encodeURIComponent(agent.id),'DELETE'); await refresh(); notice('Agent 已移除。',true); },'danger'));
+    actions.append(invoke,action('公钥',() => showKey(agent.name,agent.publicKeyPem,agent.id + '.public.pem')),action('移除',async () => { if (!await window.hakoDialogs.confirm(`移除「${agent.name}」？当前连接将立即断开。`, {title:'移除设备',confirmLabel:'移除',danger:true})) return; await api('agents/' + encodeURIComponent(agent.id),'DELETE'); await refresh(); notice('Agent 已移除。',true); },'danger'));
     row.append(info,actions); $('agent-list').append(row);
   }
 }

@@ -24,6 +24,8 @@ const assets = new Map([
   ['terminal-xterm.js', 'text/javascript'], ['terminal-xterm.css', 'text/css'], ['terminal-fit.js', 'text/javascript'],
   ['terminal-vendor-LICENSE.txt', 'text/plain']
 ]);
+for (const name of ['connection-backup.js', 'connection-backup-worker.js', 'connection-backup-argon.js']) assets.set(name, 'text/javascript');
+assets.set('connection-backup-LICENSE.txt', 'text/plain');
 const page = /^\/consilium\/(?:|agents(?:\/(?:overview|terminal))?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|watchlist|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
 const server = http.createServer((req, res) => {
   const origin = [...origins].find(value => new URL(value).host === req.headers.host && (!req.headers.origin || req.headers.origin === value));
@@ -45,7 +47,8 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && page.test(url.pathname)) file = 'index.html';
   else if (req.method === 'GET' && url.pathname.startsWith('/consilium/') && assets.has(url.pathname.slice('/consilium/'.length))) file = url.pathname.slice('/consilium/'.length);
   if (file) {
-    res.writeHead(200, {'Content-Type': (file === 'index.html' ? 'text/html' : assets.get(file)) + '; charset=utf-8', 'Cache-Control':'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' blob: data:; frame-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'", 'X-Content-Type-Options':'nosniff'});
+    const policy = file === 'connection-backup-worker.js' ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'" : "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' blob: data:; frame-src 'self' blob:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    res.writeHead(200, {'Content-Type': (file === 'index.html' ? 'text/html' : assets.get(file)) + '; charset=utf-8', 'Cache-Control':'no-store', 'Content-Security-Policy':policy, 'X-Content-Type-Options':'nosniff'});
     fs.createReadStream(path.join(web, file)).on('error', () => res.destroy()).pipe(res); return;
   }
   const headers = {...req.headers, host:upstream.host};

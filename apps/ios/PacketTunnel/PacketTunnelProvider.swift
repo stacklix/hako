@@ -24,6 +24,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var startReply: ((Error?) -> Void)?
     private var probe: ProxyEndpointProbe?
     private var startContext: ProxyTunnelStartContext?
+    private lazy var startupWait = ProxyNetworkStartupWait { [weak self] work in
+        self?.queue.asyncAfter(deadline: .now() + ProxyNetworkStartupWait.timeout, execute: work)
+    }
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         queue.async { [self] in
@@ -34,6 +37,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.ledger = try ProxySharedStore.loadTraffic()
                 self.ledger.beginSession(); try ProxySharedStore.saveTraffic(self.ledger)
                 self.startReply = completionHandler
+                self.waitForInitialNetwork()
                 self.monitor.pathUpdateHandler = { [weak self] path in self?.pathChanged(path) }
                 self.monitor.start(queue: self.queue)
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -58,11 +62,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         queue.async {
             self.stopping = true; self.generation = UUID(); self.monitor.cancel(); self.timer?.cancel(); self.timer = nil
+            self.startupWait.cancel()
             self.probe?.cancel(); self.probe = nil; self.bridge?.pause(); self.tick(); self.ledger.connected = false
             self.relay?.stop(); self.relay = nil
             self.persist(); self.startReply?(ProxyFailure("连接已取消。")); self.startReply = nil
-            self.bridge?.stop { self.queue.async { self.bridge = nil; completionHandler() } }
-            if self.bridge == nil { completionHandler() }
+            if let bridge = self.bridge {
+                bridge.stop { self.queue.async { self.bridge = nil; completionHandler() } }
+            } else { completionHandler() }
         }
     }
 
@@ -86,6 +92,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func pathChanged(_ path: Network.NWPath, force: Bool = false) {
         guard !stopping else { return }
         currentPath = path
+        if path.status == .satisfied { startupWait.cancel() }
+        else { waitForInitialNetwork() }
         let request = UUID(); pathGeneration = request
         NEHotspotNetwork.fetchCurrent { [weak self] hotspot in
             guard let self else { return }
@@ -106,13 +114,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     guard self.generation == request, !self.stopping else { return }
                     guard path.status == .satisfied else {
                         // Keep the tunnel installed while offline; packets cannot bypass it.
-                        self.startReply?(ProxyFailure("网络不可用，请联网后重试。")); self.startReply = nil
+                        self.waitForInitialNetwork()
                         return
                     }
                     self.connect(path: path, ssid: ssid, request: request)
                 } }
                 if let old { old.stop(completion: resume) } else { resume() }
             }
+        }
+    }
+
+    private func waitForInitialNetwork() {
+        guard startReply != nil else { return }
+        startupWait.begin { [weak self] in
+            guard let self, self.startReply != nil, !self.stopping else { return }
+            self.fail(ProxyFailure("网络尚未就绪，连接等待超时，请联网后重试。"))
         }
     }
 
@@ -206,10 +222,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         catch { failStorage(error) }
     }
     private func failStorage(_ error: Error) {
+        stopping = true; startupWait.cancel()
         startReply?(ProxyFailure("无法保存 VPN 流量记录：" + error.localizedDescription)); startReply = nil
         cancelTunnelWithError(ProxyFailure("无法保存 VPN 流量记录，请解锁设备并重试。"))
     }
     private func fail(_ error: Error) {
+        stopping = true; startupWait.cancel(); generation = UUID(); pathGeneration = UUID()
+        probe?.cancel(); probe = nil
         relay?.stop(); relay = nil
         bridge?.pause(); tick(); ledger.connected = false; ledger.error = error.localizedDescription; persist()
         if let reply = startReply { startReply = nil; reply(error) }

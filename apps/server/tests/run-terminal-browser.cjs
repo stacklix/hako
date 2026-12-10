@@ -9,8 +9,10 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
   try{
     const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],requests=[],documents=[];
     let inventory=[{id:'PC',name:'N100',online:true,lastSeen:new Date().toISOString(),keyId:'test-key',publicKeyPem:'fixture',capabilities:[]},{id:'PC2',name:'DevBox',online:true,capabilities:[]}];
+    let hooks=[{id:'fixture-hook',name:'Test webhook',botId:null,apnsEnabled:true,enabled:true,tokenHint:'test',rateLimit:60,expiresAt:null,createdAt:Date.now(),requestCount:0,failureCount:0,lastUsedAt:null}];
     const origin='https://'+randomUUID()+'.invalid';
     page.on('pageerror',error=>errors.push(String(error)));
+    page.on('dialog',async dialog=>{errors.push('Unexpected native dialog: '+dialog.type());await dialog.dismiss();});
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
     await page.addInitScript(()=>{
       window.documentIdentity=crypto.randomUUID();
@@ -39,7 +41,8 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
       const url=new URL(route.request().url()),name=url.pathname.split('/').pop();
       if(route.request().isNavigationRequest()&&route.request().frame()===page.mainFrame())documents.push(url.pathname);
       if(url.pathname.startsWith('/consilium/api/')){
-        requests.push({path:url.pathname,body:route.request().postData()});
+        requests.push({path:url.pathname,method:route.request().method(),body:route.request().postData()});
+        if(url.pathname.endsWith('/webhooks/fixture-hook')&&route.request().method()==='DELETE')hooks=[];
         const data=url.pathname.endsWith('/session')?{csrfToken:'browser-csrf-fixture',username:'Test administrator'}:
           url.pathname.endsWith('/agents')?{agents:inventory}:
           url.pathname.endsWith('/applications')?{applications:[]}:
@@ -48,6 +51,9 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
           url.pathname.endsWith('/notifications/overview')?{channels:[],activity:[],recentMessages:[],receivedToday:0,sentToday:0,failedToday:0,webhooks:0}:
           url.pathname.endsWith('/channels/wechat')?{connection:null}:
           url.pathname.endsWith('/channels/apns')?{devices:[],bundleIds:[]}:
+          url.pathname.endsWith('/notifications/webhooks')?hooks:
+          url.pathname.endsWith('/webhooks/fixture-hook/requests')?[]:
+          url.pathname.endsWith('/webhooks/fixture-hook/rotate-token')?{path:'/webhook/notifications/fixture-secret'}:
           url.pathname.endsWith('/bots')?[]:{};
         return route.fulfill({json:data});
       }
@@ -77,6 +83,15 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await page.locator('#terminal-agent').selectOption('PC');
     await page.waitForURL('**/consilium/agents/terminal?agent=PC');
     const workspace=page.locator('#terminal-workspace'),editor=page.locator('#terminal-editor');
+    const connectSaved=async()=>{const row=page.locator('.terminal-connection').first();await row.locator('summary').click();await row.getByRole('button',{name:'连接',exact:true}).click();};
+    const bounds=await workspace.boundingBox();
+    assert.ok(bounds.y<=20,'Terminal should start near the top like the workshop');
+    assert.ok(bounds.y+bounds.height<=1000-12,'Workspace should fit the viewport');
+    assert.ok((await page.locator('.terminal-header').boundingBox()).height<=64,'Compact header');
+    await page.locator('#nav-collapse').click();
+    assert.equal(await page.locator('#terminal-nav-expand').isVisible(),true);
+    await page.locator('#terminal-nav-expand').click();
+    assert.equal(await page.locator('#main-navigation').isVisible(),true);
     await page.getByRole('button',{name:'＋ 新增连接'}).click();
     await page.locator('#terminal-name').fill('本机 SSH');await page.locator('#terminal-username').fill('developer');
     await page.locator('#terminal-password').fill('browser-fixture-password');
@@ -84,7 +99,25 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     assert.equal(await page.evaluate(()=>window.terminalSockets.length),0,'Saving must not contact SSH or backend');
     const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith('sora.terminal.')))));
     assert.equal(stored.connections[0].password,'');
-    await page.locator('.terminal-connection-actions').getByRole('button',{name:'连接',exact:true}).click();
+    const firstConnection=page.locator('.terminal-connection').first();
+    assert.equal(await firstConnection.locator('.terminal-connection-info').innerText(),'本机 SSH\ndeveloper@127.0.0.1');
+    assert.equal(await firstConnection.getByRole('button',{name:'连接',exact:true}).isVisible(),false);
+    assert.equal(await firstConnection.getByRole('button',{name:'编辑',exact:true}).isVisible(),false);
+    await firstConnection.locator('.terminal-connection-info').click();
+    assert.equal(await page.evaluate(()=>window.terminalSockets.length),0,'Row text must not initiate a connection');
+    const more=firstConnection.locator('summary');
+    await more.focus();await more.press('Enter');
+    assert.equal(await firstConnection.getByRole('button',{name:'编辑',exact:true}).isVisible(),true);
+    await page.evaluate(()=>refresh());
+    assert.equal(await firstConnection.locator('details').getAttribute('open'),'','Polling must keep the open menu');
+    await page.keyboard.press('Escape');
+    assert.equal(await more.evaluate(el=>document.activeElement===el),true);
+    await more.click();await page.locator('#terminal-heading').click();
+    assert.equal(await firstConnection.getByRole('button',{name:'编辑',exact:true}).isVisible(),false);
+    await more.click();await firstConnection.getByRole('button',{name:'编辑',exact:true}).click();
+    assert.equal(await page.locator('#terminal-name').inputValue(),'本机 SSH');
+    await page.locator('#terminal-editor-close').click();
+    await connectSaved();
     assert.equal(await editor.isVisible(),true);await page.locator('#terminal-password').fill('browser-fixture-password');
     await editor.getByRole('button',{name:'保存并连接'}).click();
     await page.locator('#terminal-trust').waitFor({state:'visible',timeout:10000}).catch(async error=>{
@@ -97,6 +130,9 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await page.locator('#terminal-trust').waitFor({state:'visible'});
     await page.getByRole('button',{name:'信任并继续'}).click();
     await page.waitForFunction(()=>document.getElementById('terminal-status').textContent==='已连接');
+    assert.equal(await page.locator('.terminal-banner').isVisible(),false,'Connected state is already shown in the session tab');
+    const tabsBox=await page.locator('#terminal-tabs').boundingBox(),stageBox=await page.locator('#terminal-stage').boundingBox();
+    assert.ok(stageBox.y-(tabsBox.y+tabsBox.height)<=1,'Terminal content should follow the tabs without a duplicate status row');
     await page.waitForFunction(()=>document.querySelector('.terminal-pane:not([hidden])')?.textContent.includes('中文输出'));
     await page.keyboard.type('pwd');await page.keyboard.press('Enter');
     assert.ok(await page.evaluate(()=>window.terminalSockets.at(-1).sent.filter(Array.isArray).flat().includes(13)));
@@ -111,10 +147,32 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
       assert.equal(await page.evaluate(()=>document.getElementById('terminal-workspace').scrollWidth<=document.getElementById('terminal-workspace').clientWidth),true);
     }
     // Add another shell from the same saved connection, preserving the first.
-    await page.locator('.terminal-connection-actions').getByRole('button',{name:'连接',exact:true}).click();
+    await connectSaved();
     await page.locator('#terminal-password').fill('second-fixture-password');await editor.getByRole('button',{name:'保存并连接'}).click();
     await page.waitForFunction(()=>window.terminalSockets.length===3&&document.getElementById('terminal-status').textContent==='已连接');
     assert.equal(await page.getByRole('tab').count(),2);
+    const appDialog=page.locator('#app-dialog');
+    await page.locator('#terminal-disconnect-all').click();
+    await appDialog.waitFor({state:'visible'});
+    assert.equal(await page.locator('#app-dialog-cancel').evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await appDialog.isVisible(),false);
+    assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2,'Escape must not disconnect sessions');
+    await page.locator('#terminal-disconnect-all').click();
+    await page.evaluate(()=>window.hakoNavigation.navigate('/consilium/agents/overview'));
+    assert.equal(await appDialog.isVisible(),false);
+    assert.equal(await page.evaluate(()=>window.terminalSockets.filter(s=>s.readyState===1).length),2,'Navigation cancels pending confirmation');
+    await page.locator('#terminal-resume').click();
+    await page.evaluate(()=>{window.dialogResult='pending';void window.hakoDialogs.prompt('<b>Edit message</b>',{title:'编辑消息',inputLabel:'消息内容',value:'第一行\n第二行'}).then(value=>{window.dialogResult=value;});});
+    assert.equal(await page.locator('#app-dialog-message b').count(),0,'Dialog messages must remain literal text');
+    await page.locator('#app-dialog-field-name').click();
+    assert.equal(await page.locator('#app-dialog-input').evaluate(el=>document.activeElement===el),true,'Field label focuses its input');
+    await page.locator('#app-dialog-input').fill('修改第一行\n修改第二行');
+    await page.locator('#app-dialog-submit').click();
+    assert.equal(await page.evaluate(()=>window.dialogResult),'修改第一行\n修改第二行');
+    await page.evaluate(()=>{void window.hakoDialogs.alert('已保存',{title:'提示'});});
+    assert.equal(await page.locator('#app-dialog-cancel').isVisible(),false);
+    await page.locator('#app-dialog-submit').click();
     await page.getByRole('tab').first().click();
     await page.keyboard.type('first-shell');
     assert.ok(await page.evaluate(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[1].sent.filter(Array.isArray).flat())).includes('first-shell')));
@@ -148,6 +206,31 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     assert.equal(await page.evaluate(()=>window.documentIdentity),documentIdentity);
     await page.goBack();await page.waitForURL('**/consilium/notifications/overview');
     await page.goForward();await page.waitForURL('**/consilium/notifications/channels');
+    // The notification frame uses its existing application Modal for destructive confirmations.
+    await page.locator('#nav-notifications-webhooks').click();
+    await frame.getByRole('button',{name:'管理',exact:true}).click();
+    const reset=()=>frame.getByRole('button',{name:'重置 Token 并生成新地址'});
+    await reset().click();
+    await frame.getByRole('dialog',{name:'重置 Webhooks Token',exact:true}).waitFor();
+    await frame.getByRole('button',{name:'取消',exact:true}).press('Escape');
+    await reset().waitFor();
+    assert.equal(requests.filter(r=>r.path.endsWith('/rotate-token')).length,0);
+    await reset().click();
+    await frame.getByRole('button',{name:'确认重置',exact:true}).click();
+    await frame.getByRole('dialog',{name:'Webhooks 地址已生成',exact:true}).waitFor();
+    assert.equal(requests.filter(r=>r.path.endsWith('/rotate-token')).length,1);
+    await frame.getByRole('button',{name:'我已保存地址'}).click();
+    await frame.getByRole('button',{name:'管理',exact:true}).click();
+    await frame.getByRole('button',{name:'配置',exact:true}).click();
+    await frame.getByRole('textbox',{name:'Webhooks 名称',exact:true}).fill('Unsaved name');
+    await frame.getByRole('button',{name:'删除 Webhooks',exact:true}).click();
+    await frame.getByRole('button',{name:'取消',exact:true}).click();
+    assert.equal(await frame.getByRole('textbox',{name:'Webhooks 名称',exact:true}).inputValue(),'Unsaved name');
+    assert.equal(requests.filter(r=>r.method==='DELETE').length,0);
+    await frame.getByRole('button',{name:'删除 Webhooks',exact:true}).click();
+    await frame.getByRole('button',{name:'确认删除',exact:true}).click();
+    await frame.getByText('给你的应用一个通知入口',{exact:true}).waitFor();
+    assert.equal(requests.filter(r=>r.method==='DELETE').length,1);
     await page.locator('#terminal-resume').click();
     await page.keyboard.type('after-navigation');
     await page.waitForFunction(()=>new TextDecoder().decode(new Uint8Array(window.terminalSockets[1].sent.filter(Array.isArray).flat())).includes('after-navigation'));
@@ -161,11 +244,13 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await page.waitForFunction(()=>document.querySelector('.terminal-pane:not([hidden])')?.textContent.includes('background output preserved'));
     assert.deepEqual(documents,['/consilium/agents'],'SPA navigation must not load another top-level document');
     if(process.env.TERMINAL_SCREENSHOT_DIR){
+      await page.locator('.terminal-connection summary').first().click();
       mkdirSync(process.env.TERMINAL_SCREENSHOT_DIR,{recursive:true});
       const d=new Date(),p=(v,n=2)=>String(v).padStart(n,'0');
       const stamp=`${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(),3)}`;
       const file=path.join(process.env.TERMINAL_SCREENSHOT_DIR,`${stamp}-${randomUUID().slice(0,8)}-sora-terminal.png`);
       await page.screenshot({path:file,fullPage:true});console.log('Screenshot: '+file);
+      await page.keyboard.press('Escape');
     }
     await page.locator('.terminal-tab-close').first().click();
     if(await page.getByRole('tab').count()!==1)console.error(JSON.stringify({errors,status:await page.locator('#terminal-status').textContent(),tabs:await page.locator('#terminal-tabs').textContent()}));
@@ -181,10 +266,28 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     await page.reload();await page.locator('#terminal-agent').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.getElementById('terminal-add').disabled);
     assert.equal(await page.locator('.terminal-connection').count(),2);assert.equal(await page.evaluate(()=>window.terminalSockets.length),0);
-    await page.locator('.terminal-connection').first().getByRole('button',{name:'连接',exact:true}).click();
+    const extra=page.locator('.terminal-connection').nth(1);
+    await extra.locator('summary').click();await extra.getByRole('button',{name:'编辑',exact:true}).click();
+    await page.locator('#terminal-delete').click();
+    await page.locator('#app-dialog-cancel').click();
+    assert.equal(await editor.isVisible(),true);
+    assert.equal(await page.locator('.terminal-connection').count(),2);
+    await page.locator('#terminal-delete').click();
+    await page.locator('#app-dialog-submit').click();
+    assert.equal(await editor.isVisible(),false);
+    assert.equal(await page.locator('.terminal-connection').count(),1,'Only confirmed deletion removes the profile');
+    await connectSaved();
     await page.locator('#terminal-password').fill('logout-fixture-password');await editor.getByRole('button',{name:'保存并连接'}).click();
     await page.waitForFunction(()=>document.getElementById('terminal-status').textContent==='已连接');
+    await page.evaluate(()=>window.terminalSockets.at(-1).close());
+    await page.getByRole('button',{name:'重新连接',exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.locator('.terminal-banner').isVisible(),true,'Connection failures keep their message and reconnect action');
+    await page.getByRole('button',{name:'重新连接',exact:true}).click();
+    await page.waitForFunction(()=>document.getElementById('terminal-status').textContent==='已连接');
+    assert.equal(await page.locator('.terminal-banner').isVisible(),false);
+    await page.locator('#terminal-disconnect-all').click();
     await page.evaluate(()=>loggedIn(false));assert.equal(await workspace.isVisible(),false);
+    assert.equal(await page.locator('#app-dialog').isVisible(),false);
     assert.equal(await page.evaluate(()=>window.terminalSockets.every(socket=>socket.readyState===3)),true);
     assert.equal(await page.locator('.terminal-pane').count(),0);
     assert.ok(requests.every(r=>!r.body?.includes('browser-fixture-password')),'Connection saving must not upload passwords');
@@ -199,6 +302,6 @@ const notifications=path.resolve(__dirname,'../web/notifications/dist/web');
     assert.equal(await page.locator('#terminal-add').isDisabled(),true);
     assert.equal(await page.evaluate(()=>window.terminalSockets.length),0);
     assert.deepEqual(errors,[]);
-    console.log('PASS: expandable parent menus, inline terminal second-level page, device selection, SPA history, persistent SSH input/output, local settings isolation, real xterm rendering, paste, resize, independent shells, reload and logout.');
+    console.log('PASS: application dialogs (confirm/cancel/Escape, multiline input, safe text, navigation/logout cancellation), webhook reset/delete confirmations without native dialogs, compact layout, connection menus, SPA navigation and persistent SSH I/O.');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

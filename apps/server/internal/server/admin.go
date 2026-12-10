@@ -44,6 +44,9 @@ func (s *Server) adminRoutes() {
 	pages["/consilium/system-data.css"] = "system-data.css"
 	pages["/consilium/marked.js"] = "marked.js"
 	pages["/consilium/workshop-markdown.js"] = "workshop-markdown.js"
+	for _, file := range []string{"connection-backup.js", "connection-backup-worker.js", "connection-backup-argon.js", "connection-backup-LICENSE.txt"} {
+		pages["/consilium/"+file] = file
+	}
 	for route, file := range pages {
 		s.mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != route {
@@ -51,6 +54,9 @@ func (s *Server) adminRoutes() {
 				return
 			}
 			adminHeaders(w)
+			if file == "connection-backup-worker.js" {
+				w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'")
+			}
 			if file == "index.html" {
 				// xterm's DOM renderer generates font/theme styles at runtime.
 				policy := strings.Replace(w.Header().Get("Content-Security-Policy"), "style-src 'self'", "style-src 'self' 'unsafe-inline'", 1)
@@ -63,7 +69,7 @@ func (s *Server) adminRoutes() {
 				// Every entry route serves the same SPA and must allow its workspaces.
 				policy = strings.Replace(policy, "connect-src 'self'", "connect-src 'self' https: "+endpoint.String(), 1)
 				policy = strings.Replace(policy, "img-src 'self'", "img-src 'self' blob: data:", 1)
-				w.Header().Set("Content-Security-Policy", policy+"; frame-src 'self' blob:")
+				w.Header().Set("Content-Security-Policy", policy+"; frame-src 'self' blob:; worker-src 'self'")
 			}
 			data, _ := adminFiles.ReadFile("web/" + file)
 			w.Header().Set("Content-Type", map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}[path.Ext(file)])
@@ -71,6 +77,7 @@ func (s *Server) adminRoutes() {
 		})
 	}
 	s.qrLoginRoutes()
+	s.connectionBackupRoutes()
 	s.workshopAdminRoutes()
 	s.applicationManagementRoutes()
 	s.mux.HandleFunc("GET /consilium/api/investment/{view}", s.admin(s.adminInvestment))

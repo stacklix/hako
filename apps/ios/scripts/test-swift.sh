@@ -138,7 +138,7 @@ run_group() {
       ;;
     global-proxy)
       # Test global proxy routing and traffic accounting
-      swiftc GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyIPv6Availability.swift GlobalProxyShared/ProxyTraffic.swift Tests/GlobalProxyTests.swift -o "$test_output/hako-global-proxy-tests"
+      swiftc GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyIPv6Availability.swift GlobalProxyShared/ProxyNetworkStartupWait.swift GlobalProxyShared/ProxyTraffic.swift Tests/GlobalProxyTests.swift -o "$test_output/hako-global-proxy-tests"
       "$test_output/hako-global-proxy-tests"
       proxy_crypto_flags=()
       if [[ "$(uname -s)" == Linux ]]; then
@@ -153,8 +153,8 @@ run_group() {
         ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
         ios_resource_flags=()
         if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
-        swiftc -swift-version 5 -typecheck -application-extension -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyIPv6Availability.swift GlobalProxyShared/ProxyTraffic.swift GlobalProxyShared/ProxySharedStore.swift PacketTunnel/ProxyProtocolCrypto.swift PacketTunnel/ProxyProtocolWire.swift PacketTunnel/ProxyProtocolRelay.swift PacketTunnel/ProxyEndpointProbe.swift PacketTunnel/PacketTunnelProvider.swift Tests/Fixtures/ProxyPacketBridgeContract.swift
-        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyIPv6Availability.swift GlobalProxyShared/ProxyTraffic.swift GlobalProxyShared/ProxySharedStore.swift Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/HakoFormTextInput.swift Hako/Shared/UI/HakoUnderlineTabs.swift Hako/Shared/UI/SettingsSheet.swift Hako/Features/GlobalProxy/GlobalProxyStore.swift Hako/Features/GlobalProxy/GlobalProxySettingsView.swift Hako/Features/GlobalProxy/GlobalProxyBypassView.swift Hako/Features/GlobalProxy/GlobalProxyClientEditor.swift Hako/Features/GlobalProxy/GlobalProxyView.swift Hako/Features/GlobalProxy/GlobalProxyTrafficView.swift Tests/Fixtures/GlobalProxyHostContracts.swift
+        swiftc -swift-version 5 -typecheck -application-extension -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyIPv6Availability.swift GlobalProxyShared/ProxyNetworkStartupWait.swift GlobalProxyShared/ProxyTraffic.swift GlobalProxyShared/ProxySharedStore.swift PacketTunnel/ProxyProtocolCrypto.swift PacketTunnel/ProxyProtocolWire.swift PacketTunnel/ProxyProtocolRelay.swift PacketTunnel/ProxyEndpointProbe.swift PacketTunnel/PacketTunnelProvider.swift Tests/Fixtures/ProxyPacketBridgeContract.swift
+        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" GlobalProxyShared/ProxyConfiguration.swift GlobalProxyShared/ProxyBypassRules.swift GlobalProxyShared/ProxyIPv6Availability.swift GlobalProxyShared/ProxyNetworkStartupWait.swift GlobalProxyShared/ProxyTraffic.swift GlobalProxyShared/ProxySharedStore.swift Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/HakoFormTextInput.swift Hako/Shared/UI/HakoUnderlineTabs.swift Hako/Shared/UI/SettingsSheet.swift Hako/Features/GlobalProxy/GlobalProxyStore.swift Hako/Features/GlobalProxy/GlobalProxySettingsView.swift Hako/Features/GlobalProxy/GlobalProxyBypassView.swift Hako/Features/GlobalProxy/GlobalProxyClientEditor.swift Hako/Features/GlobalProxy/GlobalProxyView.swift Hako/Features/GlobalProxy/GlobalProxyTrafficView.swift Tests/Fixtures/GlobalProxyHostContracts.swift
       fi
       ;;
     assistant-format)
@@ -212,6 +212,14 @@ run_group() {
       "$test_output/hako-investment-refresh-coordinator-tests"
       ;;
     investment)
+      swiftc Hako/Features/InvestmentReference/InvestmentReferenceData.swift Hako/Features/InvestmentReference/InvestmentReferenceCalendar.swift Tests/InvestmentReferenceTests.swift -o "$test_output/hako-investment-reference-tests"
+      "$test_output/hako-investment-reference-tests"
+      if [[ "$(uname -s)" == "Darwin" || -n "${HAKO_IOS_SDK:-}" ]]; then
+        ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
+        ios_resource_flags=()
+        if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
+        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/SettingsSheet.swift Hako/Features/InvestmentReference/InvestmentReferenceData.swift Hako/Features/InvestmentReference/InvestmentReferenceCalendar.swift Hako/Features/InvestmentReference/InvestmentReferenceStore.swift Hako/Features/InvestmentReference/InvestmentReferenceComponents.swift Hako/Features/InvestmentReference/InvestmentReferenceView.swift Tests/Fixtures/InvestmentReferenceUIContracts.swift
+      fi
       # Test investment assistant proposals and model protocols
       investment_storage_sources=(Hako/Shared/Infrastructure/SecureStorage.swift)
       if [[ "$(uname -s)" == "Linux" ]]; then investment_storage_sources=("${route_sources[@]}"); fi

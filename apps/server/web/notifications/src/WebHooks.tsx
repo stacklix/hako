@@ -90,11 +90,32 @@ function SecretModal({ path, webhook, onClose }: { path: string; webhook: WebHoo
 }
 function WebHookDetails({ webhook, initialTab, wechatId, revision, refresh, notify, onClose, onSecret, navigate }: { webhook: WebHook; initialTab: string; wechatId: string | null; revision: number; refresh: () => void; notify: (message: string) => void; onClose: () => void; onSecret: (path: string) => void; navigate: Navigate }) {
   const [tab, setTab] = useState(initialTab), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<'rotate' | 'delete' | null>(null);
   const [name, setName] = useState(webhook.name), [rateLimit, setRateLimit] = useState(webhook.rateLimit), [expiresAt, setExpiry] = useState(webhook.expiresAt ? new Date(webhook.expiresAt - new Date(webhook.expiresAt).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '');
   const [selection, setSelection] = useState(() => enabledChannels(webhook));
   const routing = routingPayload(selection, wechatId);
   const requests = useResource<WebHookRequest[]>(`/webhooks/${webhook.id}/requests`, revision);
   const template = `${location.origin}/webhook/notifications/<token>`;
+  if (confirmation) {
+    const deleting = confirmation === 'delete';
+    const cancel = () => { if (!busy) setConfirmation(null); };
+    return <Modal title={deleting ? '删除 Webhooks' : '重置 Webhooks Token'} subtitle={webhook.name} onClose={cancel}>
+      <form className="modal-form" onSubmit={async event => {
+        event.preventDefault();
+        if (busy) return;
+        setBusy(true); setError('');
+        try {
+          if (deleting) { await remove(`/webhooks/${webhook.id}`); refresh(); onClose(); notify('Webhooks 已删除'); }
+          else { const result = await post<{ path: string }>(`/webhooks/${webhook.id}/rotate-token`); refresh(); onSecret(result.path); }
+        } catch (error) { setError((error as Error).message); }
+        finally { setBusy(false); }
+      }}>
+        <p>{deleting ? `确定删除“${webhook.name}”？其接口地址会立即失效，调用日志会被删除。` : '重置后旧 Webhooks 地址立即失效，需要更新外部应用配置。'}</p>
+        <ErrorLine error={error} />
+        <div className="modal-footer"><Button variant="secondary" type="button" autoFocus disabled={busy} onClick={cancel}>取消</Button><Button variant="danger" type="submit" busy={busy}>{deleting ? '确认删除' : '确认重置'}</Button></div>
+      </form>
+    </Modal>;
+  }
   return <Modal title={webhook.name} subtitle={`允许渠道 · ${channelNames(enabledChannels(webhook))}`} onClose={onClose} wide><div className="detail-tabs">{[['messages', MessageSquare, '微信消息'], ['integration', Code2, '接入指南'], ['test', Send, '在线测试'], ['logs', List, '投递记录'], ['settings', Settings, '配置']].map(([key, Icon, label]) => { const Glyph = Icon as typeof Code2; return <button key={String(key)} className={tab === key ? 'selected' : ''} onClick={() => { setTab(String(key)); setError(''); }}><Glyph size={15} />{String(label)}</button>; })}</div><div className="webhook-detail-body"><ErrorLine error={error} />
     {tab === 'messages' && <WebHookMessages webhook={webhook} revision={revision} refresh={refresh} navigate={navigate} onClose={onClose} />}
     {tab === 'integration' && <>
@@ -102,11 +123,11 @@ function WebHookDetails({ webhook, initialTab, wechatId, revision, refresh, noti
       <label className="field-title">接口地址</label><div className="endpoint"><span>POST</span><code>{template}</code></div><p className="small quiet">将 &lt;token&gt; 替换为创建时保存的 Token。无需 Authorization 请求头。</p>
       <NotificationExamples webhook={webhook} /><p className="small quiet">图片通知使用微信渠道。若要向多个渠道发送，请为每个渠道分别发起请求。</p>
       <div className="integration-notes"><div><ShieldCheck size={16} /><p><strong>避免重复发送</strong><span>可选请求头 Idempotency-Key，24 小时内同一个键只创建一个通知。</span></p></div><div><Zap size={16} /><p><strong>异步发送</strong><span>HTTP 202 返回 notificationId。使用 GET /webhook/notifications/&lt;token&gt;/&lt;notificationId&gt; 查询该次投递。</span></p></div></div>
-      <Button variant="secondary" icon={KeyRound} onClick={async () => { if (!confirm('重置后旧 Webhooks 地址立即失效，需要更新外部应用配置。继续？')) return; try { const result = await post<{ path: string }>(`/webhooks/${webhook.id}/rotate-token`); refresh(); onSecret(result.path); } catch (error) { setError((error as Error).message); } }}>重置 Token 并生成新地址</Button>
+      <Button variant="secondary" icon={KeyRound} onClick={() => { setError(''); setConfirmation('rotate'); }}>重置 Token 并生成新地址</Button>
     </>}
     {tab === 'test' && <WebHookTest webhook={webhook} revision={revision} refresh={refresh} notify={notify} />}
     {tab === 'logs' && <><div className="log-summary"><strong>{webhook.requestCount}<span>总调用</span></strong><strong>{webhook.failureCount}<span>异常</span></strong><strong>{webhook.rateLimit}<span>每分钟上限</span></strong></div><ErrorLine error={requests.error} />{requests.loading && !requests.data ? <Loading /> : !requests.data?.length ? <Empty icon={List} title="还没有调用记录" text="外部应用调用或在线测试后，结果会显示在这里。" /> : <div className="request-list">{requests.data.map(request => <div className="request-item" key={request.id}><div><Status status={request.status} /><time>{fullTime(request.createdAt)}</time></div><p>{request.summary || '无消息内容'}</p><small>{request.id} · {request.ip}</small>{request.deliveries && <DeliveryList deliveries={request.deliveries} />}{request.error && <span className="text-error small">{request.error}</span>}</div>)}</div>}</>}
-    {tab === 'settings' && <form className="webhook-settings" onSubmit={async e => { e.preventDefault(); if (!routing) return; setBusy(true); setError(''); try { await patch(`/webhooks/${webhook.id}`, { name, rateLimit, ...routing, expiresAt: expiresAt ? new Date(expiresAt).getTime() : null }); refresh(); notify('Webhooks 配置已保存'); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}><label>Webhooks 名称<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label><RoutingFields wechatAvailable={!!wechatId} selection={selection} onChange={setSelection} /><div className="two-fields"><label>每分钟上限<input type="number" required min={1} max={600} value={rateLimit} onChange={e => setRateLimit(Number(e.target.value))} /></label><label>过期时间 <span className="optional">可选</span><input type="datetime-local" value={expiresAt} onChange={e => setExpiry(e.target.value)} /></label></div><div className="settings-toggle"><div><strong>启用 Webhooks</strong><p>停用后，外部应用将无法通过此地址发送消息。</p></div><button type="button" className={`switch ${webhook.enabled ? 'on' : ''}`} role="switch" aria-label="启用 Webhooks" aria-checked={webhook.enabled} onClick={async () => { try { await patch(`/webhooks/${webhook.id}`, { enabled: !webhook.enabled }); refresh(); } catch (error) { setError((error as Error).message); } }}><i /></button></div><div className="modal-footer"><Button variant="danger" type="button" icon={Trash2} onClick={async () => { if (!confirm(`确定删除“${webhook.name}”？其接口地址会立即失效，调用日志会被删除。`)) return; try { await remove(`/webhooks/${webhook.id}`); refresh(); onClose(); notify('Webhooks 已删除'); } catch (error) { setError((error as Error).message); } }}>删除 Webhooks</Button><Button busy={busy} disabled={!routing} type="submit">保存配置</Button></div></form>}
+    {tab === 'settings' && <form className="webhook-settings" onSubmit={async e => { e.preventDefault(); if (!routing) return; setBusy(true); setError(''); try { await patch(`/webhooks/${webhook.id}`, { name, rateLimit, ...routing, expiresAt: expiresAt ? new Date(expiresAt).getTime() : null }); refresh(); notify('Webhooks 配置已保存'); } catch (error) { setError((error as Error).message); } finally { setBusy(false); } }}><label>Webhooks 名称<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label><RoutingFields wechatAvailable={!!wechatId} selection={selection} onChange={setSelection} /><div className="two-fields"><label>每分钟上限<input type="number" required min={1} max={600} value={rateLimit} onChange={e => setRateLimit(Number(e.target.value))} /></label><label>过期时间 <span className="optional">可选</span><input type="datetime-local" value={expiresAt} onChange={e => setExpiry(e.target.value)} /></label></div><div className="settings-toggle"><div><strong>启用 Webhooks</strong><p>停用后，外部应用将无法通过此地址发送消息。</p></div><button type="button" className={`switch ${webhook.enabled ? 'on' : ''}`} role="switch" aria-label="启用 Webhooks" aria-checked={webhook.enabled} onClick={async () => { try { await patch(`/webhooks/${webhook.id}`, { enabled: !webhook.enabled }); refresh(); } catch (error) { setError((error as Error).message); } }}><i /></button></div><div className="modal-footer"><Button variant="danger" type="button" icon={Trash2} onClick={() => { setError(''); setConfirmation('delete'); }}>删除 Webhooks</Button><Button busy={busy} disabled={!routing} type="submit">保存配置</Button></div></form>}
   </div></Modal>;
 }
 

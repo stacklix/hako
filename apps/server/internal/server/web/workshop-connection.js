@@ -48,6 +48,32 @@
     for (const controller of active) controller.abort();
     active.clear();
   }
+  function exportBackup() {
+    return {version:1, connections:list(), defaultID:load()?.id || null};
+  }
+  function importBackup(value) {
+    if (!value || value.version !== 1 || !Array.isArray(value.connections) || value.connections.length > 128) throw new Error('工坊备份格式无效。');
+    const incoming = value.connections.map(item => {
+      if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(item.id)) throw new Error('工坊备份连接 ID 无效。');
+      return normalize(item);
+    });
+    if (new Set(incoming.map(x => x.id)).size !== incoming.length || (value.defaultID !== null && !incoming.some(x => x.id === value.defaultID))) throw new Error('工坊备份格式无效。');
+    const merged = new Map(list().map(item => [item.id, item]));
+    for (const item of incoming) merged.set(item.id, item);
+    if (merged.size > 128) throw new Error('工坊连接最多导入 128 个。');
+    const values = [...merged.values()], selected = value.defaultID || load()?.id || values[0]?.id || null;
+    const before = new Map([storageKey, additionalKey, selectedKey].map(key => [key, localStorage.getItem(key)]));
+    try {
+      if (values.length) localStorage.setItem(storageKey, JSON.stringify(values[0])); else localStorage.removeItem(storageKey);
+      localStorage.setItem(additionalKey, JSON.stringify(values.slice(1)));
+      if (selected) localStorage.setItem(selectedKey, selected); else localStorage.removeItem(selectedKey);
+    } catch (error) {
+      for (const [key, raw] of before) { if (raw === null || raw === undefined) localStorage.removeItem(key); else localStorage.setItem(key, raw); }
+      throw error;
+    }
+    identities.clear(); close();
+    return incoming.length;
+  }
   async function request(config, path, options = {}, streaming = false) {
     const controller = new AbortController(), version = revision;
     active.add(controller);
@@ -90,7 +116,7 @@
     return profile;
   }
   window.hakoWorkshopConnection = {
-    normalize, list, load, select, save, forget, close,
+    normalize, list, load, select, save, forget, close, exportBackup, importBackup,
     test:async value => handshake(normalize(value)),
     async connect() {
       if (!profile) profile = load();

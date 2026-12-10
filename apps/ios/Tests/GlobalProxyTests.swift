@@ -2,6 +2,29 @@ import Foundation
 
 @main struct GlobalProxyTests {
     static func main() throws {
+        // An unavailable initial path must wait for readiness instead of ending
+        // the tunnel. Duplicate updates keep one deadline, and readiness/stop
+        // cancels it even if a stale deadline callback has already been queued.
+        var deadlines: [DispatchWorkItem] = [], startupFailures = 0
+        var startupWait: ProxyNetworkStartupWait? = ProxyNetworkStartupWait { deadlines.append($0) }
+        startupWait!.begin { startupFailures += 1 }
+        startupWait!.begin { startupFailures += 100 }
+        precondition(deadlines.count == 1 && startupFailures == 0)
+        startupWait!.cancel()
+        deadlines[0].perform()
+        precondition(startupFailures == 0, "A ready path must invalidate the initial failure deadline")
+        startupWait!.begin { startupFailures += 1 }
+        deadlines[0].perform()
+        precondition(startupFailures == 0, "An older attempt cannot fail the new connection")
+        deadlines[1].perform(); deadlines[1].perform()
+        precondition(startupFailures == 1, "A persistent outage must report exactly one startup failure")
+        startupWait!.begin { startupFailures += 10 }
+        startupWait!.cancel(); deadlines[2].perform()
+        precondition(startupFailures == 1, "Stopping must cancel the pending startup failure")
+        startupWait!.begin { startupFailures += 100 }
+        startupWait = nil; deadlines[3].perform()
+        precondition(startupFailures == 1)
+
         for text in ["2001:db8::1", "2408:8256::1", "fd00::1"] {
             precondition(ProxyIPv6Availability.isUsable(ProxyIPAddress(text)!))
         }

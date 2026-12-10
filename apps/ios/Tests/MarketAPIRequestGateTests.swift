@@ -87,6 +87,49 @@ private final class GateHTTPProtocol: URLProtocol, @unchecked Sendable {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         do {
+            // Every query has the same URL. Their API, symbol, date range,
+            // credential and request headers must still identify separate reads.
+            var base = request("post-identity", path: "single-post-endpoint")
+            base.httpMethod = "POST"
+            base.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let payloads = [
+                #"{"api_name":"index_daily","token":"a","params":{"ts_code":"000001.SH","start_date":"20261208"}}"#,
+                #"{"api_name":"index_daily","token":"a","params":{"ts_code":"000300.SH","start_date":"20261208"}}"#,
+                #"{"api_name":"index_global","token":"a","params":{"ts_code":"SPX","start_date":"20261208"}}"#,
+                #"{"api_name":"index_daily","token":"a","params":{"ts_code":"000001.SH","start_date":"20261209"}}"#,
+                #"{"api_name":"index_daily","token":"b","params":{"ts_code":"000001.SH","start_date":"20261208"}}"#
+            ]
+            var queries = payloads.map { payload in var query = base; query.httpBody = Data(payload.utf8); return query }
+            var header = queries[0]; header.setValue("other-account", forHTTPHeaderField: "X-Account")
+            queries.append(header)
+            let gate = MarketAPIRequestGate(), probe = GateConcurrency()
+            let reads = Task {
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for (index, query) in queries.enumerated() {
+                        group.addTask {
+                            let result = try await gate.data(for: query, session: session) {
+                                await probe.enter(); await probe.leave()
+                                return reply(query, body: String(index))
+                            }
+                            precondition(String(data: result.0, encoding: .utf8) == String(index),
+                                "A distinct POST body or header must never receive another query's response")
+                        }
+                    }
+                    try await group.waitForAll()
+                }
+            }
+            let watchdog = Task {
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { await probe.release(timedOut: true) }
+            }
+            await probe.waitForThree()
+            let (started, timedOut) = await (probe.started, probe.timedOut)
+            precondition(started == 3 && !timedOut, "Different POST bodies sharing a URL must use independent requests")
+            await probe.release(); watchdog.cancel(); try await reads.value
+            let total = await probe.started
+            precondition(total == queries.count, "All six distinct requests must be sent exactly once")
+        }
+        do {
             let clock = GateClock()
             let gate = MarketAPIRequestGate(now: { clock.now() }, sleep: { clock.advance($0) })
             func tushare(_ api: String, key: String = "hk-key") throws -> URLRequest {

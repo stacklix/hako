@@ -16,7 +16,8 @@ async function openPage(pathname, investmentData) {
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     get firstChild() { return this.children[0]; }
-    close() {}
+    showModal() { this.open = true; }
+    close() { this.open = false; }
   }
   function element() { return new TestNode(); }
   const document = {
@@ -35,7 +36,7 @@ async function openPage(pathname, investmentData) {
   const location = new URL(pathname, 'https://sora.test');
   const context = vm.createContext({document, window: {location, addEventListener() {}, scrollTo() {},
     history: {pushState(state, title, path) { location.href = new URL(path, location).href; }}},
-    AbortSignal, URL, URLSearchParams, Node: TestNode, clearTimeout() {}, clearInterval() {},
+    AbortSignal, URL, URLSearchParams, queueMicrotask, Node: TestNode, clearTimeout() {}, clearInterval() {},
     setInterval(callback) { timers.push(callback); },
     fetch: async (url, options) => {
       calls.push(url);
@@ -73,6 +74,39 @@ async function openPage(pathname, investmentData) {
   await new Promise(setImmediate);
   return {document, calls, timers, context};
 }
+
+test('application dialogs resolve only after explicit confirmation and serialize requests', async () => {
+  const {document, context} = await openPage('/consilium/agents');
+  const get = id => document.getElementById(id), dialogs = context.window.hakoDialogs;
+  const first = dialogs.confirm('<b>Remove device?</b>', {title:'Remove device', danger:true});
+  const second = dialogs.prompt('Edit message', {value:'original\nmessage', inputLabel:'Message'});
+  assert.equal(get('app-dialog').open, true);
+  assert.equal(get('app-dialog-message').textContent, '<b>Remove device?</b>');
+  get('app-dialog-cancel').events.click();
+  assert.equal(await first, false);
+  assert.equal(get('app-dialog-input').value, 'original\nmessage');
+  get('app-dialog-input').value = 'edited\nmessage';
+  get('app-dialog-form').events.submit({preventDefault() {}});
+  assert.equal(await second, 'edited\nmessage');
+  assert.equal(get('app-dialog').open, false);
+  assert.equal(get('app-dialog-input').value, '');
+  const accepted = dialogs.confirm('Continue?');
+  get('app-dialog-form').events.submit({preventDefault() {}});
+  assert.equal(await accepted, true);
+});
+
+test('navigation and logout cancel active and queued application dialogs', async () => {
+  const {document, context} = await openPage('/consilium/agents');
+  const dialogs = context.window.hakoDialogs;
+  const pending = dialogs.confirm('Remove device?'), queued = dialogs.prompt('Edit message');
+  context.window.hakoNavigation.navigate('/consilium/applications');
+  assert.equal(await pending, false);
+  assert.equal(await queued, null);
+  const pendingLogout = dialogs.confirm('Disable application?');
+  vm.runInContext('loggedIn(false)', context);
+  assert.equal(await pendingLogout, false);
+  assert.equal(document.getElementById('app-dialog').open, false);
+});
 
 for (const [path, page, title] of [
   ['/consilium/', 'agents', '设备管理 · 总览'],

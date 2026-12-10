@@ -43,6 +43,25 @@
     if(saved.defaultID===id)saved.defaultID=saved.connections[0]?.id || null;
     localStorage.setItem(storageKey(scope), JSON.stringify(saved));
   }
+  function exportBackup(scope) {
+    const saved = load(scope);
+    return {...saved, connections:saved.connections.map(item => ({...item, password:item.remember ? item.password : ''}))};
+  }
+  function importBackup(scope, value) {
+    if (!value || value.version !== 1 || !Array.isArray(value.connections) || value.connections.length > 32) throw new Error('终端备份格式无效。');
+    const incoming = value.connections.map(item => {
+      if (!item || typeof item.id !== 'string' || !item.id) throw new Error('终端备份连接 ID 无效。');
+      const normalized = normalize(item);
+      if (!normalized.remember) normalized.password = '';
+      return normalized;
+    });
+    if (new Set(incoming.map(x => x.id)).size !== incoming.length || (value.defaultID !== null && !incoming.some(x => x.id === value.defaultID))) throw new Error('终端备份格式无效。');
+    const local = load(scope), merged = new Map(local.connections.map(item => [item.id, item]));
+    for (const item of incoming) merged.set(item.id, item);
+    if (merged.size > 32) throw new Error('合并后超过当前设备最多 32 个连接的限制，本地配置未修改。');
+    localStorage.setItem(storageKey(scope), JSON.stringify({version:1, connections:[...merged.values()], defaultID:value.defaultID || local.defaultID || incoming[0]?.id || null}));
+    return incoming.length;
+  }
   const states = {agent_offline:'设备当前离线。', ssh_unsupported:'该设备尚不支持终端协议 2。', ssh_busy:'当前设备已有 8 个终端，请先断开一个会话。',
     ssh_unavailable:'终端通道暂不可用。', ssh_invalid_login:'SSH 连接参数无效。', ssh_host_key_mismatch:'主机指纹已改变，连接已中止。请核实主机身份后编辑连接。',
     ssh_authentication_failed:'SSH 认证失败，请检查账号和密码。', ssh_failed:'SSH 连接失败，请检查目标地址及 SSH 服务。', ssh_ended:'远端 Shell 已结束。'};
@@ -101,5 +120,5 @@
     fail(message){if(this.disposed)return;clearTimeout(this.deadline);clearTimeout(this.pump);this.queue=[];this.queued=0;this.setState('failed',message);this.socket.close();}
     close(){if(this.disposed)return;this.disposed=true;clearTimeout(this.deadline);clearTimeout(this.pump);this.queue=[];this.queued=0;this.connection.password='';this.socket.close();}
   }
-  window.hakoTerminalLocal={normalize,fingerprint,load,save,remove,storageKey,Session};
+  window.hakoTerminalLocal={normalize,fingerprint,load,save,remove,storageKey,Session,exportBackup,importBackup};
 })();

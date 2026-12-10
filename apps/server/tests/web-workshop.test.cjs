@@ -38,7 +38,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     action(text, fn, className) { const result = node('button', text, className); result.events.click = fn; return result; },
     document:{hidden:false, addEventListener() {}, createElement:tag => tag === 'canvas' ? {getContext:() => ({fillRect() {}, drawImage() {}}), toBlob:callback => callback(new Blob(['compressed'], {type:'image/jpeg'}))} : node(tag), querySelectorAll:() => []},
     createImageBitmap:async () => ({width:100,height:100,close() {}}),
-    window:{addEventListener() {}, prompt:() => null, matchMedia:() => media},
+    window:{addEventListener() {}, hakoDialogs:{confirm:async () => true,prompt:async () => null}, matchMedia:() => media},
     setInterval() {}, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
     EventSource:class {
       constructor(url) { this.url = url; sources.push(this); }
@@ -741,7 +741,7 @@ test('saving and deleting a connection return to the refreshed connection list',
   client.list = () => profiles; client.load = () => active;
   client.save = value => { active = {...value,id:'added'}; profiles.push(active); return active; };
   client.forget = id => { profiles = profiles.filter(item => item.id !== id); active = profiles[0] || null; };
-  w.context.window.confirm = () => true;
+  w.context.window.hakoDialogs.confirm = async () => true;
   w.el('workshop-connection-open').events.click();
   assert.match(text(w.el('workshop-connection-list')), /还没有连接电脑/);
   w.el('workshop-connection-add').events.click();

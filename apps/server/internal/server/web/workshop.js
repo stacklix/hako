@@ -904,7 +904,7 @@
   }
   async function mutateFollowup(view, followup, command, text) {
     if (command === 'update') {
-      text = window.prompt('编辑排队消息', text);
+      text = await window.hakoDialogs.prompt('修改后会更新这条排队消息。', {title:'编辑排队消息',inputLabel:'消息内容',value:text,maxLength:4000,confirmLabel:'保存修改'});
       if (text === null) return;
       if (text.length > 4000) throw new Error('消息最多 4000 字符。');
     }
@@ -1532,6 +1532,21 @@
     loadDefaultsForm(); showConfigTab('connections'); $('workshop-connection-dialog').showModal();
   });
   $('workshop-connection-add').addEventListener('click', () => editConnection(null));
+  async function backupConnections(operation) {
+    const session = epoch, panel = $('workshop-connection-dialog');
+    const buttons = [$('workshop-backup-save'), $('workshop-backup-pull')];
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      await window.hakoConnectionBackup.run({operation, kind:'workshop', scope:'all',
+        current:() => enabled && epoch === session && panel.open,
+        snapshot:() => window.hakoWorkshopConnection.exportBackup(),
+        restore:value => { const count = window.hakoWorkshopConnection.importBackup(value); drawConnectionList(); return count; },
+        status:message => { $('workshop-backup-status').textContent = message; }});
+    } finally { buttons.forEach(button => { button.disabled = false; }); }
+  }
+  $('workshop-backup-save').addEventListener('click', () => backupConnections('save'));
+  $('workshop-backup-pull').addEventListener('click', () => backupConnections('pull'));
+  $('workshop-connection-dialog').addEventListener('close', () => { window.hakoConnectionBackup?.cancel(); });
   $('workshop-connection-close').addEventListener('click', () => { if (!connectionBusy) $('workshop-connection-dialog').close(); });
   $('workshop-connection-dialog').addEventListener('cancel', event => { if (connectionBusy) event.preventDefault(); });
   function clearConnectionEditor() {
@@ -1566,8 +1581,10 @@
   });
   $('workshop-connection-forget').addEventListener('click', async () => {
     try {
-      if (!connectionInitial.id || !window.confirm('删除此连接？保存的连接凭据也会移除。')) return;
-      const removed = connectionInitial.id; window.hakoWorkshopConnection.forget(removed);
+      const removed = connectionInitial.id;
+      if (!removed || !await window.hakoDialogs.confirm('删除此连接？保存的连接凭据也会移除。', {title:'删除工坊连接',confirmLabel:'删除',danger:true})) return;
+      if (connectionInitial.id !== removed) return;
+      window.hakoWorkshopConnection.forget(removed);
       closeConnectionEditor();
       if (removed === computer) switchComputer(window.hakoWorkshopConnection.load()?.id || '');
       else void refreshAll(false);

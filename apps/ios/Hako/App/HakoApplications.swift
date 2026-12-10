@@ -16,6 +16,7 @@ enum HakoApplications {
             ContainersApplicationModule.module,
             DeviceManagementApplicationModule.module,
             InvestmentApplicationModule.module,
+            InvestmentReferenceApplicationModule.module,
             CryptoApplicationModule.module,
             StockTradeApplicationModule.module,
             SportsApplicationModule.module,
@@ -69,6 +70,7 @@ enum HakoApplications {
         case headplane = "组网管理", qinglong = "青龙面板", cloudServers = "云服务器"
         case containers = "容器管理", devices = "设备管理", sports = "运动记录", usage = "使用时间"
         case investment = "投资记账", crypto = "加密资产", stockTrade = "A 股选股"
+        case investmentReference = "投资参考"
         case codeWorkshop = "代码工坊"
         case globalProxy = "全局代理"
         case router = "路由器"
