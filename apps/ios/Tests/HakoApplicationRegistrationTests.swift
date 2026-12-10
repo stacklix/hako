@@ -38,7 +38,7 @@ import CryptoKit
         for definition in definitions { precondition(HakoApplications.credentialValidators.supports(definition), definition.id) }
         precondition(HakoApplications.credentialValidators.identifiers.count == 6)
         try await providers()
-        print("Application composition: 17 pages, order/icons, no clipboard history collection, all capabilities and module credential declarations and existing v1 records passed")
+        print("Application composition: 17 pages, order/icons, capabilities, credential declarations and saved values with refreshed associations passed")
     }
 
     private static func verifyExistingRecords(_ definitions: [HakoTokenDefinition]) throws {
@@ -49,12 +49,31 @@ import CryptoKit
         let before = storage.items
         let vault = HakoTokenVault(storage: storage, definitions: { definitions })
         precondition(definitions.count == records.count)
+        var changed = Set<String>()
         for record in records {
+            let definition = definitions.first { $0.id == record.id }!
+            var expected = record
+            expected.title = definition.title
+            expected.fields = definition.fields
+            expected.applications = definition.applications
+            expected.applicationIDs = definition.applicationIDs
+            if expected != record { changed.insert(record.id) }
             let read = try vault.read(record.id)
-            precondition(read == record, "Existing values and associations must remain unchanged")
+            precondition(read == expected, "Saved values and origin must survive declaration metadata refresh")
+            let persisted = try JSONDecoder().decode(HakoTokenVault.Record.self, from: storage.items[record.id]!)
+            precondition(persisted == expected,
+                         "Updated associations must be persisted with the saved values")
+            if expected == record { precondition(storage.items[record.id] == before[record.id]) }
             for (key, value) in record.values { precondition(try! vault.readKey(key) == value) }
         }
-        precondition(storage.items == before && storage.writes == 0, "Changing declarations must not rewrite existing records")
+        precondition(changed == Set(["tushare.token", "twelve-data.api-key"]),
+                     "Only credentials shared with Investment Reference should gain associations")
+        precondition(storage.writes == changed.count && storage.items.count == before.count,
+                     "Each changed association must be saved once without creating extra credentials")
+        let refreshed = storage.items
+        for record in records { _ = try vault.read(record.id) }
+        precondition(storage.items == refreshed && storage.writes == changed.count,
+                     "Reading refreshed credentials again must not write them repeatedly")
     }
 
     private static func providers() async throws {
