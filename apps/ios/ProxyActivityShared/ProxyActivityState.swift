@@ -24,7 +24,8 @@ struct ProxyActivityState: Codable, Hashable {
     var canStop: Bool { phase != .stopping }
 }
 
-#if canImport(ActivityKit)
+// macOS exposes the module, but ActivityAttributes is only available on iOS.
+#if os(iOS) && canImport(ActivityKit)
 import ActivityKit
 
 struct ProxyActivityAttributes: ActivityAttributes {
