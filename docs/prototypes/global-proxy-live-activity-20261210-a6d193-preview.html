@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>全局代理 · 锁屏实时活动</title><style>:root{color-scheme:light dark}body{margin:0;background:light-dark(#f4f5f7,#121418)}main{max-width:620px;margin:auto;padding:16px 10px 22px}h1{font:600 18px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:center;margin:12px 0 4px;color:light-dark(#242830,#e9ebf0)}</style></head><body><main><h1>全局代理 · 锁屏实时活动</h1>
+<div id="proxy-live-a6d193" class="viz-dotted-background">
+  <div class="pl-controls" aria-label="原型演示控制">
+    <label>连接状态<select id="pl-state"><option value="connected">已连接</option><option value="connecting">正在连接</option><option value="waiting">等待网络</option><option value="stale">状态待确认</option></select></label>
+    <button id="pl-theme" type="button">切换深浅色</button>
+  </div>
+  <article class="pl-screen" aria-label="iPhone 锁屏实时活动原型">
+    <div class="pl-top"><span>Hako</span><span aria-label="电量百分之八十二">82% ▰</span></div>
+    <div class="pl-clock"><div class="pl-lock" aria-label="已锁定"><i data-lucide="lock-keyhole" aria-hidden="true"></i><span aria-hidden="true">⌑</span></div><p>12月10日 星期四</p><div class="pl-time">11:25</div></div>
+    <div class="pl-bottom">
+      <section class="pl-activity" id="pl-card" aria-label="全局代理连接状态">
+        <div class="pl-heading"><div class="pl-brand"><span class="pl-icon" aria-hidden="true">↔</span><strong>全局代理</strong></div><span id="pl-status" class="pl-status"><span class="pl-dot"></span><span id="pl-status-label">已连接</span></span></div>
+        <div class="pl-body"><div class="pl-entry"><strong>home</strong><p>192.168.0.2:7890</p><div class="pl-meta">内网<span>·</span>SOCKS5</div></div><button type="button" class="pl-stop" id="pl-stop"><span aria-hidden="true">⏻</span><span id="pl-stop-label">关闭代理</span></button></div>
+        <div class="pl-duration"><span>已开启</span><span id="pl-elapsed">00:24:18</span></div>
+      </section>
+      <div class="pl-closed" id="pl-closed" hidden aria-live="polite"><span class="pl-closed-mark" aria-hidden="true">✓</span><strong>全局代理已关闭</strong><span>实时活动已移除</span><button id="pl-reconnect" type="button">重新演示连接</button></div>
+      <div class="pl-lock-actions" aria-hidden="true"><span>⌁</span><span>◎</span></div>
+      <div class="pl-home" aria-hidden="true"></div>
+    </div>
+  </article>
+</div>
+<style>
+#proxy-live-a6d193{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;padding:18px 10px 22px;color:light-dark(#202125,#f1f1f4);--pl-text:light-dark(#17191e,#f4f4f5);--pl-muted:light-dark(#656a74,#b2b5be);--pl-panel:light-dark(#f5f6f9,#26282f);--pl-green:light-dark(#147643,#65d992);--pl-red:light-dark(#a82735,#ffacb7);--pl-red-fill:light-dark(#f8e7ea,#462830);--pl-orange:light-dark(#a2600c,#ffd18a)}
+#proxy-live-a6d193 *{box-sizing:border-box}#proxy-live-a6d193 [hidden]{display:none!important}
+#proxy-live-a6d193 button,#proxy-live-a6d193 select{font:inherit}#proxy-live-a6d193 button{cursor:pointer}#proxy-live-a6d193 button:disabled{cursor:default}
+#proxy-live-a6d193 .pl-controls{display:flex;align-items:end;justify-content:center;gap:12px;flex-wrap:wrap;margin:0 auto 18px;max-width:390px;font-size:12px}
+#proxy-live-a6d193 .pl-controls label{display:grid;gap:5px;flex:1;min-width:150px}#proxy-live-a6d193 .pl-controls select,#proxy-live-a6d193 .pl-controls button{border:1px solid light-dark(#c9cbd2,#50535d);background:var(--pl-panel);color:var(--pl-text);border-radius:9px;min-height:40px;padding:8px 12px}
+#proxy-live-a6d193 .pl-screen{width:100%;max-width:370px;margin:auto;min-height:624px;border-radius:38px;overflow:hidden;position:relative;color:var(--pl-text);background:light-dark(linear-gradient(155deg,#dbe1ed 0%,#bfcadf 46%,#b5c5dc 65%,#d9dfeb 100%),linear-gradient(155deg,#111a2c 0%,#25334d 40%,#35415b 65%,#172031 100%));box-shadow:0 14px 35px light-dark(#15243d1a,#00000038);display:flex;flex-direction:column}
+#proxy-live-a6d193 .pl-top{display:flex;justify-content:space-between;padding:19px 26px;font-size:12px;font-weight:600;opacity:.7}
+#proxy-live-a6d193 .pl-clock{text-align:center;padding:15px 0 80px}#proxy-live-a6d193 .pl-lock{height:26px;margin:0 auto 12px;font-size:27px;display:flex;align-items:center;justify-content:center}#proxy-live-a6d193 .pl-lock svg{width:21px;height:25px}#proxy-live-a6d193 .pl-lock:has(svg) span{display:none}#proxy-live-a6d193 .pl-clock p{font-size:18px;font-weight:500;margin:0 0 0}#proxy-live-a6d193 .pl-time{font-size:85px;font-weight:650;line-height:1.12;letter-spacing:-4px;font-variant-numeric:tabular-nums}
+#proxy-live-a6d193 .pl-bottom{margin-top:auto;padding:0 12px;min-height:310px;display:flex;flex-direction:column;justify-content:end}
+#proxy-live-a6d193 .pl-activity{background:var(--pl-panel);border:1px solid light-dark(#ffffff6b,#ffffff12);border-radius:25px;padding:17px 17px 15px;box-shadow:0 3px 15px light-dark(#2739580b,#0000000c)}
+#proxy-live-a6d193 .pl-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}#proxy-live-a6d193 .pl-brand{display:flex;gap:8px;align-items:center;font-size:15px}#proxy-live-a6d193 .pl-icon{font-size:24px;line-height:19px;font-weight:400}#proxy-live-a6d193 .pl-status{display:flex;align-items:center;gap:5px;color:var(--pl-green);font-size:12px;font-weight:600;white-space:nowrap}#proxy-live-a6d193 .pl-dot{height:6px;width:6px;border-radius:50%;background:currentColor}
+#proxy-live-a6d193 .pl-body{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:19px}#proxy-live-a6d193 .pl-entry{min-width:0}#proxy-live-a6d193 .pl-entry>strong{font-size:17px;font-weight:600}#proxy-live-a6d193 .pl-entry p{font-size:13px;color:var(--pl-muted);margin:5px 0 6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}#proxy-live-a6d193 .pl-meta{font-size:11px;color:var(--pl-muted);display:flex;gap:7px}
+#proxy-live-a6d193 .pl-stop{background:var(--pl-red-fill);color:var(--pl-red);border:1px solid light-dark(#c043572e,#ffacb72e);border-radius:11px;display:flex;align-items:center;justify-content:center;gap:5px;font-size:13px;font-weight:600;padding:10px 11px;min-height:44px;flex-shrink:0}#proxy-live-a6d193 .pl-stop>span:first-child{font-size:19px;line-height:20px}#proxy-live-a6d193 .pl-stop:disabled{opacity:.55}
+#proxy-live-a6d193 .pl-duration{display:flex;align-items:center;gap:6px;color:var(--pl-muted);font-size:11px;margin-top:14px;font-variant-numeric:tabular-nums}#proxy-live-a6d193 .pl-duration>span:last-child{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+#proxy-live-a6d193 .pl-lock-actions{display:flex;justify-content:space-between;padding:28px 24px 26px}#proxy-live-a6d193 .pl-lock-actions span{width:44px;height:44px;background:light-dark(#67758d26,#b6c8e12b);border-radius:50%;display:grid;place-items:center;font-size:22px}#proxy-live-a6d193 .pl-home{width:110px;height:4px;border-radius:4px;background:var(--pl-text);opacity:.7;margin:0 auto 8px}
+#proxy-live-a6d193 .pl-closed{min-height:187px;display:flex;flex-direction:column;gap:9px;align-items:center;justify-content:center}#proxy-live-a6d193 .pl-closed-mark{font-size:26px;color:var(--pl-green)}#proxy-live-a6d193 .pl-closed>strong{font-size:15px}#proxy-live-a6d193 .pl-closed>span:not(.pl-closed-mark){font-size:12px;color:var(--pl-muted)}#proxy-live-a6d193 .pl-closed button{border:0;border-radius:9px;background:var(--pl-panel);color:var(--pl-text);padding:10px 15px;margin-top:5px;font-size:12px;min-height:40px}
+@media(max-width:380px){#proxy-live-a6d193{padding-inline:0}#proxy-live-a6d193 .pl-screen{border-radius:28px}#proxy-live-a6d193 .pl-activity{padding-inline:14px}#proxy-live-a6d193 .pl-stop{padding-inline:9px;font-size:12px}}
+</style>
+<script>
+(()=>{
+  const root=document.getElementById('proxy-live-a6d193');
+  const $=s=>root.querySelector(s);
+  const model={state:'connected',dark:null}; let stopTimer;
+  const saved=window.openai?.widgetState?.modelContent;
+  if(saved&&['connected','connecting','waiting','stale','closed'].includes(saved.state)){model.state=saved.state;model.dark=saved.dark??null;}
+  function render(){
+    const closed=model.state==='closed',stopping=model.state==='stopping';
+    $('#pl-card').hidden=closed;$('#pl-closed').hidden=!closed;
+    const titles={connected:'已连接',connecting:'正在连接',waiting:'等待网络',stale:'状态待确认',stopping:'正在关闭'};
+    $('#pl-status-label').textContent=titles[model.state]||'';
+    $('#pl-status').style.color=model.state==='connected'?'var(--pl-green)':model.state==='stale'?'var(--pl-orange)':'var(--pl-muted)';
+    $('#pl-stop').disabled=stopping;$('#pl-stop-label').textContent=stopping?'正在关闭':'关闭代理';
+    $('#pl-elapsed').textContent=model.state==='connecting'?'00:00:02':'00:24:18';
+    if(!closed&&!stopping)$('#pl-state').value=model.state;
+    root.style.colorScheme=model.dark===null?'light dark':model.dark?'dark':'light';
+  }
+  function remember(){window.openai?.setWidgetState?.({modelContent:{state:model.state,dark:model.dark}})?.catch(()=>{});}
+  $('#pl-state').onchange=e=>{clearTimeout(stopTimer);model.state=e.target.value;render();remember();};
+  $('#pl-theme').onclick=()=>{model.dark=model.dark===null?!matchMedia('(prefers-color-scheme: dark)').matches:!model.dark;render();remember();};
+  $('#pl-stop').onclick=()=>{model.state='stopping';render();stopTimer=setTimeout(()=>{model.state='closed';render();remember();},900);};
+  $('#pl-reconnect').onclick=()=>{model.state='connected';render();remember();};
+  window.addEventListener('openai:set_globals',e=>{const s=e.detail?.globals?.widgetState?.modelContent;if(s&&['connected','connecting','waiting','stale','closed'].includes(s.state)){clearTimeout(stopTimer);Object.assign(model,s);render();}});
+  render();
+  if(globalThis.Tweak){const tweak=new Tweak({container:$('#pl-card'),onChange:render});tweak.addSelect(model,'state',{label:'连接状态',options:[{label:'已连接',value:'connected'},{label:'正在连接',value:'connecting'},{label:'等待网络',value:'waiting'},{label:'状态待确认',value:'stale'}]});}
+})();
+</script>
+
+</main></body></html>

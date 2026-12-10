@@ -44,6 +44,7 @@ func (s *Server) adminRoutes() {
 	pages["/consilium/system-data.css"] = "system-data.css"
 	pages["/consilium/marked.js"] = "marked.js"
 	pages["/consilium/workshop-markdown.js"] = "workshop-markdown.js"
+	pages["/consilium/workshop-prototype.js"] = "workshop-prototype.js"
 	for _, file := range []string{"connection-backup.js", "connection-backup-worker.js", "connection-backup-argon.js", "connection-backup-LICENSE.txt"} {
 		pages["/consilium/"+file] = file
 	}

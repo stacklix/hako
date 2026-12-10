@@ -60,13 +60,17 @@ class SwiftRunnerTests(unittest.TestCase):
             calls = [json.loads(line) for line in commands.read_text().splitlines()]
             return result, calls
 
-    def test_optional_flags_preserve_arguments_and_run_both_typechecks(self):
+    def test_optional_flags_preserve_arguments_and_run_all_typechecks(self):
         for resources in ("", "/fixture/Swift Resources"):
             with self.subTest(resources=resources):
                 result, calls = self.run_fixture(resources=resources)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 checks = [args for args in calls if "-typecheck" in args]
-                self.assertEqual(len(checks), 2)
+                self.assertEqual(len(checks), 3)
+                for source in ("PacketTunnel/PacketTunnelProvider.swift",
+                               "Hako/Features/GlobalProxy/GlobalProxyStore.swift",
+                               "ProxyActivityWidget/ProxyActivityWidget.swift"):
+                    self.assertEqual(sum(source in args for args in checks), 1)
                 for args in checks:
                     self.assertNotIn("", args)
                     self.assertEqual(args[args.index("-sdk") + 1], "/fixture/iOS SDK")
@@ -84,7 +88,8 @@ class SwiftRunnerTests(unittest.TestCase):
         result, calls = self.run_fixture(expansion_error=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("hako_fixture_missing", result.stderr)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(all("-typecheck" not in args for args in calls))
 
 
 if __name__ == "__main__":

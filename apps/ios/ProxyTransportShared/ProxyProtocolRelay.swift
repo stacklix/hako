@@ -10,6 +10,7 @@ final class ProxyProtocolRelay {
     private let resolved: String
     private let policy: ProxyBypassPolicy
     private let queue: DispatchQueue
+    private let requiredInterface: NWInterface?
     private let salts = ProxySaltWindow()
     private var listener: NWListener?
     private var sessions: [UUID: ProxyRelaySession] = [:]
@@ -19,8 +20,8 @@ final class ProxyProtocolRelay {
     private var failure: ((Error) -> Void)?
     private var timeout: DispatchWorkItem?
 
-    init(endpoint: ProxyEndpoint, resolved: String, policy: ProxyBypassPolicy, queue: DispatchQueue) {
-        self.endpoint = endpoint; self.resolved = resolved; self.policy = policy; self.queue = queue
+    init(endpoint: ProxyEndpoint, resolved: String, policy: ProxyBypassPolicy, queue: DispatchQueue, requiredInterface: NWInterface? = nil) {
+        self.endpoint = endpoint; self.resolved = resolved; self.policy = policy; self.queue = queue; self.requiredInterface = requiredInterface
     }
     func start(completion: @escaping (Result<ProxyEndpoint, Error>) -> Void, onFailure: @escaping (Error) -> Void) {
         ready = completion; failure = onFailure
@@ -35,7 +36,8 @@ final class ProxyProtocolRelay {
                 guard let self, !self.stopped, self.sessions.count < 64 else { connection.cancel(); return }
                 let id = UUID()
                 let session = ProxyRelaySession(local: connection, endpoint: self.endpoint, resolved: self.resolved,
-                    username: user, password: password, salts: self.salts, policy: self.policy, queue: self.queue) { [weak self] in self?.sessions.removeValue(forKey: id) }
+                    username: user, password: password, salts: self.salts, policy: self.policy, queue: self.queue,
+                    requiredInterface: self.requiredInterface) { [weak self] in self?.sessions.removeValue(forKey: id) }
                 self.sessions[id] = session; session.start()
             }
             listener.stateUpdateHandler = { [weak self] state in
@@ -79,6 +81,7 @@ private final class ProxyRelaySession {
     private let salts: ProxySaltWindow
     private let policy: ProxyBypassPolicy
     private let queue: DispatchQueue
+    private let requiredInterface: NWInterface?
     private let closed: () -> Void
     private var remote: NWConnection?
     private var control: NWConnection?
@@ -103,9 +106,9 @@ private final class ProxyRelaySession {
     private var waitingProxyBytes = 0
 
     init(local: NWConnection, endpoint: ProxyEndpoint, resolved: String, username: String, password: String,
-         salts: ProxySaltWindow, policy: ProxyBypassPolicy, queue: DispatchQueue, closed: @escaping () -> Void) {
+         salts: ProxySaltWindow, policy: ProxyBypassPolicy, queue: DispatchQueue, requiredInterface: NWInterface?, closed: @escaping () -> Void) {
         self.local = local; self.endpoint = endpoint; self.resolved = resolved
-        self.username = username; self.password = password; self.salts = salts; self.policy = policy; self.queue = queue; self.closed = closed
+        self.username = username; self.password = password; self.salts = salts; self.policy = policy; self.queue = queue; self.requiredInterface = requiredInterface; self.closed = closed
     }
     func start() {
         armDeadline(15)
@@ -223,6 +226,7 @@ private final class ProxyRelaySession {
                     decoder = ProxyShadowsocksDecoder(settings: endpoint.shadowsocks) { [weak self] in self?.salts.insert($0) ?? false }
                 }
             } else { parameters = .tcp }
+            parameters.requiredInterface = requiredInterface
             guard let port = UInt16(endpoint.connectionPort).flatMap(NWEndpoint.Port.init(rawValue:)) else { throw ProxyFailure("代理端口无效。") }
             let remote = NWConnection(host: NWEndpoint.Host(resolved), port: port, using: parameters)
             self.remote = remote

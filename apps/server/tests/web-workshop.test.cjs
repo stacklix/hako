@@ -5,7 +5,7 @@ const {webcrypto, createHash} = require('node:crypto');
 const vm = require('node:vm');
 
 async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'已有内容'}], artifacts = [], storage = new Map(), options = {}) {
-  const elements = new Map(), calls = [], sources = [], timers = [], observers = [], revoked = [], uploads = [];
+  const elements = new Map(), calls = [], sources = [], timers = [], observers = [], revoked = [], uploads = [], opened = [];
   const media = {matches:!!options.narrow, addEventListener(event, callback) { this.change = callback; }};
   class Element {
     constructor(tag = '') { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; this.value = ''; this.hidden = false; this.checked = false; this.classList = {add() {}}; this.scrollHeight = 100; this.clientHeight = 100; this.scrollTop = 0; }
@@ -34,11 +34,12 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       unobserve(target) { this.targets.delete(target); }
       disconnect() { this.targets.clear(); }
     },
+    ResizeObserver:class { observe() {} },
     csrf:'token', $:el, node, localStorage:{getItem:key => storage.get(key) ?? null, setItem:(key,value) => storage.set(key,value)},
     action(text, fn, className) { const result = node('button', text, className); result.events.click = fn; return result; },
     document:{hidden:false, addEventListener() {}, createElement:tag => tag === 'canvas' ? {getContext:() => ({fillRect() {}, drawImage() {}}), toBlob:callback => callback(new Blob(['compressed'], {type:'image/jpeg'}))} : node(tag), querySelectorAll:() => []},
     createImageBitmap:async () => ({width:100,height:100,close() {}}),
-    window:{addEventListener() {}, hakoDialogs:{confirm:async () => true,prompt:async () => null}, matchMedia:() => media},
+    window:{addEventListener() {}, open:(...args) => { opened.push(args); }, hakoDialogs:{confirm:async () => true,prompt:async () => null}, matchMedia:() => media},
     setInterval() {}, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
     EventSource:class {
       constructor(url) { this.url = url; sources.push(this); }
@@ -89,7 +90,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       return new Blob(parts);
     }
   };
-  for (const script of ['marked.js', 'workshop-markdown.js', 'workshop.js']) {
+  for (const script of ['marked.js', 'workshop-markdown.js', 'workshop-prototype.js', 'workshop.js']) {
     vm.runInContext(readFileSync(new URL('../internal/server/web/' + script, `file://${__filename}`), 'utf8'), context);
   }
   vm.runInContext(readFileSync(new URL('../internal/server/web/workshop-commands.js', `file://${__filename}`), 'utf8'), context);
@@ -103,7 +104,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
   function page(cursor, events, state = 'running') {
     return {cursor,events,operation:{id:'operation-1',threadId:thread,state},approvals:[],artifacts:[],followups:[]};
   }
-  return {el,calls,sources,timers,context,group,page,revoked,uploads,media, failNextSend() { failSend = true; },
+  return {el,calls,sources,timers,context,group,page,revoked,uploads,media,opened, failNextSend() { failSend = true; },
     revealImages() { for (const observer of observers) observer.callback([...observer.targets].map(target => ({target,isIntersecting:true}))); },
     async send(text) { el('workshop-message').value = text; el('workshop-message').events.input(); await el('workshop-compose').events.submit({preventDefault() {}}); await tick(); },
     async retry() { await el('workshop-retry').events.click(); await tick(); }};
@@ -534,10 +535,10 @@ test('streaming prototype references render one card and hide incomplete control
   w.context.window.hakoWorkshop.reset();
 });
 
-test('prototype cards read the selected artifact and open the existing isolated preview', async () => {
+test('mobile prototype cards open the isolated phone panel and keep the plan tab independent', async () => {
   const artifact = {id:'a'.repeat(24),name:'progress',path:'C:/Code/hako/work/progress.html',threadId:'thread-1'};
   const w = await workshop([{id:'reply',kind:'item',role:'assistant',text:'原型：' + artifact.path}],[artifact]);
-  const api = w.context.api, reads = [], html = Buffer.from('<h1>构建进度</h1><script>window.test = true</script>');
+  const api = w.context.api, reads = [], html = Buffer.from('<meta name="hako-prototype-device" content="mobile"><h1>构建进度</h1><script>window.test = true</script>');
   w.context.api = async (...args) => {
     if (args[2]?.method !== 'artifact.read') return api(...args);
     reads.push(args[2].params); return imageReply(args[2].params,html);
@@ -546,17 +547,74 @@ test('prototype cards read the selected artifact and open the existing isolated 
   assert.equal(reads.length,1);
   assert.equal(reads[0].artifactId,artifact.id);
   assert.equal(reads[0].threadId,'thread-1');
-  assert.equal(w.el('workshop-preview-dialog').open,true);
-  assert.equal(w.el('workshop-preview-title').textContent,'progress');
-  const url = w.el('workshop-preview-frame').src;
+  assert.equal(w.el('workshop-prototype-body').hidden,false);
+  assert.equal(w.el('workshop-prototype-name').textContent,'progress');
+  assert.equal(w.el('workshop-prototype-toggle').attributes['aria-expanded'],'true');
+  assert.equal(w.el('workshop-plan-body').hidden,true);
+  const url = w.el('workshop-prototype-frame').src;
   const document = await (await fetch(url)).text();
   assert.match(document,/Content-Security-Policy.*default-src 'none'/);
   assert.match(document,/<h1>构建进度<\/h1>/);
+  w.el('workshop-plan-toggle').events.click();
+  assert.equal(w.el('workshop-prototype-body').hidden,true);
+  assert.equal(w.el('workshop-plan-body').hidden,false);
+  w.el('workshop-prototype-toggle').events.click();
+  assert.equal(w.el('workshop-prototype-frame').src,url);
+  assert.equal(reads.length,1,'Switching tabs does not reload the prototype');
   w.context.window.hakoWorkshop.reset();
   assert.ok(w.revoked.includes(url));
   const index = readFileSync(new URL('../internal/server/web/index.html', `file://${__filename}`),'utf8');
   assert.match(index,/<iframe id="workshop-preview-frame"[^>]*sandbox=""/);
+  assert.match(index,/<iframe id="workshop-prototype-frame"[^>]*sandbox=""/);
   assert.doesNotMatch(index,/id="workshop-artifacts"/,'The fixed strip above the composer is removed');
+});
+
+test('desktop prototype opens a separate tab, keeps a reopen link and permits a manual device correction', async () => {
+  const artifact={id:'desktop',name:'Dashboard',path:'C:/Code/hako/desktop.html',threadId:'thread-1'};
+  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:artifact.path}],[artifact]);
+  w.context.window.hakoWorkshopConnection.artifact=async()=>new Blob(['<meta name="hako-prototype-device" content="desktop"><h1>Dashboard</h1>']);
+  const card=descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0];
+  await card.events.click();
+  assert.equal(w.opened.length,1);assert.equal(w.opened[0][1],'_blank');assert.equal(w.opened[0][2],'noopener,noreferrer');
+  assert.equal(w.el('workshop-prototype-stage').hidden,true);
+  assert.equal(w.el('workshop-prototype-desktop-link').href,w.opened[0][0]);
+  const html=await(await fetch(w.opened[0][0])).text();assert.match(html,/sandbox=""/);assert.match(html,/Dashboard/);
+  w.el('workshop-prototype-device').value='mobile';w.el('workshop-prototype-device').events.change();
+  assert.equal(w.el('workshop-prototype-stage').hidden,false);
+  await card.events.click();assert.equal(w.opened.length,1,'The manual mobile choice is retained for this artifact');
+  w.context.window.hakoWorkshop.reset();assert.ok(w.revoked.includes(w.opened[0][0]));
+});
+
+test('refreshing an automatically classified artifact reads the updated device marker', async () => {
+  const artifact={id:'changing',name:'Changing',path:'C:/Code/hako/changing.html',threadId:'thread-1'};
+  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:artifact.path}],[artifact]);
+  let type='mobile';
+  w.context.window.hakoWorkshopConnection.artifact=async()=>new Blob([`<meta name="hako-prototype-device" content="${type}">`]);
+  await descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0].events.click();
+  type='desktop';w.el('workshop-prototype-refresh').events.click();await tick();await tick();
+  assert.equal(w.el('workshop-prototype-device').value,'desktop');assert.equal(w.opened.length,1);
+  w.context.window.hakoWorkshop.reset();
+});
+
+test('unclassified prototypes ask for a device and cancelling or hiding the workshop prevents late previews', async () => {
+  const artifact={id:'unclassified',name:'Example',path:'C:/Code/hako/example.html',threadId:'thread-1'};
+  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:artifact.path}],[artifact]);
+  w.context.window.hakoWorkshopConnection.artifact=async()=>new Blob(['<h1>Example</h1>']);
+  const card=descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0];
+  const opening=card.events.click();await tick();assert.equal(w.el('workshop-prototype-type-dialog').open,true);
+  w.el('workshop-prototype-type-cancel').events.click();await opening;
+  assert.equal(w.opened.length,0);assert.equal(w.el('workshop-prototype-stage').hidden,true);
+  const selecting=card.events.click();await tick();w.el('workshop-prototype-type-mobile').events.click();await selecting;
+  const url=w.el('workshop-prototype-frame').src;assert.ok(url);
+  await card.events.click();assert.equal(w.el('workshop-prototype-frame').src,url,'Reopening a cached artifact preserves the iframe');
+  let finish;
+  w.context.window.hakoWorkshopConnection.artifact=()=>new Promise(resolve=>{finish=resolve;});
+  const late=descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0];
+  w.el('workshop-prototype-refresh').events.click();await tick();
+  w.context.window.hakoWorkshop.setVisible(false);w.el('workshop-page').hidden=true;
+  finish(new Blob(['<meta name="hako-prototype-device" content="desktop">']));await tick();await tick();
+  assert.equal(w.opened.length,0);assert.equal(w.el('workshop-prototype-type-dialog').open,false);
+  w.context.window.hakoWorkshop.reset();assert.ok(w.revoked.includes(url));
 });
 
 test('message images display inline, retain captions and reuse downloads across stream updates and previews', async () => {

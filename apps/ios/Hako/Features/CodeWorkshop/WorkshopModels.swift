@@ -1115,10 +1115,10 @@ enum WorkshopDeliveryState: Equatable, Sendable {
         switch self { case .failed: true; default: false }
     }
     var manualRetryReason: String? {
-        // Only an explicit user action may retry a lost acknowledgement. The
-        // durable receipt keeps the same request ID and payload for deduplication.
+        // A missing acknowledgement is not evidence that sending failed.
+        // Only confirmed failures expose a retry action beside the message.
         switch self {
-        case .failed(let reason), .unconfirmed(let reason): reason
+        case .failed(let reason): reason
         default: nil
         }
     }

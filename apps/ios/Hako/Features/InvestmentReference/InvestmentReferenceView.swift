@@ -377,7 +377,7 @@ struct ReferenceSettingsView: View {
                     Button { caches = true } label: {
                         HStack { Label("缓存管理", systemImage: "internaldrive"); Spacer(); Text("\(store.snapshots.count)项").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
                     }.hakoFormRow()
-                    Text("历史数据保存在当前设备磁盘，长期有效。刷新只补充新增日期；无数据时沿用最近有数据的交易日，并保留实际日期。")
+                    Text("单项行情只缓存最新一条，按有效期更新。历史走势独立长期保存，只补充新增日期。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                 }
                 Section("行情凭据") {
@@ -408,7 +408,7 @@ private struct ReferenceCacheSummary: Identifiable, Sendable {
     let first: String
     let last: String
     let fetchedAt: Date
-    var isHistory: Bool { id.hasPrefix("history-") || id.hasSuffix("-history") }
+    var isHistory: Bool { ReferenceCacheIdentity.isHistory(id) }
     static func read(_ snapshots: [String: ReferenceSnapshot]) -> [Self] {
         snapshots.map { id, snapshot in
             let dates = snapshot.rows.compactMap { $0[snapshot.dateField]?.text }.sorted()
@@ -428,12 +428,12 @@ private struct ReferenceCacheManagementView: View {
                 Section {
                     LabeledContent("全部缓存", value: "\(entries.count)项 · \(entries.reduce(0) { $0 + $1.count })条").hakoFormRow()
                     LabeledContent("数据大小", value: ByteCountFormatter.string(fromByteCount: Int64(entries.reduce(0) { $0 + $1.bytes }), countStyle: .file)).hakoFormRow()
-                    Text("仅管理当前账号在本机的缓存。历史记录长期保存，日线只补充已结束日期，月度数据只补充新公布月份。清理后再次查看会重新下载。")
+                    Text("仅管理当前账号在本机的缓存。状态只保留最新值或当前批次，短期有效；重启时不读取已过期状态。历史走势长期保存并增量更新。清理后再次查看会重新下载。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                     if let issue = store.storageError { Text(issue).foregroundStyle(.orange).hakoFormRow() }
                 }
                 ForEach([true, false], id: \.self) { history in
-                    Section(history ? "历史走势" : "行情与其他数据") {
+                    Section(history ? "长期历史走势" : "短期状态缓存") {
                         ForEach(entries.filter { $0.isHistory == history }) { entry in
                             NavigationLink {
                                 ReferenceCacheRecordsView(store: store, id: entry.id)
@@ -441,7 +441,10 @@ private struct ReferenceCacheManagementView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(store.cacheTitle(entry.id)).foregroundStyle(.primary)
                                     Text("\(entry.count)条 · " + ByteCountFormatter.string(fromByteCount: Int64(entry.bytes), countStyle: .file))
-                                    Text(ReferenceFormatting.date(entry.first) + " 至 " + ReferenceFormatting.date(entry.last))
+                                    Text(entry.count == 1 ? ReferenceFormatting.date(entry.last) : ReferenceFormatting.date(entry.first) + " 至 " + ReferenceFormatting.date(entry.last))
+                                    if let expiry = store.cacheExpiry(entry.id) {
+                                        Text((expiry <= .now ? "已过期 · " : "有效至 ") + expiry.formatted(date: .numeric, time: .shortened))
+                                    }
                                 }.font(.subheadline)
                                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                             }.hakoFormRow()
@@ -479,6 +482,10 @@ private struct ReferenceCacheRecordsView: View {
         List {
             Section("缓存信息") {
                 LabeledContent("记录数", value: "\(rows.count)条").hakoFormRow()
+                LabeledContent("保存方式", value: ReferenceCacheIdentity.isHistory(id) ? "长期历史 · 增量更新" : "短期状态 · 覆盖更新").hakoFormRow()
+                if let expiry = store.cacheExpiry(id) {
+                    LabeledContent("有效至", value: expiry.formatted(date: .numeric, time: .shortened)).hakoFormRow()
+                }
                 if let snapshot {
                     LabeledContent("最近检查", value: snapshot.fetchedAt.formatted(date: .numeric, time: .shortened)).hakoFormRow()
                 }
@@ -588,18 +595,22 @@ struct ReferenceHistoryDetail: View {
                         ForEach(item.ranges) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).hakoFormRow()
                     if let point = focused {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(ReferenceFormatting.number(point.value, digits: item.digits) + " " + item.unit).font(.title2.weight(.semibold)).monospacedDigit()
-                            Text((selectedDate == nil ? "最新 · " : "选中 · ") + ReferenceFormatting.date(point.period))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }.hakoFormRow()
+                        historyReadout(point).hakoFormRow()
                     }
                     if points.isEmpty {
                         if preparing || store.loading.contains(query.id) { ProgressView("正在准备历史数据").hakoFormRow() }
                         else { Text("所选范围暂无有效历史数据").foregroundStyle(.secondary).hakoFormRow() }
                     } else {
                         historyChart.hakoFormRow()
-                        Text("长按并拖动图表查看数值。范围按最新数据日期回溯；仅显示接口返回的有效数据，缺失值不补零。")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("拖动选择日期").font(.caption).foregroundStyle(.secondary)
+                            Slider(value: selectionIndex, in: 0...Double(max(points.count - 1, 1)), step: 1, onEditingChanged: { editing in
+                                if editing && selectedDate == nil { selectedDate = points.last?.date }
+                            }) { Text("选择历史日期") }
+                                .disabled(points.count < 2)
+                                .accessibilityValue(focused.map { ReferenceFormatting.date($0.period) + "，" + ReferenceFormatting.number($0.value, digits: item.digits) + item.unit } ?? "暂无数据")
+                        }.hakoFormRow()
+                        Text("点击或拖动曲线选点，查看最新值相比该点的涨跌幅。范围按最新数据日期回溯，缺失值不补零。")
                             .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                         if let first = points.first, let last = points.last {
                             Text(ReferenceFormatting.date(first.period) + " 至 " + ReferenceFormatting.date(last.period) + " · \(points.count)条" + (item.monthly ? "月度数据" : "数据"))
@@ -637,6 +648,44 @@ struct ReferenceHistoryDetail: View {
         .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in Task { await load(force: true) } }
     }
     private func load(force: Bool = false) async { await store.refresh([query], force: force) }
+    private var selectionIndex: Binding<Double> {
+        Binding(get: {
+            guard let point = focused, let index = points.firstIndex(where: { $0.id == point.id }) else { return Double(max(points.count - 1, 0)) }
+            return Double(index)
+        }, set: { value in
+            let index = Int(value.rounded())
+            if points.indices.contains(index) { selectedDate = points[index].date }
+        })
+    }
+    private func historyReadout(_ point: ReferenceHistoryPoint) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(ReferenceFormatting.number(point.value, digits: item.digits) + " " + item.unit)
+                        .font(.title2.weight(.semibold)).monospacedDigit()
+                    Text((selectedDate == nil ? "最新 · " : "选中 · ") + ReferenceFormatting.date(point.period))
+                        .font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if selectedDate != nil, let latest = points.last {
+                    let change = ReferenceHistoryComparison.percentage(latest: latest.value, selected: point.value)
+                    VStack(alignment: .trailing, spacing: 5) {
+                        Text("最新较该点").font(.caption).foregroundStyle(.secondary)
+                        Text(ReferenceFormatting.number(change, signed: true) + (change == nil ? "" : "%"))
+                            .font(.title2.weight(.medium)).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.red : Color.green)
+                    }
+                }
+            }
+            if selectedDate != nil, let latest = points.last {
+                Text("最新 " + ReferenceFormatting.number(latest.value, digits: item.digits) + " " + item.unit + " · " + ReferenceFormatting.date(latest.period))
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if point.value <= 0 {
+                    Text(point.value == 0 ? "选中值为 0，无法计算比例" : "以选中值的绝对值为基数")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
     private func prepareSeries() async {
         preparing = true
         let key = preparationKey, item = item, range = range, snapshot = store.snapshots[query.id]
@@ -666,6 +715,10 @@ struct ReferenceHistoryDetail: View {
         }
         .chartYScale(domain: .automatic(includesZero: item.bars))
         .chartXSelection(value: $selectedDate)
+        .chartGesture { proxy in
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in proxy.selectXValue(at: value.location.x) }
+        }
         .frame(height: 230)
         .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai")!)
         .accessibilityLabel(item.title + "历史走势，单位" + item.unit)

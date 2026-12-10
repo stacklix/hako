@@ -44,6 +44,7 @@ enum ReferenceVendor: String, Codable, Sendable {
     var credentialKey: String? { switch self { case .tushare: "tushare.token"; case .twelve: "twelve-data.api-key"; case .chinaBond: nil } }
 }
 enum ReferenceResponseKind: String, Sendable { case table, quote, series, exchangeRate, search, chinaYield }
+enum ReferenceStatusPolicy: String, Codable, Sendable { case latest, latestDate, collection }
 struct ReferenceRequest: Sendable {
     let id: String
     let title: String
@@ -55,6 +56,7 @@ struct ReferenceRequest: Sendable {
     var kind: ReferenceResponseKind = .table
     var lifetime: TimeInterval = 1800
     var incremental: ReferenceHistoryCache?
+    var statusPolicy: ReferenceStatusPolicy = .latest
     var source: String { switch vendor { case .tushare: "Tushare Pro"; case .twelve: "Twelve Data"; case .chinaBond: "财政部中国国债收益率曲线" } }
 }
 
@@ -65,6 +67,23 @@ struct ReferenceSnapshot: Codable, Sendable {
     let dateField: String
     var latest: ReferenceRow? { rows.max { ($0[dateField]?.text ?? "") < ($1[dateField]?.text ?? "") } }
     var dataDate: String? { latest?[dateField]?.text }
+    func currentStatus(for request: ReferenceRequest, now: Date = .now) -> Self {
+        guard request.incremental == nil, request.statusPolicy != .collection else { return self }
+        var candidates = rows
+        if request.id == "newLoans" {
+            candidates = candidates.filter { row in
+                ReferenceLoan.latest(in: .init(rows: [row], fetchedAt: fetchedAt, source: source, dateField: dateField), now: now) != nil
+            }
+        }
+        if request.fields.contains("close") {
+            candidates = candidates.filter { ($0["close"]?.number ?? 0) > 0 }
+        }
+        guard let last = candidates.max(by: { ($0[dateField]?.text ?? "") < ($1[dateField]?.text ?? "") }) else {
+            return .init(rows: [], fetchedAt: fetchedAt, source: source, dateField: dateField)
+        }
+        let current = request.statusPolicy == .latestDate ? candidates.filter { $0[dateField] == last[dateField] } : [last]
+        return .init(rows: current, fetchedAt: fetchedAt, source: source, dateField: dateField)
+    }
     func keepingLatest(from cached: Self?, for request: ReferenceRequest) -> Self {
         guard rows.isEmpty, let cached, cached.isUsable(for: request) else { return self }
         return .init(rows: cached.rows, fetchedAt: fetchedAt, source: source, dateField: dateField)
@@ -81,6 +100,26 @@ struct ReferenceSnapshot: Codable, Sendable {
         }
         return valid
     }
+}
+
+struct ReferenceStatusEntry: Codable, Sendable {
+    let snapshot: ReferenceSnapshot
+    let expiresAt: Date
+    init(_ snapshot: ReferenceSnapshot, request: ReferenceRequest, now: Date = .now) {
+        self.snapshot = snapshot.currentStatus(for: request, now: now)
+        expiresAt = snapshot.fetchedAt.addingTimeInterval(request.lifetime)
+    }
+    func isValid(now: Date) -> Bool { snapshot.fetchedAt <= now && now < expiresAt }
+}
+
+enum ReferenceCacheIdentity {
+    static func isHistory(_ id: String) -> Bool { id.hasPrefix("history-") || (id.hasPrefix("watch-") && id.hasSuffix("-history")) }
+}
+
+struct ReferenceCacheContents: Sendable {
+    let history: [String: ReferenceSnapshot]
+    let statuses: [String: ReferenceStatusEntry]
+    let statusReadFailed: Bool
 }
 
 /// Retained rows never expire. The request lifetime only limits how often we check for additions.
@@ -155,6 +194,24 @@ actor ReferenceDiskCache {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(values).write(to: url, options: .atomic)
         versions[url] = revision
+    }
+    func loadStatuses(_ url: URL, now: Date = .now) throws -> [String: ReferenceStatusEntry] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        return try JSONDecoder().decode([String: ReferenceStatusEntry].self, from: Data(contentsOf: url))
+            .filter { !ReferenceCacheIdentity.isHistory($0.key) && $0.value.isValid(now: now) }
+    }
+    func saveStatuses(_ values: [String: ReferenceStatusEntry], to url: URL, revision: UInt64 = 0, now: Date = .now) throws {
+        guard revision >= (versions[url] ?? 0) else { return }
+        let active = values.filter { !ReferenceCacheIdentity.isHistory($0.key) && $0.value.isValid(now: now) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(active).write(to: url, options: .atomic)
+        versions[url] = revision
+    }
+    func loadContents(historyURL: URL, statusURL: URL, now: Date = .now) throws -> ReferenceCacheContents {
+        let history = try load(historyURL).filter { ReferenceCacheIdentity.isHistory($0.key) }
+        // A disposable status file must not prevent the permanent history from loading.
+        do { return .init(history: history, statuses: try loadStatuses(statusURL, now: now), statusReadFailed: false) }
+        catch { return .init(history: history, statuses: [:], statusReadFailed: true) }
     }
 }
 
@@ -407,9 +464,9 @@ struct ReferenceIndexReturn: Identifiable, Sendable {
 }
 
 enum ReferenceCatalog {
-    static func table(_ id: String, _ title: String, _ api: String, fields: String, params: [String: String] = [:], date: String = "trade_date", lifetime: TimeInterval = 1800) -> ReferenceRequest {
+    static func table(_ id: String, _ title: String, _ api: String, fields: String, params: [String: String] = [:], date: String = "trade_date", lifetime: TimeInterval = 1800, statusPolicy: ReferenceStatusPolicy = .latest) -> ReferenceRequest {
         .init(id: id, title: title, vendor: .tushare, endpoint: api, params: params.merging(["limit": "2"]) { old, _ in old },
-              fields: fields.split(separator: ",").map(String.init), dateField: date, lifetime: lifetime)
+              fields: fields.split(separator: ",").map(String.init), dateField: date, lifetime: lifetime, statusPolicy: statusPolicy)
     }
     static let yields = table("yields", "美国国债收益率", "us_tycr", fields: "date,y1,y2,y10,y30", date: "date")
     static var chinaYields: ReferenceRequest {
@@ -437,11 +494,11 @@ enum ReferenceCatalog {
         table("marketSZ", "深市成交", "daily_info", fields: "trade_date,ts_code,ts_name,amount", params: ["ts_code": "SZ_MARKET"]),
         table("margin", "融资融券", "margin", fields: "trade_date,exchange_id,rzye,rqye,rzrqye", params: ["exchange_id": "SSE"]),
         table("valuation", "沪深300估值", "index_dailybasic", fields: "ts_code,trade_date,pe_ttm,pb", params: ["ts_code": "000300.SH"]),
-        table("industryCatalog", "申万一级行业目录", "index_classify", fields: "index_code,industry_name", params: ["level": "L1", "src": "SW2021", "limit": "100"], date: "index_code", lifetime: 86400),
-        table("industries", "申万行业", "sw_daily", fields: "ts_code,trade_date,name,close,pct_change,pe,pb", params: ["limit": "4000"])
+        table("industryCatalog", "申万一级行业目录", "index_classify", fields: "index_code,industry_name", params: ["level": "L1", "src": "SW2021", "limit": "100"], date: "index_code", lifetime: 86400, statusPolicy: .collection),
+        table("industries", "申万行业", "sw_daily", fields: "ts_code,trade_date,name,close,pct_change,pe,pb", params: ["limit": "4000"], statusPolicy: .latestDate)
     ]
     static func macro(country: String, start: String, end: String) -> ReferenceRequest {
-        table("macro-" + country, country + "经济日程", "eco_cal", fields: "date,time,country,event,value,pre_value,fore_value", params: ["country": country, "start_date": start, "end_date": end, "limit": "100"], date: "date")
+        table("macro-" + country, country + "经济日程", "eco_cal", fields: "date,time,country,event,value,pre_value,fore_value", params: ["country": country, "start_date": start, "end_date": end, "limit": "100"], date: "date", statusPolicy: .collection)
     }
 }
 
@@ -477,7 +534,7 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
         return [
             ReferenceCatalog.table(quoteID + "-valuation", name, "daily_basic", fields: "ts_code,trade_date,pe_ttm,pb,dv_ttm", params: ["ts_code": symbol]),
             ReferenceCatalog.table(quoteID + "-financial", name, "fina_indicator", fields: "ts_code,ann_date,end_date,roe,netprofit_yoy,or_yoy", params: ["ts_code": symbol], date: "end_date"),
-            ReferenceCatalog.table(quoteID + "-dividend", name, "dividend", fields: "ts_code,end_date,ann_date,div_proc,record_date,ex_date,pay_date,cash_div_tax", params: ["ts_code": symbol, "limit": "20"], date: "ann_date")
+            ReferenceCatalog.table(quoteID + "-dividend", name, "dividend", fields: "ts_code,end_date,ann_date,div_proc,record_date,ex_date,pay_date,cash_div_tax", params: ["ts_code": symbol, "limit": "20"], date: "ann_date", statusPolicy: .collection)
         ]
     }
 }
@@ -549,6 +606,14 @@ struct ReferenceHistoryPoint: Identifiable, Equatable, Sendable {
     let date: Date
     let value: Double
     var id: String { period }
+}
+
+enum ReferenceHistoryComparison {
+    static func percentage(latest: Double, selected: Double) -> Double? {
+        guard latest.isFinite, selected.isFinite, selected != 0 else { return nil }
+        let result = (latest - selected) / abs(selected) * 100
+        return result.isFinite ? result : nil
+    }
 }
 
 struct ReferenceHistorySeries: Sendable {

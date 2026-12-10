@@ -26,6 +26,7 @@ const assets = new Map([
 ]);
 for (const name of ['connection-backup.js', 'connection-backup-worker.js', 'connection-backup-argon.js']) assets.set(name, 'text/javascript');
 assets.set('connection-backup-LICENSE.txt', 'text/plain');
+assets.set('workshop-prototype.js', 'text/javascript');
 const page = /^\/consilium\/(?:|agents(?:\/(?:overview|terminal))?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|watchlist|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
 const server = http.createServer((req, res) => {
   const origin = [...origins].find(value => new URL(value).host === req.headers.host && (!req.headers.origin || req.headers.origin === value));

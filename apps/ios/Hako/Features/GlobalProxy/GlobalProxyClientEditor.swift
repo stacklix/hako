@@ -3,28 +3,28 @@ import SwiftUI
 struct GlobalProxyClientEditor: View {
     @ObservedObject var store: GlobalProxyStore
     let original: ProxyClient?
-    let initialScope: ProxyScope?
-    let onSaved: (ProxyScope) -> Void
     @State private var draft: ProxyEndpoint
     @State private var scope: ProxyScope?
+    @State private var addressType: ProxyAddressType?
     @State private var name: String
     @State private var error: String?
     @State private var confirmingDelete = false
     @Environment(\.dismiss) private var dismiss
-    init(store: GlobalProxyStore, client: ProxyClient?, initialScope: ProxyScope? = nil, onSaved: @escaping (ProxyScope) -> Void) {
-        self.store = store; original = client; self.onSaved = onSaved
-        self.initialScope = client?.scope ?? initialScope
+    init(store: GlobalProxyStore, client: ProxyClient?) {
+        self.store = store; original = client
         var fresh = ProxyEndpoint(); fresh.protocolKind = .trojan
         _draft = State(initialValue: client?.endpoint ?? fresh)
-        _scope = State(initialValue: client?.scope ?? initialScope); _name = State(initialValue: client?.name ?? "")
+        _scope = State(initialValue: client?.scope)
+        _addressType = State(initialValue: client?.addressType)
+        _name = State(initialValue: client?.name ?? "")
     }
     private var endpoint: Binding<ProxyEndpoint> {
         $draft
     }
     private var hasChanges: Bool {
-        if let original { return name != original.name || draft != original.endpoint }
+        if let original { return name != original.name || draft != original.endpoint || addressType != original.addressType }
         var fresh = ProxyEndpoint(); fresh.protocolKind = .trojan
-        return scope != initialScope || !name.isEmpty || draft != fresh
+        return scope != nil || addressType != nil || !name.isEmpty || draft != fresh
     }
     var body: some View {
         SettingsSheet(title: original == nil ? "添加客户端" : "编辑客户端", hasChanges: hasChanges,
@@ -40,6 +40,10 @@ struct GlobalProxyClientEditor: View {
                             Text("内网").tag(Optional(ProxyScope.local))
                         }.hakoFormRow()
                     }
+                    Picker("地址类型", selection: $addressType) {
+                        Text("请选择").tag(Optional<ProxyAddressType>.none)
+                        ForEach(ProxyAddressType.allCases) { Text($0.title).tag(Optional($0)) }
+                    }.hakoFormRow()
                 }
                 Section { HakoFormTextInput(title: "客户端名称", placeholder: "例如：香港 · 日常", text: $name) }
                 Section {
@@ -52,7 +56,7 @@ struct GlobalProxyClientEditor: View {
                     HakoFormTextInput(title: "代理地址", placeholder: "输入代理服务器地址", text: endpoint.host, keyboard: .URL)
                     HakoFormTextInput(title: "端口", placeholder: "1–65535", text: endpoint.connectionPort, keyboard: .numberPad)
                 } header: { Text("服务器") } footer: {
-                    if let scope { Text("保存到\(scope.title)客户端列表，可在列表中选择用于连接的客户端。") }
+                    Text("支持 IP 地址或域名；域名只使用所选地址类型。")
                 }
                 Section {
                     if draft.protocolKind == .socks5 {
@@ -112,19 +116,20 @@ struct GlobalProxyClientEditor: View {
     private func save() {
         do {
             guard let selectedScope = original?.scope ?? scope else { throw ProxyFailure("请选择公网或内网。") }
-            let client = ProxyClient(id: original?.id ?? UUID(), scope: selectedScope, name: name, endpoint: draft)
-            try store.saveClient(client, editing: original != nil); onSaved(selectedScope); dismiss()
+            guard let addressType else { throw ProxyFailure("请选择 IPv4 或 IPv6。") }
+            let client = ProxyClient(id: original?.id ?? UUID(), scope: selectedScope, name: name, endpoint: draft, addressType: addressType)
+            try store.saveClient(client, editing: original != nil); dismiss()
         } catch { self.error = error.localizedDescription }
     }
     private var deleteMessage: String {
         guard let original else { return "" }
-        return store.configuration.selectedClient(in: original.scope)?.id == original.id
-            ? "此客户端当前已选中。删除后请为\(original.scope.title)重新选择客户端。"
-            : "将从\(original.scope.title)列表移除「\(original.name)」。"
+        return store.configuration.mode == .specified && store.configuration.selectedID == original.id
+            ? "此客户端已被指定。删除后需要重新指定客户端。"
+            : "将从代理列表移除「\(original.name)」。"
     }
     private func delete() {
         guard let original else { return }
-        do { try store.deleteClient(original); onSaved(original.scope); dismiss() }
+        do { try store.deleteClient(original); dismiss() }
         catch { self.error = error.localizedDescription }
     }
 }
@@ -139,7 +144,7 @@ private struct ProxyPasswordRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("密码").font(.subheadline).foregroundStyle(.secondary)
                 Group {
-                    if revealed { TextField("输入代理密码", text: $text) }
+                    if revealed { TextField("输入代理密码", text: $text, axis: .vertical).lineLimit(1...) }
                     else { SecureField("输入代理密码", text: $text) }
                 }.focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("密码")
                     .privacySensitive()

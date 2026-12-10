@@ -27,11 +27,25 @@ enum ProxyScope: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ProxyConnectionMode: String, Codable, CaseIterable, Identifiable {
-    case automatic, local, publicServer
+    case automatic, ordered, specified
     var id: Self { self }
-    var title: String { switch self { case .automatic: "自动"; case .local: "内网"; case .publicServer: "公网" } }
-    func scope(trusted: Bool) -> ProxyScope {
-        switch self { case .automatic: trusted ? .local : .publicServer; case .local: .local; case .publicServer: .publicServer }
+    var title: String { switch self { case .automatic: "自动"; case .ordered: "顺序"; case .specified: "指定" } }
+    var detail: String {
+        switch self {
+        case .automatic: "按内网 IPv6、内网 IPv4、公网 IPv6、公网 IPv4 依次尝试，同级按列表顺序连接。"
+        case .ordered: "按客户端列表从上到下依次尝试，使用第一个可连接的代理。"
+        case .specified: "只连接指定的客户端，失败时不尝试其他代理。"
+        }
+    }
+}
+
+enum ProxyAddressType: String, Codable, CaseIterable, Identifiable {
+    case ipv4, ipv6
+    var id: Self { self }
+    var title: String { self == .ipv4 ? "IPv4" : "IPv6" }
+    func matches(_ host: String) -> Bool {
+        guard let address = ProxyIPAddress(host) else { return !host.contains(":") }
+        return address.bytes.count == (self == .ipv4 ? 4 : 16)
     }
 }
 
@@ -185,9 +199,10 @@ struct ProxyClient: Codable, Equatable, Identifiable {
     let scope: ProxyScope
     var name: String
     var endpoint: ProxyEndpoint
+    var addressType: ProxyAddressType
 
-    init(id: UUID = UUID(), scope: ProxyScope, name: String = "", endpoint: ProxyEndpoint = ProxyEndpoint()) {
-        self.id = id; self.scope = scope; self.name = name; self.endpoint = endpoint
+    init(id: UUID = UUID(), scope: ProxyScope, name: String = "", endpoint: ProxyEndpoint = ProxyEndpoint(), addressType: ProxyAddressType = .ipv4) {
+        self.id = id; self.scope = scope; self.name = name; self.endpoint = endpoint; self.addressType = addressType
     }
     func validated() throws -> Self {
         var value = self
@@ -197,6 +212,9 @@ struct ProxyClient: Codable, Equatable, Identifiable {
             throw ProxyFailure("请填写客户端名称，最多 40 个字符。")
         }
         value.endpoint = try endpoint.validated()
+        guard addressType.matches(value.endpoint.host) else {
+            throw ProxyFailure("代理地址与所选的 \(addressType.title) 地址类型不符。")
+        }
         return value
     }
 }
@@ -204,52 +222,63 @@ struct ProxyClient: Codable, Equatable, Identifiable {
 struct ProxyConfiguration: Codable, Equatable {
     var mode = ProxyConnectionMode.automatic
     private(set) var clients: [ProxyClient] = []
-    private(set) var selectedLocalID: UUID?
-    private(set) var selectedPublicID: UUID?
+    private(set) var selectedID: UUID?
     var trustedSSIDs: [String] = []
 
-    func clients(in scope: ProxyScope) -> [ProxyClient] { clients.filter { $0.scope == scope } }
-    func selectedClient(in scope: ProxyScope) -> ProxyClient? {
-        let id = scope == .local ? selectedLocalID : selectedPublicID
-        return clients.first { $0.id == id && $0.scope == scope }
+    var selectedClient: ProxyClient? { clients.first { $0.id == selectedID } }
+    func connectionCandidates() throws -> [ProxyClient] {
+        let value = try validated()
+        if mode == .specified {
+            guard let client = value.selectedClient else { throw ProxyFailure("请指定一个代理客户端。") }
+            return [client]
+        }
+        guard !value.clients.isEmpty else { throw ProxyFailure("请先添加代理客户端。") }
+        if mode == .ordered { return value.clients }
+        // Stable within each priority: the user's list order breaks ties.
+        return value.clients.enumerated().sorted {
+            func priority(_ client: ProxyClient) -> Int {
+                (client.scope == .local ? 0 : 2) + (client.addressType == .ipv6 ? 0 : 1)
+            }
+            let first = priority($0.element), second = priority($1.element)
+            return first == second ? $0.offset < $1.offset : first < second
+        }.map(\.element)
     }
     mutating func add(_ client: ProxyClient) throws {
         guard !clients.contains(where: { $0.id == client.id }) else { throw ProxyFailure("客户端标识已存在。") }
-        let value = try client.validated()
-        clients.append(value)
-        if selectedClient(in: client.scope) == nil { try select(client.id, in: client.scope) }
+        clients.append(try client.validated())
     }
     mutating func update(_ client: ProxyClient) throws {
         guard let index = clients.firstIndex(where: { $0.id == client.id }) else { throw ProxyFailure("客户端已不存在，请重新打开列表。") }
         guard clients[index].scope == client.scope else { throw ProxyFailure("无法更改客户端的网络归属。") }
         clients[index] = try client.validated()
     }
+    mutating func reorder(_ ids: [UUID]) throws {
+        guard ids.count == clients.count, Set(ids) == Set(clients.map(\.id)) else { throw ProxyFailure("客户端列表已变化，请重新排序。") }
+        let entries = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0) })
+        clients = ids.compactMap { entries[$0] }
+    }
     mutating func remove(_ id: UUID) {
         clients.removeAll { $0.id == id }
-        if selectedLocalID == id { selectedLocalID = nil }
-        if selectedPublicID == id { selectedPublicID = nil }
+        if selectedID == id { selectedID = nil }
     }
-    mutating func select(_ id: UUID, in scope: ProxyScope) throws {
-        guard clients.contains(where: { $0.id == id && $0.scope == scope }) else { throw ProxyFailure("请选择\(scope.title)列表中的客户端。") }
-        if scope == .local { selectedLocalID = id } else { selectedPublicID = id }
+    mutating func select(_ id: UUID) throws {
+        guard clients.contains(where: { $0.id == id }) else { throw ProxyFailure("请选择列表中的代理客户端。") }
+        selectedID = id
     }
     func validated() throws -> Self {
         var value = self
         guard Set(clients.map(\.id)).count == clients.count else { throw ProxyFailure("客户端标识重复。") }
         value.clients = try clients.map { try $0.validated() }
-        for scope in ProxyScope.allCases {
-            if (scope == .local ? selectedLocalID : selectedPublicID) != nil, selectedClient(in: scope) == nil {
-                throw ProxyFailure("\(scope.title)选中的客户端无效，请重新选择。")
-            }
-        }
+        if selectedID != nil, selectedClient == nil { throw ProxyFailure("指定的客户端无效，请重新选择。") }
         return value
     }
-    func changesConnection(comparedTo previous: Self, activeScope: ProxyScope) -> Bool {
-        mode != previous.mode || trustedSSIDs != previous.trustedSSIDs
-            || selectedClient(in: activeScope)?.endpoint != previous.selectedClient(in: activeScope)?.endpoint
-    }
-    func scope(ssid: String?, wifi: Bool, startContext: ProxyTunnelStartContext? = nil, at date: Date = Date()) -> ProxyScope {
-        mode.scope(trusted: isTrustedNetwork(ssid: ssid, wifi: wifi, startContext: startContext, at: date))
+    func changesConnection(comparedTo previous: Self) -> Bool {
+        guard mode == previous.mode, trustedSSIDs == previous.trustedSSIDs,
+              let next = try? connectionCandidates(), let old = try? previous.connectionCandidates(),
+              next.count == old.count else { return true }
+        return zip(next, old).contains {
+            $0.id != $1.id || $0.scope != $1.scope || $0.addressType != $1.addressType || $0.endpoint != $1.endpoint
+        }
     }
     func isTrustedNetwork(ssid: String?, wifi: Bool, startContext: ProxyTunnelStartContext? = nil, at date: Date = Date()) -> Bool {
         if wifi, ssid?.isEmpty != false,
@@ -257,25 +286,6 @@ struct ProxyConfiguration: Codable, Equatable {
             return startContext.trustedWiFi
         }
         return wifi && ssid.map { value in !value.isEmpty && trustedSSIDs.contains { $0.utf8.elementsEqual(value.utf8) } } == true
-    }
-
-    func validatedEndpoint(for scope: ProxyScope) throws -> ProxyEndpoint {
-        guard let client = selectedClient(in: scope) else {
-            let selection: String
-            if mode == .automatic {
-                selection = scope == .local
-                    ? "自动模式已识别到可信 Wi-Fi，当前使用内网入口。"
-                    : "自动模式未识别到可信 Wi-Fi，当前使用公网入口。"
-            } else {
-                selection = "当前使用\(scope.title)入口。"
-            }
-            let guidance = mode == .automatic && scope == .publicServer
-                ? "请在代理客户端列表中添加并选择公网客户端；若要使用内网代理，请将连接方式改为「内网」，或在 Hako 设置中将当前 Wi-Fi 加入可信 Wi-Fi。"
-                : "请在代理客户端列表中添加并选择\(scope.title)客户端。"
-            throw ProxyFailure(selection + guidance)
-        }
-        do { return try client.endpoint.validated() }
-        catch { throw ProxyFailure("\(scope.title)代理配置无效：" + error.localizedDescription) }
     }
 }
 

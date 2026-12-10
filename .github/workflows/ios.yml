@@ -136,6 +136,7 @@ jobs:
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
           IOS_PACKET_TUNNEL_PROFILE_BASE64: ${{ secrets.IOS_PACKET_TUNNEL_PROFILE_BASE64 }}
           IOS_SHARE_EXTENSION_PROFILE_BASE64: ${{ secrets.IOS_SHARE_EXTENSION_PROFILE_BASE64 }}
+          IOS_WIDGETS_PROFILE_BASE64: ${{ secrets.IOS_WIDGETS_PROFILE_BASE64 }}
         run: bash scripts/ci-archive.sh
       - name: Create installation page
         env:

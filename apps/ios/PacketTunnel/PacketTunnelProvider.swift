@@ -23,13 +23,20 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var readingPackets = false
     private var startReply: ((Error?) -> Void)?
     private var probe: ProxyEndpointProbe?
+    private var currentClient: ProxyClient?
+    private var manualTests: [UUID: ProxyConnectivityProbe] = [:]
+    private lazy var candidates = ProxyCandidateSequence { [weak self] work in self?.queue.async(execute: work) }
     private var startContext: ProxyTunnelStartContext?
+    private var activityID: String?
+    private let activityPublisher = ProxyActivityPublisher(update: ProxyActivityUpdates.update, remove: ProxyActivityUpdates.end)
+    private var activityPhase = ProxyActivityState.Phase.connecting
     private lazy var startupWait = ProxyNetworkStartupWait { [weak self] work in
         self?.queue.asyncAfter(deadline: .now() + ProxyNetworkStartupWait.timeout, execute: work)
     }
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         queue.async { [self] in
+            self.activityID = options?[ProxyActivityAttributes.startOption] as? String
             do {
                 self.configuration = try ProxySharedStore.loadConfiguration()
                 self.bypass = try ProxySharedStore.loadBypass()
@@ -37,6 +44,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.ledger = try ProxySharedStore.loadTraffic()
                 self.ledger.beginSession(); try ProxySharedStore.saveTraffic(self.ledger)
                 self.startReply = completionHandler
+                self.publishActivity()
                 self.waitForInitialNetwork()
                 self.monitor.pathUpdateHandler = { [weak self] path in self?.pathChanged(path) }
                 self.monitor.start(queue: self.queue)
@@ -44,7 +52,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 timer.schedule(deadline: .now() + 1, repeating: 1)
                 timer.setEventHandler { [weak self] in self?.tick() }
                 timer.resume(); self.timer = timer
-            } catch { completionHandler(error) }
+            } catch { self.activityPublisher.end(self.activityID) { completionHandler(error) } }
         }
     }
 
@@ -63,25 +71,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         queue.async {
             self.stopping = true; self.generation = UUID(); self.monitor.cancel(); self.timer?.cancel(); self.timer = nil
             self.startupWait.cancel()
-            self.probe?.cancel(); self.probe = nil; self.bridge?.pause(); self.tick(); self.ledger.connected = false
+            self.cancelManualTests()
+            self.candidates.cancel(); self.probe?.cancel(); self.probe = nil; self.bridge?.pause(); self.tick(); self.ledger.connected = false
             self.relay?.stop(); self.relay = nil
             self.persist(); self.startReply?(ProxyFailure("连接已取消。")); self.startReply = nil
             if let bridge = self.bridge {
-                bridge.stop { self.queue.async { self.bridge = nil; completionHandler() } }
-            } else { completionHandler() }
+                bridge.stop { self.queue.async { self.bridge = nil; self.activityPublisher.end(self.activityID, completion: completionHandler) } }
+            } else { self.activityPublisher.end(self.activityID, completion: completionHandler) }
         }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
         queue.async {
+            if let request = try? JSONDecoder().decode(ProxyConnectivityRequest.self, from: messageData) {
+                self.handleConnectivity(request, completion: completionHandler); return
+            }
+            if let message = String(data: messageData, encoding: .utf8), message.hasPrefix("liveActivity:") {
+                self.activityID = String(message.dropFirst("liveActivity:".count))
+                self.publishActivity()
+            }
             if messageData == Data("reload".utf8) {
                 do {
                     let next = try ProxySharedStore.loadConfiguration()
                     let bypass = try ProxySharedStore.loadBypass()
-                    let bypassChanged = bypass != self.bypass || next.clients.map { $0.endpoint.host } != self.configuration.clients.map { $0.endpoint.host }
+                    let bypassChanged = bypass != self.bypass || Set(next.clients.map { $0.endpoint.host }) != Set(self.configuration.clients.map { $0.endpoint.host })
                     guard next != self.configuration || bypassChanged else { completionHandler?(Data()); return }
-                    let reconnect = self.ledger.scope.map { next.changesConnection(comparedTo: self.configuration, activeScope: $0) } ?? true
+                    let reconnect = next.changesConnection(comparedTo: self.configuration)
                     self.configuration = next; self.bypass = bypass
+                    if let id = self.currentClient?.id { self.currentClient = next.clients.first { $0.id == id } }
                     if reconnect || bypassChanged, let path = self.currentPath { self.pathChanged(path, force: true) }
                 } catch { self.fail(error) }
             }
@@ -102,12 +119,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let wifi = path.usesInterfaceType(.wifi)
                 let ssid = wifi ? hotspot?.ssid : nil
                 let interfaces = path.availableInterfaces.filter { $0.type == .wifi || $0.type == .cellular || $0.type == .wiredEthernet }.map(\.name).sorted().joined(separator: ",")
-                let next = "\(path.status)|\(interfaces)|\(ssid ?? "")|\(wifi)|\(path.isExpensive)"
+                let next = "\(path.status)|\(interfaces)|\(ssid ?? "")|\(wifi)|\(path.isExpensive)|\(path.supportsIPv4)|\(path.supportsIPv6)"
                 guard force || next != self.signature else { return }
+                self.activityPhase = path.status == .satisfied ? .connecting : .waiting
+                self.publishActivity()
                 self.generation = request
+                self.cancelManualTests()
                 self.signature = next
                 self.bridge?.pause(); self.tick(); self.reasserting = true; self.ledger.connected = false; self.persist()
-                self.probe?.cancel(); self.probe = nil
+                self.candidates.cancel(); self.probe?.cancel(); self.probe = nil
                 self.relay?.stop(); self.relay = nil
                 let old = self.bridge; self.bridge = nil
                 let resume = { self.queue.async {
@@ -134,24 +154,34 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func connect(path: Network.NWPath, ssid: String?, request: UUID) {
         do {
-            guard try ProxyIPv6Availability.hasAddress(on: path) else {
-                throw ProxyFailure(ProxyIPv6Availability.unavailableMessage)
-            }
-            let scope = configuration.scope(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
             localNetwork = configuration.isTrustedNetwork(ssid: ssid, wifi: path.usesInterfaceType(.wifi), startContext: startContext)
             startContext = nil
-            let endpoint = try configuration.validatedEndpoint(for: scope)
-            ledger.scope = scope; ledger.address = endpoint.address; ledger.error = nil; persist()
-            let probe = ProxyEndpointProbe(endpoint: endpoint, queue: queue)
-            self.probe = probe
-            probe.start { [weak self] result in
+            let clients = try configuration.connectionCandidates()
+            candidates.start(clients, attempt: { [weak self] client, index, completion in
                 guard let self, self.generation == request, !self.stopping else { return }
-                self.probe = nil
+                self.currentClient = client
+                self.ledger.clientID = client.id; self.ledger.scope = client.scope; self.ledger.address = client.endpoint.address
+                self.ledger.attempt = index + 1; self.ledger.attemptCount = clients.count; self.ledger.error = nil; self.persist()
+                guard !self.stopping else { return }
+                self.publishActivity()
+                do {
+                    if client.addressType == .ipv6, try !ProxyIPv6Availability.hasAddress(on: path) {
+                        throw ProxyFailure(ProxyIPv6Availability.unavailableMessage)
+                    }
+                    let probe = ProxyEndpointProbe(endpoint: client.endpoint, addressType: client.addressType, queue: self.queue)
+                    self.probe = probe
+                    probe.start { [weak self] result in
+                        guard let self, self.generation == request, !self.stopping else { return }
+                        self.probe = nil; completion(result)
+                    }
+                } catch { completion(.failure(error)) }
+            }, completion: { [weak self] result in
+                guard let self, self.generation == request, !self.stopping else { return }
                 switch result {
                 case .failure(let error): self.fail(error)
-                case .success(let address): self.prepareForwarding(endpoint: endpoint, resolved: address, request: request)
+                case .success(let (client, address)): self.prepareForwarding(endpoint: client.endpoint, resolved: address, request: request)
                 }
-            }
+            })
         } catch { fail(error) }
     }
 
@@ -198,7 +228,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         guard let self, self.generation == request, self.bridge === bridge, !self.stopping else { return }
                         if let error { self.fail(error); return }
                         if !self.readingPackets { self.readingPackets = true; self.readPackets() }
-                        self.ledger.connected = true; self.reasserting = false; self.lastTick = Date(); self.persist()
+                        self.ledger.connected = true; self.reasserting = false; self.lastTick = Date()
+                        self.activityPhase = .connected; self.publishActivity(); self.persist()
                         self.startReply?(nil); self.startReply = nil
                     } onFailure: { [weak self] error in
                         guard let self, self.generation == request, !self.stopping else { return }
@@ -210,6 +241,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func tick() {
+        if !stopping { publishActivity() }
         guard ledger.connected, let scope = ledger.scope, let bridge else { return }
         let now = Date(), bytes = bridge.bytes
         let delta = ProxyByteCount(upload: max(0, bytes.upload - lastBytes.upload), download: max(0, bytes.download - lastBytes.download))
@@ -223,15 +255,64 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
     private func failStorage(_ error: Error) {
         stopping = true; startupWait.cancel()
-        startReply?(ProxyFailure("无法保存 VPN 流量记录：" + error.localizedDescription)); startReply = nil
-        cancelTunnelWithError(ProxyFailure("无法保存 VPN 流量记录，请解锁设备并重试。"))
+        let reply = startReply; startReply = nil
+        activityPublisher.end(activityID) { [self] in
+            if let reply { reply(ProxyFailure("无法保存 VPN 流量记录：" + error.localizedDescription)) }
+            else { cancelTunnelWithError(ProxyFailure("无法保存 VPN 流量记录，请解锁设备并重试。")) }
+        }
     }
     private func fail(_ error: Error) {
         stopping = true; startupWait.cancel(); generation = UUID(); pathGeneration = UUID()
-        probe?.cancel(); probe = nil
+        cancelManualTests()
+        candidates.cancel(); probe?.cancel(); probe = nil
         relay?.stop(); relay = nil
         bridge?.pause(); tick(); ledger.connected = false; ledger.error = error.localizedDescription; persist()
-        if let reply = startReply { startReply = nil; reply(error) }
-        else { cancelTunnelWithError(error) }
+        let reply = startReply; startReply = nil
+        activityPublisher.end(activityID) { [self] in
+            if let reply { reply(error) }
+            else { cancelTunnelWithError(error) }
+        }
+    }
+
+    private func cancelManualTests() {
+        let tests = Array(manualTests.values); manualTests.removeAll()
+        for test in tests { test.cancel() }
+    }
+
+    private func handleConnectivity(_ request: ProxyConnectivityRequest, completion: ((Data?) -> Void)?) {
+        if request.action == .cancel {
+            manualTests.removeValue(forKey: request.id)?.cancel()
+            completion?(try? JSONEncoder().encode(ProxyConnectivityReply())); return
+        }
+        do {
+            guard !stopping, ledger.connected else { throw ProxyFailure("代理连接已变化，请等待连接就绪后重新测试。") }
+            guard manualTests.count < ProxyConnectivityBatch.concurrencyLimit else { throw ProxyFailure("同时测试数量已达上限，请稍后重试。") }
+            guard let client = configuration.clients.first(where: { $0.id == request.clientID }),
+                  let address = request.address else { throw ProxyFailure("测试客户端或检测地址无效。") }
+            let destination = try ProxyConnectivityAddress(address: address).destination()
+            // Provider connections already use the underlying network. Binding
+            // the app's physical interface here would conflict with VPN DNS.
+            let probe = ProxyConnectivityProbe(client: client, destination: destination, queue: queue, bindPhysicalInterface: false)
+            manualTests[request.id] = probe
+            probe.start { [weak self] result in
+                self?.manualTests.removeValue(forKey: request.id)
+                let reply: ProxyConnectivityReply
+                switch result {
+                case .success(let status): reply = .init(status: status)
+                case .failure(let error): reply = .init(error: error.localizedDescription)
+                }
+                completion?(try? JSONEncoder().encode(reply))
+            }
+        } catch { completion?(try? JSONEncoder().encode(ProxyConnectivityReply(error: error.localizedDescription))) }
+    }
+
+    private func publishActivity() {
+        guard !stopping else { return }
+        let client = currentClient
+        let state = ProxyActivityState(phase: activityPhase,
+            client: client?.name ?? "全局代理", address: client?.endpoint.address ?? "",
+            scope: client?.scope.title ?? configuration.mode.title, protocolName: client?.endpoint.protocolKind.title ?? "")
+        ledger.activityState = state
+        activityPublisher.publish(activityID, state: state)
     }
 }

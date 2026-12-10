@@ -21,6 +21,7 @@
 		C200000000000000000000CF /* Hako/Shared/UI/HakoActionButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000006B /* Hako/Shared/UI/HakoActionButtonStyle.swift */; };
 		C200000000000000000000D0 /* Hako/Shared/UI/HakoFormTextInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000006C /* Hako/Shared/UI/HakoFormTextInput.swift */; };
 		C200000000000000000000D1 /* Hako/Shared/UI/SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000006D /* Hako/Shared/UI/SettingsSheet.swift */; };
+		D30000000000000000000001 /* ProxyActivityWidget.appex in Embed Foundation Extensions */ = { isa = PBXBuildFile; fileRef = D30000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -38,6 +39,7 @@
 			remoteGlobalIDString = C2000000000000000000000A;
 			remoteInfo = ShareExtension;
 		};
+		D30000000000000000000006 /* PBXContainerItemProxy */ = { isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = D30000000000000000000008; remoteInfo = ProxyActivityWidget; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -49,6 +51,7 @@
 			files = (
 				B10000000000000000000003 /* PacketTunnel.appex in Embed Foundation Extensions */,
 				C20000000000000000000004 /* ShareExtension.appex in Embed Foundation Extensions */,
+                D30000000000000000000001 /* ProxyActivityWidget.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -70,6 +73,7 @@
 		C2000000000000000000006B /* Hako/Shared/UI/HakoActionButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hako/Shared/UI/HakoActionButtonStyle.swift; sourceTree = SOURCE_ROOT; };
 		C2000000000000000000006C /* Hako/Shared/UI/HakoFormTextInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hako/Shared/UI/HakoFormTextInput.swift; sourceTree = SOURCE_ROOT; };
 		C2000000000000000000006D /* Hako/Shared/UI/SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hako/Shared/UI/SettingsSheet.swift; sourceTree = SOURCE_ROOT; };
+		D30000000000000000000002 /* ProxyActivityWidget.appex */ = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ProxyActivityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -78,6 +82,10 @@
 		B10000000000000000000008 /* GlobalProxyShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = GlobalProxyShared; sourceTree = "<group>"; };
 		C20000000000000000000001 /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ShareExtension; sourceTree = "<group>"; };
 		C20000000000000000000002 /* ShareShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ShareShared; sourceTree = "<group>"; };
+		D30000000000000000000003 /* ProxyActivityWidget */ = { isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ProxyActivityWidget; sourceTree = "<group>"; };
+		D30000000000000000000004 /* ProxyActivityShared */ = { isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ProxyActivityShared; sourceTree = "<group>"; };
+		D30000000000000000000005 /* ProxyActivityIntents */ = { isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ProxyActivityIntents; sourceTree = "<group>"; };
+		E40000000000000000000001 /* ProxyTransportShared */ = { isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ProxyTransportShared; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -104,6 +112,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D3000000000000000000000B /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -113,7 +122,11 @@
 				A00000000000000000000004 /* Hako */,
 				B10000000000000000000007 /* PacketTunnel */,
 				B10000000000000000000008 /* GlobalProxyShared */,
+				E40000000000000000000001 /* ProxyTransportShared */,
 				C20000000000000000000001 /* ShareExtension */,
+                D30000000000000000000003 /* ProxyActivityWidget */,
+                D30000000000000000000004 /* ProxyActivityShared */,
+                D30000000000000000000005 /* ProxyActivityIntents */,
 				C20000000000000000000002 /* ShareShared */,
 				C2000000000000000000000E /* Share dependencies */,
 				A00000000000000000000007 /* Configuration/Release.xcconfig */,
@@ -127,6 +140,7 @@
 				A00000000000000000000006 /* Hako.app */,
 				B10000000000000000000004 /* PacketTunnel.appex */,
 				C20000000000000000000003 /* ShareExtension.appex */,
+                D30000000000000000000002 /* ProxyActivityWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -165,11 +179,15 @@
 			dependencies = (
 				B10000000000000000000014 /* PBXTargetDependency */,
 				C20000000000000000000006 /* PBXTargetDependency */,
+                D30000000000000000000007 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A00000000000000000000004 /* Hako */,
 				B10000000000000000000008 /* GlobalProxyShared */,
+				E40000000000000000000001 /* ProxyTransportShared */,
 				C20000000000000000000002 /* ShareShared */,
+                D30000000000000000000004 /* ProxyActivityShared */,
+                D30000000000000000000005 /* ProxyActivityIntents */,
 			);
 			name = Hako;
 			packageProductDependencies = (
@@ -194,6 +212,8 @@
 			fileSystemSynchronizedGroups = (
 				B10000000000000000000007 /* PacketTunnel */,
 				B10000000000000000000008 /* GlobalProxyShared */,
+				E40000000000000000000001 /* ProxyTransportShared */,
+                D30000000000000000000004 /* ProxyActivityShared */,
 			);
 			name = PacketTunnel;
 			packageProductDependencies = (
@@ -226,6 +246,14 @@
 			productReference = C20000000000000000000003 /* ShareExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		D30000000000000000000008 /* ProxyActivityWidget */ = { isa = PBXNativeTarget;
+            buildConfigurationList = D30000000000000000000009;
+            buildPhases = (D3000000000000000000000A, D3000000000000000000000B, D3000000000000000000000C, );
+            buildRules = (); dependencies = ();
+            fileSystemSynchronizedGroups = (D30000000000000000000003, D30000000000000000000004, D30000000000000000000005, );
+            name = ProxyActivityWidget; packageProductDependencies = ();
+            productName = ProxyActivityWidget; productReference = D30000000000000000000002;
+            productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -256,6 +284,7 @@
 				A00000000000000000000005 /* Hako */,
 				B10000000000000000000010 /* PacketTunnel */,
 				C2000000000000000000000A /* ShareExtension */,
+                D30000000000000000000008 /* ProxyActivityWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -282,6 +311,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D3000000000000000000000C /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -316,6 +346,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D3000000000000000000000A /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -329,6 +360,7 @@
 			target = C2000000000000000000000A /* ShareExtension */;
 			targetProxy = C20000000000000000000005 /* PBXContainerItemProxy */;
 		};
+		D30000000000000000000007 /* PBXTargetDependency */ = { isa = PBXTargetDependency; target = D30000000000000000000008; targetProxy = D30000000000000000000006; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -434,7 +466,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				MARKETING_VERSION = 0.13.119;
+				MARKETING_VERSION = 0.13.135;
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -468,7 +500,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				MARKETING_VERSION = 0.13.119;
+				MARKETING_VERSION = 0.13.135;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -490,7 +522,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Configuration/PacketTunnel-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.119;
+				MARKETING_VERSION = 0.13.135;
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.PacketTunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -519,7 +551,7 @@
 				HAKO_TUNNEL_SIGN_PROFILE = "";
 				INFOPLIST_FILE = "Configuration/PacketTunnel-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.119;
+				MARKETING_VERSION = 0.13.135;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.PacketTunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -550,7 +582,7 @@
 				HAKO_SIGN_TEAM = A23G28RL2L;
 				INFOPLIST_FILE = "Configuration/ShareExtension-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.119;
+				MARKETING_VERSION = 0.13.135;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -582,7 +614,7 @@
 				HAKO_SIGN_TEAM = A23G28RL2L;
 				INFOPLIST_FILE = "Configuration/ShareExtension-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.119;
+				MARKETING_VERSION = 0.13.135;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -594,6 +626,46 @@
 			};
 			name = Release;
 		};
+		D3000000000000000000000D /* Debug */ = { isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CURRENT_PROJECT_VERSION = 1;
+                CODE_SIGN_IDENTITY = "$(HAKO_SIGN_IDENTITY)";
+                CODE_SIGN_STYLE = "$(HAKO_SIGN_STYLE)";
+                DEVELOPMENT_TEAM = "$(HAKO_SIGN_TEAM)";
+                DEBUG_INFORMATION_FORMAT = ""; GCC_GENERATE_DEBUGGING_SYMBOLS = NO;
+                GENERATE_INFOPLIST_FILE = YES;
+                HAKO_SIGN_FLAGS = ""; HAKO_SIGN_IDENTITY = "Apple Development";
+                HAKO_SIGN_STYLE = Automatic; HAKO_SIGN_TEAM = A23G28RL2L;
+                HAKO_WIDGET_SIGN_PROFILE = "";
+                INFOPLIST_FILE = "Configuration/ProxyActivityWidget-Info.plist";
+                MARKETING_VERSION = 0.13.135;
+                OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
+                PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.Widgets;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                PROVISIONING_PROFILE_SPECIFIER = "$(HAKO_WIDGET_SIGN_PROFILE)";
+                SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;
+            }; name = Debug; };
+		D3000000000000000000000E /* Release */ = { isa = XCBuildConfiguration;
+            baseConfigurationReference = A00000000000000000000007;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_IDENTITY = "$(HAKO_SIGN_IDENTITY)";
+                CODE_SIGN_STYLE = "$(HAKO_SIGN_STYLE)";
+                DEVELOPMENT_TEAM = "$(HAKO_SIGN_TEAM)";
+                DEBUG_INFORMATION_FORMAT = ""; GCC_GENERATE_DEBUGGING_SYMBOLS = NO;
+                GENERATE_INFOPLIST_FILE = YES;
+                HAKO_SIGN_FLAGS = ""; HAKO_SIGN_IDENTITY = "Apple Development";
+                HAKO_SIGN_STYLE = Automatic; HAKO_SIGN_TEAM = A23G28RL2L;
+                HAKO_WIDGET_SIGN_PROFILE = "";
+                INFOPLIST_FILE = "Configuration/ProxyActivityWidget-Info.plist";
+                MARKETING_VERSION = 0.13.135;
+                OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
+                PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.Widgets;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                PROVISIONING_PROFILE_SPECIFIER = "$(HAKO_WIDGET_SIGN_PROFILE)";
+                SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;
+            }; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -633,6 +705,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		D30000000000000000000009 /* Build configuration list for ProxyActivityWidget */ = { isa = XCConfigurationList; buildConfigurations = (D3000000000000000000000D, D3000000000000000000000E, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */

@@ -2,7 +2,7 @@ import Foundation
 
 enum ProxySharedStore {
     static let group = "group.me.stackli.hako"
-    static let providerID = "me.stackli.hako.PacketTunnel"
+    static let providerID = ProxyActivityAttributes.providerID
     private static func url(_ name: String) throws -> URL {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             throw ProxyFailure("无法访问代理共享容器，请检查主应用和隧道扩展的 App Group 签名。")
@@ -17,11 +17,19 @@ enum ProxySharedStore {
         return directory.appendingPathComponent(name)
     }
     static func loadConfiguration() throws -> ProxyConfiguration {
-        let path = try url("configuration-v2.json")
+        let path = try url("configuration-v3.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return ProxyConfiguration() }
         return try JSONDecoder().decode(ProxyConfiguration.self, from: Data(contentsOf: path)).validated()
     }
-    static func saveConfiguration(_ value: ProxyConfiguration) throws { try write(value, name: "configuration-v2.json") }
+    static func saveConfiguration(_ value: ProxyConfiguration) throws { try write(value, name: "configuration-v3.json") }
+    static func loadConnectivity() throws -> ProxyConnectivityConfiguration {
+        let path = try url("connection-check.json")
+        guard FileManager.default.fileExists(atPath: path.path) else { return .init() }
+        return try JSONDecoder().decode(ProxyConnectivityConfiguration.self, from: Data(contentsOf: path)).validated()
+    }
+    static func saveConnectivity(_ value: ProxyConnectivityConfiguration) throws {
+        try write(value.validated(), name: "connection-check.json")
+    }
     static func loadBypass() throws -> ProxyBypassConfiguration {
         let path = try url("bypass-rules.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return .init() }

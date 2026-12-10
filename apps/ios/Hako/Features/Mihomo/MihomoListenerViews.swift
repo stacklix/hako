@@ -291,34 +291,37 @@ private struct MihomoListenerSecret: View {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.scenePhase) private var phase
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.subheadline).foregroundStyle(.secondary)
-                Group {
-                    if revealed { TextField("填写密码", text: $text) }
-                    else { SecureField("填写密码", text: $text) }
-                }.focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityLabel(title).privacySensitive()
-            }.frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 12).padding(.leading, 20).padding(.trailing, 12)
-                .hakoFormInputFocusRegion(enabled: enabled)
-                .contentShape(Rectangle()).simultaneousGesture(TapGesture().onEnded { if enabled { focused = true } })
-            Button { revealed.toggle() } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44).contentShape(Rectangle())
-            }.buttonStyle(.borderless).accessibilityLabel(revealed ? "隐藏密码" : "显示密码")
+        Group {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.subheadline).foregroundStyle(.secondary)
+                    Group {
+                        if revealed { TextField("填写密码", text: $text, axis: .vertical).lineLimit(1...) }
+                        else { SecureField("填写密码", text: $text) }
+                    }.focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityLabel(title).privacySensitive()
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12).padding(.leading, 20).padding(.trailing, 12)
+                    .hakoFormInputFocusRegion(enabled: enabled)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { if enabled { focused = true } })
+                Button { revealed.toggle() } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.borderless).accessibilityLabel(revealed ? "隐藏密码" : "显示密码")
+                HakoClipboardCopyButton(text: text, source: title, sensitive: true).padding(.trailing, 20)
+            }.listRowInsets(EdgeInsets()).hakoFormRow()
+                .onChange(of: enabled) { _, value in if !value { focused = false } }
+                .onChange(of: phase) { _, value in if value != .active { revealed = false } }
             Button {
                 if text.isEmpty { generatePassword() } else { confirmingGeneration = true }
-            } label: {
-                Image(systemName: "dice").frame(width: 44, height: 44).padding(.trailing, 20).contentShape(Rectangle())
-            }.buttonStyle(.borderless).accessibilityLabel("随机生成密码")
+            } label: { Text("随机生成密码").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
+                .buttonStyle(.borderless).hakoFormRow()
                 .accessibilityHint("生成 32 位随机密码并填入当前密码框")
-        }.listRowInsets(EdgeInsets()).hakoFormRow()
-            .onChange(of: enabled) { _, value in if !value { focused = false } }
-            .onChange(of: phase) { _, value in if value != .active { revealed = false } }
-            .alert("替换当前密码？", isPresented: $confirmingGeneration) {
-                Button("取消", role: .cancel) { }
-                Button("生成并替换", role: .destructive) { generatePassword() }
-            } message: { Text("会替换表单中的密码，保存草稿并应用后生效。") }
+                .alert("替换当前密码？", isPresented: $confirmingGeneration) {
+                    Button("取消", role: .cancel) { }
+                    Button("生成并替换", role: .destructive) { generatePassword() }
+                } message: { Text("会替换表单中的密码，保存草稿并应用后生效。") }
+        }
     }
     private func generatePassword() { text = MihomoListenerForm.randomPassword() }
 }

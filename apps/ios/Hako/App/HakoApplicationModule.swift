@@ -14,6 +14,7 @@ struct HakoApplicationModule {
 }
 
 @MainActor final class HakoApplicationRegistration {
+    var foregroundActions: [@MainActor () async -> Void] = []
     enum Setting: Hashable { case agents, webhooks }
     var shortcuts: [@MainActor (HakoShortcutRegistry) -> Void] = []
     var notifications: [@MainActor (ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) -> Void] = []

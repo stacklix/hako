@@ -8,6 +8,7 @@
   let localCatalogOrder = 0;
   const planNarrow = window.matchMedia('(max-width:1200px)');
   let planExpanded = false, planDrawerOpen = false, planSignature = '', planIdentity = '', sidechatOpen = false;
+  let prototypeOpen = false, prototypeChoice = null, prototypeRequest = 0;
   const imageQueue = [];
   let imageReads = 0;
   function loadImages() {
@@ -506,16 +507,22 @@
     const expanded = planNarrow.matches ? planDrawerOpen : planExpanded;
     $('workshop-editor').setAttribute('data-plan-expanded', String(expanded));
     $('workshop-editor').setAttribute('data-sidechat-open', String(sidechatOpen && expanded));
-    $('workshop-plan-body').hidden = !expanded || sidechatOpen;
+    $('workshop-editor').setAttribute('data-prototype-open', String(prototypeOpen && expanded));
+    $('workshop-plan-body').hidden = !expanded || sidechatOpen || prototypeOpen;
     $('workshop-sidechat-body').hidden = !expanded || !sidechatOpen;
+    $('workshop-prototype-body').hidden = !expanded || !prototypeOpen;
     $('workshop-plan-backdrop').hidden = !planNarrow.matches || !expanded;
-    $('workshop-plan-toggle').setAttribute('aria-expanded', String(expanded && !sidechatOpen));
-    $('workshop-plan-toggle').setAttribute('aria-label', expanded && !sidechatOpen ? '折叠执行计划' : '展开执行计划');
+    $('workshop-plan-toggle').setAttribute('aria-expanded', String(expanded && !sidechatOpen && !prototypeOpen));
+    $('workshop-plan-toggle').setAttribute('aria-label', expanded && !sidechatOpen && !prototypeOpen ? '折叠执行计划' : '展开执行计划');
     $('workshop-sidechat-toggle').setAttribute('aria-expanded', String(expanded && sidechatOpen));
     $('workshop-sidechat-toggle').setAttribute('aria-label', expanded && sidechatOpen ? '折叠侧聊' : '展开侧聊');
+    $('workshop-prototype-toggle').setAttribute('aria-expanded', String(expanded && prototypeOpen));
+    $('workshop-prototype-toggle').setAttribute('aria-label', expanded && prototypeOpen ? '折叠原型预览' : '展开原型预览');
+    fitPrototype();
     syncSidechatVisibility();
   }
   function drawExecutionPlan(view) {
+    drawPrototype(view);
     drawPlanLayout();
     const entry = view ? executionPlan(view, mergedEntries(view)) : null;
     const identity = view ? key(view.computer, view.app.id, view.thread) + ':' + (view.operationInfo?.turnId || entry?.turnId || '') : '';
@@ -530,7 +537,7 @@
     body.scrollTop = scrollTop;
   }
   $('workshop-plan-toggle').addEventListener('click', () => {
-    if (sidechatOpen) { sidechatOpen = false; if (planNarrow.matches) planDrawerOpen = true; else planExpanded = true; }
+    if (sidechatOpen || prototypeOpen) { sidechatOpen = false; prototypeOpen = false; if (planNarrow.matches) planDrawerOpen = true; else planExpanded = true; }
     else if (planNarrow.matches) planDrawerOpen = !planDrawerOpen;
     else planExpanded = !planExpanded;
     drawPlanLayout();
@@ -538,12 +545,13 @@
   $('workshop-sidechat-toggle').addEventListener('click', () => {
     const close = sidechatOpen && (planNarrow.matches ? planDrawerOpen : planExpanded);
     sidechatOpen = true;
+    prototypeOpen = false;
     if (planNarrow.matches) planDrawerOpen = !close; else planExpanded = !close;
     drawPlanLayout();
   });
   function closePlanDrawer() {
     if (!planDrawerOpen) return;
-    planDrawerOpen = false; drawPlanLayout(); $(sidechatOpen ? 'workshop-sidechat-toggle' : 'workshop-plan-toggle').focus();
+    planDrawerOpen = false; drawPlanLayout(); $(prototypeOpen ? 'workshop-prototype-toggle' : sidechatOpen ? 'workshop-sidechat-toggle' : 'workshop-plan-toggle').focus();
   }
   $('workshop-plan-backdrop').addEventListener('click', closePlanDrawer);
   $('workshop-plan-panel').addEventListener('keydown', event => {
@@ -1011,13 +1019,120 @@
     if (hash !== revision) throw new Error('文件摘要不匹配，请重新打开。');
     return blob;
   }
-  async function openArtifact(view, artifact, title) {
-    const blob = await window.hakoWorkshopConnection.artifact(view.computer, view.thread, artifact.id);
-    if (!current(view)) return;
-    const html = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; form-action \'none\'; base-uri \'none\'">' + await blob.text();
-    if (previewURL) URL.revokeObjectURL(previewURL);
-    previewURL = URL.createObjectURL(new Blob([html], {type:'text/html'}));
-    $('workshop-preview-title').textContent = title; $('workshop-preview-frame').src = previewURL; $('workshop-preview-dialog').showModal();
+  const prototypeCurrent = view => current(view) && !$('workshop-page').hidden;
+  function cancelPrototypeChoice() {
+    const pending = prototypeChoice;
+    prototypeChoice = null;
+    $('workshop-prototype-type-dialog').close();
+    pending?.resolve(null);
+  }
+  function choosePrototypeType(view, title) {
+    cancelPrototypeChoice();
+    $('workshop-prototype-type-name').textContent = title;
+    $('workshop-prototype-type-dialog').showModal();
+    return new Promise(resolve => { prototypeChoice = {view, resolve}; });
+  }
+  for (const type of ['mobile', 'desktop']) $('workshop-prototype-type-' + type).addEventListener('click', () => {
+    const pending = prototypeChoice; prototypeChoice = null;
+    $('workshop-prototype-type-dialog').close(); pending?.resolve(type);
+  });
+  $('workshop-prototype-type-cancel').addEventListener('click', cancelPrototypeChoice);
+  $('workshop-prototype-type-dialog').addEventListener('cancel', event => { event.preventDefault(); cancelPrototypeChoice(); });
+  $('workshop-prototype-type-dialog').addEventListener('close', () => { if (prototypeChoice) cancelPrototypeChoice(); });
+  function fitPrototype() {
+    const stage = $('workshop-prototype-stage'), width = stage.clientWidth, height = stage.clientHeight;
+    if (!width || !height || stage.hidden) return;
+    const scale = Math.max(0.1, Math.min(1, (width - 32) / 414, (height - 32) / 868));
+    $('workshop-prototype-fit').style.width = 414 * scale + 'px';
+    $('workshop-prototype-fit').style.height = 868 * scale + 'px';
+    $('workshop-prototype-phone').style.transform = `scale(${scale})`;
+  }
+  new ResizeObserver(fitPrototype).observe($('workshop-prototype-stage'));
+  function drawPrototype(view) {
+    if (prototypeChoice && view !== prototypeChoice.view) cancelPrototypeChoice();
+    const record = view?.prototype, frame = $('workshop-prototype-frame');
+    $('workshop-prototype-name').textContent = record?.title || '原型预览';
+    $('workshop-prototype-status').textContent = record?.status || (view ? '点击会话中的原型，在这里查看手机预览。' : '选择会话以查看原型。');
+    $('workshop-prototype-device').value = record?.type || '';
+    $('workshop-prototype-device').disabled = !record?.url;
+    $('workshop-prototype-refresh').disabled = !record || record.loading;
+    $('workshop-prototype-stage').hidden = !record?.url || record.type !== 'mobile';
+    $('workshop-prototype-desktop').hidden = !record?.desktopURL || record.type !== 'desktop';
+    if (record?.desktopURL) $('workshop-prototype-desktop-link').href = record.desktopURL;
+    else $('workshop-prototype-desktop-link').removeAttribute('href');
+    const url = record?.type === 'mobile' ? record.url : null;
+    if (frame.prototypeURL !== url) {
+      frame.prototypeURL = url;
+      if (url) frame.src = url; else frame.removeAttribute('src');
+    }
+    fitPrototype();
+  }
+  function revealPrototype() {
+    prototypeOpen = true; sidechatOpen = false;
+    if (planNarrow.matches) planDrawerOpen = true; else planExpanded = true;
+    drawPlanLayout();
+  }
+  $('workshop-prototype-toggle').addEventListener('click', () => {
+    const close = prototypeOpen && (planNarrow.matches ? planDrawerOpen : planExpanded);
+    prototypeOpen = true; sidechatOpen = false;
+    if (planNarrow.matches) planDrawerOpen = !close; else planExpanded = !close;
+    drawPrototype(selected); drawPlanLayout();
+  });
+  function openDesktopPrototype(record) {
+    window.open(record.desktopURL, '_blank', 'noopener,noreferrer');
+  }
+  $('workshop-prototype-device').addEventListener('change', () => {
+    const record = selected?.prototype, type = $('workshop-prototype-device').value;
+    if (!record?.url || !['mobile', 'desktop'].includes(type)) return;
+    record.type = type; record.status = type === 'mobile' ? 'iPhone 14 · 390 × 844' : '桌面原型 · 在独立标签页查看';
+    selected.prototypeChoices.set(record.artifact.id, type);
+    drawPrototype(selected);
+    if (type === 'desktop') openDesktopPrototype(record);
+  });
+  $('workshop-prototype-refresh').addEventListener('click', () => {
+    const record = selected?.prototype;
+    if (record) void openArtifact(selected, record.artifact, record.title, true);
+  });
+  function revokePrototype(record) {
+    if (record?.url) URL.revokeObjectURL(record.url);
+    if (record?.desktopURL) URL.revokeObjectURL(record.desktopURL);
+  }
+  async function openArtifact(view, artifact, title, refresh = false) {
+    if (!prototypeCurrent(view)) return;
+    const request = ++prototypeRequest;
+    cancelPrototypeChoice();
+    view.prototypeRecords ||= new Map(); view.prototypeChoices ||= new Map();
+    const cached = view.prototypeRecords.get(artifact.id);
+    if (cached && !refresh) {
+      view.prototype = cached; revealPrototype(); drawPrototype(view);
+      if (cached.type === 'desktop') openDesktopPrototype(cached);
+      return;
+    }
+    const record = {artifact, title, loading:true, status:'正在读取原型…'};
+    view.prototype = record; revealPrototype(); drawPrototype(view);
+    try {
+      const blob = await window.hakoWorkshopConnection.artifact(view.computer, view.thread, artifact.id), html = await blob.text();
+      if (!prototypeCurrent(view) || request !== prototypeRequest) return;
+      let type = view.prototypeChoices.get(artifact.id) || window.hakoWorkshopPrototype.device(html);
+      if (type === 'unknown') {
+        record.status = '请选择原型的显示方式。'; drawPrototype(view);
+        type = await choosePrototypeType(view, title);
+        if (type && prototypeCurrent(view) && request === prototypeRequest) view.prototypeChoices.set(artifact.id, type);
+      }
+      if (!prototypeCurrent(view) || request !== prototypeRequest) return;
+      if (!type) { record.status = '已取消打开原型。'; return; }
+      record.type = type;
+      record.url = URL.createObjectURL(new Blob([window.hakoWorkshopPrototype.isolatedHTML(html)], {type:'text/html'}));
+      record.desktopURL = URL.createObjectURL(new Blob([window.hakoWorkshopPrototype.desktopHTML(html, title)], {type:'text/html'}));
+      record.status = type === 'mobile' ? 'iPhone 14 · 390 × 844' : '桌面原型 · 在独立标签页查看';
+      revokePrototype(cached); view.prototypeRecords.set(artifact.id, record);
+      if (type === 'desktop') openDesktopPrototype(record);
+    } catch (failure) {
+      if (prototypeCurrent(view) && request === prototypeRequest) record.status = '无法打开原型：' + failure.message;
+    } finally {
+      record.loading = false;
+      if (prototypeCurrent(view) && request === prototypeRequest) drawPrototype(view);
+    }
   }
   function messageImage(view, entry, index) {
     const id = JSON.stringify([view.thread, entry.id, index]);
@@ -1420,17 +1535,23 @@
 
   window.hakoWorkshop = {
     async start() { if (enabled) return; enabled = true; epoch++; await refreshAll(); },
+    setVisible(visible) {
+      if (!visible) { prototypeRequest++; cancelPrototypeChoice(); }
+      else drawPrototype(selected);
+    },
     reset() {
       enabled = false; epoch++; catalogVersion++; approvalSignature = ''; stopStream();
       window.hakoWorkshopConnection.close();
       window.hakoWorkshopCommands?.reset();
-      resetSidechats(); sidechatOpen = false;
+      resetSidechats(); sidechatOpen = false; prototypeOpen = false; prototypeRequest++; cancelPrototypeChoice();
       imageObserver.disconnect(); imageQueue.length = 0;
       for (const view of conversations.values()) {
+        for (const record of view.prototypeRecords?.values() || []) revokePrototype(record);
         for (const file of view.attachments) URL.revokeObjectURL(file.url);
         for (const image of view.images.values()) if (image.url) URL.revokeObjectURL(image.url);
       }
       conversations.clear(); localCatalog.clear(); collapsed.clear(); selected = null; computer = ''; computers = []; applications = []; sessions = []; models = []; catalogCursor = null;
+      drawPrototype(null);
       if (previewURL) URL.revokeObjectURL(previewURL); previewURL = null;
       $('workshop-preview-dialog').close(); $('workshop-preview-frame').removeAttribute('src');
       $('workshop-connection-editor').close(); $('workshop-connection-dialog').close(); $('workshop-settings-dialog').close(); $('workshop-worktree-dialog').close();

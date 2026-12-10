@@ -17,7 +17,8 @@ import Foundation
     private var scope = ""
     private var generation = UUID()
     private var loaded = false
-    private var diskLoad: Task<[String: ReferenceSnapshot], Error>?
+    private var diskLoad: Task<ReferenceCacheContents, Error>?
+    private var statusEntries: [String: ReferenceStatusEntry] = [:]
     private var busyScope = false
     private var lastBreadthDay: String?
     private var accountChanges: AnyCancellable?
@@ -31,6 +32,10 @@ import Foundation
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("investment-reference", isDirectory: true).appendingPathComponent(scope + ".json")
     }
+    private var statusCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("investment-reference", isDirectory: true).appendingPathComponent(scope + "-status.json")
+    }
     var isLoading: Bool { !loading.isEmpty }
     var scopeKey: String { (AuthenticatedServerService.shared.serverURL + "\n" + AuthenticatedServerService.shared.username).consoleDigest }
 
@@ -41,6 +46,7 @@ import Foundation
             scope = scopeKey; generation = UUID(); loaded = false
             diskLoad?.cancel(); diskLoad = nil; cacheVersion += 1; storageError = nil
             snapshots = [:]; errors = [:]; loading = []; watch = []; lastBreadthDay = nil
+            statusEntries = [:]
             indexReturns = [:]; indexReturnVersions = [:]
             if let data = UserDefaults.standard.data(forKey: watchKey) {
                 do { watch = try JSONDecoder().decode([ReferenceWatch].self, from: data) }
@@ -49,17 +55,20 @@ import Foundation
             busyScope = false
         }
         if !loaded {
-            let current = generation, url = cacheURL
+            let current = generation, url = cacheURL, statusURL = statusCacheURL
             if diskLoad == nil {
                 let disk = self.disk
-                diskLoad = Task { try await disk.load(url) }
+                diskLoad = Task { try await disk.loadContents(historyURL: url, statusURL: statusURL) }
             }
             guard let task = diskLoad else { return }
             do {
                 let cached = try await task.value
                 guard current == generation else { return }
                 if !loaded {
-                    snapshots.merge(cached) { current, _ in current }; cacheVersion += 1
+                    statusEntries = cached.statuses
+                    snapshots.merge(cached.history.merging(cached.statuses.mapValues(\.snapshot)) { history, _ in history }) { current, _ in current }
+                    if cached.statusReadFailed { storageError = "短期状态缓存读取失败，将重新获取；历史缓存已保留。" }
+                    cacheVersion += 1
                 }
                 loaded = true; diskLoad = nil
             } catch {
@@ -89,8 +98,7 @@ import Foundation
             }
         }
         guard current == generation else { return }
-        diskRevision += 1
-        do { try await disk.save(snapshots, to: cacheURL, revision: diskRevision) }
+        do { try await persistCaches() }
         catch { storageError = "行情已更新，但缓存写入失败。" }
         await prepareIndexReturns(ReferenceIndex.china + ReferenceIndex.usa)
     }
@@ -118,14 +126,18 @@ import Foundation
             if let incremental = query.incremental {
                 let incoming = value
                 value = try await Task.detached(priority: .utility) { try incremental.merge(incoming, cached: previous, query: actual) }.value
-            } else if query.kind != .search { value = value.keepingLatest(from: previous, for: query) }
+            } else {
+                let incoming = value
+                value = await Task.detached(priority: .utility) { incoming.currentStatus(for: query) }.value
+                if query.kind != .search { value = value.keepingLatest(from: previous, for: query) }
+            }
             guard current == generation, scope == scopeKey, keyName.map({ (try? HakoTokens.read($0)) == key }) ?? true else { return }
             // An empty response must not replace a previously useful quote.
             guard !value.rows.isEmpty else { throw ReferenceFailure.empty(query.title) }
             snapshots[query.id] = value; errors[query.id] = nil
+            if query.incremental == nil { statusEntries[query.id] = .init(value, request: query) }
             cacheVersion += 1
-            diskRevision += 1
-            do { try await disk.save(snapshots, to: cacheURL, revision: diskRevision) }
+            do { try await persistCaches(writeHistory: query.incremental != nil) }
             catch { if current == generation { storageError = "行情已更新，但缓存写入失败。" } }
         } catch {
             guard current == generation, !HTTPTransport.isTaskCancellation(error) else { return }
@@ -201,10 +213,10 @@ import Foundation
             let down = Double(changes.filter { $0 < 0 }.count)
             let summary: ReferenceRow = ["trade_date": .text(day), "up": .number(up), "flat": .number(flat), "down": .number(down), "count": .number(Double(changes.count))]
             snapshots[id] = ReferenceSnapshot(rows: [summary], fetchedAt: .now, source: "Tushare Pro", dateField: "trade_date")
+            statusEntries[id] = .init(snapshots[id]!, request: ReferenceCatalog.table(id, "A 股涨跌分布", "daily", fields: "trade_date,up,flat,down,count"))
             cacheVersion += 1
             lastBreadthDay = day; errors[id] = nil
-            diskRevision += 1
-            try await disk.save(snapshots, to: cacheURL, revision: diskRevision)
+            try await persistCaches(writeHistory: false)
         } catch {
             if current == generation, !HTTPTransport.isTaskCancellation(error) { errors[id] = error.localizedDescription }
         }
@@ -228,7 +240,7 @@ import Foundation
             requests += item.fundamentals.filter { $0.id.hasSuffix("-dividend") }
             for period in periods {
                 requests.append(ReferenceCatalog.table(item.quoteID + "-disclosure-" + period, item.name + "财报日期", "disclosure_date",
-                    fields: "ts_code,ann_date,end_date,pre_date,actual_date", params: ["ts_code": item.symbol, "end_date": period], date: "end_date"))
+                    fields: "ts_code,ann_date,end_date,pre_date,actual_date", params: ["ts_code": item.symbol, "end_date": period], date: "end_date", statusPolicy: .collection))
             }
         }
         await refresh(requests, force: force)
@@ -240,10 +252,10 @@ import Foundation
         let request: ReferenceRequest
         if market == "A" {
             request = ReferenceCatalog.table("stock-catalog", "A 股目录", "stock_basic", fields: "ts_code,name,exchange,market",
-                params: ["list_status": "L", "limit": "10000"], date: "ts_code", lifetime: 86400)
+                params: ["list_status": "L", "limit": "10000"], date: "ts_code", lifetime: 86400, statusPolicy: .collection)
         } else {
             request = .init(id: "search-" + trimmed, title: "美股目录搜索", vendor: .twelve, endpoint: "symbol_search",
-                params: ["symbol": trimmed, "outputsize": "50"], dateField: "symbol", kind: .search, lifetime: 300)
+                params: ["symbol": trimmed, "outputsize": "50"], dateField: "symbol", kind: .search, lifetime: 300, statusPolicy: .collection)
         }
         await refresh([request])
         try Task.checkCancellation()
@@ -280,22 +292,39 @@ import Foundation
         watch = items
     }
 
+    private func persistCaches(writeHistory: Bool = true) async throws {
+        diskRevision += 1
+        let revision = diskRevision, historyURL = cacheURL, statusURL = statusCacheURL
+        let statuses = statusEntries
+        if writeHistory {
+            let history = snapshots.filter { ReferenceCacheIdentity.isHistory($0.key) }
+            try await disk.save(history, to: historyURL, revision: revision)
+        }
+        try await disk.saveStatuses(statuses, to: statusURL, revision: revision)
+    }
+
+    func cacheExpiry(_ id: String) -> Date? { statusEntries[id]?.expiresAt }
+
     func deleteCache(_ ids: Set<String>) async {
         guard !managingCache else { return }
         managingCache = true
         generation = UUID(); loading = []
-        let current = generation, url = cacheURL
+        let current = generation, url = cacheURL, statusURL = statusCacheURL
         let remaining = snapshots.filter { !ids.contains($0.key) }
+        let remainingStatuses = statusEntries.filter { !ids.contains($0.key) }
         defer { managingCache = false }
         do {
             diskRevision += 1
-            try await disk.save(remaining, to: url, revision: diskRevision)
+            let revision = diskRevision
+            try await disk.save(remaining.filter { ReferenceCacheIdentity.isHistory($0.key) }, to: url, revision: revision)
+            try await disk.saveStatuses(remainingStatuses, to: statusURL, revision: revision)
             guard current == generation, scope == scopeKey else { return }
             snapshots = remaining; errors = errors.filter { !ids.contains($0.key) }
+            statusEntries = remainingStatuses
             indexReturns = [:]; indexReturnVersions = [:]; lastBreadthDay = nil
             cacheVersion += 1; storageError = nil
             await prepareIndexReturns(ReferenceIndex.china + ReferenceIndex.usa)
-        } catch { storageError = "缓存清理失败，原数据仍保留。" }
+        } catch { storageError = "缓存清理未完成，请重试。" }
     }
 
     func cacheTitle(_ id: String) -> String {
@@ -319,7 +348,7 @@ import Foundation
             raw = ReferenceFormatting.day(Date(timeIntervalSince1970: stamp), format: "yyyy-MM-dd HH:mm") + " 北京时间"
         } else { raw = ReferenceFormatting.date(data.dataDate) + (timeZone.map { " · " + $0 } ?? "") }
         let age = Date.now.timeIntervalSince(data.fetchedAt)
-        let isHistory = id.hasPrefix("history-") || id.hasSuffix("-history")
+        let isHistory = ReferenceCacheIdentity.isHistory(id)
         return (showsSource ? data.source + " · " : "") + raw + (errors[id] != nil ? " · 更新失败，显示缓存" : !isHistory && age > 86400 ? " · 缓存超过1天" : "")
     }
 }

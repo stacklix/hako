@@ -115,10 +115,6 @@ struct InvestmentBalanceView: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
-            if let date = snapshot.investmentDay {
-                Text("投资估值截至 " + InvestmentText.date(date) + " · 已确认日终快照")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             HStack(alignment: .top, spacing: 12) {
                 metric("净资产", snapshot.net)
                 metric("总负债", snapshot.liabilities)

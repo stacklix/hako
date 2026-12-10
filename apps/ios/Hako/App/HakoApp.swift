@@ -33,6 +33,7 @@ import SwiftUI
                     }
                     if phase == .active { FRPService.shared.enteredForeground() }
                     if phase == .active {
+                        Task { await HakoApplications.enteredForeground() }
                         Task {
                             let cloud = HakoCloudSettings.shared
                             HakoApplications.registerBackupScopes(in: cloud)

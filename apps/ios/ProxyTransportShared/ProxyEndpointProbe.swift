@@ -6,13 +6,17 @@ import Security
 // Shadowsocks has no server greeting: AEAD is verified on each received frame.
 final class ProxyEndpointProbe {
     private let endpoint: ProxyEndpoint
+    private let addressType: ProxyAddressType
     private let queue: DispatchQueue
+    private let requiredInterface: NWInterface?
     private var connection: NWConnection?
     private var reply: ((Result<String, Error>) -> Void)?
     private var timeout: DispatchWorkItem?
     private var waitingError: NWError?
     private var resolved = ""
-    init(endpoint: ProxyEndpoint, queue: DispatchQueue) { self.endpoint = endpoint; self.queue = queue }
+    init(endpoint: ProxyEndpoint, addressType: ProxyAddressType, queue: DispatchQueue, requiredInterface: NWInterface? = nil) {
+        self.endpoint = endpoint; self.addressType = addressType; self.queue = queue; self.requiredInterface = requiredInterface
+    }
     func cancel() { finish(.failure(ProxyFailure("连接已取消。"))) }
     func start(_ completion: @escaping (Result<String, Error>) -> Void) {
         reply = completion
@@ -28,12 +32,12 @@ final class ProxyEndpointProbe {
             sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, endpoint.tlsServerName)
             parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         } else { parameters = .tcp }
+        parameters.requiredInterface = requiredInterface
         guard let number = UInt16(endpoint.connectionPort), let port = NWEndpoint.Port(rawValue: number) else {
             finish(.failure(ProxyFailure("代理端口无效。"))); return
         }
-        // Connect by name so Network.framework can resolve on the selected path
-        // and try the available IPv4/IPv6 addresses, rather than pinning the first
-        // result of a separate BSD resolver call before connection establishment.
+        // Keep system DNS and address racing, restricted to the user's family.
+        (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = addressType == .ipv6 ? .v6 : .v4
         let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: parameters)
         self.connection = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -69,11 +73,13 @@ final class ProxyEndpointProbe {
     }
     private func send(_ bytes: Data, then: @escaping () -> Void) {
         connection?.send(content: bytes, completion: .contentProcessed { error in
+            guard self.reply != nil else { return }
             if error != nil { self.finish(.failure(ProxyFailure("SOCKS5 握手发送失败。"))) } else { then() }
         })
     }
     private func read(_ count: Int, collected: Data = Data(), then: @escaping (Data) -> Void) {
         connection?.receive(minimumIncompleteLength: 1, maximumLength: count - collected.count) { data, _, complete, error in
+            guard self.reply != nil else { return }
             let value = collected + (data ?? Data())
             if value.count == count { then(value) }
             else if complete || error != nil { self.finish(.failure(ProxyFailure("SOCKS5 服务器提前关闭了握手连接。"))) }

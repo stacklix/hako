@@ -142,6 +142,7 @@ function showPage() {
   document.body.classList.toggle('is-terminal-management', terminal);
   window.hakoTerminal?.setVisible(terminal);
   $('workshop-page').hidden = currentPage !== 'workshop';
+  window.hakoWorkshop?.setVisible(currentPage === 'workshop');
   $('applications-page').hidden = currentPage !== 'applications';
   $('system-page').hidden = currentPage !== 'system';
   document.body.classList.toggle('is-data-management', currentPage === 'system');

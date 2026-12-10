@@ -419,8 +419,8 @@ import Foundation
         outbox.failed("first", message: "Reply lost", submitted: true); outbox.finish("first")
         precondition(outbox.states["first"]?.awaitingRetry == false,
             "A lost acknowledgement must never enter automatic retries")
-        precondition(outbox.states["first"]?.manualRetryReason == "Reply lost",
-            "A lost acknowledgement must expose an explicit retry using its durable request identity")
+        precondition(outbox.states["first"]?.manualRetryReason == nil,
+            "A lost acknowledgement must not be presented as a confirmed sending failure")
         precondition(!outbox.holdsOperation("first") && outbox.nextQueued(["first", "second"]) == nil)
         outbox.acknowledge("first"); outbox.progress(0.8, id: "first")
         precondition(outbox.states["first"] == nil && outbox.nextQueued(["second"]) == "second",
@@ -428,8 +428,17 @@ import Foundation
         outbox.restore("second")
         precondition(outbox.nextQueued(["second"]) == nil && outbox.states["second"]?.awaitingRetry == false,
             "Reopening must preserve uncertain requests without automatically resending them")
-        precondition(outbox.states["second"]?.manualRetryReason != nil,
-            "Reopening an uncertain send must preserve its manual retry entry point")
+        precondition(outbox.states["second"]?.manualRetryReason == nil,
+            "Restoring an uncertain receipt must not flash a retry button on entry")
+        precondition(!outbox.holdsOperation("second"),
+            "Restored receipts must allow reconciliation while preventing automatic resends")
+        outbox.restore("acknowledged"); outbox.acknowledge("acknowledged")
+        precondition(outbox.states["acknowledged"] == nil,
+            "A server acknowledgement must remove the restored receipt without ever offering retry")
+        outbox.failed("second", message: "Upload failed", submitted: false)
+        precondition(outbox.states["second"]?.manualRetryReason == "Upload failed" &&
+            outbox.states["second"]?.awaitingRetry == true,
+            "A confirmed sending failure must still expose manual retry with its actual reason")
         for state in [WorkshopDeliveryState.waiting, .uploading(0.5), .sending] {
             precondition(state.manualRetryReason == nil, "An in-flight send must not offer another retry")
         }

@@ -1,5 +1,11 @@
 // Isolated composition test doubles; production module entry files remain real.
 import SwiftUI
+
+@MainActor final class GlobalProxyStore {
+    static let shared = GlobalProxyStore()
+    private(set) var foregroundRefreshes = 0
+    func synchronizeLiveActivity() async { foregroundRefreshes += 1 }
+}
 import Foundation
 
 struct GlobalProxyView: View { var body: some View { EmptyView() } }

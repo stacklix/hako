@@ -46,12 +46,16 @@ struct ProxyTrafficLedger: Codable {
     var updated = Date()
     var connected = false
     var scope: ProxyScope?
+    var clientID: UUID?
+    var attempt: Int?
+    var attemptCount: Int?
+    var activityState: ProxyActivityState?
     var address = ""
     var error: String?
 
     mutating func beginSession(at date: Date = Date()) {
         sessionID = UUID(); session = ProxyTrafficTotal(); samples = []; updated = date
-        connected = false; scope = nil; address = ""; error = nil
+        connected = false; scope = nil; clientID = nil; attempt = nil; attemptCount = nil; activityState = nil; address = ""; error = nil
     }
 
     // Split elapsed time and bytes at hour/day boundaries. Reconnecting does not reset the session.

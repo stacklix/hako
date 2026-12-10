@@ -60,4 +60,18 @@ class ProxyProfileTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 module.validate_share_profile(self.app, candidate, self.now)
 
+    def test_widget_signing_requires_matching_identity_devices_and_certificate(self):
+        widget = self.profile("me.stackli.hako.Widgets")
+        widget["Entitlements"] = {"application-identifier": "TEAM.me.stackli.hako.Widgets"}
+        module.validate_widget_profile(self.app, widget, self.now)
+        for field, value in (("TeamIdentifier", ["OTHER"]), ("ExpirationDate", self.now),
+                             ("ProvisionedDevices", []), ("DeveloperCertificates", [b"other"])):
+            candidate = copy.deepcopy(widget); candidate[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                module.validate_widget_profile(self.app, candidate, self.now)
+        for key, value in (("application-identifier", "TEAM.me.stackli.hako"), ("get-task-allow", True)):
+            candidate = copy.deepcopy(widget); candidate["Entitlements"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                module.validate_widget_profile(self.app, candidate, self.now)
+
 if __name__ == "__main__": unittest.main()

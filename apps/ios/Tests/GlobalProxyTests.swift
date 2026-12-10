@@ -2,6 +2,89 @@ import Foundation
 
 @main struct GlobalProxyTests {
     static func main() throws {
+        func rejectsCheck(_ action: () throws -> Void) {
+            do { try action(); preconditionFailure("Invalid connectivity configuration/response accepted") } catch { }
+        }
+        let checkAddress = ProxyConnectivityAddress(address: "  https://check.example/health?mode=proxy  ")
+        let checked = try checkAddress.validated(), destination = try checked.destination()
+        precondition(checked.id == checkAddress.id && checked.address == "https://check.example/health?mode=proxy")
+        let checks = ProxyConnectivityConfiguration(addresses: [checked, .init(address: "https://[2001:db8::1]:9443/check")])
+        let savedChecks = try JSONDecoder().decode(ProxyConnectivityConfiguration.self, from: JSONEncoder().encode(checks)).validated()
+        precondition(savedChecks == checks)
+        for address in ["", "http://check.example/", "ftp://check.example/", "https:///", "https://user:password@check.example/",
+                        "https://check.example/#section", "https://check.example:0/", "https://check.example:65536/", "https://check.example/a b"] {
+            rejectsCheck { _ = try ProxyConnectivityAddress(address: address).destination() }
+        }
+        rejectsCheck { _ = try ProxyConnectivityConfiguration(addresses: [checked, checked]).validated() }
+        rejectsCheck { _ = try ProxyConnectivityConfiguration(addresses: [checked, .init(address: checked.address)]).validated() }
+        rejectsCheck { _ = try ProxyConnectivityConfiguration(addresses: (0..<33).map { .init(address: "https://check.example/\($0)") }).validated() }
+        for status in [200, 204, 299, 301, 302, 307, 308, 401, 403, 404, 429, 500, 503] {
+            let receivedStatus = try ProxyConnectivityAddress.validateResponse(status: status, url: destination, destination: destination)
+            precondition(receivedStatus == status, "Any valid HTTPS response proves connectivity; preserve its status for display")
+        }
+        let rootURL = URL(string: "https://check.example")!
+        try ProxyConnectivityAddress.validateResponse(status: 204, url: URL(string: "https://check.example/"), destination: rootURL)
+        try ProxyConnectivityAddress.validateResponse(status: 200, url: URL(string: "https://CHECK.example:443/"), destination: rootURL)
+        rejectsCheck { try ProxyConnectivityAddress.validateResponse(status: 200, url: URL(string: "https://check.example/other"), destination: rootURL) }
+        let testID = UUID(), clientID = UUID()
+        let request = ProxyConnectivityRequest(action: .test, id: testID, clientID: clientID, address: rootURL.absoluteString)
+        let decodedRequest = try JSONDecoder().decode(ProxyConnectivityRequest.self, from: JSONEncoder().encode(request))
+        precondition(decodedRequest.action == .test && decodedRequest.id == testID && decodedRequest.clientID == clientID)
+        let cancel = ProxyConnectivityRequest(action: .cancel, id: testID)
+        precondition(cancel.clientID == nil && cancel.address == nil)
+        let reply = try JSONDecoder().decode(ProxyConnectivityReply.self, from: JSONEncoder().encode(ProxyConnectivityReply(status: 204)))
+        precondition(reply.status == 204 && reply.error == nil)
+        // A response still has to belong to the requested HTTPS destination.
+        rejectsCheck { try ProxyConnectivityAddress.validateResponse(status: 200, url: URL(string: "http://check.example/"), destination: destination) }
+        rejectsCheck { try ProxyConnectivityAddress.validateResponse(status: 200, url: URL(string: "https://other.example/"), destination: destination) }
+        rejectsCheck { try ProxyConnectivityAddress.validateResponse(status: 200, url: nil, destination: destination) }
+        // Manual verification's relay must never take the direct bypass path.
+        let checkPolicy = ProxyBypassPolicy(configuration: .init(), proxyHosts: [], localNetwork: false)
+        precondition(!checkPolicy.isDirect("check.example") && !checkPolicy.isDirect("192.168.0.1"))
+        let connectedCard = ProxyActivityState(phase: .connected, client: "test", address: "", scope: "内网", protocolName: "SOCKS5")
+        precondition(connectedCard.title(stale: false) == "已连接")
+        precondition(connectedCard.title(stale: true) == "状态待确认")
+        var closingCard = connectedCard; closingCard.phase = .stopping
+        precondition(!closingCard.canStop)
+        closingCard.phase = .stopUnconfirmed
+        precondition(closingCard.canStop && closingCard.title(stale: false) == "关闭未确认")
+        let decodedCard = try JSONDecoder().decode(ProxyActivityState.self, from: JSONEncoder().encode(connectedCard))
+        precondition(decodedCard == connectedCard)
+        // Profile reloads can still report the previous disconnected state.
+        // Only the system acknowledgement of the submitted request ends handoff.
+        var handoff = ProxyConnectionHandoff()
+        precondition(!handoff.isPreparing(systemActive: false, confirmedConnected: false))
+        let firstRequest = UUID(), secondRequest = UUID()
+        let submittedAt = Date(timeIntervalSince1970: 100)
+        handoff.begin(firstRequest)
+        precondition(handoff.isPreparing(systemActive: false, confirmedConnected: false))
+        handoff.observe(connected: false, disconnecting: false)
+        handoff.observe(connected: true, disconnecting: false)
+        precondition(handoff.pending, "Preference loading is not acknowledgement of this start")
+        precondition(!handoff.expire(firstRequest, at: submittedAt.addingTimeInterval(1000)), "A system permission dialog has no start-confirmation deadline")
+        handoff.submitted(firstRequest, at: submittedAt)
+        handoff.observe(connected: false, disconnecting: false)
+        precondition(handoff.pending, "A delayed disconnected notification must not flash the idle UI")
+        precondition(!handoff.expire(firstRequest, at: submittedAt.addingTimeInterval(9)))
+        precondition(!handoff.expire(firstRequest, systemActive: true, at: submittedAt.addingTimeInterval(100)), "A real connecting VPN is allowed to finish its probes")
+        handoff.observe(connected: true, disconnecting: false)
+        precondition(!handoff.pending && !handoff.expire(firstRequest, at: submittedAt.addingTimeInterval(10)))
+        precondition(handoff.isPreparing(systemActive: true, confirmedConnected: false),
+                     "System connection acknowledgement must retain preparation copy until live statistics confirm this session")
+        precondition(!handoff.isPreparing(systemActive: true, confirmedConnected: true),
+                     "Confirmed forwarding must switch directly from preparation copy to connection duration")
+        precondition(!handoff.isPreparing(systemActive: false, confirmedConnected: false),
+                     "A genuine disconnected or failed session must still show idle copy")
+        handoff.begin(secondRequest); handoff.submitted(secondRequest, at: submittedAt)
+        handoff.finish(firstRequest)
+        precondition(handoff.pending && !handoff.expire(firstRequest, at: submittedAt.addingTimeInterval(11)), "Old replies cannot end a newer handoff")
+        precondition(handoff.expire(secondRequest, at: submittedAt.addingTimeInterval(10)) && !handoff.pending,
+                     "An unacknowledged start must expire instead of spinning forever")
+        handoff.begin(firstRequest); handoff.finish(firstRequest)
+        precondition(!handoff.pending)
+        handoff.begin(firstRequest); handoff.submitted(firstRequest, at: submittedAt)
+        handoff.observe(connected: false, disconnecting: true)
+        precondition(!handoff.pending, "A real disconnect must remain visible")
         // An unavailable initial path must wait for readiness instead of ending
         // the tunnel. Duplicate updates keep one deadline, and readiness/stop
         // cancels it even if a stale deadline callback has already been queued.
@@ -72,45 +155,21 @@ import Foundation
         precondition(bypassRoundTrip == custom)
         var config = ProxyConfiguration()
         config.trustedSSIDs = ["Home", "é"]
-        precondition(config.scope(ssid: "Home", wifi: true) == .local)
-        precondition(config.scope(ssid: "Home", wifi: false) == .publicServer)
-        precondition(config.scope(ssid: nil, wifi: true) == .publicServer)
-        precondition(config.scope(ssid: "Guest", wifi: true) == .publicServer)
-        config.mode = .local
-        precondition(config.scope(ssid: nil, wifi: false) == .local)
-        precondition(!config.isTrustedNetwork(ssid: nil, wifi: false))
-        config.mode = .publicServer
-        precondition(config.scope(ssid: "Home", wifi: true) == .publicServer)
         precondition(config.isTrustedNetwork(ssid: "Home", wifi: true))
-        var endpoint = ProxyEndpoint(host: "  mihomo.example.com ", port: "7890", authentication: true, username: "u\nname", password: "pass\nword: 'value'")
-        let validated = try endpoint.validated()
-        precondition(validated.host == "mihomo.example.com")
-        config.mode = .automatic
-        precondition(config.scope(ssid: "e\u{301}", wifi: true) == .publicServer)
-        // The host has identified Home but the extension's first SSID lookup is
-        // nil. Starting the tunnel must use the same local endpoint as the UI.
+        for ssid: String? in [nil, "", "Guest", "e\u{301}"] { precondition(!config.isTrustedNetwork(ssid: ssid, wifi: true)) }
+        precondition(!config.isTrustedNetwork(ssid: "Home", wifi: false))
         let observationTime = Date(timeIntervalSince1970: 1_800_000_000)
         let hostContext = ProxyTunnelStartContext(trustedWiFi: true, observedAt: observationTime)
         let startContext = ProxyTunnelStartContext(options: hostContext.options)!
-        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime) == .local)
-        precondition(config.scope(ssid: "", wifi: true, startContext: startContext, at: observationTime) == .local)
-        precondition(config.scope(ssid: "Home", wifi: true, startContext: startContext, at: observationTime) == .local)
-        // A real network change overrides the startup observation, even if it
-        // is still fresh; expired observations cannot survive a delayed start.
-        precondition(config.scope(ssid: "Guest", wifi: true, startContext: startContext, at: observationTime) == .publicServer)
-        precondition(config.scope(ssid: nil, wifi: false, startContext: startContext, at: observationTime) == .publicServer)
-        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime.addingTimeInterval(31)) == .publicServer)
-        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime.addingTimeInterval(-1)) == .publicServer)
-        let untrustedContext = ProxyTunnelStartContext(trustedWiFi: false, observedAt: observationTime)
-        precondition(config.scope(ssid: nil, wifi: true, startContext: untrustedContext, at: observationTime) == .publicServer)
-        precondition(config.scope(ssid: "Home", wifi: true, startContext: untrustedContext, at: observationTime) == .local)
-        precondition(ProxyTunnelStartContext(options: nil) == nil)
-        precondition(ProxyTunnelStartContext(options: [:]) == nil)
-        config.mode = .publicServer
-        precondition(config.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime) == .publicServer)
-        config.mode = .local
-        precondition(config.scope(ssid: nil, wifi: false, startContext: untrustedContext, at: observationTime) == .local)
-        config.mode = .automatic
+        precondition(config.isTrustedNetwork(ssid: nil, wifi: true, startContext: startContext, at: observationTime))
+        precondition(!config.isTrustedNetwork(ssid: "Guest", wifi: true, startContext: startContext, at: observationTime))
+        precondition(!config.isTrustedNetwork(ssid: nil, wifi: false, startContext: startContext, at: observationTime))
+        precondition(!config.isTrustedNetwork(ssid: nil, wifi: true, startContext: startContext, at: observationTime.addingTimeInterval(31)))
+        precondition(!config.isTrustedNetwork(ssid: nil, wifi: true, startContext: startContext, at: observationTime.addingTimeInterval(-1)))
+        precondition(ProxyTunnelStartContext(options: nil) == nil && ProxyTunnelStartContext(options: [:]) == nil)
+        var endpoint = ProxyEndpoint(host: "  mihomo.example.com ", port: "7890", authentication: true, username: "u\nname", password: "pass\nword: 'value'")
+        let validated = try endpoint.validated()
+        precondition(validated.host == "mihomo.example.com")
         let yaml = try endpoint.tunnelConfiguration(resolvedHost: "203.0.113.2")
         precondition(yaml.contains("udp: 'udp'") && !yaml.contains("udp-address"))
         precondition(yaml.contains(ProxyDNSConfiguration.tunnelConfiguration))
@@ -129,79 +188,83 @@ import Foundation
         do { _ = try endpoint.validated(); preconditionFailure("Accepted oversized SOCKS5 password") } catch { }
         endpoint.password = "p"; precondition(endpoint.address == "[2001:db8::2]:7890")
 
-        // An unconfigured public endpoint must explain the automatic selection,
-        // while trusted Wi-Fi and manual local mode use the saved local endpoint.
-        var localOnly = ProxyConfiguration()
         let localClient = ProxyClient(scope: .local, name: "家中", endpoint: ProxyEndpoint(host: "192.168.0.2", port: "7890"))
-        try localOnly.add(localClient)
-        localOnly.trustedSSIDs = ["Home"]
-        func failureMessage(_ configuration: ProxyConfiguration, scope: ProxyScope) -> String {
-            do { _ = try configuration.validatedEndpoint(for: scope); preconditionFailure("Accepted missing or invalid endpoint") }
-            catch { return error.localizedDescription }
-        }
-        for ssid: String? in [nil, "Guest"] {
-            let scope = localOnly.scope(ssid: ssid, wifi: true)
-            precondition(scope == .publicServer)
-            let message = failureMessage(localOnly, scope: scope)
-            precondition(message.contains("未识别到可信 Wi-Fi") && message.contains("添加并选择公网客户端"))
-            precondition(message.contains("连接方式改为「内网」"))
-        }
-        let trustedScope = localOnly.scope(ssid: "Home", wifi: true)
-        let trustedEndpoint = try localOnly.validatedEndpoint(for: trustedScope)
-        precondition(trustedEndpoint == localClient.endpoint)
-        let startupScope = localOnly.scope(ssid: nil, wifi: true, startContext: startContext, at: observationTime)
-        let startupEndpoint = try localOnly.validatedEndpoint(for: startupScope)
-        precondition(startupEndpoint == localClient.endpoint)
-        localOnly.mode = .local
-        let manualScope = localOnly.scope(ssid: nil, wifi: false)
-        let manualEndpoint = try localOnly.validatedEndpoint(for: manualScope)
-        precondition(manualEndpoint == localClient.endpoint)
-        // Corrupted persisted endpoint data must fail before a tunnel starts.
-        var malformed = try JSONSerialization.jsonObject(with: JSONEncoder().encode(localOnly)) as! [String: Any]
-        var malformedClients = malformed["clients"] as! [[String: Any]]
-        var malformedEndpoint = malformedClients[0]["endpoint"] as! [String: Any]
-        malformedEndpoint["port"] = "0"; malformedClients[0]["endpoint"] = malformedEndpoint; malformed["clients"] = malformedClients
-        let invalid = try JSONDecoder().decode(ProxyConfiguration.self, from: JSONSerialization.data(withJSONObject: malformed))
-        precondition(failureMessage(invalid, scope: .local).hasPrefix("内网代理配置无效："))
-        localOnly.remove(localClient.id)
-        precondition(failureMessage(localOnly, scope: .local).contains("添加并选择内网客户端"))
-        localOnly.mode = .publicServer
-        let publicMessage = failureMessage(localOnly, scope: .publicServer)
-        precondition(publicMessage.contains("当前使用公网入口") && !publicMessage.contains("自动模式"))
-
-        var multi = ProxyConfiguration()
-        try multi.add(localClient)
         var trojan = ProxyEndpoint(host: "proxy.example.com", protocolKind: .trojan)
-        trojan.connectionPort = "443"
-        trojan.trojan.password = "trojan-secret"
-        let publicClient = ProxyClient(scope: .publicServer, name: "香港", endpoint: trojan)
-        let alternate = ProxyClient(scope: .publicServer, name: "备用", endpoint: trojan)
-        try multi.add(publicClient); try multi.add(alternate)
-        precondition(multi.clients(in: .local).count == 1 && multi.clients(in: .publicServer).count == 2)
-        precondition(multi.selectedClient(in: .publicServer)?.id == publicClient.id)
-        try multi.select(alternate.id, in: .publicServer)
-        precondition(multi.selectedClient(in: .local)?.id == localClient.id)
-        do { try multi.select(localClient.id, in: .publicServer); preconditionFailure("Cross-scope selection accepted") } catch { }
+        trojan.connectionPort = "443"; trojan.trojan.password = "trojan-secret"
+        let publicClient = ProxyClient(scope: .publicServer, name: "公网 v6", endpoint: trojan, addressType: .ipv6)
+        let alternate = ProxyClient(scope: .publicServer, name: "公网 v4", endpoint: trojan)
+        let localV6 = ProxyClient(scope: .local, name: "内网 v6", endpoint: ProxyEndpoint(host: "fd00::2", port: "7890"), addressType: .ipv6)
+        let anotherV6 = ProxyClient(scope: .publicServer, name: "备用 v6", endpoint: trojan, addressType: .ipv6)
+        var multi = ProxyConfiguration()
+        do { _ = try multi.connectionCandidates(); preconditionFailure("Empty list accepted") } catch { }
+        for client in [alternate, publicClient, localClient, localV6, anotherV6] { try multi.add(client) }
+        precondition(multi.selectedID == nil, "Adding clients must not silently designate one")
+        precondition((try! multi.connectionCandidates()).map(\.id) == [localV6, localClient, publicClient, anotherV6, alternate].map(\.id))
+        multi.mode = .ordered
+        precondition((try! multi.connectionCandidates()).map(\.id) == [alternate, publicClient, localClient, localV6, anotherV6].map(\.id))
+        let reversed = multi.clients.reversed().map(\.id)
+        try multi.reorder(reversed)
+        precondition((try! multi.connectionCandidates()).map(\.id) == reversed)
+        multi.mode = .specified
+        do { _ = try multi.connectionCandidates(); preconditionFailure("Specified mode needs an explicit selection") } catch { }
+        try multi.select(publicClient.id)
+        precondition((try! multi.connectionCandidates()).map(\.id) == [publicClient.id])
         let unchanged = multi
+        do { try multi.reorder([localClient.id]); preconditionFailure("Invalid reorder accepted") } catch { }
+        do { try multi.select(UUID()); preconditionFailure("Missing selection accepted") } catch { }
+        do { try multi.add(alternate); preconditionFailure("Duplicate ID accepted") } catch { }
         let moved = ProxyClient(id: alternate.id, scope: .local, name: alternate.name, endpoint: alternate.endpoint)
-        do { try multi.update(moved); preconditionFailure("Moved an existing client") } catch { }
+        do { try multi.update(moved); preconditionFailure("Changed network scope") } catch { }
         precondition(multi == unchanged)
-        do { try multi.add(alternate); preconditionFailure("Duplicate client ID accepted") } catch { }
-        var renamed = alternate; renamed.name = "  日本 · 备用  "; try multi.update(renamed)
-        precondition(multi.selectedClient(in: .publicServer)?.name == "日本 · 备用")
-        precondition(!multi.changesConnection(comparedTo: unchanged, activeScope: .publicServer))
-        var changed = multi; var changedClient = changed.selectedClient(in: .publicServer)!
+        var renamed = publicClient; renamed.name = "  新名称  "; try multi.update(renamed)
+        precondition(multi.selectedClient?.name == "新名称")
+        precondition(!multi.changesConnection(comparedTo: unchanged))
+        var changed = multi; var changedClient = publicClient
         changedClient.endpoint.host = "other.example.com"; try changed.update(changedClient)
-        precondition(changed.changesConnection(comparedTo: multi, activeScope: .publicServer))
-        precondition(!changed.changesConnection(comparedTo: multi, activeScope: .local))
-        let selectedEndpoint = try multi.validatedEndpoint(for: .publicServer), expectedTrojan = try trojan.validated()
-        precondition(selectedEndpoint == expectedTrojan)
+        precondition(changed.changesConnection(comparedTo: multi))
+        var nonSelected = alternate; nonSelected.endpoint.host = "other.example.com"; try multi.update(nonSelected)
+        precondition(!multi.changesConnection(comparedTo: unchanged))
         let decoded = try JSONDecoder().decode(ProxyConfiguration.self, from: JSONEncoder().encode(multi)).validated()
         precondition(decoded == multi)
-        multi.remove(publicClient.id); precondition(multi.selectedClient(in: .publicServer)?.id == alternate.id)
-        multi.remove(alternate.id); precondition(multi.selectedClient(in: .publicServer) == nil)
-        precondition(multi.selectedClient(in: .local)?.id == localClient.id)
-        try multi.add(publicClient); precondition(multi.selectedClient(in: .publicServer)?.id == publicClient.id)
+        multi.remove(publicClient.id)
+        precondition(multi.selectedClient == nil)
+        do { _ = try multi.connectionCandidates(); preconditionFailure("Specified mode silently fell back") } catch { }
+        multi.mode = .automatic
+        precondition(!(try! multi.connectionCandidates()).isEmpty)
+        try multi.add(publicClient)
+        for (host, family) in [("192.0.2.1", ProxyAddressType.ipv6), ("2001:db8::1", .ipv4)] {
+            let invalid = ProxyClient(scope: .publicServer, name: "wrong", endpoint: ProxyEndpoint(host: host, port: "443"), addressType: family)
+            do { _ = try invalid.validated(); preconditionFailure("Mismatched address family accepted") } catch { }
+        }
+        // Exercise the same serial attempt driver used by PacketTunnelProvider.
+        var work: [() -> Void] = []
+        let sequence = ProxyCandidateSequence { work.append($0) }
+        var tried: [UUID] = [], replies: [ProxyCandidateSequence.Reply] = []
+        var outcomes: [Result<(ProxyClient, String), Error>] = []
+        func attempt(_ client: ProxyClient, _ index: Int, _ reply: @escaping ProxyCandidateSequence.Reply) {
+            tried.append(client.id); replies.append(reply)
+        }
+        let ordered = [localV6, localClient, publicClient]
+        sequence.start(ordered, attempt: attempt) { outcomes.append($0) }
+        precondition(tried == [localV6.id])
+        replies[0](.failure(ProxyFailure("IPv6 unavailable")))
+        replies[0](.failure(ProxyFailure("duplicate callback")))
+        precondition(work.count == 1 && outcomes.isEmpty)
+        work.removeFirst()()
+        precondition(tried == [localV6.id, localClient.id])
+        replies[1](.success("192.168.0.2"))
+        precondition(outcomes.count == 1 && (try! outcomes[0].get().0.id) == localClient.id && work.isEmpty)
+        sequence.start(ordered, attempt: attempt) { outcomes.append($0) }
+        replies[2](.failure(ProxyFailure("unreachable")))
+        sequence.cancel(); work.removeFirst()()
+        precondition(tried.count == 3 && outcomes.count == 1)
+        sequence.start([publicClient], attempt: attempt) { outcomes.append($0) }
+        replies[2](.success("stale address"))
+        precondition(outcomes.count == 1)
+        replies[3](.failure(ProxyFailure("refused"))); work.removeFirst()()
+        precondition(outcomes.count == 2)
+        do { _ = try outcomes[1].get(); preconditionFailure("Failure lost") }
+        catch { precondition(error.localizedDescription.contains("公网 v6") && error.localizedDescription.contains("refused")) }
         for name in ["", "  ", "name\nline", String(repeating: "字", count: 41)] {
             do { try multi.add(ProxyClient(scope: .local, name: name, endpoint: localClient.endpoint)); preconditionFailure("Invalid client name accepted") } catch { }
         }
@@ -240,10 +303,16 @@ import Foundation
         precondition(ledger.session.seconds == 4)
         let saved = ledger.total(.today, at: boundary, calendar: calendar)
         ledger.connected = true; ledger.scope = .publicServer; ledger.address = "[2001:db8::1]:9443"
+        ledger.activityState = .init(phase: .connected, client: publicClient.name, address: publicClient.endpoint.address,
+                                     scope: publicClient.scope.title, protocolName: publicClient.endpoint.protocolKind.title)
+        let confirmed = try JSONDecoder().decode(ProxyTrafficLedger.self, from: JSONEncoder().encode(ledger))
+        precondition(confirmed.activityState?.phase == .connected && confirmed.activityState?.protocolName == "Trojan")
+        precondition(confirmed.activityState?.client == publicClient.name && confirmed.activityState?.address == publicClient.endpoint.address,
+                     "Provider messages must retain the actual connected client, not the first SOCKS5 candidate")
         ledger.error = "上次连接失败"
         ledger.beginSession(at: boundary.addingTimeInterval(4))
         precondition(ledger.sessionID != sessionID && ledger.session.bytes.total == 0)
-        precondition(!ledger.connected && ledger.scope == nil && ledger.address.isEmpty && ledger.error == nil,
+        precondition(!ledger.connected && ledger.scope == nil && ledger.address.isEmpty && ledger.error == nil && ledger.activityState == nil,
                      "A new connection must not expose the previous endpoint, scope or failure")
         precondition(ledger.total(.today, at: boundary, calendar: calendar) == saved)
         for index in 0..<80 {
