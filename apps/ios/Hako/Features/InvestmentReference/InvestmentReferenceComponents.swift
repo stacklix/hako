@@ -3,7 +3,7 @@ import SwiftUI
 struct ReferenceReturnPeriods: View {
     var values: [ReferenceIndexReturn]?
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(values ?? ReferenceIndexReturn.periods.map { .init(months: $0.0, label: $0.1, value: nil) }) { period in
                 VStack(spacing: 4) {
                     Text(period.label).font(.caption2).foregroundStyle(.secondary)
@@ -12,7 +12,7 @@ struct ReferenceReturnPeriods: View {
                         .foregroundStyle(period.value == nil || period.value == 0 ? Color.secondary : period.value! > 0 ? Color.red : Color.green)
                 }.frame(maxWidth: .infinity)
             }
-        }
+        }.padding(.horizontal, 2)
     }
 }
 

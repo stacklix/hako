@@ -5,11 +5,18 @@ private struct FinanceMonitorEditor: Identifiable {
     let rule: FinanceMonitorRule
 }
 
+enum FinanceMonitorStockSheet: Identifiable {
+    case rule(FinanceMonitorRule)
+    case event(FinanceMonitorEvent)
+    var id: String {
+        switch self { case .rule(let rule): "rule-" + rule.id; case .event(let event): "event-" + event.id }
+    }
+}
+
 struct FinanceMonitorStockSections: View {
     let watch: ReferenceWatch
     @ObservedObject var monitor: FinanceMonitorStore
-    @State private var editor: FinanceMonitorEditor?
-    @State private var event: FinanceMonitorEvent?
+    @Binding var sheet: FinanceMonitorStockSheet?
     private var rules: [FinanceMonitorRule] { monitor.rules(for: watch) }
     var body: some View {
         Group {
@@ -18,7 +25,7 @@ struct FinanceMonitorStockSections: View {
                     Text("还没有设置监控价位").foregroundStyle(.secondary).hakoFormRow()
                 }
                 ForEach(rules) { rule in
-                    FinanceMonitorRuleRow(monitor: monitor, rule: rule) { editor = .init(rule: rule) }
+                    FinanceMonitorRuleRow(monitor: monitor, rule: rule) { sheet = .rule(rule) }
                 }
                 if let error = monitor.error {
                     Text(error).font(.caption).foregroundStyle(.red).hakoFormRow()
@@ -28,7 +35,7 @@ struct FinanceMonitorStockSections: View {
                 HStack {
                     Text("价格监控")
                     Spacer()
-                    Button { editor = .init(rule: FinanceMonitorRule(id: "fr_" + UUID().uuidString, instrument: .init(watch))) } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 34) }
+                    Button { sheet = .rule(FinanceMonitorRule(id: "fr_" + UUID().uuidString, instrument: .init(watch))) } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 34) }
                         .accessibilityLabel("添加监控价位")
                 }
             } footer: {
@@ -46,14 +53,11 @@ struct FinanceMonitorStockSections: View {
                         }
                     }.hakoFormRow()
                     if let notice = monitor.events.first(where: { $0.checkId == check.id }) {
-                        Button("查看本次通知") { event = notice }.hakoFormRow()
+                        Button("查看本次通知") { sheet = .event(notice) }.hakoFormRow()
                     }
                 }
             }
         }
-        .task(id: watch.id) { await monitor.refresh() }
-        .sheet(item: $editor) { FinanceMonitorRuleEditor(monitor: monitor, initial: $0.rule) }
-        .sheet(item: $event) { FinanceMonitorEventView(monitor: monitor, event: $0) }
     }
 }
 

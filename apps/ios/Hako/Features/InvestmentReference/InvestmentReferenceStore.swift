@@ -94,11 +94,15 @@ import Foundation
             await refresh(calendarQueries)
             guard current == generation, !Task.isCancelled else { return }
         }
+        if queries.contains(where: { $0.vendor == .tushare && $0.endpoint == "hk_daily" }) {
+            await refreshHongKong(queries, generation: current, force: force)
+            guard current == generation, !Task.isCancelled else { return }
+        }
         // Finish history updates first so their latest daily observation can
         // supply the summary without a second call to the same daily endpoint.
         for historyFirst in [true, false] {
           await withTaskGroup(of: Void.self) { group in
-            for query in queries where (query.incremental != nil) == historyFirst {
+            for query in queries where (query.incremental != nil) == historyFirst && !(query.vendor == .tushare && query.endpoint == "hk_daily") {
                 // Search tasks change while the shared stock directory is loading.
                 // Wait for that load instead of returning a false empty result.
                 while loading.contains(query.id), current == generation, !Task.isCancelled {
@@ -160,11 +164,23 @@ import Foundation
                     try await HTTPTransport.data(for: request, source: .investmentReference, secrets: secret.isEmpty ? [] : [secret], logBody: false)
                 }
             }
+            if query.vendor == .tushare, query.endpoint == "hk_daily" {
+                // Persist the shared one-hour budget before sending, including
+                // successful calls and transport failures. Never wait an hour
+                // with a page's refresh spinner running.
+                let entry = ReferenceRequestBackoff.entry(query, interval: ReferenceHongKongBatch.requestInterval)
+                statusEntries[backoffID] = entry; snapshots[backoffID] = entry.snapshot
+                try await persistCaches(writeHistory: false)
+                guard current == generation, !Task.isCancelled else { return }
+            }
             if query.macroIndicator != nil {
                 await rememberMacroCheck(query)
                 guard current == generation, !Task.isCancelled else { return }
             }
             var value = try await provider.fetch(actual, key: key)
+            if query.id == ReferenceHongKongBatch.id {
+                try ReferenceHongKongBatch.validate(value, day: query.params["trade_date"] ?? "")
+            }
             if let incremental = query.incremental {
                 let incoming = value
                 value = try await Task.detached(priority: .utility) { try incremental.merge(incoming, cached: previous, query: actual) }.value
@@ -190,6 +206,93 @@ import Foundation
                 do { try await persistCaches(writeHistory: false) }
                 catch { storageError = "接口限频记录写入失败。" }
             }
+        }
+    }
+
+    private func refreshHongKong(_ queries: [ReferenceRequest], generation current: UUID, force: Bool) async {
+        let lock = "hk-daily-refresh"
+        while loading.contains(lock), current == generation, !Task.isCancelled {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        guard current == generation, !Task.isCancelled else { return }
+        var stocks = watch.filter { $0.marketGroup == "HK" }
+        // A notification can open a stock which has been removed from watch.
+        for query in queries where query.endpoint == "hk_daily" {
+            guard let symbol = query.params["ts_code"], !stocks.contains(where: { $0.symbol == symbol }) else { continue }
+            let id = query.id.hasPrefix("history-") ? String(query.id.dropFirst("history-".count)) : query.id
+            guard id.hasPrefix("watch-"), let uuid = UUID(uuidString: String(id.dropFirst("watch-".count))) else { continue }
+            stocks.append(.init(id: uuid, name: query.title, symbol: symbol, market: "HK", exchange: "HKEX"))
+        }
+        guard !stocks.isEmpty else { return }
+        let ids = Set(stocks.flatMap { [$0.quoteID, $0.history.id] } + [lock])
+        loading.formUnion(ids)
+        defer { if current == generation { loading.subtract(ids) } }
+        do {
+            let calendar = snapshots[ReferenceTradingMarket.hongKong.calendarID]
+            let day = try ReferenceTradingMarket.hongKong.publishedDay(in: calendar).period
+            for stock in stocks {
+                if let quote = stock.quote.dailyStatus(cached: snapshots[stock.quoteID], archive: snapshots[stock.history.id]) {
+                    snapshots[stock.quoteID] = quote
+                }
+            }
+            let needsQuotes = try stocks.contains { stock in
+                try ReferenceTradingMarket.hongKong.request(stock.quote, cached: snapshots[stock.quoteID], calendar: calendar, force: force) != nil
+            }
+            let needsDailyHistory = try stocks.contains { stock in
+                try ReferenceHongKongBatch.appendRequest(stock: stock, cached: snapshots[stock.history.id], calendar: calendar) != nil
+            }
+            var batch = snapshots[ReferenceHongKongBatch.id]
+            if batch?.dataDate != day { batch = nil }
+            if needsQuotes || needsDailyHistory, batch == nil {
+                let query = ReferenceHongKongBatch.request(day: day)
+                loading.insert(query.id)
+                await fetch(query, generation: current, force: force)
+                guard current == generation, !Task.isCancelled else { return }
+                batch = snapshots[query.id].flatMap { $0.dataDate == day ? $0 : nil }
+                if batch == nil, let issue = errors[query.id] {
+                    for stock in stocks { errors[stock.quoteID] = issue }
+                    return
+                }
+            }
+            if let batch {
+                try ReferenceHongKongBatch.validate(batch, day: day)
+                for stock in stocks {
+                    let summary = ReferenceHongKongBatch.summary(batch, stock: stock, cached: snapshots[stock.quoteID])
+                    if !summary.rows.isEmpty {
+                        snapshots[stock.quoteID] = summary
+                        statusEntries[stock.quoteID] = .init(summary, request: stock.quote)
+                        errors[stock.quoteID] = nil
+                    }
+                    if let archive = try ReferenceHongKongBatch.append(batch, stock: stock, cached: snapshots[stock.history.id], calendar: calendar) {
+                        snapshots[stock.history.id] = archive; errors[stock.history.id] = nil
+                    }
+                }
+                cacheVersion += 1
+            }
+            // Initial multi-year histories and older gaps are serialized behind
+            // the daily batch, sharing its persisted budget. At most one is
+            // sent per refresh; later visits continue with the next stock.
+            for stock in stocks {
+                if try ReferenceTradingMarket.hongKong.request(stock.history, cached: snapshots[stock.history.id], calendar: calendar, force: force) == nil {
+                    errors[stock.history.id] = nil
+                    continue
+                }
+                let query = stock.history
+                let backoff = statusEntries[ReferenceRequestBackoff.id(query)]
+                if backoff?.isValid(now: .now) == true {
+                    errors[query.id] = "历史数据等待港股接口额度，稍后查看时继续补齐。"
+                    continue
+                }
+                await fetch(query, generation: current, force: force)
+                guard current == generation, !Task.isCancelled else { return }
+                if let summary = stock.quote.dailyStatus(cached: snapshots[stock.quoteID], archive: snapshots[query.id]) {
+                    snapshots[stock.quoteID] = summary
+                    statusEntries[stock.quoteID] = .init(summary, request: stock.quote)
+                }
+            }
+        } catch {
+            guard current == generation, !HTTPTransport.isTaskCancellation(error) else { return }
+            for stock in stocks { errors[stock.quoteID] = error.localizedDescription }
         }
     }
 
@@ -398,6 +501,7 @@ import Foundation
     }
 
     func cacheTitle(_ id: String) -> String {
+        if id == ReferenceHongKongBatch.id { return "港股每日批量行情" }
         if id.hasPrefix("api-backoff-") { return "接口限频 · " + String(id.split(separator: "-").last ?? "") }
         let checkPrefix = "macro-daily-check-"
         if id.hasPrefix(checkPrefix) { return cacheTitle(String(id.dropFirst(checkPrefix.count))) + " · 每日获取记录" }

@@ -75,7 +75,7 @@ struct ReferenceRequest: Sendable {
     var dailyMarket: ReferenceTradingMarket? {
         if vendor == .tushare {
             if ["daily", "fund_daily", "daily_basic", "index_daily", "index_dailybasic", "daily_info", "margin", "sw_daily"].contains(endpoint) { return .china }
-            if endpoint == "hk_daily" { return .hongKong }
+            if endpoint == "hk_daily", id != ReferenceHongKongBatch.id { return .hongKong }
             if ["index_global", "vix_index"].contains(endpoint) { return .usa }
             if endpoint == "sge_daily" { return .shanghaiGold }
             if endpoint == "us_tycr" { return .usTreasury }
@@ -489,6 +489,69 @@ enum ReferenceFailure: LocalizedError {
     }
 }
 
+/// A single published trading day's market response supplies every watched HK
+/// symbol. Only append it to an archive when no intervening session is missing.
+enum ReferenceHongKongBatch {
+    static let id = "hk-daily-batch"
+    static let pageSize = 5000
+    static let requestInterval: TimeInterval = 3600
+    static func request(day: String) -> ReferenceRequest {
+        ReferenceCatalog.table(id, "港股每日批量行情", "hk_daily", fields: "ts_code,trade_date,close,pct_chg",
+            params: ["trade_date": day, "limit": String(pageSize)], lifetime: 36 * 3600, statusPolicy: .latestDate)
+    }
+    static func validate(_ snapshot: ReferenceSnapshot, day: String) throws {
+        guard !snapshot.rows.isEmpty else { throw ReferenceFailure.empty("港股每日行情") }
+        // A saturated page cannot prove that an absent symbol was suspended.
+        guard snapshot.rows.count < pageSize else {
+            throw ReferenceFailure.invalid("港股单日数据达到接口单页上限，暂不使用不完整的批量行情。")
+        }
+        var codes = Set<String>()
+        for row in snapshot.rows {
+            guard let code = row["ts_code"]?.text, code.hasSuffix(".HK"), codes.insert(code).inserted,
+                  row["trade_date"]?.text == day,
+                  let close = row["close"]?.number, close.isFinite, close >= 0 else {
+                throw ReferenceFailure.malformed("hk_daily")
+            }
+        }
+    }
+    static func summary(_ batch: ReferenceSnapshot, stock: ReferenceWatch, cached: ReferenceSnapshot?) -> ReferenceSnapshot {
+        if let cached, (cached.dataDate ?? "") > (batch.dataDate ?? "") { return cached }
+        let rows = batch.rows.filter { $0["ts_code"]?.text == stock.symbol && ($0["close"]?.number ?? 0) > 0 }
+        let value = ReferenceSnapshot(rows: rows, fetchedAt: batch.fetchedAt, source: batch.source, dateField: "trade_date")
+        return value.keepingLatest(from: cached, for: stock.quote)
+    }
+    static func appendRequest(stock: ReferenceWatch, cached: ReferenceSnapshot?, calendar: ReferenceSnapshot?, now: Date = .now) throws -> ReferenceRequest? {
+        let query = stock.history(now: now)
+        guard let cached, cached.isUsable(for: query),
+              let actual = try ReferenceTradingMarket.hongKong.request(query, cached: cached, calendar: calendar, now: now),
+              let start = actual.params["start_date"], let end = actual.params["end_date"] else { return nil }
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = ReferenceTradingMarket.hongKong.zone; formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
+        guard let firstDate = formatter.date(from: start), let lastDate = formatter.date(from: end), firstDate <= lastDate else { return nil }
+        let coveredDays = calendar?.rows.filter { row in
+            guard let date = row["cal_date"]?.text else { return false }
+            return date >= start && date <= end
+        }.count ?? 0
+        guard coveredDays == Int(lastDate.timeIntervalSince(firstDate) / 86400) + 1 else { return nil }
+        let missing = calendar?.rows.compactMap { row -> String? in
+            guard row["is_open"]?.number == 1, let date = row["cal_date"]?.text, date >= start, date <= end else { return nil }
+            return date
+        }.sorted() ?? []
+        // Missing old sessions and first-time archives use the full incremental
+        // history endpoint, so today's row never skips their history watermark.
+        guard missing == [end] else { return nil }
+        return actual
+    }
+    static func append(_ batch: ReferenceSnapshot, stock: ReferenceWatch, cached: ReferenceSnapshot?, calendar: ReferenceSnapshot?, now: Date = .now) throws -> ReferenceSnapshot? {
+        guard let day = batch.dataDate,
+              let actual = try appendRequest(stock: stock, cached: cached, calendar: calendar, now: now),
+              actual.params["end_date"] == day else { return nil }
+        let rows = batch.rows.filter { $0["ts_code"]?.text == stock.symbol && ($0["close"]?.number ?? 0) > 0 }
+        let incoming = ReferenceSnapshot(rows: rows, fetchedAt: batch.fetchedAt, source: batch.source, dateField: "trade_date")
+        return try actual.incremental?.merge(incoming, cached: cached, query: actual, now: now)
+    }
+}
+
 enum ReferenceRequestBackoff {
     static func id(_ query: ReferenceRequest) -> String { "api-backoff-" + query.vendor.rawValue + "-" + query.endpoint }
     static func interval(_ message: String) -> TimeInterval? {
@@ -713,7 +776,7 @@ struct ReferenceIndexReturn: Identifiable, Sendable {
     let label: String
     let value: Double?
     var id: Int { months }
-    static let periods = [(1, "近1月"), (3, "近3月"), (6, "半年"), (12, "1年"), (24, "2年")]
+    static var periods: [(Int, String)] { ReferenceHistoryRange.allCases.map { ($0.months, $0.rawValue) } }
 
     static func calculate(index: ReferenceIndex, quote: ReferenceSnapshot?, history: ReferenceSnapshot?, now: Date = .now) -> [Self] {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
@@ -727,11 +790,11 @@ struct ReferenceIndexReturn: Identifiable, Sendable {
             $0["ts_code"]?.text == index.id && $0["trade_date"]?.text != nil && ($0["close"]?.number ?? 0) > 0
         }
         let snapshot = ReferenceSnapshot(rows: rows, fetchedAt: history?.fetchedAt ?? now, source: "", dateField: "trade_date")
-        return calculate(latest: .init(period: raw, date: date, value: close), history: ReferenceHistory.index(index).points(in: snapshot, now: now))
+        return calculate(latest: .init(period: raw, date: date, value: close), history: ReferenceHistory.index(index).points(in: snapshot, now: now, baselineBufferDays: 14))
     }
 
     static func calculate(stock: ReferenceWatch, quote: ReferenceSnapshot?, history: ReferenceSnapshot?, now: Date = .now) -> [Self] {
-        let points = ReferenceHistory.stock(stock).points(in: history, now: now)
+        let points = ReferenceHistory.stock(stock).points(in: history, now: now, baselineBufferDays: 14)
         return calculate(latest: stock.latestPoint(quote: quote, history: points, now: now), history: points)
     }
 
@@ -822,7 +885,7 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
     }
     func history(now: Date) -> ReferenceRequest {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let end = ReferenceFormatting.day(now), start = ReferenceFormatting.day(calendar.date(byAdding: .year, value: -5, to: now)!)
+        let end = ReferenceFormatting.day(now), start = ReferenceFormatting.day(calendar.date(byAdding: .day, value: -14, to: calendar.date(byAdding: .year, value: -5, to: now)!)!)
         if usesTushare {
             var query = ReferenceCatalog.table("history-" + quoteID, name + "历史走势", market == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily", fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol, "limit": "2000", "start_date": start, "end_date": end])
             query.incremental = .init(closedDayZone: market == "HK" ? "Asia/Hong_Kong" : "Asia/Shanghai", closeHour: 18)
@@ -965,9 +1028,9 @@ struct ReferenceLoan {
 }
 
 enum ReferenceHistoryRange: String, CaseIterable, Identifiable, Sendable {
-    case month = "1月", quarter = "3月", year = "1年", twoYears = "2年", threeYears = "3年", fiveYears = "5年"
+    case month = "1月", quarter = "3月", halfYear = "半年", year = "1年", threeYears = "3年", fiveYears = "5年"
     var id: Self { self }
-    var months: Int { switch self { case .month: 1; case .quarter: 3; case .year: 12; case .twoYears: 24; case .threeYears: 36; case .fiveYears: 60 } }
+    var months: Int { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60 } }
 }
 
 struct ReferenceHistoryPoint: Identifiable, Equatable, Sendable {
@@ -1142,7 +1205,8 @@ struct ReferenceHistory: Identifiable, Sendable {
     func request(now: Date = .now) -> ReferenceRequest {
         if let watch { return watch.history(now: now) }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let start = calendar.date(byAdding: .year, value: -5, to: now)!
+        let fiveYears = calendar.date(byAdding: .year, value: -5, to: now)!
+        let start = ["index_daily", "index_global"].contains(base.endpoint) ? calendar.date(byAdding: .day, value: -14, to: fiveYears)! : fiveYears
         let isMacro = Self.domestic.contains { $0.base.id == base.id }
         let market = base.vendor == .twelve ? (base.id == "gold" ? ReferenceTradingMarket.spotGold : ReferenceTradingMarket.foreignExchange) : base.dailyMarket
         let cache = ReferenceHistoryCache(closedDayZone: isMacro ? nil : market?.zone.identifier ?? (base.id == "yields" || zone == "美东交易日" ? "America/New_York" : "Asia/Shanghai"),
@@ -1173,7 +1237,7 @@ struct ReferenceHistory: Identifiable, Sendable {
                      params: params, fields: base.fields, dateField: base.dateField, lifetime: base.lifetime, incremental: cache)
     }
 
-    func points(in snapshot: ReferenceSnapshot?, range: ReferenceHistoryRange = .fiveYears, now: Date = .now) -> [ReferenceHistoryPoint] {
+    func points(in snapshot: ReferenceSnapshot?, range: ReferenceHistoryRange = .fiveYears, now: Date = .now, baselineBufferDays: Int = 0) -> [ReferenceHistoryPoint] {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = monthly ? "yyyyMM" : "yyyyMMdd"; formatter.isLenient = false
         let upper = ReferenceFormatting.day(now, format: monthly ? "yyyyMM" : "yyyyMMdd")
@@ -1199,7 +1263,8 @@ struct ReferenceHistory: Identifiable, Sendable {
         }.sorted { $0.date < $1.date }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
         guard let latest = all.last else { return [] }
-        let start = calendar.date(byAdding: .month, value: monthly ? 1 - range.months : -range.months, to: latest.date)!
+        let rangeStart = calendar.date(byAdding: .month, value: monthly ? 1 - range.months : -range.months, to: latest.date)!
+        let start = calendar.date(byAdding: .day, value: -baselineBufferDays, to: rangeStart)!
         return all.filter { $0.date >= start }
     }
 

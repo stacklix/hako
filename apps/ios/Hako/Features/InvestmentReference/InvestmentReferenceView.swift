@@ -902,6 +902,7 @@ struct ReferenceStockDetail: View {
     @StateObject private var monitor = FinanceMonitorStore.shared
     @State private var error: String?
     @State private var removing = false
+    @State private var monitorSheet: FinanceMonitorStockSheet?
     var body: some View {
         SettingsSheet(title: item.name, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
             Form {
@@ -931,11 +932,18 @@ struct ReferenceStockDetail: View {
                     Section { Text(item.market == "HK" ? "港股通支持查看报价与价格历史，暂未接入估值与业绩数据。" : "当前渠道未开放通用美股基本面权限，先展示报价与历史走势。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
                 }
-                FinanceMonitorStockSections(watch: item, monitor: monitor)
+                FinanceMonitorStockSections(watch: item, monitor: monitor, sheet: $monitorSheet)
                 Section { Button("移出自选", role: .destructive) { removing = true }.hakoFormRow() }
             }.refreshable { await store.refreshDetail(item, force: true); await monitor.refresh(force: true) }
         }
         .task { await store.refreshDetail(item) }
+        .task { await monitor.refresh() }
+        .sheet(item: $monitorSheet) { sheet in
+            switch sheet {
+            case .rule(let rule): FinanceMonitorRuleEditor(monitor: monitor, initial: rule)
+            case .event(let event): FinanceMonitorEventView(monitor: monitor, event: event)
+            }
+        }
         .confirmationDialog("将\(item.name)移出自选？", isPresented: $removing, titleVisibility: .visible) {
             Button("移出自选", role: .destructive) { do { try store.remove(item.id); dismiss() } catch { self.error = error.localizedDescription } }
         } message: {

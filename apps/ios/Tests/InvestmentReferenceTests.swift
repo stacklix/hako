@@ -71,11 +71,11 @@ import FoundationNetworking
             .init(rows: data.map { ["ts_code": .text(symbol), "trade_date": .text($0.0), "close": .number($0.1)] }, fetchedAt: returnNow, source: "fixture", dateField: "trade_date")
         }
         let returnQuote = indexSnapshot([("20260331", 1200)])
-        let returnHistory = indexSnapshot([("20260302", 50), ("20260228", 0), ("20240329", 600), ("20251231", 1500), ("20260227", 1000), ("20250930", 1200), ("20250331", 800)])
+        let returnHistory = indexSnapshot([("20210331", 400), ("20230331", 600), ("20260302", 50), ("20260228", 0), ("20240329", 600), ("20251231", 1500), ("20260227", 1000), ("20250930", 1200), ("20250331", 800)])
         let returns = ReferenceIndexReturn.calculate(index: returnIndex, quote: returnQuote, history: returnHistory, now: returnNow)
-        precondition(returns.map(\.months) == [1, 3, 6, 12, 24])
-        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, 100]) { precondition(abs(actual - expected) < 1e-8) }
-        precondition(returns.compactMap(\.value).count == 5, "Calendar month ends clamp correctly, weekends use prior closes, and future prices cannot become baselines")
+        precondition(returns.map(\.months) == [1, 3, 6, 12, 36, 60])
+        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, 100, 200]) { precondition(abs(actual - expected) < 1e-8) }
+        precondition(returns.compactMap(\.value).count == 6, "Calendar month ends clamp correctly, weekends use prior closes, and future prices cannot become baselines")
         let shortHistory = indexSnapshot([("20260227", 1000)])
         precondition(ReferenceIndexReturn.calculate(index: returnIndex, quote: returnQuote, history: shortHistory, now: returnNow).last?.value == nil)
         let gapHistory = indexSnapshot([("20260201", 1000)])
@@ -438,13 +438,47 @@ import FoundationNetworking
             ["ts_code": .text(hk.symbol), "trade_date": .text($0.0), "close": .number($0.1)]
         }, date: "trade_date")
         let returns = ReferenceIndexReturn.calculate(stock: hk, quote: quote, history: historical, now: now)
-        precondition(returns.compactMap(\.value).count == 5 && abs(returns.last!.value! - 72.3) < 1e-8)
+        precondition(returns.compactMap(\.value).count == 4 && abs(returns[3].value! - 14.866666666666667) < 1e-8)
         precondition(hk.latestPoint(quote: quote, history: ReferenceHistory.stock(hk).points(in: historical, now: now), now: now)?.period == "20261210")
         let closed = ISO8601DateFormatter().date(from: "2026-12-11T11:00:00Z")!
         let dailyRequest = try ReferenceTradingMarket.hongKong.request(hk.quote, cached: quote, calendar: hkCalendar, now: now)
         precondition(dailyRequest == nil, "During the next session, retain the prior published daily close")
         let nextClose = try ReferenceTradingMarket.hongKong.request(hk.quote, cached: quote, calendar: hkCalendar, now: closed)
         precondition(nextClose?.params["end_date"] == "20261211", "Refresh only after the next HK publication boundary")
+        let batchQuery = ReferenceHongKongBatch.request(day: "20261211")
+        precondition(batchQuery.params["ts_code"] == nil && batchQuery.params["trade_date"] == "20261211" && batchQuery.params["limit"] == "5000")
+        let batchPacket = #"{"code":0,"data":{"fields":["ts_code","trade_date","close","pct_chg"],"items":[["00700.HK","20261211",350.0,1.57],["00005.HK","20261211",75.0,0.25]]}}"#
+        let batchProvider = ReferenceProvider(configuration: config) { request, _ in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let params = body["params"] as! [String: String]
+            precondition(params["ts_code"] == nil && params["trade_date"] == "20261211", "One market call replaces per-symbol daily calls")
+            return (Data(batchPacket.utf8), HTTPURLResponse(url: origin, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let batch = try await batchProvider.fetch(batchQuery, key: "fixture", now: closed)
+        try ReferenceHongKongBatch.validate(batch, day: "20261211")
+        let hsbc = ReferenceWatch(id: UUID(), name: "汇丰控股", symbol: "00005.HK", market: "HK", exchange: "HKEX")
+        precondition(ReferenceHongKongBatch.summary(batch, stock: hk, cached: quote).latest?["close"]?.number == 350)
+        precondition(ReferenceHongKongBatch.summary(batch, stock: hsbc, cached: nil).latest?["close"]?.number == 75)
+        let appended = try ReferenceHongKongBatch.append(batch, stock: hk, cached: quote, calendar: hkCalendar, now: closed)
+        precondition(appended?.rows.count == 2 && appended?.dataDate == "20261211", "Daily batch appends to an existing archive")
+        let bootstrap = try ReferenceHongKongBatch.append(batch, stock: hk, cached: nil, calendar: hkCalendar, now: closed)
+        precondition(bootstrap == nil, "A quote must not become an allegedly complete five-year archive")
+        let gap = ReferenceSnapshot(rows: [["ts_code": .text(hk.symbol), "trade_date": .text("20261209"), "close": .number(340), "pct_chg": .number(1)]], fetchedAt: .distantPast, source: quote.source, dateField: "trade_date")
+        let gapCalendar = snapshot(hkCalendar.rows + [["cal_date": .text("20261209"), "is_open": .number(1)]], date: "cal_date")
+        let gapAppend = try ReferenceHongKongBatch.append(batch, stock: hk, cached: gap, calendar: gapCalendar, now: closed)
+        precondition(gapAppend == nil, "Never advance past an intervening missing session")
+        let absent = ReferenceWatch(id: UUID(), name: "停牌", symbol: "09999.HK", market: "HK", exchange: "HKEX")
+        let absentQuote = ReferenceSnapshot(rows: [["ts_code": .text(absent.symbol), "trade_date": .text("20261210"), "close": .number(10), "pct_chg": .number(0)]], fetchedAt: now, source: quote.source, dateField: "trade_date")
+        precondition(ReferenceHongKongBatch.summary(batch, stock: absent, cached: absentQuote).dataDate == "20261210", "Suspended or absent symbols retain their last actual close")
+        let retainedBatch = try JSONDecoder().decode(ReferenceStatusEntry.self, from: JSONEncoder().encode(ReferenceStatusEntry(batch, request: batchQuery, now: closed)))
+        precondition(retainedBatch.snapshot.rows.count == 2 && retainedBatch.isValid(now: closed.addingTimeInterval(3600)), "A restarted app can fan out the same short-lived day batch")
+        let budget = ReferenceRequestBackoff.entry(batchQuery, interval: ReferenceHongKongBatch.requestInterval, now: closed)
+        let restoredBudget = try JSONDecoder().decode(ReferenceStatusEntry.self, from: JSONEncoder().encode(budget))
+        precondition(restoredBudget.isValid(now: closed.addingTimeInterval(3599)) && !restoredBudget.isValid(now: closed.addingTimeInterval(3600)), "Successful calls also reserve the persistent shared hourly budget")
+        do { try ReferenceHongKongBatch.validate(batch, day: "20261210"); preconditionFailure("Wrong trading day accepted") } catch ReferenceFailure.malformed { }
+        let duplicateBatch = ReferenceSnapshot(rows: batch.rows + batch.rows, fetchedAt: closed, source: quote.source, dateField: "trade_date")
+        do { try ReferenceHongKongBatch.validate(duplicateBatch, day: "20261211"); preconditionFailure("Duplicate symbol accepted") } catch ReferenceFailure.malformed { }
+        print("PASS: one HK market batch fans out to multiple stocks, safe incremental append, bootstrap/gap isolation, suspension retention and persistent hourly budget")
 
         let usQuery = ReferenceSearch.requests("SPY", market: "US")[0]
         let usRows: [ReferenceRow] = [["country": .text("United States"), "currency": .text("USD"), "instrument_type": .text("ETF"), "symbol": .text("SPY"), "instrument_name": .text("SPDR S&P 500 ETF"), "mic_code": .text("ARCX")]]
@@ -744,6 +778,8 @@ import FoundationNetworking
             snapshot([["ts_code": .text(symbol), "trade_date": .text(String(date.prefix(10)).replacingOccurrences(of: "-", with: "")), "close": .number(value)]], dateField: "trade_date")
         }
         let prices = snapshot([
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20210331"), "close": .number(40)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20230331"), "close": .number(60)],
             ["ts_code": .text(stock.symbol), "trade_date": .text("20240329"), "close": .number(60)],
             ["ts_code": .text(stock.symbol), "trade_date": .text("20250331"), "close": .number(80)],
             ["ts_code": .text(stock.symbol), "trade_date": .text("20250930"), "close": .number(120)],
@@ -754,14 +790,14 @@ import FoundationNetworking
         ])
         let live = quote("2026-03-31 09:31:00", 120)
         let returns = ReferenceIndexReturn.calculate(stock: stock, quote: live, history: prices, now: now)
-        precondition(returns.map(\.months) == [1, 3, 6, 12, 24])
-        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, 100]) {
+        precondition(returns.map(\.months) == [1, 3, 6, 12, 36, 60])
+        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, 100, 200]) {
             precondition(abs(actual - expected) < 1e-8)
         }
-        precondition(returns.compactMap(\.value).count == 5, "Stock periods use the latest daily close, calendar months and the preceding available trading day")
+        precondition(returns.compactMap(\.value).count == 6, "Stock periods use the latest daily close, calendar months and the preceding available trading day")
         let descriptor = ReferenceHistory.stock(stock)
         let points = descriptor.points(in: prices, now: now)
-        precondition(points.last?.value == 110 && points.count == 6, "Other symbols must not enter a stock history")
+        precondition(points.last?.value == 110 && points.count == 8, "Other symbols must not enter a stock history")
         precondition(stock.latestPoint(quote: live, history: points, now: now)?.value == 120)
         for invalid in [quote("2026-03-29 09:31:00", 120), quote("2026-04-02 09:31:00", 120), quote("2026-02-30 09:31:00", 120), quote("2026-03-31 09:31:00", 0), quote("2026-03-31 09:31:00", 500, symbol: "000001.SZ")] {
             precondition(stock.latestPoint(quote: invalid, history: points, now: now)?.value == 110,
@@ -769,22 +805,23 @@ import FoundationNetworking
         }
         let request = stock.history(now: now)
         precondition(request.id == "history-" + stock.quoteID && request.id != stock.quoteID + "-history")
-        precondition(request.params["start_date"] == "20210401" && request.params["end_date"] == "20260401")
+        precondition(request.params["start_date"] == "20210318" && request.params["end_date"] == "20260401")
         precondition(descriptor.request(now: now).id == request.id && request.incremental != nil,
             "The complete history has its own permanent cache and is shared by periods and detail charts")
         let retainedPrices = snapshot(prices.rows.filter { $0["ts_code"]?.text == stock.symbol }.map { $0.merging(["pct_chg": .number(0)]) { old, _ in old } })
         let increment = request.incremental!.request(request, cached: retainedPrices, now: now)
         precondition(increment?.params["start_date"] == "20260331", "After the first full fetch, only newly available trading dates are requested")
         let usRequest = usStock.history(now: now)
-        precondition(usRequest.params["mic_code"] == "XNGS" && usRequest.params["start_date"] == "2021-04-01")
+        precondition(usRequest.params["mic_code"] == "XNGS" && usRequest.params["start_date"] == "2021-03-18")
         let usRows = snapshot([["datetime": .text("2026-03-30"), "close": .number(100)]], dateField: "datetime")
         let usQuote = snapshot([["symbol": .text("NVDA"), "datetime": .text("2026-03-31"), "close": .number(120)]], dateField: "datetime")
         let usPoints = ReferenceHistory.stock(usStock).points(in: usRows, now: now)
         precondition(usStock.latestPoint(quote: usQuote, history: usPoints, now: now)?.value == 120)
-        precondition(descriptor.ranges.contains(.twoYears) && ReferenceHistory.index(ReferenceIndex.china[0]).ranges.contains(.twoYears))
-        precondition(ReferenceHistoryRange.twoYears.months == 24)
-        let cutoff = descriptor.points(in: prices, range: .twoYears, now: now)
-        precondition(cutoff.first?.period == "20250331", "The two-year chart range excludes dates earlier than two years before the latest historical observation")
+        precondition(descriptor.ranges.map(\.months) == ReferenceIndexReturn.periods.map { $0.0 })
+        precondition(descriptor.ranges == ReferenceHistory.index(ReferenceIndex.china[0]).ranges)
+        precondition(ReferenceHistoryRange.halfYear.months == 6 && ReferenceHistoryRange.fiveYears.months == 60)
+        let cutoff = descriptor.points(in: prices, range: .halfYear, now: now)
+        precondition(cutoff.first?.period == "20250930", "The half-year chart excludes observations before the selected six-month range")
 
         let peRequest = descriptor.peRequest(now: now)!
         precondition(peRequest.endpoint == "daily_basic" && peRequest.fields == ["ts_code", "trade_date", "pe_ttm"] && peRequest.incremental != nil)
@@ -805,6 +842,6 @@ import FoundationNetworking
         precondition(prepared.comparison.last?.point.value == 120 && prepared.comparison.last?.pe == 12, "Actual values remain available for the selected point")
         let rebased = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, valuation: valuations, range: .year, now: now)
         precondition(rebased.comparison.first?.id == "20250331" && rebased.comparison.first?.indexedPE == 100)
-        print("PASS: A/US stock periods, daily-close comparison, full-history cache identity, incremental updates, two-year ranges and aligned PE TTM comparison")
+        print("PASS: A/US stock periods, daily-close comparison, full-history cache identity, incremental updates, aligned half-year through five-year ranges and PE TTM comparison")
     }
 }
