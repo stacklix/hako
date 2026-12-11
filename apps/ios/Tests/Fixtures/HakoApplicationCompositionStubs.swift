@@ -28,7 +28,6 @@ struct StockTradeView: View { var body: some View { EmptyView() } }
 struct AgentSettingsSheet: View { var body: some View { EmptyView() } }
 struct NotificationManagementView: View { var body: some View { EmptyView() } }
 
-struct WorkshopPushNotice {}
 @MainActor final class HakoShortcutRegistry { var calls: [String] = [] }
 struct HakoPinnedPage {}
 @MainActor final class HakoPinRegistry {
@@ -44,9 +43,22 @@ struct HakoPinnedPage {}
     var scopes: [String] = []
     func registerBackupScopes(_ values: [String]) { scopes += values }
 }
-@MainActor final class ApplicationNotificationRegistry<Notice, Preview> { var calls: [String] = [] }
 @MainActor enum WorkshopNotificationContributor {
-    static func registerNotifications(in registry: ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) { registry.calls.append("workshop") }
+    static func registerNotifications(in registry: ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) {
+        registry.register(for: .codeWorkshop, isViewing: { _ in true }, preview: { _, _ in AnyView(EmptyView()) })
+    }
+}
+@MainActor final class FinanceMonitorStore {
+    static let shared = FinanceMonitorStore()
+    var requestedEventID: String?
+    var openNotifications = false
+    private(set) var refreshes = 0
+    func refresh(force: Bool) async { precondition(force); refreshes += 1 }
+}
+@MainActor final class InvestmentShareRequests {
+    static let shared = InvestmentShareRequests()
+    private(set) var refreshes = 0
+    func refresh() async { refreshes += 1 }
 }
 @MainActor enum WorkshopShareContributor {
     static func routes() -> [HakoShareRoute] { [] }

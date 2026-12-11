@@ -1,0 +1,149 @@
+<meta name="hako-prototype-device" content="mobile">
+<div id="finance-price-monitor-9f43c6" class="viz-dotted-background">
+<style>
+#finance-price-monitor-9f43c6{--fm-bg:light-dark(#f3f3f8,#161618);--fm-paper:light-dark(#fff,#29292c);--fm-ink:light-dark(#101012,#f4f4f6);--fm-muted:light-dark(#76767e,#aeafb7);--fm-line:light-dark(#e5e5e9,#414145);--fm-control:light-dark(#e6e6eb,#36363a);--fm-blue:light-dark(#087bdd,#72bbff);--fm-red:light-dark(#db3b48,#ff8b95);--fm-green:light-dark(#26834f,#85d3a3);--fm-orange:light-dark(#a85c12,#ffbd7c);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--fm-ink);color-scheme:light dark;width:100%}
+#finance-price-monitor-9f43c6 *{box-sizing:border-box}
+#finance-price-monitor-9f43c6 [hidden]{display:none!important}
+#finance-price-monitor-9f43c6 button,#finance-price-monitor-9f43c6 input,#finance-price-monitor-9f43c6 select,#finance-price-monitor-9f43c6 textarea{font:inherit;color:inherit}
+#finance-price-monitor-9f43c6 button{background:none;border:0;cursor:inherit}
+#finance-price-monitor-9f43c6 button:focus-visible,#finance-price-monitor-9f43c6 input:focus-visible,#finance-price-monitor-9f43c6 select:focus-visible,#finance-price-monitor-9f43c6 textarea:focus-visible{outline:2px solid var(--fm-blue);outline-offset:3px}
+#finance-price-monitor-9f43c6 svg.lucide{width:22px;height:22px;flex-shrink:0;stroke-width:1.7}
+#finance-price-monitor-9f43c6 .fm-preview{max-width:430px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px;color:var(--fm-muted);font-size:12px}
+#finance-price-monitor-9f43c6 .fm-preview select{min-height:40px;max-width:205px;border:1px solid var(--fm-line);border-radius:9px;padding:6px 10px;background:var(--fm-paper);font-size:14px}
+#finance-price-monitor-9f43c6 .fm-phone{max-width:430px;margin:auto;background:var(--fm-bg);border-radius:28px;overflow:clip;position:relative;min-height:740px;padding-bottom:26px}
+#finance-price-monitor-9f43c6 .fm-status{display:flex;align-items:center;justify-content:space-between;padding:16px 26px 6px;font-size:14px;font-weight:500}
+#finance-price-monitor-9f43c6 .fm-status span:last-child{display:flex;gap:5px}
+#finance-price-monitor-9f43c6 .fm-status svg{width:15px;height:15px}
+#finance-price-monitor-9f43c6 .fm-nav{display:grid;grid-template-columns:48px minmax(0,1fr) 48px;align-items:center;gap:8px;padding:9px 16px 16px}
+#finance-price-monitor-9f43c6 .fm-nav-title{text-align:center;font-size:18px;font-weight:600;overflow-wrap:anywhere}
+#finance-price-monitor-9f43c6 .fm-icon{display:flex;align-items:center;justify-content:center;width:44px;min-height:44px;border-radius:50%;background:var(--fm-control);position:relative}
+#finance-price-monitor-9f43c6 .fm-icon svg{width:24px;height:24px}
+#finance-price-monitor-9f43c6 .fm-main{padding:0 18px 16px}
+#finance-price-monitor-9f43c6 .fm-heading{font-size:13px;color:var(--fm-muted);padding:0 17px;margin:18px 0 8px}
+#finance-price-monitor-9f43c6 .fm-panel{background:var(--fm-paper);border-radius:22px;padding:0 17px}
+#finance-price-monitor-9f43c6 .fm-row{display:flex;align-items:center;gap:12px;min-height:58px;padding:12px 0;width:100%;text-align:left}
+#finance-price-monitor-9f43c6 .fm-row+.fm-row,#finance-price-monitor-9f43c6 .fm-field+.fm-row,#finance-price-monitor-9f43c6 .fm-row+.fm-field{border-top:1px solid var(--fm-line)}
+#finance-price-monitor-9f43c6 .fm-row-title{flex:1;min-width:0}
+#finance-price-monitor-9f43c6 .fm-row-end{display:flex;align-items:center;justify-content:flex-end;gap:4px;max-width:65%;min-width:0}
+#finance-price-monitor-9f43c6 .fm-row-end select{max-width:100%;width:auto;min-height:40px;background:transparent;border:0;text-align:right;padding:4px 0 4px 4px}
+#finance-price-monitor-9f43c6 .fm-field{display:block;padding:14px 0}
+#finance-price-monitor-9f43c6 .fm-field-label{display:block;font-size:13px;color:var(--fm-muted);margin-bottom:6px}
+#finance-price-monitor-9f43c6 .fm-input-line{display:flex;align-items:center;gap:12px}
+#finance-price-monitor-9f43c6 .fm-input-line input{min-width:0;width:100%;flex:1;border:0;padding:5px 0;background:transparent;font-size:22px;outline-offset:3px;font-variant-numeric:tabular-nums}
+#finance-price-monitor-9f43c6 .fm-unit{color:var(--fm-muted);padding:0 2px}
+#finance-price-monitor-9f43c6 textarea{width:100%;resize:vertical;min-height:55px;border:0;background:transparent;padding:4px 0}
+#finance-price-monitor-9f43c6 .fm-toggle{appearance:none;width:48px;height:29px;border-radius:18px;background:var(--fm-control);position:relative;flex-shrink:0;margin:5px 0;cursor:inherit}
+#finance-price-monitor-9f43c6 .fm-toggle:before{content:"";position:absolute;top:3px;left:3px;width:23px;height:23px;border-radius:50%;background:var(--fm-paper);box-shadow:0 1px 3px #0003;transition:transform .15s}
+#finance-price-monitor-9f43c6 .fm-toggle:checked{background:#32b760}
+#finance-price-monitor-9f43c6 .fm-toggle:checked:before{transform:translateX(19px)}
+#finance-price-monitor-9f43c6 .fm-caption{font-size:12px;color:var(--fm-muted);margin:10px 16px 0;line-height:1.6}
+#finance-price-monitor-9f43c6 .fm-small{display:block;font-size:12px;color:var(--fm-muted);margin-top:3px}
+#finance-price-monitor-9f43c6 .fm-price{font-size:38px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums}
+#finance-price-monitor-9f43c6 .fm-quote{padding:18px 0}
+#finance-price-monitor-9f43c6 .fm-quote-line{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#finance-price-monitor-9f43c6 .fm-up{color:var(--fm-red)}
+#finance-price-monitor-9f43c6 .fm-down{color:var(--fm-green)}
+#finance-price-monitor-9f43c6 .fm-periods{display:flex;gap:0;justify-content:space-between;padding:14px 0;margin-top:16px;border-top:1px solid var(--fm-line);border-bottom:1px solid var(--fm-line)}
+#finance-price-monitor-9f43c6 .fm-periods span{flex:1;text-align:center;font-size:11px;color:var(--fm-muted)}
+#finance-price-monitor-9f43c6 .fm-periods b{display:block;margin-top:4px;font-size:11px;font-weight:400;color:var(--fm-green)}
+#finance-price-monitor-9f43c6 .fm-section-bar{display:flex;align-items:center;justify-content:space-between;margin:22px 0 8px;padding-left:16px;color:var(--fm-muted);font-size:14px}
+#finance-price-monitor-9f43c6 .fm-section-bar button{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;color:var(--fm-ink)}
+#finance-price-monitor-9f43c6 .fm-rule-name{font-weight:500;display:block}
+#finance-price-monitor-9f43c6 .fm-rule-content{flex:1;min-width:0;text-align:left;padding:4px 0}
+#finance-price-monitor-9f43c6 .fm-rule-icon{width:27px;height:27px;color:var(--fm-muted);display:flex;align-items:center}
+#finance-price-monitor-9f43c6 .fm-rule-icon svg{width:20px;height:20px}
+#finance-price-monitor-9f43c6 .fm-badge{font-size:11px;color:var(--fm-orange);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+#finance-price-monitor-9f43c6 .fm-badge svg{width:14px;height:14px}
+#finance-price-monitor-9f43c6 .fm-dot{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--fm-red);right:5px;top:6px}
+#finance-price-monitor-9f43c6 .fm-message{font-size:13px;color:var(--fm-muted);padding:10px 0 14px}
+#finance-price-monitor-9f43c6 .fm-error{color:var(--fm-red);font-size:13px;margin:14px 16px 0}
+#finance-price-monitor-9f43c6 .fm-primary{display:block;width:100%;min-height:46px;border-radius:11px;background:var(--fm-ink);color:var(--fm-paper);font-weight:500;margin-top:20px}
+#finance-price-monitor-9f43c6 .fm-destroy{color:var(--fm-red);text-align:left;width:100%;min-height:54px}
+#finance-price-monitor-9f43c6 .fm-empty{padding:24px 0;color:var(--fm-muted);font-size:14px}
+#finance-price-monitor-9f43c6 .fm-homebar{width:116px;height:4px;border-radius:3px;background:var(--fm-ink);margin:18px auto 0;opacity:.65}
+#finance-price-monitor-9f43c6 .fm-demo{max-width:430px;margin:16px auto 0;color:var(--fm-muted);font-size:12px}
+#finance-price-monitor-9f43c6 .fm-demo summary{min-height:44px;display:flex;align-items:center}
+#finance-price-monitor-9f43c6 .fm-demo-buttons{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+#finance-price-monitor-9f43c6 .fm-demo button{padding:8px 12px;min-height:42px;border:1px solid var(--fm-line);border-radius:10px;background:var(--fm-paper)}
+#finance-price-monitor-9f43c6 .fm-toast{background:var(--fm-ink);color:var(--fm-paper);border-radius:12px;margin:0 18px 14px;padding:11px 14px;font-size:13px;text-align:center}
+#finance-price-monitor-9f43c6 .fm-trend{width:100%;height:90px;display:block;margin:12px 0;color:var(--fm-blue)}
+#finance-price-monitor-9f43c6 .fm-divider{border-top:1px solid var(--fm-line);margin:15px 0}
+#finance-price-monitor-9f43c6 .fm-check{color:var(--fm-green)}
+@media(max-width:360px){#finance-price-monitor-9f43c6 .fm-main{padding-left:12px;padding-right:12px}#finance-price-monitor-9f43c6 .fm-panel{padding-left:14px;padding-right:14px}#finance-price-monitor-9f43c6 .fm-row{gap:6px}#finance-price-monitor-9f43c6 .fm-row-end{max-width:64%}#finance-price-monitor-9f43c6 .fm-row-end select{font-size:14px}}
+@media(prefers-reduced-motion:reduce){#finance-price-monitor-9f43c6 .fm-toggle:before{transition:none}}
+</style>
+<div class="fm-preview"><span>金融监控 · 交互原型<br>示例数据</span><label><select id="fm-preview-page" aria-label="预览页面"><option value="editor">添加监控</option><option value="stock">股票详情</option><option value="watch">自选列表</option><option value="notifications">金融通知</option><option value="executor">青龙检查方式</option></select></label></div>
+<div class="fm-phone" id="fm-phone"></div>
+<details class="fm-demo"><summary>演示逐档告警</summary><div class="fm-demo-buttons"><button type="button" class="cursor-interaction" data-price="37.5">价格 37.50</button><button type="button" class="cursor-interaction" data-price="34.5">价格 34.50</button><button type="button" class="cursor-interaction" data-sim="-3">跌 3%</button><button type="button" class="cursor-interaction" data-sim="-6">跌 6%</button><button type="button" class="cursor-interaction" data-sim="3">涨 3%</button><button type="button" class="cursor-interaction" data-sim="6">涨 6%</button><button type="button" class="cursor-interaction" id="fm-next-day">新交易日</button></div><div id="fm-demo-result" aria-live="polite">同一阈值当天只触发一次；价格和涨跌幅用同一轮报价检查。可反复点击相同值验证去重。</div></details>
+<!-- supplied-lucide-library -->
+<script>
+(()=>{
+const root=document.getElementById('finance-price-monitor-9f43c6');
+const phone=root.querySelector('#fm-phone'),picker=root.querySelector('#fm-preview-page');
+const icon=name=>`<i data-lucide="${name}" aria-hidden="true"></i>`;
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let rules=[{id:'price38',kind:'price',direction:'lt',threshold:38,importance:'normal',frequency:'daily',enabled:true,note:''},{id:'drop2',kind:'change',direction:'fall',threshold:2,importance:'normal',frequency:'daily',enabled:true,note:''},{id:'drop5',kind:'change',direction:'fall',threshold:5,importance:'critical',frequency:'daily',enabled:true,note:''}];
+let notices=[],seen=new Map(),completed=new Set(),latestCheck='',noticeSerial=0;
+const state={page:'editor',editId:null,toast:'',error:'',change:-.65,day:11,hour:10,minute:35,eventId:null,draft:{kind:'price',direction:'lt',threshold:'',importance:'normal',frequency:'daily',enabled:true,note:''}};
+let toastTimer;
+const signed=value=>(value>0?'+':'')+value.toFixed(2)+'%';
+const changeColor=value=>value>0?'fm-up':value<0?'fm-down':'';
+const summary=r=>r.kind==='price'?`价格${r.direction==='lt'?'小于':'大于'} ${Number(r.threshold).toFixed(2)}`:`当日${r.direction==='rise'?'涨幅':'跌幅'}超过 ${Number(r.threshold)}%`;
+const time=()=>`${String(state.hour).padStart(2,'0')}:${String(state.minute).padStart(2,'0')}`;
+const day=()=>`2026-12-${String(state.day).padStart(2,'0')}`;
+const badge=r=>r.importance==='critical'?`<span class="fm-badge">${icon('triangle-alert')}极其重要</span>`:'';
+const iconButton=(action,label,name)=>`<button class="fm-icon cursor-interaction" type="button" data-action="${action}" aria-label="${label}">${icon(name)}</button>`;
+function nav(title,left='back',right='done'){
+return `<div class="fm-nav">${left?iconButton(left,left==='cancel'?'取消':'返回',left==='cancel'?'x':'chevron-left'):'<span></span>'}<div class="fm-nav-title">${title}</div>${right?iconButton(right,right==='save'?'保存监控':right==='notifications'?'金融通知中心':'完成',right==='notifications'?'inbox':'check'):''}</div>`;
+}
+function row(label,value){return `<div class="fm-row"><span class="fm-row-title">${label}</span><span class="fm-row-end">${value}</span></div>`;}
+function selectRow(label,id,choices,value){return `<label class="fm-row" for="${id}"><span class="fm-row-title">${label}</span><span class="fm-row-end"><select id="${id}" aria-label="${label}">${choices.map(([key,text])=>`<option value="${key}" ${value===key?'selected':''}>${text}</option>`).join('')}</select></span></label>`;}
+function draftFromForm(){const input=phone.querySelector('#fm-threshold');if(!input)return;state.draft={kind:phone.querySelector('#fm-kind').value,direction:phone.querySelector('#fm-direction').value,threshold:input.value,importance:phone.querySelector('#fm-importance').value,frequency:phone.querySelector('#fm-frequency').value,enabled:phone.querySelector('#fm-enabled').checked,note:phone.querySelector('#fm-note').value};}
+function editor(){const d=state.draft,isChange=d.kind==='change';return `${nav(state.editId?'编辑监控':'添加监控','cancel','save')}<main class="fm-main"><div class="fm-heading">招商银行 · 600036.SH · CNY</div><form id="fm-form"><div class="fm-panel">${selectRow('监控类型','fm-kind',[['price','价格'],['change','当日涨跌幅']],d.kind)}${selectRow('触发条件','fm-direction',isChange?[['rise','涨幅超过'],['fall','跌幅超过']]:[['lt','小于'],['gt','大于']],d.direction)}<label class="fm-field" for="fm-threshold"><span class="fm-field-label">${isChange?'涨跌幅阈值':'监控价格 · CNY'}</span><span class="fm-input-line"><input id="fm-threshold" aria-label="${isChange?'涨跌幅阈值':'监控价格'}" type="text" inputmode="decimal" autocomplete="off" value="${esc(d.threshold)}" placeholder="${isChange?'例如 5':'例如 38'}"><span class="fm-unit">${isChange?'%':'CNY'}</span></span></label></div><div class="fm-heading">提醒设置</div><div class="fm-panel">${selectRow('重要性','fm-importance',[['normal','普通'],['critical','极其重要']],d.importance)}${selectRow('提醒频率','fm-frequency',[['daily','每个交易日一次'],['once','仅提醒一次']],d.frequency)}<label class="fm-row" for="fm-enabled"><span class="fm-row-title">启用监控</span><input class="fm-toggle cursor-interaction" type="checkbox" id="fm-enabled" aria-label="启用监控" ${d.enabled?'checked':''}></label><label class="fm-field" for="fm-note"><span class="fm-field-label">备注</span><textarea id="fm-note" aria-label="备注" placeholder="选填">${esc(d.note)}</textarea></label></div><p class="fm-caption">${isChange?'交易时段每 5 分钟检查，相对昨收计算。':'交易时段每 5 分钟检查，比较检查时的报价。'}</p><p class="fm-caption">同一阈值每个交易日最多触发一次。</p><p class="fm-caption">${d.importance==='critical'?'发送 Hako 通知，并额外发送 Bark Critical Alert。':'发送 Hako 通知，通知中心保留历史。'}</p>${state.error?`<div class="fm-error" role="alert">${esc(state.error)}</div>`:''}${state.editId?`<div class="fm-panel" style="margin-top:22px"><button type="button" class="fm-destroy cursor-interaction" data-action="delete">删除监控</button></div>`:''}</form></main>`;}
+function stock(){return `${nav('招商银行','','done')}<main class="fm-main"><div class="fm-heading">600036.SH · CNY</div><div class="fm-panel"><div class="fm-quote"><div class="fm-quote-line"><span class="fm-price">${(40*(1+state.change/100)).toFixed(2)}</span><span class="${changeColor(state.change)}">${signed(state.change)}</span></div><span class="fm-small">${day()} ${time()} · 北京时间</span><div class="fm-periods">${[['1月','-1.09%'],['3月','+2.88%'],['半年','+9.84%'],['1年','+2.06%'],['3年','+10.02%'],['5年','+11.07%']].map(x=>`<span>${x[0]}<b>${x[1]}</b></span>`).join('')}</div></div></div><div class="fm-heading">历史走势 · CNY</div><div class="fm-panel"><div class="fm-quote"><div class="fm-small">1月　3月　半年　1年　3年　5年</div><svg class="fm-trend" role="img" aria-label="股票价格走势示例" viewBox="0 0 350 80" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="2.3" points="0,61 18,55 35,66 53,40 70,48 88,26 105,31 123,42 140,21 158,29 175,13 193,18 210,7 228,25 245,21 263,38 280,29 298,41 315,33 332,44 350,39"/></svg><span class="fm-small">2025-12-11 至 ${day()}</span></div></div><div class="fm-section-bar"><span>价格监控</span><button type="button" data-action="add" class="cursor-interaction" aria-label="添加监控价位">${icon('plus')}</button></div><div class="fm-panel">${rules.length?rules.map(r=>`<div class="fm-row"><span class="fm-rule-icon">${icon(r.kind==='price'?'crosshair':r.direction==='fall'?'trending-down':'trending-up')}</span><button type="button" class="fm-rule-content cursor-interaction" data-edit="${r.id}"><span class="fm-rule-name">${summary(r)}</span><span class="fm-small">${completed.has(r.id)?'已完成一次提醒':'每 5 分钟检查 · 同阈值每天一次'} ${badge(r)}</span></button><input type="checkbox" class="fm-toggle cursor-interaction" data-toggle="${r.id}" aria-label="启用${summary(r)}" ${r.enabled?'checked':''}></div>`).join(''):'<div class="fm-empty">还没有设置监控价位</div>'}</div><p class="fm-caption">同一类型、同一方向只提醒最深档；同一阈值每天一次，达到更深档可再提醒。</p><div class="fm-heading">最近检查</div><div class="fm-panel">${row('当日涨跌幅',`<span class="${changeColor(state.change)}">${signed(state.change)}</span>`)}${row('检查时间',time())}<div class="fm-message">${esc(latestCheck||'尚未达到已启用的监控阈值')}</div></div><div style="margin-top:18px"><button class="fm-primary cursor-interaction" type="button" data-action="notifications">查看金融通知${notices.length?' · '+notices.length:''}</button></div></main>`;}
+function watch(){return `${nav('金融数据','','notifications')}<main class="fm-main"><div class="fm-heading">自选 · A 股</div><div class="fm-panel"><button type="button" class="fm-row cursor-interaction" data-action="stock"><span class="fm-row-title"><span class="fm-rule-name">招商银行</span><span class="fm-small">600036.SH · CNY</span></span><span class="fm-row-end">${(40*(1+state.change/100)).toFixed(2)}${icon('chevron-right')}</span></button></div><p class="fm-caption">${rules.length} 条监控 · 当日 ${signed(state.change)}</p></main>`;}
+function notifications(){
+ return `${nav('金融通知','stock','done')}<main class="fm-main"><div class="fm-heading">今天 · ${day()}</div><div class="fm-panel">${notices.length?notices.map(n=>`<button type="button" class="fm-row cursor-interaction" data-event="${n.id}"><span class="fm-row-title"><span class="fm-rule-name">招商银行${n.rule.kind==='price'?'价格':n.rule.direction==='rise'?'涨幅':'跌幅'}告警</span><span class="fm-small">${n.time} · ${n.rule.kind==='price'?'当前 '+n.price.toFixed(2)+' CNY':'当日 '+signed(n.change)}</span><span class="fm-small">${summary(n.rule)}</span><span class="fm-small">Hako · 已受理${n.rule.importance==='critical'?'　Bark · 已受理':''}</span></span>${badge(n.rule)}${icon('chevron-right')}</button>`).join(''):'<div class="fm-empty">暂无金融通知</div>'}</div><button class="fm-primary cursor-interaction" type="button" data-action="stock">返回股票详情</button></main>`;
+}
+function event(){
+ const n=notices.find(x=>x.id===state.eventId);if(!n)return notifications();
+ const priceMode=n.rule.kind==='price';
+ return `${nav('通知详情','notifications','done')}<main class="fm-main"><div class="fm-heading">${n.day} · ${n.time}</div><div class="fm-panel"><div class="fm-quote"><div>${badge(n.rule)||'普通通知'}</div><div class="fm-rule-name" style="margin-top:8px">招商银行${summary(n.rule)}</div><span class="fm-small">600036.SH · CNY</span><div class="fm-divider"></div><span class="fm-small">${priceMode?'触发时价格':'触发时当日涨跌幅'}</span><div class="fm-price ${priceMode?'':changeColor(n.change)}">${priceMode?n.price.toFixed(2)+' CNY':signed(n.change)}</div></div>${priceMode?row('当日涨跌幅',signed(n.change)):row('触发时价格',n.price.toFixed(2)+' CNY')}${row('昨收','40.00 CNY')}${row('行情时间',n.time+' · 北京时间')}</div><div class="fm-heading">命中规则</div><div class="fm-panel">${row(summary(n.rule),'<span class="fm-check">已提醒</span>')}${n.covered.map(r=>row(summary(r),'<span class="fm-small">被深档覆盖</span>')).join('')}</div><div class="fm-heading">推送结果</div><div class="fm-panel">${row('Hako 通知','已受理')}${n.rule.importance==='critical'?row('Bark Critical Alert','已受理'):''}</div><button type="button" class="fm-primary cursor-interaction" data-action="stock">查看股票</button></main>`;
+}
+function executor(){return `${nav('青龙监控','stock','done')}<main class="fm-main"><div class="fm-heading">执行方式</div><div class="fm-panel">${row('执行任务','同一个金融监控任务')}${row('价格监控','交易时段每 5 分钟')}${row('当日涨跌幅','交易时段每 5 分钟')}${row('行情获取','同股票、同轮复用报价')}</div><p class="fm-caption">青龙每分钟唤醒，领取到期检查。沿用现有监控脚本与凭据。</p><div class="fm-heading">告警规则</div><div class="fm-panel">${row('涨跌幅基准','上一交易日收盘价')}${row('单次检查','同方向只发最深档')}${row('达到更深档','再次提醒')}${row('每日去重','每档最多提醒一次')}</div><p class="fm-caption">停牌、缺少可信报价时间或行情过旧时，跳过告警并保留检查记录。</p></main>`;}
+function persist(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{page:state.page,checkIntervalMinutes:5,rules:rules.map(({kind,direction,threshold,importance,frequency,enabled})=>({kind,direction,threshold,importance,frequency,enabled})),notificationCount:notices.length},privateContent:{}}).catch(()=>{});}
+function go(page){state.page=page;state.error='';state.toast='';render();persist();}
+function notify(message){state.toast=message;render();clearTimeout(toastTimer);toastTimer=setTimeout(()=>{state.toast='';render();},2600);}
+function edit(id){state.editId=id;state.draft=id?{...rules.find(r=>r.id===id),threshold:String(rules.find(r=>r.id===id).threshold)}:{kind:'price',direction:'lt',threshold:'',importance:'normal',frequency:'daily',enabled:true,note:''};go('editor');}
+function save(){draftFromForm();const d=state.draft,value=Number(d.threshold);if(!d.threshold.trim()||!Number.isFinite(value)||value<=0){state.error='请输入大于 0 的有效'+(d.kind==='change'?'百分比。':'价格。');render();return;}if(d.kind==='change'&&d.direction==='fall'&&value>=100){state.error='跌幅阈值应小于 100%。';render();return;}if(rules.some(r=>r.id!==state.editId&&r.kind===d.kind&&r.direction===d.direction&&r.threshold===value)){state.error='已有相同监控，请编辑原规则。';render();return;}const rule={...d,threshold:value,id:state.editId||'rule-'+Date.now()};rules=state.editId?rules.map(r=>r.id===state.editId?rule:r):[...rules,rule];go('stock');notify('监控已保存');}
+function simulate(change){
+ state.change=change;state.minute+=5;if(state.minute>=60){state.hour+=1;state.minute-=60;}
+ const price=Number((40*(1+change/100)).toFixed(2)),fired=[];
+ let repeated=false;
+ for(const [kind,direction,value] of [['price','lt',price],['price','gt',price],['change',change>0?'rise':'fall',Math.abs(change)]]){
+  const lower=kind==='price'&&direction==='lt';
+  const matched=rules.filter(r=>r.enabled&&!completed.has(r.id)&&r.kind===kind&&r.direction===direction&&(lower?value<r.threshold:value>r.threshold));
+  const deepest=matched.sort((a,b)=>lower?a.threshold-b.threshold:b.threshold-a.threshold)[0];
+  if(!deepest)continue;
+  const old=[...seen.values()].filter(r=>r.kind===kind&&r.direction===direction);
+  const oldBest=lower?Math.min(Infinity,...old.map(r=>r.threshold)):Math.max(-Infinity,...old.map(r=>r.threshold));
+  const deeper=lower?deepest.threshold<oldBest:deepest.threshold>oldBest;
+  if(!deeper){repeated=true;continue;}
+  const covered=matched.filter(r=>r.id!==deepest.id&&!seen.has(`${r.kind}|${r.direction}|${r.threshold}`)).map(r=>({...r}));
+  matched.forEach(r=>{seen.set(`${r.kind}|${r.direction}|${r.threshold}`,{...r});if(r.frequency==='once')completed.add(r.id);});
+  notices.unshift({id:'notice-'+(++noticeSerial),rule:{...deepest},covered,change,price,time:time(),day:day()});
+  fired.push(summary(deepest)+(deepest.importance==='critical'?' · Hako＋Bark Critical Alert':' · Hako'));
+ }
+ latestCheck=fired.length?'已提醒：'+fired.join('；'):repeated?'该阈值今天已触发，本次不重复通知':'未达到已启用的监控阈值';
+ root.querySelector('#fm-demo-result').textContent=`${time()} · 价格 ${price.toFixed(2)} CNY / ${signed(change)}：${latestCheck}。通知共 ${notices.length} 条。`;
+ go('stock');
+}
+function action(value){if(value==='save')return save();if(value==='cancel')return go('stock');if(value==='add')return edit(null);if(value==='done')return go(state.page==='stock'?'watch':'stock');if(value==='delete'){rules=rules.filter(r=>r.id!==state.editId);go('stock');return notify('监控已删除');}if(['stock','watch','notifications','executor'].includes(value))return go(value);}
+function render(){const pages={stock,watch,editor,notifications,event,executor};phone.innerHTML=`<div class="fm-status"><span>${time()}</span><span>${icon('signal')}${icon('wifi')}${icon('battery-full')}</span></div>${state.toast?`<div class="fm-toast" role="status">${esc(state.toast)}</div>`:''}${pages[state.page]()}<div class="fm-homebar" aria-hidden="true"></div>`;picker.value=state.page==='event'?'notifications':state.page;phone.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',()=>action(b.dataset.action)));phone.querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>edit(b.dataset.edit)));phone.querySelectorAll('[data-toggle]').forEach(b=>b.addEventListener('change',()=>{rules.find(r=>r.id===b.dataset.toggle).enabled=b.checked;persist();}));phone.querySelectorAll('[data-event]').forEach(b=>b.addEventListener('click',()=>{state.eventId=b.dataset.event;go('event');}));phone.querySelector('#fm-kind')?.addEventListener('change',()=>{draftFromForm();state.draft.direction=state.draft.kind==='change'?'fall':'lt';state.draft.threshold='';render();});phone.querySelector('#fm-importance')?.addEventListener('change',()=>{draftFromForm();render();});phone.querySelector('#fm-form')?.addEventListener('submit',e=>{e.preventDefault();save();});if(globalThis.lucide)globalThis.lucide.createIcons({attrs:{width:22,height:22}});}
+picker.addEventListener('change',()=>{if(picker.value==='editor')return edit(null);go(picker.value);});root.querySelectorAll('[data-sim]').forEach(b=>b.addEventListener('click',()=>simulate(Number(b.dataset.sim))));root.querySelectorAll('[data-price]').forEach(b=>b.addEventListener('click',()=>simulate((Number(b.dataset.price)/40-1)*100)));root.querySelector('#fm-next-day').addEventListener('click',()=>{state.day=state.day===11?14:state.day+1;state.hour=10;state.minute=35;seen=new Map();notices=[];latestCheck='';state.change=0;root.querySelector('#fm-demo-result').textContent='已切换到新交易日，各档可再次提醒。仅提醒一次的已完成规则继续保持完成。';go('stock');});
+const saved=window.openai?.widgetState?.modelContent;
+if(saved&&['stock','watch','editor','notifications','executor'].includes(saved.page))state.page=saved.page;
+render();
+})();
+</script>
+</div>

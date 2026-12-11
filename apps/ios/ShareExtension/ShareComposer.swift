@@ -199,7 +199,8 @@ final class ShareComposer: ObservableObject {
                     let connection = HakoShareWorkshopClient(route: route); client = connection
                     _ = try await connection.send(item: saved, images: photos, target: target, inbox: inbox) { [weak self] in self?.progress = $0 }
                 } else {
-                    _ = try await ShareInvestmentAssistant.send(item: saved, images: photos, inbox: inbox) { [weak self] in self?.progress = $0 }
+                    progress = "正在保存到新会话…"
+                    try ShareInvestmentAssistant.enqueue(item: saved, images: photos, inbox: inbox)
                 }
                 completed = true
                 UserDefaults(suiteName: HakoShareInbox.group)?.set(destination.rawValue, forKey: "share.destination")

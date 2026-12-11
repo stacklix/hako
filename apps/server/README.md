@@ -39,9 +39,9 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 
 ### 数据管理
 
-后台「系统管理 → 数据管理」（`/consilium/system/data`）采用三栏布局：主菜单、数据库及表、数据工作区。工作区可在「数据」和「表结构」之间切换，结构包括字段类型、NULL 约束、默认值、主键、生成列及建表和索引 SQL。支持服务端主库、通知网关与投资记账库；未启用或尚未创建的库会显示对应状态。主库中加密保存的内容仍以 BLOB 展示，不在页面解密。
+后台「系统管理 → 数据管理」（`/consilium/system/data`）采用三栏布局：主菜单、数据库及表、数据工作区。工作区可在「数据」和「表结构」之间切换，结构包括字段类型、NULL 约束、默认值、主键、生成列及建表和索引 SQL。支持服务端主库、通知网关、投资记账与金融数据库；未启用或尚未创建的库会显示对应状态。主库和金融数据库中加密保存的内容仍以 BLOB 展示，不在页面解密。
 
-`GET /consilium/api/system/databases` 返回带稳定 ID 的数据库清单、表及字段结构；`POST /consilium/api/system/databases/{database}/query` 接受 `sql`、`limit` 和 `offset`，其中数据库 ID 为 `main`、`notifications` 或 `investment`。查询仅支持单条只读 SELECT / WITH，不执行写入、DDL、PRAGMA、ATTACH 或多语句。沿用后台 Cookie、同源与 CSRF 校验；查询执行计入用户操作。服务端版本为 `0.6.2`，两端最低版本不变。
+`GET /consilium/api/system/databases` 返回带稳定 ID 的数据库清单、表及字段结构；`POST /consilium/api/system/databases/{database}/query` 接受 `sql`、`limit` 和 `offset`，其中数据库 ID 为 `main`、`notifications`、`investment` 或 `finance`。查询仅支持单条只读 SELECT / WITH，不执行写入、DDL、PRAGMA、ATTACH 或多语句。沿用后台 Cookie、同源与 CSRF 校验；查询执行计入用户操作。服务端版本为 `0.6.2`，两端最低版本不变。
 
 默认每页 100 行，可选 50 / 100 / 200 行；接口范围为 1–200 行、offset 为 0–1,000,000，执行时间最多 5 秒。结果返回列名、行数据及 `hasMore`，64 位整数以字符串返回以保留精度，BLOB 显示字节数，超长文本截断到约 8 KiB 并标记，单页内容最多 2 MiB。翻页沿用上次执行的 SQL；编辑后需重新执行。跨页期间数据可能变化，需要固定顺序时在 SQL 中指定 ORDER BY。
 
@@ -75,13 +75,13 @@ GHCR 新建包默认私有。需要匿名拉取时，在包设置中将可见性
 
 服务端要求已有数据库已完成 schema 2 迁移。未迁移的实例需先用迁移版（提交 `957cbb2`）成功启动一次，再升级到当前版本。迁移版首次启动会清空旧通知库，包括微信绑定、Webhook、历史消息和后台保存的 APNs 配置。当前版本直接初始化全新数据库。
 
-当前投资数据库要求 schema 11，主库和通知库保持 schema 2；金融监控库为 schema 3，首次升级步骤见[金融监控说明](../../docs/finance-monitor.md)。空库直接创建包含 `db_created_at` / `db_updated_at` 和维护触发器的 schema 11；已有 schema 11 直接打开，不执行历史迁移。schema 10→11 的临时升级代码已清理，清理前已通过 Agent 签名只读查询核对线上实际 schema 11、18 张业务表的时间字段及 36 个触发器。其他版本停止启动并保留原数据；schema 10 须先运行提交 `55cdcfb`（服务端 0.12.4）升级至 11，schema 9 须先运行提交 `05910a9`（服务端 0.9.4）升级至 10，再按 schema 10 的步骤升级。完整步骤见[投资记账升级说明](../../docs/investment-accounting.md)，升级前备份数据库。
+当前投资数据库要求 schema 12，主库和通知库保持 schema 2；金融监控库为 schema 3，首次升级步骤见[金融监控说明](../../docs/finance-monitor.md)。空库直接创建包含流水 `note`、`db_created_at` / `db_updated_at` 和维护触发器的 schema 12；已有 schema 12 直接打开，不执行历史迁移。schema 11→12 的临时升级代码已清理，清理前已通过 Agent 签名只读查询核对线上实际 schema 12、`investment_events.note` 列及包含备注的审计触发器。其他版本停止启动并保留原数据；schema 11 须先运行提交 `ec5ab29`（服务端 0.12.14）升级至 12。更早版本的完整步骤见[投资记账升级说明](../../docs/investment-accounting.md)，升级前备份数据库。
 
 ### 部署配置与启动
 
 iOS 设置「版本信息」可读取投资数据库的实际版本与目标版本。`GET /api/v1/investment/version` 使用 Console DPoP 登录认证，只返回 `version` 与 `expectedVersion`；不需要后台浏览器会话。服务端 0.7.1 新增此只读接口，配套 iOS 0.7.1 最低要求服务端 0.7.1。
 
-服务端 0.12.14 支持投资流水的多行 `note` 备注（UTF-8 不超过 16 KB），随账本、增量读写和导出保留。更新已有流水时省略 `note` 保留原备注，明确提交空字符串清空备注。部署前备份配置与 SQLite 数据；新版首次打开投资数据库时，在同一事务内将 schema 11 升级为 12，仅新增 `investment_events.note` 并更新该表的审计触发器，不改动原流水、金额、账本版本、快照或审计时间。失败时回滚，重启不重复迁移；其他旧 schema 仍拒绝打开。先部署此服务端，再使用新版 iOS 的备注功能；部署后通过实际数据库结构及版本接口核对 schema 12 和 `note` 列，不以镜像或发布版本号代替迁移验收。
+投资流水支持多行 `note` 备注（UTF-8 不超过 16 KB），随账本、增量读写和导出保留。更新已有流水时省略 `note` 保留原备注，明确提交空字符串清空备注。服务端 0.12.15 起只接受已升级的 schema 12 或全新空库；恢复 schema 11 的备份时，须先运行服务端 0.12.14 完成升级。部署后通过实际数据库结构及版本接口核对 schema 12 和 `note` 列，不以镜像或发布版本号代替迁移验收。
 
 以下命令从 `apps/server/` 执行，面向 Linux Docker 主机。
 

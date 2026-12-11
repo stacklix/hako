@@ -557,10 +557,22 @@ private struct WorkshopSettingsView: View {
     @State private var showingGenerationDefaults = false
     @State private var showingOrigins = false
     @State private var editingSystemPrompt = false
+    @State private var deliveryError: String?
     var body: some View {
         SettingsSheet(title: "代码工坊设置") {
             Form {
                 WorkshopConnectionsSettings(store: store, editing: $editingConnection)
+                Section {
+                    Picker("任务中发送新消息", selection: Binding(get: { store.messageDelivery }, set: { value in
+                        do { try store.saveMessageDelivery(value); deliveryError = nil }
+                        catch { deliveryError = error.localizedDescription }
+                    })) {
+                        ForEach(WorkshopMessageDelivery.allCases) { mode in Text(mode.title).tag(mode) }
+                    }.pickerStyle(.menu).hakoFormRow()
+                    if let deliveryError { Text(deliveryError).font(.footnote).foregroundStyle(.red) }
+                } header: { Text("消息发送") } footer: {
+                    Text(store.messageDelivery.detail + "适用于当前账号在这台手机上的全部工坊会话；会话可单独设置。")
+                }
                 if let agent = store.selectedAgent {
                     Section("执行电脑") {
                         Button { showingOrigins = true } label: {

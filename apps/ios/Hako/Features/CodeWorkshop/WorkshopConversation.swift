@@ -862,9 +862,18 @@ import Combine
             WorkshopFollowupState.merging(result.followups, into: followups), with: nextEntries)
         if followups != nextFollowups { followups = nextFollowups }
         for followup in followups {
-            outbox.acknowledge(followup.id)
-            if let queued = pendingSend(followup.id) { clearSentDraft(queued.message, imageIds: queued.imageIds, id: queued.id) }
-            try store.saveQueuedSend(nil, removing: followup.id, background: true)
+            if let queued = pendingSend(followup.id) {
+                clearSentDraft(queued.message, imageIds: queued.imageIds, id: queued.id)
+                if queued.retainsDeliveryIntent(after: followup) {
+                    // A queue acknowledgement is only the first step of an automatic Steer.
+                    // Resume only an unattempted command; an uncertain Steer is reconciled by status.
+                    if queued.automaticSteer?.revision == nil, outbox.activeID != queued.id,
+                       outbox.states[queued.id]?.manualRetryReason == nil { outbox.enqueue(queued.id) }
+                } else {
+                    outbox.acknowledge(followup.id)
+                    try store.saveQueuedSend(nil, removing: followup.id, background: true)
+                }
+            } else { outbox.acknowledge(followup.id) }
             if followup.state == "cancelled" { nextEntries.removeAll { $0.id == followup.id }; continue }
             if let index = nextEntries.firstIndex(where: { $0.id == followup.id && $0.kind == "followup" && $0.state != followup.state }) {
                 let entry = nextEntries[index]
@@ -989,16 +998,13 @@ import Combine
     func sendSidechatConclusion(_ text: String, steer: Bool) async -> Bool {
         guard canSendPrompt else { return false }
         let previous = Set(entries.map(\.id))
-        await sendPrompt(text)
-        guard let sent = entries.last(where: { $0.role == "user" && !previous.contains($0.id) }) else { return false }
-        if steer, operation?.active == true, followups.contains(where: { $0.id == sent.id && $0.editable }) {
-            await mutateMessage(sent.id, action: "steer")
-        }
+        await sendInput(prompt: text, delivery: steer ? .steer : .queue)
+        guard entries.contains(where: { $0.role == "user" && !previous.contains($0.id) }) else { return false }
         // Once a receipt exists, any retry belongs to the main conversation's existing controls.
         return true
     }
 
-    private func sendInput(prompt: String?) async {
+    private func sendInput(prompt: String?, delivery: WorkshopMessageDelivery? = nil) async {
         takeoverNotice = nil
         let message = (prompt ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = prompt == nil ? photos : []
@@ -1019,10 +1025,12 @@ import Combine
         }
         if let operationId, outbox.activeID != nil || operation?.active == true || followups.contains(where: { $0.editable }) ||
             !store.pendingQueue(operationId: operationId).isEmpty {
-            let resume = operation?.active != true
+            let resume = ["completed", "interrupted", "failed"].contains(operation?.state ?? "")
             let queued = WorkshopQueuedSend(id: UUID().uuidString.lowercased(), operationId: operationId,
                 message: message, imageIds: attachments.map(\.id), reasoningEffort: choice.reasoningEffort,
-                collaborationMode: choice.collaborationMode ?? .default)
+                collaborationMode: choice.collaborationMode ?? .default,
+                automaticSteer: resume || (delivery ?? store.messageDelivery(for: choice)) == .steer
+                    ? WorkshopQueuedSteer(requestId: UUID().uuidString.lowercased()) : nil)
             do { try store.saveQueuedSend(queued) }
             catch { self.error = "无法保存排队消息，请重试。"; return }
             if parentThreadId == nil { store.recordQueuedActivity(queued, agent: agent, application: application, threadId: threadId, title: title, scope: scope, cwd: cwd) }
@@ -1033,9 +1041,6 @@ import Combine
             saveTranscript()
             await store.flushComposerDrafts()
             await submitQueued(queued)
-            if resume, followups.contains(where: { $0.id == queued.id && $0.editable }) {
-                await mutateMessage(queued.id, action: "steer")
-            }
             return
         }
         if threadId == nil, parentThreadId == nil, let issue = store.systemPromptLoadError { error = issue; return }
@@ -1069,15 +1074,13 @@ import Combine
         let requestID = UUID().uuidString.lowercased()
         if let operationId {
             let queued = WorkshopQueuedSend(id: requestID, operationId: operationId, message: message,
-                imageIds: [], questionId: entry.id, reasoningEffort: choice.reasoningEffort)
+                imageIds: [], questionId: entry.id, reasoningEffort: choice.reasoningEffort,
+                automaticSteer: WorkshopQueuedSteer(requestId: UUID().uuidString.lowercased()))
             do { try store.saveQueuedSend(queued) }
             catch { self.error = "无法保存回答，请重试。"; return }
             entries.append(queued.entry); appendedMessageID = queued.id; outbox.enqueue(queued.id); saveTranscript()
             if parentThreadId == nil { store.recordQueuedActivity(queued, agent: agent, application: application, threadId: threadId, title: title, scope: scope, cwd: cwd) }
             await submitQueued(queued)
-            if followups.contains(where: { $0.id == queued.id && $0.editable }) {
-                await mutateMessage(queued.id, action: "steer")
-            }
         } else {
             if threadId == nil, parentThreadId == nil, let issue = store.systemPromptLoadError { error = issue; return }
             let next = WorkshopReceipt(id: requestID, agentId: agent.id, applicationId: application.id,
@@ -1254,9 +1257,33 @@ import Combine
             outbox.sending(queued.id); submitted = true
             let result: WorkshopFollowupReply = try await store.call(agent, "message.queue", queued.parameters)
             guard scope == store.scope, operationId == queued.operationId, result.id == queued.id else { throw CancellationError() }
-            accepted = true; outbox.acknowledge(queued.id)
+            accepted = true
             acceptFollowup(result)
             clearSentDraft(queued.message, imageIds: queued.imageIds, id: queued.id)
+            var delivery = queued
+            let status = followups.first { $0.id == queued.id } ?? result.status
+            if let parameters = delivery.prepareAutomaticSteer(after: status) {
+                // Persist the command identity and revision before any network mutation.
+                // Settings changes and a lost response must never create a second command.
+                try store.saveQueuedSend(delivery)
+                do {
+                    let steered: WorkshopFollowupReply = try await store.call(agent, "message.steer", parameters)
+                    guard scope == store.scope, operationId == queued.operationId, steered.id == queued.id else { throw CancellationError() }
+                    acceptFollowup(steered)
+                    if !["steered", "starting", "running", "waiting", "finishing", "sent", "completed"].contains(steered.state) {
+                        reportDeliveryIssue(steered.detail ?? "消息已接收，Steer 未完成，请核对这条消息的状态。", id: queued.id)
+                    }
+                } catch let failure as WorkshopFailure where ["codex_turn_finished", "codex_message_changed", "codex_busy", "codex_mode_conflict"].contains(failure.code) {
+                    reportDeliveryIssue("消息已接收，未能自动 Steer：" + failure.message, id: queued.id)
+                } catch {
+                    if scope == store.scope {
+                        outbox.failed(queued.id, message: "消息已接收，Steer 结果待确认，请核对这条消息的状态。", submitted: true)
+                        reportDeliveryIssue("消息已接收，Steer 结果待确认。\(error.localizedDescription)", id: queued.id)
+                    }
+                    return
+                }
+            }
+            outbox.acknowledge(queued.id)
             try store.saveQueuedSend(nil, removing: queued.id)
             observedTerminal = nil
             try await poll(queued.operationId)
@@ -1277,6 +1304,12 @@ import Combine
             if accepted || outbox.states[queued.id] == nil { readFailed(error) }
             else { outbox.failed(queued.id, message: (submitted ? "排队结果尚未确认。" : "图片上传失败。") + error.localizedDescription, submitted: submitted) }
         }
+    }
+
+    private func reportDeliveryIssue(_ message: String, id: String) {
+        error = message
+        apply(WorkshopEntry(kind: "notice", id: id + "-delivery", text: message, role: "", state: "", truncated: false))
+        saveTranscript()
     }
 
     private func acceptFollowup(_ result: WorkshopFollowupReply) {

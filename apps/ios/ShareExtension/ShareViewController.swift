@@ -188,10 +188,12 @@ private struct HakoShareComposerView: View {
                 Button("停止发送", role: .destructive) { composer.stop() }
                     .buttonStyle(HakoActionButtonStyle(primary: false))
             } else {
-                Button(composer.item == nil ? "发送" : "重试原消息") { composer.send() }
+                Button(composer.destination == .investment ? "发送并关闭" : composer.item == nil ? "发送" : "重试原消息") { composer.send() }
                     .buttonStyle(HakoActionButtonStyle()).disabled(!composer.canSend)
             }
-            Text("发送过程中请保留此面板。图片将发送至所选电脑或已配置的模型服务商。")
+            Text(composer.destination == .investment
+                 ? "每次分享创建独立会话。保存后即可返回，助手会在后台识别，稍后在 Hako 中核对并确认记账。图片将发送至已配置的模型服务商。"
+                 : "发送过程中请保留此面板。图片将发送至所选电脑。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonBorderShape(.roundedRectangle(radius: 10))

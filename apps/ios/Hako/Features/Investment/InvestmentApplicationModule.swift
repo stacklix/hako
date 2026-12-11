@@ -10,6 +10,7 @@ enum InvestmentApplicationModule {
         ],
         destination: { AnyView(InvestmentView()) }, register: { registration in
         registration.shortcuts.append(InvestmentShortcutContributor.registerShortcuts)
+        registration.shareReceipts.append { await InvestmentShareRequests.shared.refresh() }
         registration.backups.append { $0.registerBackupScopes(InvestmentBackup.scopes) }
         registration.credentialValidators.register(TushareCredentialValidator.self)
         registration.credentialValidators.register(TwelveDataCredentialValidator.self)

@@ -41,9 +41,15 @@ func (s *Server) adminDatabaseSchemas(w http.ResponseWriter, r *http.Request) {
 	investmentSchema, err := dbschema.Inspect(ctx, s.investment)
 	investment := describe("投资记账", "investment.sqlite", investmentSchema, err)
 	investment.ExpectedVersion = investmentSchemaVersion
-	main.ID, notifications.ID, investment.ID = "main", "notifications", "investment"
+	finance := databaseInfo{Name: "金融数据", File: filepath.Base(s.config.Database) + ".finance.sqlite", Status: "disabled", ExpectedVersion: dbschema.CurrentVersion}
+	if s.finance != nil {
+		schema, err := dbschema.Inspect(ctx, s.finance.db)
+		finance = describe(finance.Name, finance.File, schema, err)
+	}
+	finance.ExpectedVersion = financeMonitorSchemaVersion
+	main.ID, notifications.ID, investment.ID, finance.ID = "main", "notifications", "investment", "finance"
 	respond(w, http.StatusOK, map[string]any{
-		"databases": []databaseInfo{main, notifications, investment},
+		"databases": []databaseInfo{main, notifications, investment, finance},
 	})
 }
 
@@ -68,6 +74,12 @@ func (s *Server) adminDatabaseQuery(w http.ResponseWriter, r *http.Request) {
 		result, err = dbschema.Query(ctx, s.store.db, input.SQL, input.Limit, input.Offset)
 	case "investment":
 		result, err = dbschema.Query(ctx, s.investment, input.SQL, input.Limit, input.Offset)
+	case "finance":
+		if s.finance == nil {
+			reject(w, 409, "database_unavailable")
+			return
+		}
+		result, err = dbschema.Query(ctx, s.finance.db, input.SQL, input.Limit, input.Offset)
 	case "notifications":
 		if s.notifications == nil {
 			reject(w, 409, "database_unavailable")

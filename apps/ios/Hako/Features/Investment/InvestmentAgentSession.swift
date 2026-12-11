@@ -28,6 +28,12 @@ final class InvestmentAgentSession: ObservableObject {
     @Published private(set) var loadingPhoto = false
     @Published var error: String?
 
+    private let requestFile: URL?
+    private let requestScope: String?
+    var sharedRequestDidPersist: ((InvestmentAgentSession) -> Void)?
+    var sharedRequestDidFinish: ((InvestmentShareRequest.State) -> Void)?
+    private(set) var unverifiedWrite = false
+
     private let store: InvestmentStore
     private var history: [[[String: Any]]] = []
     private var session: UUID?
@@ -38,8 +44,10 @@ final class InvestmentAgentSession: ObservableObject {
     private var ledgerChanges: AnyCancellable?
     private let photoImporter = AssistantPhotoImporter()
 
-    private init(store: InvestmentStore) {
+    init(store: InvestmentStore, requestFile: URL? = nil, requestScope: String? = nil) {
         self.store = store
+        self.requestFile = requestFile
+        self.requestScope = requestScope
         ledgerChanges = store.$ledgerRevision.dropFirst().sink { [weak self] _ in
             guard let self, self.conversationFile != nil else { return }
             self.resetLedgerSession()
@@ -109,7 +117,14 @@ final class InvestmentAgentSession: ObservableObject {
         return send(choice.reply, images: [])
     }
 
-    private func start(_ text: String, images: [Data], retry: Bool) -> Bool {
+    @discardableResult
+    func processSavedShare() -> Bool {
+        restoreConversation()
+        guard let message = messages.first(where: \.isUser), proposal == nil, !unverifiedWrite else { return false }
+        return start(message.text, images: message.images, retry: false, savedUser: true)
+    }
+
+    private func start(_ text: String, images: [Data], retry: Bool, savedUser: Bool = false) -> Bool {
         restoreConversation()
         guard !changingConversation, !working, !committing, !text.isEmpty || !images.isEmpty else { return false }
         guard images.count <= InvestmentAgentConversation.maximumImageCount else {
@@ -129,7 +144,7 @@ final class InvestmentAgentSession: ObservableObject {
             if retry { streamContent.interruptResponse() }
             else { streamContent = .init() }
             working = true
-            turn = Task { await run(text, images: images, profile: profile, retry: retry) }
+            turn = Task { await run(text, images: images, profile: profile, retry: retry, savedUser: savedUser) }
             return true
         } catch {
             self.error = error.localizedDescription
@@ -138,6 +153,8 @@ final class InvestmentAgentSession: ObservableObject {
     }
 
     func stop() { turn?.cancel() }
+
+    func waitForReply() async { await turn?.value }
 
     func startNewConversation() async -> Bool {
         guard !changingConversation, !working, !committing, !loadingPhoto else { return false }
@@ -160,9 +177,10 @@ final class InvestmentAgentSession: ObservableObject {
     }
 
     func historyEntries() async throws -> [AssistantConversationHistory.Entry] {
-        guard !changingConversation, !working, !committing, !loadingPhoto else { throw CancellationError() }
+        guard !changingConversation, !committing, !loadingPhoto else { throw CancellationError() }
         restoreConversation()
         guard let file = conversationFile else { throw CocoaError(.fileReadNoSuchFile) }
+        if working { return try await AssistantConversationHistory.shared.list(current: file.url) }
         changingConversation = true
         defer { changingConversation = false }
         try await importSharedReplies()
@@ -180,6 +198,7 @@ final class InvestmentAgentSession: ObservableObject {
         let scope = store.dataCacheScope
         let current = conversationFile.url
         for item in items where item.destination == .investment {
+            if try inbox.assistantJob(for: item.id) != nil { continue }
             guard let reply = try inbox.reply(for: item.id), reply.id == item.id, reply.scope == scope,
                   let format = LanguageModelFormat(rawValue: reply.format) else { continue }
             let images = try await Task.detached(priority: .utility) { try inbox.images(for: item) }.value
@@ -259,7 +278,7 @@ final class InvestmentAgentSession: ObservableObject {
             preview: messages.last?.text ?? "未发送的消息")
     }
 
-    private func run(_ text: String, images: [Data], profile: LanguageModelProfile, retry: Bool) async {
+    private func run(_ text: String, images: [Data], profile: LanguageModelProfile, retry: Bool, savedUser: Bool = false) async {
         var replyID = streamContent.id
         defer {
             if streamContent.id == replyID, streamContent.hasContent {
@@ -268,6 +287,7 @@ final class InvestmentAgentSession: ObservableObject {
             }
             working = false
             turn = nil
+            persistConversation()
         }
         do {
             if !store.hasLoaded { await store.load() }
@@ -292,7 +312,7 @@ final class InvestmentAgentSession: ObservableObject {
                 prior = history.dropLast().suffix(3).flatMap { $0 }
                 exchange = saved
             } else {
-                messages.append(.init(text: text, isUser: true, images: images))
+                if !savedUser { messages.append(.init(text: text, isUser: true, images: images)) }
                 prior = history.suffix(4).flatMap { $0 }
                 exchange = [client.userMessage(text, images: images)]
                 // Keep the user's correction even if the model call fails or is stopped.
@@ -435,7 +455,7 @@ final class InvestmentAgentSession: ObservableObject {
         stale = false
         error = nil
         addOutcome("草稿已放弃，账本未写入。")
-        persistConversation()
+        if persistConversation() { sharedRequestDidFinish?(.discarded) }
     }
 
     private func preserveStreamedReply(incomplete: Bool = true, outcome: String? = nil) {
@@ -488,11 +508,13 @@ final class InvestmentAgentSession: ObservableObject {
             try await store.commitAgent(proposal)
             self.proposal = nil
             addOutcome("已写入账本：\(proposal.preview.summary)。", recorded: proposal)
+            if persistConversation() { sharedRequestDidFinish?(.completed) }
         } catch InvestmentAgentCommitError.stale {
             stale = true
             error = InvestmentAgentCommitError.stale.localizedDescription
         } catch InvestmentAgentCommitError.unverified {
             self.proposal = nil
+            unverifiedWrite = true
             addOutcome(InvestmentAgentCommitError.unverified.localizedDescription)
         } catch is CancellationError { resetLedgerSession() }
         catch { self.error = error.localizedDescription }
@@ -540,11 +562,12 @@ final class InvestmentAgentSession: ObservableObject {
     }
 
     private func restoreConversation(from base: InvestmentAgentSnapshot) throws {
+        if let requestScope, requestScope != store.dataCacheScope { throw CancellationError() }
         guard session != base.session else { return }
         let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                     appropriateFor: nil, create: true)
             .appendingPathComponent("InvestmentAgent", isDirectory: true)
-        let file = InvestmentAgentConversationFile(url: directory.appendingPathComponent(store.agentConversationKey + "-multiphoto.plist"))
+        let file = InvestmentAgentConversationFile(url: requestFile ?? directory.appendingPathComponent(store.agentConversationKey + "-multiphoto.plist"))
         conversationFile = file
         let saved = try file.load()
         let savedTools = try file.loadToolCalls()
@@ -572,6 +595,7 @@ final class InvestmentAgentSession: ObservableObject {
         session = base.session
         storageIssue = nil
         if saved?.commitStarted == true {
+            unverifiedWrite = true
             addOutcome(InvestmentAgentCommitError.unverified.localizedDescription)
             persistConversation()
         }
@@ -587,6 +611,7 @@ final class InvestmentAgentSession: ObservableObject {
             try conversationFile.save(.init(messages: messages, history: wireHistory, modelKey: modelKey, format: format,
                                             proposal: proposal, canExport: canExport, commitStarted: commitStarted))
             storageIssue = nil
+            sharedRequestDidPersist?(self)
             return true
         } catch {
             storageIssue = "无法将会话保存到本机。"
@@ -609,6 +634,7 @@ final class InvestmentAgentSession: ObservableObject {
         stale = false
         canExport = false
         canRetry = false
+        unverifiedWrite = false
         progress = "正在准备请求…"
         streamContent = .init()
         thinking = [:]

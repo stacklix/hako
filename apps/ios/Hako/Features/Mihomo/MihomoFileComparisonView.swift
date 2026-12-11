@@ -65,18 +65,25 @@ private struct MihomoComparisonReader: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> MihomoComparisonTextView {
         let storage = NSTextStorage(), layout = NSLayoutManager()
-        layout.allowsNonContiguousLayout = true
+        // A bounded reader needs the complete document extent for scrolling.
+        layout.allowsNonContiguousLayout = false
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
-        container.widthTracksTextView = false; container.lineFragmentPadding = 0
+        container.widthTracksTextView = false; container.heightTracksTextView = false; container.lineFragmentPadding = 0
         storage.addLayoutManager(layout); layout.addTextContainer(container)
         let view = MihomoComparisonTextView(frame: .zero, textContainer: container)
         view.isEditable = false; view.isSelectable = true; view.isScrollEnabled = true
         view.backgroundColor = .clear; view.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4)
         view.alwaysBounceVertical = true; view.isDirectionalLockEnabled = true
+        view.showsVerticalScrollIndicator = true; view.showsHorizontalScrollIndicator = true
+        view.contentInsetAdjustmentBehavior = .never
         view.dataDetectorTypes = []; view.writingToolsBehavior = .none
         view.accessibilityLabel = "配置内容"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MihomoComparisonTextView, context: Context) -> CGSize? {
+        // Never let a List row use the text's full height as its viewport.
+        CGSize(width: proposal.width ?? uiView.bounds.width, height: proposal.height ?? 420)
     }
     func updateUIView(_ view: MihomoComparisonTextView, context: Context) {
         _ = dynamicTypeSize
@@ -91,7 +98,7 @@ private struct MihomoComparisonReader: UIViewRepresentable {
         view.columnCount = document.maximumLineLength; view.columnWidth = font.pointSize
         view.attributedText = text
         if changedDocument { view.setContentOffset(.zero, animated: false) }
-        view.setNeedsLayout()
+        view.invalidateDocumentLayout()
         context.coordinator.id = document.id; context.coordinator.fontSize = font.pointSize
     }
     final class Coordinator { var id: UUID?; var fontSize: CGFloat = 0 }
@@ -100,9 +107,18 @@ private struct MihomoComparisonReader: UIViewRepresentable {
 private final class MihomoComparisonTextView: UITextView {
     var columnCount = 0
     var columnWidth: CGFloat = 13
+    private var needsDocumentLayout = true
+    func invalidateDocumentLayout() { needsDocumentLayout = true; setNeedsLayout() }
     override func layoutSubviews() {
         let width = max(bounds.width - textContainerInset.left - textContainerInset.right, CGFloat(columnCount) * columnWidth + 1)
-        if textContainer.size.width != width { textContainer.size.width = width }
+        if textContainer.size.width != width { textContainer.size.width = width; needsDocumentLayout = true }
         super.layoutSubviews()
+        guard needsDocumentLayout, bounds.width > 0, bounds.height > 0 else { return }
+        needsDocumentLayout = false
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        contentSize = CGSize(width: max(bounds.width, ceil(used.maxX + textContainerInset.left + textContainerInset.right)),
+                             height: max(bounds.height, ceil(max(used.maxY, layoutManager.extraLineFragmentRect.maxY)
+                                + textContainerInset.top + textContainerInset.bottom)))
     }
 }

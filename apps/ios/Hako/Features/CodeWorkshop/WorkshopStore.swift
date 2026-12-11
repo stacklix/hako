@@ -1245,6 +1245,21 @@ import CryptoKit
         preferences.choice(agentID: agent.id, thread: thread, applicationID: application.id)
     }
 
+    var messageDelivery: WorkshopMessageDelivery { preferences.messageDelivery ?? .queue }
+
+    func messageDelivery(for choice: WorkshopChoice) -> WorkshopMessageDelivery {
+        preferences.messageDelivery(for: choice)
+    }
+
+    func saveMessageDelivery(_ value: WorkshopMessageDelivery) throws {
+        guard context == scope else { throw CancellationError() }
+        let previous = preferences
+        preferences.messageDelivery = value
+        do { try persist() }
+        catch { preferences = previous; throw error }
+        objectWillChange.send()
+    }
+
     func saveChoice(_ choice: WorkshopChoice, agent: WorkshopAgent, thread: String?, application: WorkshopApplication, background: Bool = false, resolvingNew: Bool = false) throws {
         guard context == scope else { throw CancellationError() }
         preferences.recordChoice(choice, agentID: agent.id, thread: thread, applicationID: application.id, resolvingNew: resolvingNew)

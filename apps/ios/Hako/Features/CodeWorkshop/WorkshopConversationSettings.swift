@@ -52,11 +52,8 @@ struct WorkshopConversationSettings: View {
             Form {
                 Section("会话信息") {
                     LabeledContent("应用", value: conversation.application.name).workshopSettingsRow()
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("会话名称").font(.subheadline).foregroundStyle(.secondary)
-                        TextField("输入会话名称", text: $name, axis: .vertical).lineLimit(1...3)
-                            .accessibilityLabel("会话名称")
-                    }.workshopSettingsRow().disabled(!conversation.canConfigure || saving)
+                    HakoFormTextInput(title: "会话名称", placeholder: "输入会话名称", text: $name, lineLimit: 1...3)
+                        .disabled(!conversation.canConfigure || saving)
                     LabeledContent("执行电脑", value: conversation.agent.name).workshopSettingsRow()
                     VStack(alignment: .leading, spacing: 6) {
                         Text("会话工作目录").font(.subheadline).foregroundStyle(.secondary)
@@ -68,6 +65,14 @@ struct WorkshopConversationSettings: View {
                         HStack { Label("编辑快捷提示词", systemImage: "text.bubble"); Spacer(); Text("\(promptLibrary.prompts.count) 条").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
                     }.workshopSettingsRow()
                 }
+                Section {
+                    Picker("任务中发送新消息", selection: $selection.messageDelivery) {
+                        Text("跟随全局（\(store.messageDelivery.title)）").tag(Optional<WorkshopMessageDelivery>.none)
+                        ForEach(WorkshopMessageDelivery.allCases) { mode in Text(mode.title).tag(Optional(mode)) }
+                    }.pickerStyle(.menu).workshopSettingsRow()
+                } header: { Text("消息发送") } footer: {
+                    Text(store.messageDelivery(for: selection).detail + "从下一条新消息开始生效，已发送的消息保持原有方式。")
+                }.disabled(!conversation.canConfigure || saving)
                 Section {
                     Picker("模型", selection: modelSelection) {
                         Text("跟随会话设置").tag(Optional<String>.none)
@@ -128,7 +133,7 @@ struct WorkshopConversationSettings: View {
                 } header: { Text("执行权限") } footer: {
                     Text(selection.permission.detail).foregroundStyle(selection.permission == .full ? Color.orange : .secondary)
                 }.disabled(!conversation.canConfigure)
-                Section { Text("设置在下一轮任务开始时生效，当前正在执行的任务不受影响。").font(.footnote).foregroundStyle(.secondary) }
+                Section { Text("生成设置和执行权限在下一轮任务开始时生效，当前正在执行的任务不受影响。").font(.footnote).foregroundStyle(.secondary) }
                 if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
             }
             .task(id: store.scope) {

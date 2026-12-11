@@ -220,7 +220,8 @@ struct InvestmentReferenceView: View {
     private func treasuryRow(china: Bool = false) -> some View {
         let id = china ? "chinaYields" : "yields"
         return ReferenceCard {
-            HStack { Text(china ? "中国国债" : "美国国债").font(.subheadline.weight(.medium)); Spacer(); Text(china ? "到期收益率" : "日终收益率").font(.caption).foregroundStyle(.secondary) }
+            Text(china ? "中国国债" : "美国国债").font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 ForEach(china ? [1, 5, 10, 30] : [1, 2, 10, 30], id: \.self) { year in
                     Button { history = china ? .chinaTreasury(year) : .treasury(year) } label: {

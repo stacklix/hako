@@ -3,8 +3,9 @@
   let enabled = false, epoch = 0, computer = '', computers = [], applications = [], sessions = [], models = [];
   let catalogCursor = null, catalogBusy = false, catalogVersion = 0, selected = null, stream = null, reconnect = null;
   let streamVersion = 0, previewURL = null, approvalSignature = '', sessionFilter = 'active';
+  let contextView = null;
   const conversations = new Map(), collapsed = new Set();
-  const localCatalog = new Map();
+  const localCatalog = new Map(), projectCatalogs = new Map();
   const sendRetry = $('workshop-retry'), sideSendRetry = $('workshop-sidechat-retry');
   let localCatalogOrder = 0;
   const planNarrow = window.matchMedia('(max-width:1200px)');
@@ -25,7 +26,7 @@
     }
     loadImages();
   }, {root:$('workshop-transcript'), rootMargin:'300px'});
-  const running = state => ['starting', 'running', 'waiting', 'finishing', 'queued', 'steering'].includes(state);
+  const running = state => ['starting', 'running', 'waiting', 'stopping', 'finishing', 'queued', 'steering'].includes(state);
   const stateName = state => ({starting:'正在启动', running:'执行中', waiting:'等待确认', finishing:'正在收尾', queued:'排队中', paused:'已暂停', completed:'已完成', interrupted:'已停止', failed:'执行失败', unknown:'结果待核对', idle:'就绪', sent:'已发送', steered:'已追加', cancelled:'已取消'})[state] || state || '就绪';
   const current = view => enabled && csrf && selected === view;
   const online = () => computers.some(item => item.id === computer && item.online);
@@ -101,8 +102,10 @@
   }
   function saveDraft() {
     if (!selected) return;
+    const hadDraft = hasDraft(selected);
     selected.draft = $('workshop-message').value;
     drawPrediction(selected);
+    if (hadDraft !== hasDraft(selected)) drawProjects();
   }
   function setConversationTitle(view, title) {
     if (typeof title !== 'string' || !title.trim() || view.title === title) return false;
@@ -142,7 +145,8 @@
     } catch { /* Keep the catalog usable when browser storage is unavailable. */ }
   }
   function isUnread(session) {
-    if (session.state !== 'completed' || !session.completionId) return false;
+    if (session.state !== 'completed' || !session.completionId || !Number.isFinite(session.updatedAt) ||
+        Date.now() / 1000 - session.updatedAt > 12 * 60 * 60) return false;
     try { return localStorage.getItem(readKey(computer, session.id)) !== session.completionId; }
     catch { return true; }
   }
@@ -161,16 +165,44 @@
     return running(session.localView || selected === view ? view.state : session.state) ||
       (Number.isFinite(updatedAt) && updatedAt > 0 && updatedAt >= Math.floor(Date.now() / 1000) - 30 * 60);
   }
-  function rememberAcceptedSession(view, newOperation) {
+  function rememberAcceptedSession(view, newOperation, newThread) {
     if (!view.operation) return;
     const now = Math.floor(Date.now() / 1000);
     localCatalog.set(view,{acceptedAt:now,updatedAt:now,newOperation,order:++localCatalogOrder});
-    collapsed.delete(view.app.id);
+    if (newThread) {
+      const projects = projectCatalog(view.computer);
+      projects.order = [view.app.id,...projects.order.filter(id => id !== view.app.id)];
+      saveProjectOrder(view.computer,projects);
+    }
+    collapsed.delete(JSON.stringify([view.computer,sessionFilter,view.archived,view.app.id]));
   }
-  function sidebarSessions() {
-    const values = new Map(sessions.map(item => [item.id,item]));
+  function projectCatalog(pc) {
+    if (!projectCatalogs.has(pc)) {
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem('hako.workshop.projects.v1:' + JSON.stringify(pc)) || '{}'); } catch { /* Use the current catalog when storage is unavailable. */ }
+      projectCatalogs.set(pc,{active:[],order:Array.isArray(saved?.order) ? saved.order.filter(id => typeof id === 'string') : [],
+        seen:new Set(Array.isArray(saved?.seen) ? saved.seen.filter(id => typeof id === 'string') : [])});
+    }
+    return projectCatalogs.get(pc);
+  }
+  function saveProjectOrder(pc, projects) {
+    const value = JSON.stringify({order:projects.order,seen:[...projects.seen]});
+    if (value === projects.saved) return;
+    try { localStorage.setItem('hako.workshop.projects.v1:' + JSON.stringify(pc),value); projects.saved = value; } catch { /* Retain this session's order in memory. */ }
+  }
+  function observeProjectCatalog(pc, page, more, archived) {
+    const projects = projectCatalog(pc), added = page.filter(session => !projects.seen.has(session.id));
+    if (!more && !archived) for (const session of added.sort((a,b) => a.lastSentAt - b.lastSentAt))
+      projects.order = [session.applicationId,...projects.order.filter(id => id !== session.applicationId)];
+    for (const session of added) projects.seen.add(session.id);
+    if (!archived) projects.active = [...sessions];
+    saveProjectOrder(pc,projects);
+  }
+  function sidebarSessions(archived = $('workshop-archived').checked) {
+    const source = !archived && $('workshop-archived').checked ? projectCatalog(computer).active : sessions;
+    const values = new Map(source.map(item => [item.id,item]));
     for (const [view,receipt] of localCatalog) {
-      if (view.computer !== computer || view.archived !== $('workshop-archived').checked) continue;
+      if (view.computer !== computer || view.archived !== archived) continue;
       const id = view.thread || 'operation:' + view.operation, remote = values.get(id);
       values.set(id,{...remote,id,applicationId:view.app.id,title:view.title,cwd:view.cwd,state:view.state,operationId:view.operation,
         updatedAt:Math.max(remote?.updatedAt || 0,receipt.updatedAt),lastSentAt:Math.max(remote?.lastSentAt || 0,receipt.acceptedAt),
@@ -178,14 +210,34 @@
     }
     return [...values.values()].sort((a,b) => b.lastSentAt - a.lastSentAt || (b.localOrder || 0) - (a.localOrder || 0) || a.id.localeCompare(b.id));
   }
+  function hasDraft(view) { return !!view && !view.sending && (!!view.draft.trim() || !!view.attachments.length || !!view.pending && !view.pending.preserveComposer); }
+  function projectSessions(catalog, app) {
+    return catalog.filter(session => session.applicationId === app.id && (sessionFilter === 'all' || sessionActive(app,session))).map(session => {
+      const view = session.localView || conversations.get(key(computer,app.id,session.id));
+      const state = session.localView || selected === view ? view.state : session.state;
+      const draft = hasDraft(view), unread = isUnread(session);
+      return {session,view,state,draft,unread,priority:draft ? 0 : running(state) || unread ? 1 : 2};
+    }).sort((a,b) => a.priority - b.priority || b.session.lastSentAt - a.session.lastSentAt ||
+      (a.session.id < b.session.id ? -1 : a.session.id > b.session.id ? 1 : 0));
+  }
+  function orderedProjects(projects, catalog) {
+    const preferences = projectCatalog(computer), latest = new Map();
+    // Archived conversations never change the active project's position.
+    for (const session of $('workshop-archived').checked ? sidebarSessions(false) : catalog)
+      latest.set(session.applicationId,Math.max(latest.get(session.applicationId) || 0,session.updatedAt || 0,session.lastSentAt || 0));
+    return [...projects.values()].map((app,index) => ({app,index,position:preferences.order.indexOf(app.id)})).sort((a,b) =>
+      (latest.get(b.app.id) || 0) - (latest.get(a.app.id) || 0) ||
+      (a.position < 0 ? preferences.order.length + a.index : a.position) - (b.position < 0 ? preferences.order.length + b.index : b.position)).map(item => item.app);
+  }
   function drawProjects() {
     const content = [], catalog = sidebarSessions(), projects = new Map(applications.map(app => [app.id,app]));
     for (const item of catalog) if (item.localView) projects.set(item.applicationId,projects.get(item.applicationId) || item.localView.app);
-    for (const app of projects.values()) {
-      const all = catalog.filter(item => item.applicationId === app.id && (sessionFilter === 'all' || sessionActive(app, item)));
+    for (const app of orderedProjects(projects,catalog)) {
+      const all = projectSessions(catalog,app);
       if (sessionFilter === 'active' && !all.length) continue;
       const group = node('details', undefined, 'workshop-project');
-      group.open = !collapsed.has(app.id);
+      const collapseKey = JSON.stringify([computer,sessionFilter,$('workshop-archived').checked,app.id]);
+      group.open = !collapsed.has(collapseKey);
       const summary = node('summary'); summary.append(node('strong', app.name));
       summary.append(node('span', String(all.length)));
       if (!$('workshop-archived').checked) {
@@ -200,18 +252,16 @@
         });
         summary.append(create);
       }
-      group.addEventListener('toggle', () => { if (group.open) collapsed.delete(app.id); else collapsed.add(app.id); });
+      group.addEventListener('toggle', () => { if (group.open) collapsed.delete(collapseKey); else collapsed.add(collapseKey); });
       group.append(summary);
-      for (const session of all) {
-        const view = session.localView || conversations.get(key(computer, app.id, session.id));
+      for (const {session,view,state,draft,unread} of all) {
         const row = button('', () => openConversation(app, session), 'workshop-session');
         row.title = session.title;
-        if (view?.draft || view?.attachments.length || view?.pending) row.classList.add('has-draft');
+        if (draft) row.classList.add('has-draft');
         row.setAttribute('aria-current', String(view ? selected === view : selected?.computer === computer && selected?.thread === session.id));
         row.append(node('strong', session.title));
-        const state = session.localView || selected === view ? view.state : session.state;
         if (running(state) || state === 'unknown' || state === 'failed') row.append(node('span', stateName(state), 'workshop-session-state'));
-        else if (isUnread(session)) row.append(node('span', '未读', 'workshop-session-state'));
+        else if (unread) row.append(node('span', '未读', 'workshop-session-state'));
         group.append(row);
       }
       if (!all.length) group.append(node('p', $('workshop-archived').checked ? '没有已归档会话' : '开始这个项目的第一段会话', 'empty'));
@@ -261,6 +311,7 @@
         }
       }
       sessions = more ? [...new Map([...sessions, ...result.sessions].map(item => [item.id, item])).values()] : result.sessions;
+      observeProjectCatalog(pc,result.sessions,more,archived);
       for (const session of result.sessions) {
         const view = conversations.get(key(pc, session.applicationId, session.id));
         if (view) setConversationTitle(view, session.title);
@@ -433,13 +484,15 @@
       const params = {threadId:view.thread}; if (more && view.historyCursor) params.cursor = view.historyCursor;
       const result = await call(view.computer, 'history.read', params);
       const loaded = view.historyLoaded;
-      view.history = mergeHistory(view.history, result.entries, more);
+      mergeHistoryPage(view, result.entries, more);
+      updateContextUsage(view,result.contextUsage);
+      view.access = result.access;
       if (more || !loaded) view.historyCursor = result.nextCursor;
       view.historyLoaded = true; mergeArtifacts(view, result.artifacts);
       if (current(view) && view.historyIssue && $('workshop-error').textContent === view.historyIssue) error('');
       view.historyIssue = '';
       if (!more) { view.latestCompletionId = result.completionId; if (markRead(view, view.latestCompletionId)) drawProjects(); }
-      if (result.operationId && view.operation !== result.operationId) {
+      if (!view.compactRequest && result.operationId && view.operation !== result.operationId) {
         view.operation = result.operationId; view.operationInfo = null; view.cursor = 0; view.live.clear(); view.approvals = []; view.followups = [];
         if (current(view)) { stopStream(); startStream(view); }
       }
@@ -501,6 +554,9 @@
     const entries = [...view.history];
     for (const entry of view.live.values()) {
       const index = entries.findIndex(item => item.id === entry.id || item.id === entry.replacesId);
+      // A queue status can arrive again after the native user message. It must
+      // not replace that message's kind, timing or position in the turn.
+      if (index >= 0 && entry.kind === 'followup' && entries[index].role === 'user' && entries[index].kind !== 'followup') continue;
       if (index >= 0) entries[index] = preserveItemTiming(entry, entries[index]);
       else entries.push(entry);
     }
@@ -508,12 +564,38 @@
     if (pending) {
       const index = entries.findIndex(entry => entry.id === pending.requestId);
       const entry = {...(index >= 0 ? entries[index] : {}), id:pending.requestId,
-        kind:pending.method === 'message.queue' ? 'followup' : 'item', role:'user',
+        kind:index >= 0 ? entries[index].kind : pending.method === 'message.queue' ? 'followup' : 'item', role:'user',
         text:pending.draft, questionId:pending.questionId, localPending:true, deliveryError:pending.error || '',
         localAttachments:pending.attachments || []};
       if (index >= 0) entries[index] = entry; else entries.push(entry);
     }
     return orderedEntries(entries.filter(entry => entry.kind !== 'followup' || entry.state !== 'cancelled'));
+  }
+  function localMessage(pending, result = {}) {
+    return {id:pending.requestId, kind:pending.method === 'message.queue' ? 'followup' : 'item', role:'user',
+      text:pending.draft + (pending.attachments?.length ? `\n[图片 × ${pending.attachments.length}]` : ''),
+      state:result.state, turnId:result.turnId, questionId:pending.questionId};
+  }
+  function rememberPendingMessage(view) {
+    const pending = view.pending;
+    // Reserve the slot before any network await. Retry and status updates reuse
+    // the same ID, so a reply arriving before the HTTP receipt stays after it.
+    if (pending && !view.live.has(pending.requestId) && !view.history.some(entry => entry.id === pending.requestId))
+      view.live.set(pending.requestId, localMessage(pending));
+  }
+  function snapshotEntries(view) {
+    // Delivery controls and attachment object URLs belong to the current send,
+    // not to the retained transcript.
+    return mergedEntries(view).map(({localPending, deliveryError, localAttachments, ...entry}) => entry);
+  }
+  function mergeHistoryPage(view, page, older) {
+    // Include the already displayed live slots before reconciling a partial
+    // history page; otherwise its replies jump ahead of unsynced user messages.
+    view.history = mergeHistory(snapshotEntries(view), page, older);
+    for (const entry of page) if (entry.role === 'user' && entry.kind !== 'followup') {
+      view.live.delete(entry.id);
+      if (entry.replacesId) view.live.delete(entry.replacesId);
+    }
   }
   function pendingDelivery(message, view, entry, side = false) {
     if (!entry.localPending) return;
@@ -527,7 +609,8 @@
     status.append(retry);
     if (view.pending?.rejected && !view.pending.preserveComposer && !view.sending && !side) status.append(button('编辑', () => {
       if (!current(view) || view.sending) return;
-      view.draft = view.pending.draft; view.attachments = view.pending.attachments; view.pending = null;
+      view.draft = view.pending.draft; view.attachments = view.pending.attachments;
+      view.live.delete(view.pending.requestId); view.history = view.history.filter(entry => entry.id !== view.pending.requestId); view.pending = null;
       $('workshop-message').value = view.draft; drawAttachments(view); drawControls(view); drawTranscript(view); $('workshop-message').focus();
     }));
     message.append(status);
@@ -924,7 +1007,7 @@
   function drawAttachments(view) {
     $('workshop-attachments').replaceChildren(...view.attachments.map(file => {
       const wrapper = node('div', undefined, 'workshop-attachment');
-      const remove = button('×', () => { if (view.sending || view.pending) return; view.attachments = view.attachments.filter(item => item !== file); URL.revokeObjectURL(file.url); drawAttachments(view); });
+      const remove = button('×', () => { if (view.sending || view.pending) return; view.attachments = view.attachments.filter(item => item !== file); URL.revokeObjectURL(file.url); drawAttachments(view); drawProjects(); });
       remove.className = 'workshop-attachment-remove';
       remove.setAttribute('aria-label', '移除 ' + file.name); wrapper.append(localImage(view, file, 'workshop-attachment-preview'), remove); return wrapper;
     }));
@@ -957,14 +1040,108 @@
     const text = predictedMessage(view);
     $('workshop-message').placeholder = text ? text + '  · Tab 接受' : '描述你的任务…';
   }
+  function updateContextUsage(view, incoming) {
+    if (incoming && Number.isSafeInteger(incoming.updatedAt) && incoming.updatedAt > 0 &&
+        (!view.contextUsage || incoming.updatedAt >= view.contextUsage.updatedAt)) view.contextUsage = incoming;
+  }
+  function drawContextUsage(view) {
+    const details = $('workshop-context');
+    if (contextView !== view) { details.open = false; contextView = view; }
+    details.hidden = !view?.thread;
+    const usage = view?.contextUsage, used = usage?.usedTokens, limit = usage?.modelContextWindow;
+    const known = Number.isSafeInteger(used) && used >= 0 && Number.isSafeInteger(limit) && limit > 0;
+    const fraction = known ? used / limit : 0, remaining = Math.max(0,Math.min(1,1-fraction));
+    const tokens = value => value >= 1000 ? (value/1000).toLocaleString('en-US',{maximumFractionDigits:1,useGrouping:false})+'k' : String(value);
+    details.setAttribute('data-level',known && fraction >= .85 ? 'high' : 'normal');
+    $('workshop-context-toggle').setAttribute('aria-label',known ? `上下文剩余 ${Math.round(remaining*100)}%` : '上下文暂无统计');
+    $('workshop-context-toggle').setAttribute('aria-expanded',String(!!details.open));
+    $('workshop-context-ring').setAttribute('stroke-dasharray',known ? `${remaining*100} 100` : '0 100');
+    $('workshop-context-ring').setAttribute('stroke-dashoffset',known ? String(-Math.min(1,fraction)*100) : '0');
+    $('workshop-context-used').textContent = known ? `已用 ${tokens(used)} / ${tokens(limit)} tokens · ${Math.round(fraction*100)}%`
+      : view?.contextLoading ? '正在读取上下文统计…' : '尚未收到上下文统计';
+    $('workshop-context-progress').hidden = !known;
+    $('workshop-context-progress').value = Math.min(1,fraction);
+    $('workshop-context-remaining').textContent = known ? `剩余 ${tokens(Math.max(0,limit-used))} tokens` : '';
+    $('workshop-context-updated').textContent = view?.contextLoading ? '正在更新…' : usage
+      ? '最近统计 ' + new Date(usage.updatedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}) : '';
+    $('workshop-context-error').hidden = !view?.contextError;
+    $('workshop-context-error').textContent = view?.contextError || '';
+  }
+  async function refreshContextUsage(view) {
+    if (!view?.thread || view.contextLoading || !online()) return;
+    const generation = epoch, thread = view.thread;
+    view.contextLoading = true; view.contextError = ''; drawContextUsage(view);
+    try {
+      // Read only the head page's metadata. Opening this tip must not merge
+      // messages, load older pages, or change the transcript's scroll position.
+      const result = await call(view.computer,'history.read',{threadId:thread});
+      if (generation !== epoch || thread !== view.thread) return;
+      if (result.threadId && result.threadId !== thread) throw new Error('会话不一致');
+      updateContextUsage(view,result.contextUsage);
+    } catch {
+      if (generation === epoch) view.contextError = '读取失败，请收起后重新展开重试。';
+    } finally { view.contextLoading = false; if (generation === epoch && current(view)) drawContextUsage(view); }
+  }
+  $('workshop-context').addEventListener('toggle', () => {
+    $('workshop-context-toggle').setAttribute('aria-expanded',String($('workshop-context').open));
+    if ($('workshop-context').open && selected) void refreshContextUsage(selected);
+  });
+  document.addEventListener('click', event => {
+    if ($('workshop-context').open && !event.target.closest('#workshop-context')) $('workshop-context').open = false;
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('workshop-context').open) { $('workshop-context').open = false; $('workshop-context-toggle').focus(); }
+  });
+  function canCompact(view) {
+    return !!view?.thread && online() && !view.archived && !view.loading && !view.sending && !view.preparing && !view.pending &&
+      !view.compacting && view.access?.state !== 'occupied' && !running(view.state) && !view.followups.some(item => ['queued','paused','starting','running','steering'].includes(item.state));
+  }
+  async function compactContext() {
+    const view = selected;
+    if (!canCompact(view)) return;
+    saveDraft(); error(''); $('workshop-more-menu').open = false;
+    if (!view.compactRequest) view.compactRequest = {requestId:crypto.randomUUID(),threadId:view.thread,applicationId:view.app.id,permission:view.permission,
+      previous:{operation:view.operation,operationInfo:view.operationInfo,cursor:view.cursor,state:view.state}};
+    const pending = view.compactRequest, generation = epoch;
+    stopStream(); view.history = snapshotEntries(view); view.live.clear();
+    view.compacting = true; view.operation = pending.requestId; view.operationInfo = null; view.cursor = 0; view.state = 'starting';
+    drawControls(view); drawTranscript(view); drawProjects();
+    try {
+      const {previous,...params} = pending;
+      const result = await call(view.computer,'thread.compact',params,false);
+      if (generation !== epoch) return;
+      if (result.id !== pending.requestId || result.threadId && result.threadId !== view.thread) throw new Error('压缩响应不匹配');
+      view.operation = result.id; view.operationInfo = result; view.state = result.state; view.compactRequest = null;
+      updateContextUsage(view,result.contextUsage);
+    } catch (e) {
+      if (generation !== epoch) return;
+      if (['invalid_params','unsupported_method','codex_busy','codex_workspace_invalid','codex_thread_occupied','codex_application_missing','codex_sidechat_deleted','codex_request_conflict'].includes(e.cause)) {
+        Object.assign(view,pending.previous); view.compactRequest = null;
+        if (current(view)) error(e.message);
+      } else {
+        view.state = 'unknown';
+        if (current(view)) error('压缩请求结果待确认，请在更多菜单中重试核对。');
+      }
+    } finally {
+      view.compacting = false;
+      if (generation === epoch && current(view)) {
+        drawControls(view); drawTranscript(view); drawProjects();
+        if (!view.compactRequest) startStream(view);
+      }
+    }
+  }
+  $('workshop-compact').addEventListener('click',compactContext);
   function drawControls(view) {
     selectSidechat(view);
     drawWorktree(view);
+    drawContextUsage(view);
     $('workshop-state').textContent = view ? (!online() ? '执行电脑已离线，任务结果需重新连接后核对。' : stateName(view.state)) : '选择在线电脑和项目，打开会话或开始新的任务。';
     $('workshop-archive').hidden = !view?.thread;
     $('workshop-more-toggle').setAttribute('aria-disabled', String(!view));
     $('workshop-archive').textContent = view?.archived ? '恢复会话' : '归档';
-    $('workshop-archive').disabled = !!view?.sending || !!view?.pending || running(view?.state);
+    $('workshop-archive').disabled = !!view?.sending || !!view?.pending || !!view?.compactRequest || running(view?.state);
+    $('workshop-compact').disabled = !canCompact(view);
+    $('workshop-compact').textContent = view?.compacting ? '正在请求压缩…' : view?.compactRequest ? '重试压缩上下文' : '压缩上下文';
     $('workshop-stop').hidden = !view?.operation || !running(view?.state);
     $('workshop-stop').disabled = !online();
     $('workshop-send').textContent = running(view?.state) ? (deliveryMode(view) === 'steer' ? '追加发送 ↑' : '排队发送 ↑') : '发送 ↑';
@@ -972,7 +1149,7 @@
     $('workshop-delivery').disabled = !view;
     $('workshop-plan-mode').checked = view?.collaborationMode === 'plan';
     $('workshop-plan-mode').disabled = !view || !!view.archived;
-    $('workshop-send').disabled = !online() || !!view?.sending || !!view?.preparing || !!view?.pending || !!view?.archived || (!!view && !view.historyLoaded && !!view.thread);
+    $('workshop-send').disabled = !online() || !!view?.sending || !!view?.preparing || !!view?.pending || !!view?.compactRequest || !!view?.archived || (!!view && !view.historyLoaded && !!view.thread);
     $('workshop-attach').disabled = !online() || !!view?.sending || !!view?.preparing || !!view?.pending || !!view?.archived;
     $('workshop-message').readOnly = !!view?.pending;
     sendRetry.hidden = !view?.pending?.error || !!view?.sending;
@@ -1014,6 +1191,8 @@
     view.cursor = page.cursor;
     const previousState = view.state;
     view.operationInfo = page.operation;
+    updateContextUsage(view,page.operation.contextUsage);
+    if (view.compactRequest?.requestId === page.operation.id) view.compactRequest = null;
     view.state = page.operation.state; view.approvals = page.approvals; mergeArtifacts(view, page.artifacts); view.followups = page.followups;
     if (progressChanged && localCatalog.has(view)) localCatalog.get(view).updatedAt = Math.floor(Date.now() / 1000);
     const boundThread = bindConversationThread(view,page.operation.threadId);
@@ -1109,7 +1288,7 @@
   }
   async function sendMessage(retry = false, answer = null) {
     const view = selected;
-    if (!view || view.sending || view.preparing || view.archived) return;
+    if (!view || view.sending || view.preparing || view.compactRequest || view.compacting || view.archived) return;
     if (!retry) saveDraft(); error('');
     if (!retry && view.pending) return;
     if (!view.pending) {
@@ -1123,9 +1302,10 @@
           model:view.model, permission:view.permission, serviceTier:view.tier, collaborationMode}, effort:view.effort};
     }
     const pending = view.pending;
+    rememberPendingMessage(view);
     pending.error = ''; pending.rejected = false;
     if (!pending.preserveComposer) { view.draft = ''; view.attachments = []; }
-    view.sending = true; drawControls(view);
+    view.sending = true; drawControls(view); drawProjects();
     $('workshop-message').value = view.draft; drawAttachments(view); drawTranscript(view);
     $('workshop-transcript').scrollTop = $('workshop-transcript').scrollHeight;
     $('workshop-send-status').textContent = '正在提交到执行电脑…';
@@ -1136,13 +1316,14 @@
       for (const file of pending.attachments) imageIds.push(await upload(view, file));
       const result = pending.queueResult || await call(view.computer, pending.method, {...pending.params, requestId:pending.requestId,
         message:pending.draft, imageIds, ...(pending.questionId ? {questionId:pending.questionId} : {}), ...(pending.effort ? {reasoningEffort:pending.effort} : {})}, false);
-      let queuedNotice = '';
+      let queuedNotice = '', deliveryState = result.state;
       if (pending.autoSteer) {
         if (!result.id || !Number.isInteger(result.revision)) throw new Error('排队结果不完整，请先核对消息状态。');
         pending.queueResult = result;
         try {
           const steered = await call(view.computer, 'message.steer', {operationId:pending.params.operationId, messageId:result.id, revision:result.revision, requestId:pending.steerRequestId}, false);
           if (!['steered','starting'].includes(steered.state)) throw new Error('追加结果待确认，请核对消息状态。');
+          deliveryState = steered.state;
           queuedNotice = '';
         } catch (e) {
           if (!['codex_turn_finished','codex_message_changed','codex_busy','codex_mode_conflict'].includes(e.cause)) throw e;
@@ -1150,7 +1331,7 @@
         }
       }
       if (pending.method === 'turn.start') {
-        view.history = mergedEntries(view).filter(entry => !entry.localPending);
+        view.history = snapshotEntries(view);
         view.operation = result.id; view.operationInfo = result; view.cursor = 0; view.live.clear(); view.state = result.state; view.historyLoaded = true;
         if (result.threadId) {
           bindConversationThread(view,result.threadId);
@@ -1160,10 +1341,8 @@
         }
         if (view.title === '新会话') view.title = view.name || pending.draft.slice(0, 80) || '图片任务';
       }
-      rememberAcceptedSession(view,pending.method === 'turn.start');
-      if (!view.live.has(pending.requestId)) view.live.set(pending.requestId, {id:pending.requestId,
-        kind:pending.method === 'message.queue' ? 'followup' : 'item', role:'user',
-        text:pending.draft + (pending.attachments.length ? `\n[图片 × ${pending.attachments.length}]` : ''), state:result.state, turnId:result.turnId, questionId:pending.questionId});
+      rememberAcceptedSession(view,pending.method === 'turn.start',pending.method === 'turn.start' && !pending.params.threadId);
+      if (!view.live.get(pending.requestId)?.state) view.live.set(pending.requestId, localMessage(pending, {...result, state:deliveryState}));
       if (pending.questionKey) { view.answeredQuestions ||= new Set(); view.answeredQuestions.add(pending.questionKey); }
       view.pending = null;
       if (!pending.preserveComposer && view.draft === pending.draft) view.draft = '';
@@ -1409,6 +1588,7 @@
       draft:session.draft || '', pending:session.pending || null, operation:session.operationId || session.operation || '', state:session.state || 'idle',
       history:[], live:new Map(), approvals:[], cursor:0, historyCursor:null, historyLoaded:false, loading:false, sending:false, syncing:false, resumed:false, error:'', openRecords:new Set()});
     const child = state.children.get(id);
+    rememberPendingMessage(child);
     if (child.pending && !child.sending && !child.pending.error) child.pending.error = '发送结果待确认，请重试核对';
     if (session.title) child.title = session.title;
     if (session.operationId && !child.pending && child.operation !== session.operationId) { child.operation = session.operationId; child.cursor = 0; child.resumed = false; }
@@ -1592,8 +1772,7 @@
       if (generation !== epoch) return;
       if (result.threadId && result.threadId !== child.thread || result.parentThreadId && result.parentThreadId !== state.view.thread) throw new Error('侧聊历史不属于当前会话。');
       if (more && result.nextCursor && result.nextCursor === child.historyCursor) throw new Error('侧聊消息游标未前进，请重试。');
-      const loaded = child.historyLoaded; child.history = mergeHistory(mergedEntries(child).filter(entry => !entry.localPending), result.entries, more);
-      for (const entry of result.entries) if (entry.role === 'user' && entry.kind !== 'followup') child.live.delete(entry.id);
+      const loaded = child.historyLoaded; mergeHistoryPage(child, result.entries, more);
       if (more || !loaded) child.historyCursor = result.nextCursor;
       child.historyLoaded = true;
       if (child.historyIssue && child.error === child.historyIssue) child.error = '';
@@ -1673,6 +1852,7 @@
       saveSide(state);
     } catch { child.error = '无法保存待发送侧聊，请检查浏览器存储后重试。'; drawSidechat(); return; }
     const pending = child.pending, generation = epoch; pending.error = ''; if (!pending.preserveComposer) child.draft = ''; child.sending = true;
+    rememberPendingMessage(child);
     try { saveSide(state); } catch {
       child.sending = false; pending.error = '无法保存待发送消息，请检查浏览器存储后重试。'; drawSidechat(); return;
     }
@@ -1682,18 +1862,20 @@
       const result = pending.queueResult || await call(state.view.computer,pending.method,{...pending.params,requestId:pending.requestId,message:pending.draft,...(pending.questionId ? {questionId:pending.questionId} : {})},false);
       if (generation !== epoch) return;
       if (!result?.id) throw new Error('侧聊发送结果不完整，请核对后重试。');
+      let deliveryState = result.state;
       if (pending.autoSteer) {
         if (!Number.isInteger(result.revision)) throw new Error('排队结果不完整，请核对后重试。');
         pending.queueResult = result; saveSide(state);
         try {
           const steered = await call(state.view.computer,'message.steer',{operationId:pending.params.operationId,messageId:result.id,revision:result.revision,requestId:pending.steerRequestId},false);
           if (!['steered','starting'].includes(steered.state)) throw new Error('侧聊追加结果待确认，请核对后重试。');
+          deliveryState = steered.state;
         } catch (e) { if (!['codex_turn_finished','codex_message_changed','codex_busy','codex_mode_conflict'].includes(e.cause)) throw e; child.error = '消息已排队，未能自动追加：' + e.message; }
       }
       if (generation !== epoch) return;
       if (pending.method === 'turn.start') { child.operation = result.id; child.operationInfo = result; child.cursor = 0; child.state = result.state; bindSideThread(child,result.threadId); }
       child.title = child.title === '新侧聊' ? pending.draft.slice(0,60) : child.title;
-      child.live.set(pending.requestId,{id:pending.requestId,kind:pending.method === 'message.queue' ? 'followup' : 'item',role:'user',text:pending.draft,state:result.state,turnId:result.turnId,questionId:pending.questionId});
+      if (!child.live.get(pending.requestId)?.state) child.live.set(pending.requestId,localMessage(pending,{...result,state:deliveryState}));
       if (pending.questionKey) { child.answeredQuestions ||= new Set(); child.answeredQuestions.add(pending.questionKey); }
       child.pending = null; if (!pending.preserveComposer && child.draft === pending.draft) child.draft = '';
       saveSide(state);
@@ -1794,7 +1976,7 @@
         for (const file of view.pending?.attachments || []) URL.revokeObjectURL(file.url);
         for (const image of view.images.values()) if (image.url) URL.revokeObjectURL(image.url);
       }
-      conversations.clear(); localCatalog.clear(); collapsed.clear(); selected = null; computer = ''; computers = []; applications = []; sessions = []; models = []; catalogCursor = null;
+      conversations.clear(); localCatalog.clear(); projectCatalogs.clear(); collapsed.clear(); selected = null; computer = ''; computers = []; applications = []; sessions = []; models = []; catalogCursor = null;
       drawPrototype(null);
       if (previewURL) URL.revokeObjectURL(previewURL); previewURL = null;
       $('workshop-preview-dialog').close(); $('workshop-preview-frame').removeAttribute('src');
@@ -2080,7 +2262,11 @@
   });
   $('workshop-preview-close').addEventListener('click', () => $('workshop-preview-dialog').close());
   $('workshop-preview-dialog').addEventListener('close', () => { $('workshop-preview-frame').removeAttribute('src'); if (previewURL) URL.revokeObjectURL(previewURL); previewURL = null; });
-  document.addEventListener('visibilitychange', () => { if (!enabled) return; if (document.hidden) stopStream(); else void refreshAll(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!enabled) return;
+    if (document.hidden) stopStream();
+    else { drawProjects(); void refreshAll(); }
+  });
   window.addEventListener('pagehide', stopStream);
-  setInterval(() => { if (enabled && csrf && !document.hidden) void refreshAll(); }, 20000);
+  setInterval(() => { if (enabled && csrf && !document.hidden) { drawProjects(); void refreshAll(); } }, 20000);
 })();

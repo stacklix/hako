@@ -199,6 +199,15 @@ struct HakoShareInbox: Sendable {
         }
     }
 
+    func saveAssistantUpload(_ data: Data, for id: UUID) throws -> URL {
+        try locked {
+            _ = try readItem(at: directory(id))
+            let url = directory(id).appendingPathComponent("assistant-upload-body.json")
+            try write(data, to: url)
+            return url
+        }
+    }
+
     func workshopCatalog(key: String) throws -> HakoShareCachedWorkshopCatalog? {
         try locked { try readWorkshopCatalog(at: workshopCatalogURL(key)) }
     }

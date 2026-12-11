@@ -3,6 +3,23 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+struct InvestmentAgentContainer: View {
+    let store: InvestmentStore
+    @ObservedObject private var requests = InvestmentShareRequests.shared
+    @State private var selected: UUID?
+    @State private var choseSession = false
+
+    var body: some View {
+        InvestmentAgentSheet(store: store, agent: selected.flatMap { requests.session(for: $0) } ?? .shared,
+            requestID: selected, switchRequest: { id in selected = id; choseSession = true })
+            .id(selected)
+            .task {
+                await requests.refresh()
+                if !choseSession { selected = requests.preferredID }
+            }
+    }
+}
+
 @MainActor
 struct InvestmentAgentSheet: View {
 
@@ -11,6 +28,9 @@ struct InvestmentAgentSheet: View {
 
     @ObservedObject private var store: InvestmentStore
     @ObservedObject private var agent: InvestmentAgentSession
+    @ObservedObject private var requests = InvestmentShareRequests.shared
+    private let requestID: UUID?
+    private let switchRequest: ((UUID?) -> Void)?
     @Environment(\.scenePhase) private var scenePhase
     @State private var scrollFollowing = ConversationScrollFollowing()
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
@@ -29,15 +49,18 @@ struct InvestmentAgentSheet: View {
     @State private var viewingPreviewItem = false
     @FocusState private var composing: Bool
 
-    init(store: InvestmentStore, agent: InvestmentAgentSession) {
+    init(store: InvestmentStore, agent: InvestmentAgentSession, requestID: UUID? = nil, switchRequest: ((UUID?) -> Void)? = nil) {
         self.store = store
         self.agent = agent
+        self.requestID = requestID
+        self.switchRequest = switchRequest
     }
 
     var body: some View {
         SettingsSheet(title: "记账助手",
                       isBusy: agent.committing || exporting || agent.changingConversation) {
             VStack(spacing: 0) {
+                if let request = requests.request(requestID) { requestStatus(request) }
                 thread
                 composer
             }
@@ -45,9 +68,11 @@ struct InvestmentAgentSheet: View {
             .disabled(agent.changingConversation)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { showsHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
-                        .accessibilityLabel("历史会话")
-                        .disabled(agent.working || agent.committing || agent.changingConversation || loadingPhoto)
+                    Button { showsHistory = true } label: {
+                        Image(systemName: "clock.arrow.circlepath").modifier(HakoCountBadge(count: requests.pendingCount))
+                    }
+                        .accessibilityLabel("历史会话，\(requests.pendingCount) 个待处理请求")
+                        .disabled((requestID == nil && agent.working) || agent.committing || agent.changingConversation || loadingPhoto)
 
                     Button(action: startNewConversation) {
                         Image(systemName: "square.and.pencil")
@@ -66,14 +91,28 @@ struct InvestmentAgentSheet: View {
         }
         .sheet(isPresented: $showsHistory) {
             AssistantHistorySheet(name: "记账助手",
-                entries: { try await agent.historyEntries() }, messages: { try await agent.historyMessages($0) }, resume: { id in
-                    guard await agent.openHistory(id) else { return false }
+                entries: {
+                    await requests.refresh()
+                    return requests.historyEntries() + (try await InvestmentAgentSession.shared.historyEntries())
+                }, messages: { id in
+                    if let shared = requests.session(for: id) {
+                        shared.restoreConversation()
+                        return shared.messages.map { .init(id: $0.id, text: $0.text, isUser: $0.isUser, images: $0.images, html: $0.html) }
+                    }
+                    return try await InvestmentAgentSession.shared.historyMessages(id)
+                }, resume: { id in
+                    if requests.request(id) != nil { switchRequest?(id); return switchRequest != nil }
+                    guard await InvestmentAgentSession.shared.openHistory(id) else { return false }
+                    switchRequest?(nil)
                     selectedPhotos = []; expandedThinking = []; composing = false
                     viewingPreviewItem = false
                     scrollFollowing = ConversationScrollFollowing()
                     scrollPosition = ScrollPosition(edge: .bottom)
                     return true
-                })
+                }, statuses: Dictionary(uniqueKeysWithValues: requests.requests.map { ($0.id, $0.state.title) }),
+                pendingIDs: Set(requests.requests.filter { $0.state.pending }.map(\.id)),
+                openDirectly: Set(requests.requests.map(\.id)),
+                revision: requests.requests.map { $0.id.uuidString + $0.state.rawValue }.joined())
         }
         .photosPicker(isPresented: $showsPhotos, selection: $selectedPhotos,
                       maxSelectionCount: photoSelectionLimit,
@@ -102,6 +141,31 @@ struct InvestmentAgentSheet: View {
             exportDocument = nil
             if case .failure(let error) = result { agent.error = error.localizedDescription }
         }
+    }
+
+    private func requestStatus(_ request: InvestmentShareRequest) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(request.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                    Text("截图分享 · 独立会话 · 已保存").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(request.state.title).font(.caption.weight(.medium))
+                    .padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary, in: Capsule())
+            }
+            if request.state == .recognizing {
+                Text("正在后台识别，可以离开此页面。").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let issue = request.issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if request.state == .failed, !agent.working, !agent.unverifiedWrite {
+                Button("重试处理") { requests.retry(request.id) }.buttonStyle(HakoActionButtonStyle(primary: false))
+            }
+            if !request.state.pending, let next = requests.preferredID {
+                Button("继续处理下一条（\(requests.pendingCount)）") { switchRequest?(next) }
+                    .buttonStyle(HakoActionButtonStyle(primary: false))
+            }
+        }.padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     private var thread: some View {
@@ -282,7 +346,7 @@ struct InvestmentAgentSheet: View {
     }
 
     private var canSend: Bool {
-        !agent.working && !agent.committing && !loadingPhoto &&
+        requests.request(requestID)?.state != .recognizing && !agent.working && !agent.committing && !loadingPhoto &&
             (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
 
@@ -296,6 +360,11 @@ struct InvestmentAgentSheet: View {
     private func startNewConversation() {
         guard canStartNewConversation else { return }
         Task {
+            if requestID != nil, let switchRequest {
+                guard await InvestmentAgentSession.shared.startNewConversation() else { return }
+                switchRequest(nil)
+                return
+            }
             guard await agent.startNewConversation() else { return }
             selectedPhotos = []; expandedThinking = []; composing = false
             viewingPreviewItem = false

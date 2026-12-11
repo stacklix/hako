@@ -15,7 +15,7 @@ import (
 )
 
 func TestInvestmentDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testing.T) {
-	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 13} {
+	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13} {
 		t.Run(fmt.Sprintf("schema_%d", version), func(t *testing.T) {
 			testInvestmentDatabaseRejectsSchema(t, version)
 		})
@@ -89,8 +89,8 @@ func TestInvestmentCurrentSchemaReopensWithoutChangingLedger(t *testing.T) {
 		VALUES('STOCK:HK:00700.HK:HKD','2026-11-15','close','行情源','300.1234',1);
 		INSERT INTO market_daily_fx(rate_date,base_currency,quote_currency,rate,source,is_final)
 		VALUES('2026-11-15','HKD','CNY','0.912345678901234567','欧洲央行',1);
-		INSERT INTO investment_events(book_id,id,account_id,event_type,effective_date,amount)
-		VALUES('book','event','account','deposit','2026-11-15','100.123456789012345678');
+		INSERT INTO investment_events(book_id,id,account_id,event_type,effective_date,amount,note)
+		VALUES('book','event','account','deposit','2026-11-15','100.123456789012345678','保留流水备注');
 		INSERT INTO investment_plans(book_id,id,account_id,amount,frequency,schedule_day,next_date,enabled)
 		VALUES('book','plan','account','100','monthly',1,'2026-12-01',1);
 		INSERT INTO investment_plan_runs(book_id,plan_id,scheduled_date,status,event_id)

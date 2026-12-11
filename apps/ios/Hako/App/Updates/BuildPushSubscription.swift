@@ -194,6 +194,17 @@ final class BuildPushSubscription: ObservableObject {
 }
 
 final class BuildPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        if !HakoShareAssistantTransfer.reconnect(identifier, completion: {
+            Task { @MainActor in
+                await ConsoleClient.shared.restore()
+                await HakoApplications.processShareReceipts()
+                completionHandler()
+            }
+        }) { completionHandler() }
+    }
+
     func application(_ application: UIApplication,
                      willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self

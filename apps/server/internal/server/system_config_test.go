@@ -44,14 +44,17 @@ func TestAdminDatabaseSchemas(t *testing.T) {
 	if err := json.Unmarshal(body, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Databases) != 3 {
+	if len(result.Databases) != 4 {
 		t.Fatalf("unexpected schema inventory: %s", body)
 	}
-	for i, want := range []string{"state", "notification_deliveries", "investment_daily_snapshots"} {
+	for i, want := range []string{"state", "notification_deliveries", "investment_daily_snapshots", "finance_monitor_rules"} {
 		db := result.Databases[i]
 		expected := dbschema.CurrentVersion
 		if want == "investment_daily_snapshots" {
 			expected = investmentSchemaVersion
+		}
+		if want == "finance_monitor_rules" {
+			expected = financeMonitorSchemaVersion
 		}
 		if db.Schema == nil || db.Schema.Version != expected || db.ExpectedVersion != expected || db.Status != "available" {
 			t.Fatalf("%s schema is unavailable: %+v", db.Name, db)
@@ -102,6 +105,20 @@ func TestAdminDatabaseQuery(t *testing.T) {
 	admin.call("POST", "system/databases/access/query", body, 404)
 	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM preview"}, 400)
 	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM investment_accounts"}, 200)
+	sealed, err := f.s.finance.seal("instrument/fixture", map[string]string{"symbol": "private-symbol"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.s.finance.db.Exec("INSERT INTO finance_monitor_instruments(id,payload) VALUES (?,?)", "fixture", sealed); err != nil {
+		t.Fatal(err)
+	}
+	financeData := admin.call("POST", "system/databases/finance/query", map[string]any{"sql": "SELECT id,payload FROM finance_monitor_instruments"}, 200)
+	if err = json.Unmarshal(financeData, &result); err != nil || len(result.Rows) != 1 || result.Rows[0][0] != "fixture" || !strings.Contains(string(financeData), "[BLOB:") || strings.Contains(string(financeData), "private-symbol") {
+		t.Fatalf("finance query did not preserve encrypted payload: %s, %v", financeData, err)
+	}
+	for _, query := range []string{"DELETE FROM finance_monitor_instruments", "PRAGMA user_version", "ATTACH DATABASE ':memory:' AS extra", "SELECT 1; DROP TABLE finance_monitor_rules", "SELECT * FROM investment_accounts"} {
+		admin.call("POST", "system/databases/finance/query", map[string]any{"sql": query}, 400)
+	}
 	f.s.config.NotificationDataDir = t.TempDir()
 	if err := f.s.startNotifications(); err != nil {
 		t.Fatal(err)
@@ -116,4 +133,26 @@ func TestAdminDatabaseQuery(t *testing.T) {
 	}
 	logs.Close()
 	admin.call("POST", "system/databases/access/query", map[string]any{"sql": "SELECT * FROM test_counts"}, 404)
+}
+
+func TestAdminFinanceDatabaseUnavailable(t *testing.T) {
+	f := newFixture(t, true)
+	finance := f.s.finance
+	if err := finance.close(); err != nil {
+		t.Fatal(err)
+	}
+	f.s.finance = nil
+	t.Cleanup(func() { f.s.finance = finance })
+	a := loginAdmin(f)
+	a.call("POST", "system/databases/finance/query", map[string]any{"sql": "SELECT 1"}, 409)
+	var result struct{ Databases []databaseInfo }
+	if err := json.Unmarshal(a.call("GET", "system/databases", nil, 200), &result); err != nil {
+		t.Fatal(err)
+	}
+	for _, database := range result.Databases {
+		if database.ID == "finance" && database.Status == "disabled" && database.Schema == nil {
+			return
+		}
+	}
+	t.Fatal("unavailable finance database was not included in the inventory")
 }

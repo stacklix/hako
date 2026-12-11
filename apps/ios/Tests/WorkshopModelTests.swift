@@ -1,6 +1,64 @@
 import Foundation
 
 @main struct WorkshopModelTests {
+    static func messageDelivery() throws {
+        var preferences = WorkshopPreferences()
+        var choice = WorkshopChoice()
+        precondition(preferences.messageDelivery(for: choice) == .queue)
+        preferences.messageDelivery = .steer
+        for computer in ["first-computer", "second-computer"] {
+            let existing = preferences.choice(agentID: computer, thread: "existing", applicationID: "app")
+            precondition(preferences.messageDelivery(for: existing) == .steer,
+                "All computers and existing sessions must inherit the current global delivery choice")
+        }
+        choice.messageDelivery = .queue
+        preferences.recordChoice(choice, agentID: "first-computer", thread: "existing", applicationID: "app")
+        var restored = try JSONDecoder().decode(WorkshopPreferences.self, from: JSONEncoder().encode(preferences))
+        let override = restored.choice(agentID: "first-computer", thread: "existing", applicationID: "app")
+        precondition(restored.messageDelivery(for: override) == .queue)
+        restored.messageDelivery = .queue
+        choice.messageDelivery = .steer
+        precondition(restored.messageDelivery(for: choice) == .steer)
+        choice.messageDelivery = nil
+        precondition(restored.messageDelivery(for: choice) == .queue)
+        restored.messageDelivery = .steer
+        precondition(restored.messageDelivery(for: choice) == .steer,
+            "Following global must remain live instead of copying its value into the session")
+
+        var queued = WorkshopQueuedSend(id: "message", operationId: "operation", message: "Follow up", imageIds: ["image"],
+            reasoningEffort: "high", collaborationMode: .plan,
+            automaticSteer: WorkshopQueuedSteer(requestId: "stable-steer-request"))
+        let acknowledgement = WorkshopFollowupState(id: queued.id, state: "queued", revision: 0, imageIds: queued.imageIds)
+        precondition(queued.retainsDeliveryIntent(after: acknowledgement),
+            "A queue receipt must not discard the unfinished automatic Steer")
+        let saved = try JSONDecoder().decode(WorkshopQueuedSend.self, from: JSONEncoder().encode(queued))
+        preferences.messageDelivery = .queue
+        precondition(saved.automaticSteer?.requestId == "stable-steer-request",
+            "Upload retries must preserve the sent choice and command identity after settings change")
+        precondition(saved.parameters["automaticSteer"] == nil && saved.parameters["messageDelivery"] == nil,
+            "Delivery preferences are local and must not change the existing queue protocol")
+        let command = queued.prepareAutomaticSteer(after: acknowledgement)!
+        precondition(command["operationId"] as? String == queued.operationId && command["messageId"] as? String == queued.id)
+        precondition(command["requestId"] as? String == "stable-steer-request" && command["revision"] as? Int == 0)
+        let uncertain = try JSONDecoder().decode(WorkshopQueuedSend.self, from: JSONEncoder().encode(queued))
+        var reopened = uncertain
+        precondition(reopened.prepareAutomaticSteer(after: acknowledgement) == nil,
+            "A lost Steer response must not automatically issue another mutation after reopening")
+        precondition(reopened.retainsDeliveryIntent(after: acknowledgement),
+            "A delayed queue snapshot does not prove the Steer failed")
+        for state in ["steered", "starting", "running", "unknown", "cancelled"] {
+            let status = WorkshopFollowupState(id: queued.id, state: state, revision: 1, imageIds: queued.imageIds)
+            precondition(!reopened.retainsDeliveryIntent(after: status))
+        }
+        precondition(!reopened.retainsDeliveryIntent(after: WorkshopFollowupState(id: queued.id, state: "paused", revision: 1, imageIds: [])))
+        var ordinary = WorkshopQueuedSend(id: "ordinary", operationId: "operation", message: "Queue only", imageIds: [])
+        precondition(ordinary.prepareAutomaticSteer(after: WorkshopFollowupState(id: ordinary.id, state: "queued", revision: 0, imageIds: [])) == nil)
+        var alreadyStarted = saved
+        precondition(alreadyStarted.prepareAutomaticSteer(after: WorkshopFollowupState(id: queued.id, state: "running", revision: 1, imageIds: [])) == nil)
+        precondition(alreadyStarted.prepareAutomaticSteer(after: WorkshopFollowupState(id: "another", state: "queued", revision: 0, imageIds: [])) == nil)
+        print("PASS: global/session delivery inheritance, persisted overrides, frozen sends and queue/Steer acknowledgement ordering")
+    }
+
     static func planImplementation() throws {
         let turn = WorkshopTurn(id: "plan-turn", state: "completed", startedAt: 1, completedAt: 2, durationMs: 1000)
         let reply = WorkshopEntry(kind: "reply", id: "plan-reply", text: "先调整布局，再验证", role: "assistant",
@@ -1083,6 +1141,7 @@ import Foundation
         planQueued.collaborationMode = .default
         let restoredPlanQueued = try JSONDecoder().decode(WorkshopQueuedSend.self, from: JSONEncoder().encode(planQueued))
         precondition(restoredPlanQueued.parameters["collaborationMode"] as? String == "default", "Queued messages must explicitly reset Plan when disabled")
+        try messageDelivery()
         predictions()
         try planImplementation()
         print("PASS: immediate new-session listing, catalog reconciliation, activity ordering, unread expiry, stable request identity and composer predictions")

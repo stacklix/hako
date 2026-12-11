@@ -1010,6 +1010,20 @@ struct WorkshopQueuedSend: Codable, Identifiable, Equatable, Sendable {
     var questionId: String? = nil
     var reasoningEffort: String? = nil
     var collaborationMode: WorkshopCollaborationMode? = nil
+    var automaticSteer: WorkshopQueuedSteer? = nil
+
+    func retainsDeliveryIntent(after status: WorkshopFollowupState) -> Bool {
+        guard let automaticSteer, status.id == id, status.editable else { return false }
+        return automaticSteer.revision.map { status.revision <= $0 } ?? true
+    }
+
+    mutating func prepareAutomaticSteer(after status: WorkshopFollowupState) -> [String: Any]? {
+        guard retainsDeliveryIntent(after: status), var command = automaticSteer, command.revision == nil else { return nil }
+        command.revision = status.revision
+        automaticSteer = command
+        return ["operationId": operationId, "messageId": id, "requestId": command.requestId,
+            "revision": status.revision]
+    }
     var parameters: [String: Any] {
         var result: [String: Any] = ["operationId": operationId, "requestId": id, "message": message, "imageIds": imageIds]
         result["questionId"] = questionId
@@ -1019,6 +1033,11 @@ struct WorkshopQueuedSend: Codable, Identifiable, Equatable, Sendable {
     }
     var entry: WorkshopEntry { WorkshopEntry(kind: "followup", id: id,
         text: message + (imageIds.isEmpty ? "" : "\n[图片 × \(imageIds.count)]"), role: "user", state: "pending", truncated: false, questionId: questionId) }
+}
+
+struct WorkshopQueuedSteer: Codable, Equatable, Sendable {
+    let requestId: String
+    var revision: Int? = nil
 }
 
 struct WorkshopArtifactChunk: Decodable {
@@ -1161,6 +1180,11 @@ struct WorkshopPreferences: Codable, Equatable, Sendable {
     var receipts: [WorkshopReceipt] = []
     var choices: [String: WorkshopChoice]? = nil
     var defaultGenerations: [String: WorkshopGenerationDefaults]? = nil
+    var messageDelivery: WorkshopMessageDelivery? = nil
+
+    func messageDelivery(for choice: WorkshopChoice) -> WorkshopMessageDelivery {
+        choice.messageDelivery ?? messageDelivery ?? .queue
+    }
 
     func choice(agentID: String, thread: String?, applicationID: String) -> WorkshopChoice {
         if let saved = choices?[agentID + ":" + (thread ?? "new-" + applicationID)] { return saved }
@@ -1437,6 +1461,16 @@ struct WorkshopChoice: Codable, Equatable, Sendable {
     var serviceTier: String? = nil
     var reasoningEffort: String? = nil
     var collaborationMode: WorkshopCollaborationMode? = nil
+    var messageDelivery: WorkshopMessageDelivery? = nil
+}
+
+enum WorkshopMessageDelivery: String, Codable, CaseIterable, Identifiable, Sendable {
+    case steer, queue
+    var id: String { rawValue }
+    var title: String { self == .steer ? "Steer" : "排队" }
+    var detail: String {
+        self == .steer ? "将新消息追加到正在执行的任务中。" : "等待当前任务结束后，再执行新消息。"
+    }
 }
 
 struct WorkshopGenerationDefaults: Codable, Equatable, Sendable {

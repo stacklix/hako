@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const prototypeRef = (path, title) => 'visualize' + JSON.stringify({path,...(title ? {title} : {})}) + '';
 
 async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'已有内容'}], artifacts = [], storage = new Map(), options = {}) {
-  const elements = new Map(), calls = [], sources = [], timers = [], observers = [], revoked = [], uploads = [], opened = [];
+  const elements = new Map(), calls = [], sources = [], timers = [], intervals = [], observers = [], revoked = [], uploads = [], opened = [];
   const media = {matches:!!options.narrow, addEventListener(event, callback) { this.change = callback; }};
   class Element {
     constructor(tag = '') { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; this.value = ''; this.hidden = false; this.checked = false; this.classList = {add() {}}; this.scrollHeight = 100; this.clientHeight = 100; this.scrollTop = 0; }
@@ -41,7 +41,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     document:{hidden:false, addEventListener() {}, createElement:tag => tag === 'canvas' ? {getContext:() => ({fillRect() {}, drawImage() {}}), toBlob:callback => callback(new Blob(['compressed'], {type:'image/jpeg'}))} : node(tag), querySelectorAll:() => []},
     createImageBitmap:async () => ({width:100,height:100,close() {}}),
     window:{addEventListener() {}, open:(...args) => { opened.push(args); }, hakoDialogs:{confirm:async () => true,prompt:async () => null}, matchMedia:() => media},
-    setInterval() {}, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
+    setInterval(callback, delay) { intervals.push({callback,delay}); }, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
     EventSource:class {
       constructor(url) { this.url = url; sources.push(this); }
       close() { this.closed = true; }
@@ -58,7 +58,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
         case 'worktrees.list': result = {worktrees:app.worktrees || [], branches:['master','feature']}; break;
         case 'models.list': result = {models:[]}; break;
         case 'sidechat.list': result = {sessions:options.sideSessions || [],nextCursor:null}; break;
-        case 'history.read': result = {entries:history,artifacts,nextCursor:options.historyCursor || null}; break;
+        case 'history.read': result = {entries:history,artifacts,nextCursor:options.historyCursor || null,contextUsage:options.contextUsage}; break;
         case 'operation.read': result = {cursor:frame.params.cursor,events:[],operation:{id:frame.params.operationId,threadId:thread,state:'running'},approvals:[],artifacts:[],followups:[]}; break;
         case 'commands.list': result = {tasks:[]}; break;
         case 'commands.start': result = {id:frame.params.requestId,name:frame.params.name,state:'running'}; break;
@@ -106,7 +106,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
   function page(cursor, events, state = 'running') {
     return {cursor,events,operation:{id:'operation-1',threadId:thread,state},approvals:[],artifacts:[],followups:[]};
   }
-  return {el,calls,sources,timers,context,group,page,revoked,uploads,media,opened, failNextSend() { failSend = true; },
+  return {el,calls,sources,timers,intervals,context,group,page,revoked,uploads,media,opened, failNextSend() { failSend = true; },
     revealImages() { for (const observer of observers) observer.callback([...observer.targets].map(target => ({target,isIntersecting:true}))); },
     async send(text) { el('workshop-message').value = text; el('workshop-message').events.input(); await el('workshop-compose').events.submit({preventDefault() {}}); await tick(); },
     async retry() { await el('workshop-retry').events.click(); await tick(); }};
@@ -826,6 +826,7 @@ test('definite rejection keeps an inline retry and editing restores the message 
     return api(...args);
   };
   await w.send('修改前的消息');
+  await w.el('workshop-refresh').events.click(); await tick();
   const delivery=descendants(w.el('workshop-transcript'),'workshop-message-delivery')[0];
   assert.match(text(delivery),/发送失败.*重试.*编辑/);
   await delivery.children.find(child=>child.textContent==='编辑').events.click();
@@ -1519,6 +1520,53 @@ test('a result completed after the browser baseline remains unread even when fir
   assert.match(text(w.el('workshop-projects')), /稍后完成.*未读/);
 });
 
+test('unread badges expire after twelve hours from the session update without marking it read', async () => {
+  const now = Math.floor(Date.now()/1000), lifetime = 12*60*60;
+  const cases = [
+    {id:'recent',updatedAt:now-lifetime+1,unread:true},
+    {id:'boundary',updatedAt:now-lifetime,unread:true},
+    {id:'expired',updatedAt:now-lifetime-1,unread:false},
+    {id:'no-time',unread:false},
+    {id:'invalid-time',updatedAt:NaN,unread:false},
+    {id:'already-read',updatedAt:now,read:'latest',unread:false},
+    {id:'running',updatedAt:now-lifetime-1,state:'running',unread:false}
+  ];
+  const key = id => 'hako.workshop.read.v1:' + JSON.stringify(['PC',id]);
+  const storage = new Map(cases.map(item => [key(item.id),item.read || 'in-progress']));
+  const w = await workshop(undefined,[],storage), original = w.context.api;
+  vm.runInContext(`Date.now = () => ${now*1000}`,w.context);
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:cases.map(item => ({
+        ...item,title:item.id,applicationId:'app',state:item.state || 'completed',completionId:'latest',lastSentAt:now
+      })),nextCursor:null}} : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick();
+  for (const item of cases) {
+    const row = descendants(w.el('workshop-projects'),'workshop-session').find(row => row.title === item.id);
+    assert.ok(row,'Expired sessions remain in all sessions');
+    assert.equal(text(row).includes('未读'),item.unread,item.id);
+    assert.equal(storage.get(key(item.id)),item.read || 'in-progress','Expiry does not write an artificial read receipt');
+  }
+  assert.match(text(descendants(w.el('workshop-projects'),'workshop-session').find(row => row.title === 'running')),/执行中/);
+});
+
+test('the existing refresh timer clears expired unread badges even while the network read is pending', async () => {
+  const now = Math.floor(Date.now()/1000), key = 'hako.workshop.read.v1:' + JSON.stringify(['PC','expiring']);
+  const storage = new Map([[key,'in-progress']]), w = await workshop(undefined,[],storage), original = w.context.api;
+  vm.runInContext(`Date.now = () => ${now*1000}`,w.context);
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{
+        id:'expiring',title:'即将过期',applicationId:'app',state:'completed',completionId:'latest',updatedAt:now-12*60*60+1,lastSentAt:now
+      }],nextCursor:null}} : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick();
+  assert.match(text(w.el('workshop-projects')),/即将过期.*未读/);
+  vm.runInContext(`Date.now = () => ${(now+2)*1000}`,w.context);
+  w.context.api = async () => new Promise(() => {});
+  w.intervals.filter(timer => timer.delay === 20000).at(-1).callback();
+  assert.match(text(w.el('workshop-projects')),/即将过期/);
+  assert.doesNotMatch(text(w.el('workshop-projects')),/未读/);
+  assert.equal(storage.get(key),'in-progress');
+});
+
 
 test('active sessions include running or updated within thirty minutes, excluding older unread results', async () => {
   const w = await workshop(), original = w.context.api, now = Math.floor(Date.now()/1000);
@@ -1531,6 +1579,209 @@ test('active sessions include running or updated within thirty minutes, excludin
   await w.el('workshop-refresh').events.click(); await tick(); w.el('workshop-tab-active').events.click();
   assert.match(text(w.el('workshop-projects')), /正在运行/); assert.match(text(w.el('workshop-projects')), /最近更新/);
   assert.doesNotMatch(text(w.el('workshop-projects')), /较早结果/);
+});
+
+test('projects follow iOS latest activity and remembered ties, while archived browsing preserves active order', async () => {
+  const storage = new Map([['hako.workshop.projects.v1:' + JSON.stringify('PC'),JSON.stringify({order:['c','b','a'],seen:['a-1','b-1','c-1']})]]);
+  const w = await workshop(undefined,[],storage), original = w.context.api;
+  const apps = ['a','b','c','empty'].map(id => ({id,name:id,path:'C:/Code/'+id}));
+  const active = [{id:'a-1',applicationId:'a',updatedAt:500,lastSentAt:10},
+    {id:'b-1',applicationId:'b',updatedAt:100,lastSentAt:200},{id:'c-1',applicationId:'c',updatedAt:200,lastSentAt:50}];
+  let extra = [];
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:apps,sessions:(args[2].params.archived
+        ? [{id:'archived',applicationId:'b',updatedAt:9000,lastSentAt:9000}] : [...active,...extra])
+      .map(session => ({...session,title:session.id,state:'completed'})),nextCursor:null}} : original(...args);
+  const order = () => descendants(w.el('workshop-projects'),'workshop-project').map(group => group.children[0].children[0].textContent);
+  await w.el('workshop-refresh').events.click(); await tick();
+  assert.deepEqual(order(),['a','c','b','empty'],'Project activity uses max(updatedAt,lastSentAt), then remembered order');
+  w.el('workshop-archived').checked = true; w.el('workshop-archived').events.change(); await tick(); await tick();
+  assert.deepEqual(order(),['a','c','b','empty']);
+  w.el('workshop-archived').checked = false; w.el('workshop-archived').events.change(); await tick(); await tick();
+  extra = [{id:'empty-new',applicationId:'empty',updatedAt:10000,lastSentAt:10000}];
+  await w.el('workshop-refresh').events.click(); await tick();
+  assert.deepEqual(order(),['empty','a','c','b'],'A newly active project moves to the front');
+  const saved = JSON.parse(storage.get('hako.workshop.projects.v1:' + JSON.stringify('PC')));
+  assert.equal(saved.order[0],'empty'); assert.ok(saved.seen.includes('empty-new'));
+  extra = [];
+  await w.el('workshop-refresh').events.click(); await tick();
+  assert.deepEqual(order(),['a','c','b','empty'],'Refreshing unchanged projects does not promote them again');
+});
+
+test('later catalog pages can update project activity without resetting remembered tie order', async () => {
+  const w = await workshop(), original = w.context.api;
+  const apps = ['a','b'].map(id => ({id,name:id,path:'C:/Code/'+id}));
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:apps,sessions:[args[2].params.cursor
+      ? {id:'b-old',applicationId:'b',title:'older',state:'completed',updatedAt:500,lastSentAt:50}
+      : {id:'a-new',applicationId:'a',title:'newer',state:'completed',updatedAt:200,lastSentAt:200}],nextCursor:args[2].params.cursor ? null : 'older'}} : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick();
+  const sidebar = w.el('workshop-sidebar'); sidebar.scrollHeight=500; sidebar.clientHeight=100; sidebar.scrollTop=400;
+  sidebar.events.scroll(); await tick(); await tick();
+  assert.deepEqual(descendants(w.el('workshop-projects'),'workshop-project').map(group => group.children[0].children[0].textContent),['b','a']);
+});
+
+test('session order follows iOS draft, running or unread, then read priorities and reorders as those change', async () => {
+  const now = Math.floor(Date.now()/1000), storage = new Map();
+  const records = [
+    {id:'read-new',lastSentAt:100}, {id:'read-b',lastSentAt:40}, {id:'read-a',lastSentAt:40},
+    {id:'unread',lastSentAt:30}, {id:'running',lastSentAt:20,state:'running'}, {id:'draft',lastSentAt:10},
+    {id:'expired',lastSentAt:200,updatedAt:now-12*60*60-1}
+  ].map(session => ({title:session.id,applicationId:'app',updatedAt:now,state:'completed',completionId:'latest',...session}));
+  for (const session of records) storage.set('hako.workshop.read.v1:' + JSON.stringify(['PC',session.id]),['unread','expired'].includes(session.id) ? 'in-progress' : 'latest');
+  const w = await workshop(undefined,[],storage), original = w.context.api;
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:records,nextCursor:null}}
+    : args[2]?.method === 'history.read' ? {kind:'result',result:{entries:[],artifacts:[],completionId:'latest',nextCursor:null}} : original(...args);
+  const rows = () => descendants(w.el('workshop-projects'),'workshop-session');
+  const order = () => rows().map(row => row.title);
+  await w.el('workshop-refresh').events.click(); await tick();
+  const normal = ['unread','running','expired','read-new','read-a','read-b','draft'];
+  assert.deepEqual(order(),normal,'Running and unread share one priority; updatedAt does not reorder sessions');
+  await rows().find(row => row.title === 'draft').events.click();
+  w.el('workshop-message').value = '草稿'; w.el('workshop-message').events.input();
+  assert.deepEqual(order(),['draft',...normal.slice(0,-1)]);
+  w.el('workshop-message').value = '  \n '; w.el('workshop-message').events.input();
+  assert.deepEqual(order(),normal,'Whitespace does not count as a draft');
+  w.el('workshop-message').events.paste({clipboardData:{items:[{kind:'file',type:'image/png',getAsFile:() => ({name:'draft.png',size:1})}],getData:() => ''},preventDefault(){}});
+  await tick(); await tick();
+  assert.equal(order()[0],'draft','An image-only draft has the same priority as a text draft');
+  w.el('workshop-attachments').children[0].children[1].events.click(); await tick();
+  assert.deepEqual(order(),normal);
+  await rows().find(row => row.title === 'unread').events.click();
+  assert.deepEqual(order(),['running','expired','read-new','read-a','read-b','unread','draft']);
+  records.find(session => session.id === 'running').state = 'completed';
+  await w.el('workshop-refresh').events.click(); await tick();
+  assert.deepEqual(order(),['expired','read-new','read-a','read-b','unread','running','draft']);
+  assert.equal(records.find(session => session.id === 'draft').lastSentAt,10,'Draft and read changes do not rewrite sending time');
+});
+
+test('all and active tabs keep independent project folding, including delayed toggle events', async () => {
+  const w = await workshop(), original = w.context.api, now = Math.floor(Date.now()/1000);
+  w.context.api = async (...args) => args[2]?.method === 'applications.list'
+    ? {kind:'result',result:{applications:[{id:'app',name:'hako'}],sessions:[{id:'thread-1',title:'修复菜单',applicationId:'app',state:'running',updatedAt:now,lastSentAt:now}],nextCursor:null}} : original(...args);
+  await w.el('workshop-refresh').events.click(); await tick();
+  const group = () => descendants(w.el('workshop-projects'),'workshop-project')[0];
+  const all = group(); all.open=false; all.events.toggle();
+  w.el('workshop-tab-active').events.click(); assert.equal(group().open,true);
+  const active = group(); active.open=false; active.events.toggle();
+  w.el('workshop-tab-all').events.click(); assert.equal(group().open,false);
+  const reopened = group(); reopened.open=true; reopened.events.toggle();
+  w.el('workshop-tab-active').events.click(); assert.equal(group().open,false);
+  all.events.toggle();
+  group().open=true; group().events.toggle();
+  w.el('workshop-tab-all').events.click(); assert.equal(group().open,false,'A detached all-tab toggle affects only the all tab');
+  w.el('workshop-tab-active').events.click(); assert.equal(group().open,true);
+});
+
+test('the context ring shows remaining occupancy, keeps newest statistics and clears unknown or compacted values', async () => {
+  const usage = {usedTokens:4000,modelContextWindow:16000,updatedAt:1000};
+  const w = await workshop(undefined,[],new Map(),{contextUsage:usage});
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文剩余 75%');
+  assert.equal(w.el('workshop-context-ring').attributes['stroke-dasharray'],'75 100');
+  assert.match(w.el('workshop-context-used').textContent,/已用 4k \/ 16k tokens · 25%/);
+  await w.send('继续');
+  const emit = incoming => w.sources.at(-1).emit({...w.page(0,[]),operation:{id:'operation-1',threadId:'thread-1',state:'running',contextUsage:incoming}});
+  emit({usedTokens:13600,modelContextWindow:16000,updatedAt:2000});
+  assert.equal(w.el('workshop-context').attributes['data-level'],'high');
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文剩余 15%');
+  emit({...usage,updatedAt:1500});
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文剩余 15%','An older head page cannot replace live usage');
+  emit({usedTokens:null,modelContextWindow:null,updatedAt:3000});
+  assert.equal(w.el('workshop-context-progress').hidden,true);
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文暂无统计');
+  assert.equal(w.el('workshop-context-used').textContent,'尚未收到上下文统计');
+  emit({usedTokens:20000,modelContextWindow:16000,updatedAt:4000});
+  assert.equal(w.el('workshop-context-remaining').textContent,'剩余 0 tokens');
+  assert.equal(w.el('workshop-context-progress').value,1);
+  emit({usedTokens:0,modelContextWindow:16000,updatedAt:5000});
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文剩余 100%','A measured zero is distinct from missing statistics');
+});
+
+test('opening context details reads only head metadata, preserves transcript position, and retains stats on failure', async () => {
+  const w = await workshop(undefined,[],new Map(),{contextUsage:{usedTokens:4000,modelContextWindow:16000,updatedAt:1000}}), previous = w.context.api;
+  const target = w.el('workshop-transcript'), children = [...target.children]; target.scrollTop=23;
+  let release, fail = false;
+  w.context.api = async (...args) => {
+    if (args[2]?.method !== 'history.read') return previous(...args);
+    assert.equal(args[2].params.threadId,'thread-1'); assert.equal(args[2].params.cursor,undefined);
+    if (fail) throw new Error('read failed');
+    return new Promise(resolve => {release = () => resolve({kind:'result',result:{threadId:'thread-1',entries:[{id:'unmerged',kind:'item',role:'assistant',text:'不要合入'}],nextCursor:'not-followed',contextUsage:{usedTokens:8000,modelContextWindow:16000,updatedAt:2000}}});});
+  };
+  const details = w.el('workshop-context'); details.open=true; details.events.toggle();
+  assert.equal(w.el('workshop-context-updated').textContent,'正在更新…');
+  release(); await tick();
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-expanded'],'true');
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文剩余 50%');
+  assert.deepEqual(target.children,children); assert.equal(target.scrollTop,23);
+  assert.doesNotMatch(text(target),/不要合入/);
+  fail=true; details.open=false; details.events.toggle(); details.open=true; details.events.toggle(); await tick();
+  assert.equal(w.el('workshop-context-error').hidden,false);
+  assert.equal(w.el('workshop-context-toggle').attributes['aria-label'],'上下文剩余 50%');
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  assert.equal(details.open,false); assert.equal(details.hidden,true);
+});
+
+test('the compact menu starts the existing compact operation and preserves the draft without sending a user message', async () => {
+  const w = await workshop(), previous = w.context.api;
+  w.el('workshop-message').value='压缩后继续编辑'; w.el('workshop-message').events.input();
+  let compact;
+  w.context.api = async (...args) => {
+    if (args[2]?.method !== 'thread.compact') return previous(...args);
+    compact={...args[2],passive:args[3]};
+    return {kind:'result',result:{id:compact.params.requestId,threadId:'thread-1',state:'starting',contextUsage:{usedTokens:null,modelContextWindow:null,updatedAt:2000}}};
+  };
+  assert.equal(w.el('workshop-compact').disabled,false);
+  await w.el('workshop-compact').events.click();
+  assert.equal(compact.params.threadId,'thread-1'); assert.equal(compact.params.applicationId,'app'); assert.equal(compact.params.permission,'auto');
+  assert.equal(compact.passive,false); assert.equal(compact.params.previous,undefined);
+  assert.equal(w.el('workshop-message').value,'压缩后继续编辑');
+  assert.match(text(w.el('workshop-transcript')),/已有内容/);
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message user').length,0);
+  assert.equal(w.calls.some(call => ['turn.start','message.queue'].includes(call.method)),false);
+  assert.equal(w.sources.at(-1).url,`/direct/${compact.params.requestId}/0`);
+  assert.equal(w.el('workshop-compact').disabled,true);
+  w.sources.at(-1).emit({cursor:1,events:[{id:'compact-completed',kind:'notice',text:'上下文压缩已完成。'}],operation:{id:compact.params.requestId,threadId:'thread-1',state:'completed'},approvals:[],artifacts:[],followups:[]});
+  await tick();
+  assert.match(text(w.el('workshop-transcript')),/上下文压缩已完成/);
+  assert.equal(w.el('workshop-compact').disabled,false);
+});
+
+test('an uncertain compact request can only be retried explicitly with the same ID', async () => {
+  const w = await workshop(), previous = w.context.api, attempts=[];
+  w.context.api = async (...args) => {
+    if (args[2]?.method !== 'thread.compact') return previous(...args);
+    attempts.push(args[2].params);
+    if (attempts.length === 1) throw new Error('connection lost');
+    return {kind:'result',result:{id:args[2].params.requestId,threadId:'thread-1',state:'starting'}};
+  };
+  await w.el('workshop-compact').events.click();
+  assert.equal(attempts.length,1); assert.match(w.el('workshop-error').textContent,/结果待确认/);
+  assert.equal(w.el('workshop-compact').textContent,'重试压缩上下文');
+  assert.equal(w.el('workshop-send').disabled,true);
+  await w.send('不能在压缩结果未确认时发送'); assert.equal(w.calls.some(call => call.method==='turn.start'),false);
+  await w.el('workshop-compact').events.click();
+  assert.equal(attempts.length,2); assert.deepEqual(attempts[0],attempts[1]);
+  assert.equal(w.el('workshop-compact').textContent,'压缩上下文');
+});
+
+test('compact refuses active or queued work and a definite rejection restores the previous conversation', async () => {
+  const w = await workshop(); await w.send('任务');
+  const previous = w.context.api; let compacts = 0;
+  w.context.api = async (...args) => {
+    if (args[2]?.method === 'thread.compact') {compacts++;throw new Error('仍在忙',{cause:'codex_busy'});}
+    return previous(...args);
+  };
+  assert.equal(w.el('workshop-compact').disabled,true); await w.el('workshop-compact').events.click(); assert.equal(compacts,0);
+  const source=w.sources.at(-1);
+  source.emit({...w.page(1,[],'completed'),followups:[{id:'queue',state:'paused'}]}); await tick();
+  assert.equal(w.el('workshop-compact').disabled,true);
+  source.emit(w.page(2,[],'completed')); await tick();
+  assert.equal(w.el('workshop-compact').disabled,false);
+  await w.el('workshop-compact').events.click();
+  assert.equal(compacts,1); assert.equal(w.el('workshop-error').textContent,'仍在忙');
+  assert.equal(w.el('workshop-send').disabled,false); assert.equal(w.sources.at(-1).url,'/direct/operation-1/2');
+  assert.match(text(w.el('workshop-transcript')),/任务/);
 });
 
 async function sideFixture(storage = new Map(), options = {}) {
@@ -1719,6 +1970,103 @@ test('sidechat history keeps an accepted local question before a reply even when
   await w.el('workshop-sidechat-refresh').events.click(); await tick();
   assert.equal(w.el('workshop-sidechat-transcript').children.filter(child=>child.tag==='article').length,2,'Canonical history replaces the local question without duplication');
 });
+
+async function steerTimeline(side) {
+  const storage = new Map([['hako.workshop.defaults.v1',JSON.stringify({delivery:'steer'})]]);
+  const w = side ? await sideFixture(storage) : await workshop([],[],storage);
+  if (side) await w.openSide();
+  const send = message => side ? w.sendSide(message) : w.send(message);
+  await send('原始任务');
+  const operation = side ? 'side-operation' : 'operation-1', thread = side ? 'side-thread' : 'thread-1';
+  let cursor = 0;
+  const emit = events => w.sources.filter(source => source.url.includes(operation) && !source.closed).at(-1).emit({
+    cursor:++cursor,events,hasMore:false,operation:{id:operation,threadId:thread,turnId:'steer-round',state:'running'},approvals:[],artifacts:[],followups:[]});
+  emit([{id:'before-steer',kind:'item',role:'assistant',text:'补充前的进度',turnId:'steer-round',startedAtMs:1000}]);
+  const transcript = () => w.el(side ? 'workshop-sidechat-transcript' : 'workshop-transcript');
+  const messages = () => transcript().children.filter(row => row.tag === 'article').map(row => {
+    const body = row.children.find(child => ['workshop-message-text','workshop-markdown'].includes(child.className));
+    return body ? text(body).trim() : '';
+  });
+  const refresh = async () => { await w.el(side ? 'workshop-sidechat-refresh' : 'workshop-refresh').events.click(); await tick(); await tick(); };
+  const previous = w.context.api;
+  let history = [], receipt;
+  w.context.api = async (...args) => {
+    const frame = args[2];
+    if (frame?.method === 'message.queue' && frame.params.operationId === operation) {
+      receipt = frame.params.requestId;
+      return {kind:'result',result:{id:receipt,revision:0,state:'queued'}};
+    }
+    if (frame?.method === 'message.steer' && frame.params.operationId === operation) return {kind:'result',result:{state:'steered'}};
+    if (frame?.method === 'history.read' && frame.params.threadId === thread)
+      return {kind:'result',result:{entries:history,artifacts:[],nextCursor:'older',operationId:operation}};
+    return previous(...args);
+  };
+  const reply = {id:'after-steer',kind:'item',role:'assistant',text:'补充后的回复',turnId:'steer-round',startedAtMs:3000};
+  return {...w,send,emit,messages,refresh,reply,receipt:()=>receipt,
+    history:entries => {history = entries;}, transcript};
+}
+
+for (const side of [false,true]) {
+  const label = side ? 'sidechat' : 'main conversation';
+  test(`${label} keeps a pending steer before replies through acknowledgement and retry`, async () => {
+    const w = await steerTimeline(side), previous = w.context.api;
+    let reject, finish, attempts = 0;
+    w.context.api = async (...args) => {
+      if (args[2]?.method === 'message.steer') {
+        attempts++;
+        return new Promise((resolve, fail) => { reject = fail; finish = () => resolve({kind:'result',result:{state:'steered'}}); });
+      }
+      return previous(...args);
+    };
+    const sending = w.send('中途补充'); await tick(); await tick();
+    w.emit([w.reply]);
+    assert.deepEqual(w.messages(),['原始任务','补充前的进度','中途补充','补充后的回复']);
+    w.history([w.reply]); await w.refresh();
+    assert.deepEqual(w.messages(),['原始任务','补充前的进度','中途补充','补充后的回复']);
+    reject(new Error('connection lost')); await sending; await tick();
+    assert.match(text(w.transcript()),/重试/);
+    const retry = w.el(side ? 'workshop-sidechat-retry' : 'workshop-retry').events.click(); await tick();
+    assert.equal(attempts,2); finish(); await retry; await tick(); await tick();
+    assert.deepEqual(w.messages(),['原始任务','补充前的进度','中途补充','补充后的回复']);
+  });
+
+  test(`${label} preserves steer order across partial history, canonical echoes and stale queue events`, async () => {
+    const w = await steerTimeline(side);
+    await w.send('中途补充');
+    w.emit([{id:w.receipt(),kind:'followup',role:'user',state:'steered',text:'中途补充'},w.reply]);
+    const expected = ['原始任务','补充前的进度','中途补充','补充后的回复'];
+    assert.deepEqual(w.messages(),expected);
+    w.history([w.reply]); await w.refresh();
+    assert.deepEqual(w.messages(),expected,'A reply-only history page must not jump ahead of the live prompt');
+    const canonical = {id:w.receipt(),replacesId:'native-steer',kind:'item',role:'user',text:'中途补充',turnId:'steer-round',startedAtMs:2000};
+    // Native history is completion-ordered. The canonical prompt participates in start-time ordering.
+    w.history([w.reply,canonical]); await w.refresh();
+    assert.deepEqual(w.messages(),expected);
+    w.emit([{id:w.receipt(),kind:'followup',role:'user',state:'queued',text:'中途补充'},
+      {...w.reply,text:'补充后的回复继续',startedAtMs:4000}]);
+    assert.deepEqual(w.messages(),[...expected.slice(0,-1),'补充后的回复继续']);
+    const prompt = w.transcript().children.find(row => row.tag === 'article' && text(row).includes('中途补充'));
+    assert.doesNotMatch(text(prompt),/排队中|已追加/,'A stale followup must not replace the canonical user record');
+    await w.refresh();
+    assert.deepEqual(w.messages(),[...expected.slice(0,-1),'补充后的回复继续']);
+  });
+
+  test(`${label} keeps successive steers and ongoing earlier output in their existing slots`, async () => {
+    const w = await steerTimeline(side);
+    await w.send('第一次补充'); const first = w.receipt();
+    w.emit([w.reply]);
+    await w.send('第二次补充'); const second = w.receipt();
+    assert.notEqual(first,second);
+    const final = {...w.reply,id:'second-reply',text:'第二次补充的回复',startedAtMs:5000};
+    w.emit([{id:'before-steer',kind:'delta',role:'assistant',turnId:'steer-round',text:'继续输出'},final]);
+    const expected = ['原始任务','补充前的进度继续输出','第一次补充','补充后的回复','第二次补充','第二次补充的回复'];
+    assert.deepEqual(w.messages(),expected,'Continuing an earlier output does not move it behind either steer');
+    const prompt = (id,message,start) => ({id,kind:'item',role:'user',turnId:'steer-round',text:message,startedAtMs:start});
+    w.history([final,prompt(second,'第二次补充',4000),w.reply,prompt(first,'第一次补充',2000)]);
+    await w.refresh(); await w.refresh();
+    assert.deepEqual(w.messages(),expected,'Repeated history sync neither reverses nor duplicates successive steers');
+  });
+}
 
 test('sidechat drawer closes by backdrop on narrow layouts and resets cleanly on logout', async () => {
   const w=await sideFixture(new Map(),{narrow:true}); await w.openSide(); await w.sendSide('侧聊');

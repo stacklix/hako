@@ -17,6 +17,9 @@ import SwiftUI
         WindowGroup {
             HomeView()
                 .preferredColorScheme(appearance.colorScheme)
+                .onReceive(NotificationCenter.default.publisher(for: HakoShareAssistantTransfer.didChange)) { _ in
+                    Task { await HakoApplications.processShareReceipts() }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave).receive(on: RunLoop.main)) { _ in
                     HakoShareBridge.publish()
                 }
@@ -58,6 +61,7 @@ struct HomeView: View {
     }
 
     @ObservedObject private var console = ConsoleClient.shared
+    @ObservedObject private var applicationBadges = HakoApplicationBadges.shared
     @ObservedObject private var buildPush = BuildPushSubscription.shared
     @ObservedObject private var buildCenter = BuildCenterStore.shared
     @StateObject private var notifications = HakoNotificationsStore()
@@ -229,6 +233,7 @@ struct HomeView: View {
                 await BuildPushSubscription.shared.syncHako()
             }
             .task(id: "\(scenePhase)-\(console.requestContext)") {
+                await HakoApplications.processShareReceipts()
                 guard scenePhase == .active, console.authenticated, !console.logoutPending else { return }
                 await notifications.run()
             }
@@ -313,6 +318,7 @@ struct HomeView: View {
     private func applicationRow(_ app: Application) -> some View {
         HStack(spacing: 13) {
             HakoApplicationIcon(application: app)
+                .modifier(HakoCountBadge(count: applicationBadges.counts[app.rawValue] ?? 0))
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.title).font(.system(size: 16, weight: .semibold))
                 Text(app.subtitle).font(.system(size: 11)).foregroundStyle(HakoStyle.muted)

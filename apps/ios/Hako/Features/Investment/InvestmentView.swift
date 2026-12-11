@@ -23,6 +23,7 @@ struct InvestmentView: View {
     }
 
     @StateObject private var store = InvestmentStore.shared
+    @ObservedObject private var shareRequests = InvestmentShareRequests.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = Tab.overview
     @State private var selectedAccount: UUID?
@@ -67,15 +68,15 @@ struct InvestmentView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showsAgent = true } label: {
-                    Image(systemName: "bubble.left")
-                }.accessibilityLabel("记账助手")
+                    Image(systemName: "bubble.left").modifier(HakoCountBadge(count: shareRequests.pendingCount))
+                }.accessibilityLabel("记账助手，\(shareRequests.pendingCount) 个待处理请求")
                 Button { showsSettings = true } label: {
                     Image(systemName: "slider.horizontal.3")
                 }.accessibilityLabel("投资记账设置")
             }
         }
         .sheet(isPresented: $showsAgent) {
-            InvestmentAgentSheet(store: store, agent: .shared)
+            InvestmentAgentContainer(store: store)
         }
         .sheet(isPresented: $showsSettings) {
             InvestmentDestination(store: store, route: .settings)
@@ -88,6 +89,7 @@ struct InvestmentView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            await shareRequests.refresh()
             await InvestmentDiagnostics.run("进入投资记账并自动更新") {
                 await store.refreshIfNeeded(checkUnconfirmedRates: true)
             }
