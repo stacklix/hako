@@ -10,6 +10,8 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 
 ## Hako 公开页面
 
+金融数据子应用支持[开盘价监控](../../docs/finance-monitor.md)：规则和金融通知保存在独立加密数据库，青龙在各市场开盘后 5 分钟领取一次开盘价查询，Hako 发送自身通知，极其重要的命中另由青龙发送 Bark Critical Alert。青龙复用行情同步应用凭据，并单独启用“执行金融监控”权限。
+
 后端内嵌无需登录的应用介绍与政策页面，适用于 Google OAuth 品牌配置：
 
 | Google Auth Platform 字段 | 路径 |

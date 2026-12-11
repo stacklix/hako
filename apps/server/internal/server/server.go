@@ -58,6 +58,7 @@ type Server struct {
 	trustedProxies      proxyTrust
 	store               *store
 	investment          *sql.DB
+	finance             *financeMonitorStore
 	mux                 *http.ServeMux
 	mu                  sync.Mutex
 	agentHub            agent.Hub
@@ -177,6 +178,12 @@ func New(config Config) (*Server, error) {
 		_ = s.Close()
 		return nil, fmt.Errorf("start notifications: %w", err)
 	}
+	if s.finance, err = openFinanceMonitor(config.Database, st.aead); err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("open finance monitor database: %w", err)
+	}
+	s.financeMonitorRoutes()
+	s.startFinanceOutbox()
 	return s, nil
 }
 
@@ -217,6 +224,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Close() error {
+	var financeErr error
+	if s.finance != nil {
+		financeErr = s.finance.close()
+	}
 	s.adminMu.Lock()
 	for id, stream := range s.loginPromptStreams {
 		close(stream)
@@ -234,7 +245,7 @@ func (s *Server) Close() error {
 	if s.investment != nil {
 		investmentErr = s.investment.Close()
 	}
-	return errors.Join(notificationErr, investmentErr, s.store.db.Close())
+	return errors.Join(financeErr, notificationErr, investmentErr, s.store.db.Close())
 }
 
 func respond(w http.ResponseWriter, status int, value any) {

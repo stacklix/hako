@@ -12,6 +12,8 @@ final class BuildPushSubscription: ObservableObject {
     private let registration = HakoPushDeviceRegistration(defaults: .standard)
 
     @Published var buildsRequested = false
+    @Published var financeRequested = false
+    var financeEventID: String?
     @Published private(set) var buildsRequestID = UUID()
     @Published private(set) var buildNotice: BuildCenterNotice?
     @Published private(set) var workshopNavigation = WorkshopNotificationNavigation()
@@ -213,6 +215,9 @@ final class BuildPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
         let presentsInForeground = RemoteNotificationPolicy.presentsInForeground(info)
         let workshop = presentsInForeground ? nil : WorkshopPushNotice(info)
         await HakoPushNotifications.shared.record(HakoPushNotifications.notice(notification))
+        if info["type"] as? String == "finance_monitor" {
+            Task { @MainActor in await HakoApplications.remoteNotifications.receive(.investmentReference) }
+        }
         if !presentsInForeground {
             await MainActor.run { if let workshop { BuildPushSubscription.shared.presentWorkshopNotice(workshop) } }
             return []
@@ -234,6 +239,13 @@ final class BuildPushDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
             // UIKit updates its scene snapshot when the response completes.
             defer { completionHandler() }
             HakoPushNotifications.shared.record(historyItem)
+            if destination == .investmentReference {
+                HakoPinPresenter.shared.navigateAfterDismissing {
+                    BuildPushSubscription.shared.financeEventID = info["notificationId"] as? String
+                    BuildPushSubscription.shared.financeRequested = true
+                }
+                return
+            }
             if destination == .codeWorkshop {
                 BuildPushSubscription.shared.openWorkshopNotice(workshop)
                 return

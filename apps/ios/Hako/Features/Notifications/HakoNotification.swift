@@ -50,6 +50,7 @@ struct HakoPushNotification: Codable, Equatable, Identifiable, Sendable {
     var expiresAt: Date { receivedAt.addingTimeInterval(Self.retention) }
     var source: String {
         switch kind {
+        case "finance_monitor": "金融监控"
         case "agent_update": "Agent 升级"
         case "build_completed": "构建更新"
         case "workshop_terminal", "workshop_question": "代码工坊"
@@ -58,6 +59,7 @@ struct HakoPushNotification: Codable, Equatable, Identifiable, Sendable {
     }
     var symbol: String {
         switch kind {
+        case "finance_monitor": "tray.full"
         case "agent_update": "arrow.triangle.2.circlepath"
         case "build_completed": "hammer"
         case "workshop_terminal", "workshop_question": "chevron.left.forwardslash.chevron.right"

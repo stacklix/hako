@@ -18,6 +18,7 @@ struct HakoApplicationModule {
     enum Setting: Hashable { case agents, webhooks }
     var shortcuts: [@MainActor (HakoShortcutRegistry) -> Void] = []
     var notifications: [@MainActor (ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) -> Void] = []
+    var remoteNotifications: [@MainActor (ApplicationRemoteNotificationRegistry) -> Void] = []
     var pins: [@MainActor (HakoPinRegistry) -> Void] = []
     var backups: [@MainActor (HakoCloudSettings) -> Void] = []
     var shareRoutes: [@MainActor () -> [HakoShareRoute]] = []

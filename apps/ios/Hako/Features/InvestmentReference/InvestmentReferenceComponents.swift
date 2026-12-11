@@ -58,6 +58,7 @@ struct ReferencePageRow: View {
     }
 }
 struct ReferenceField: View {
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     @Binding var text: String
     var axis: Axis = .horizontal
@@ -71,6 +72,6 @@ struct ReferenceField: View {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             TextField("", text: $text, axis: axis).keyboardType(keyboard).focused($focused).accessibilityLabel(title)
         }.padding(.vertical, 8).hakoFormRow().contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .simultaneousGesture(TapGesture().onEnded { if isEnabled { focused = true } })
     }
 }

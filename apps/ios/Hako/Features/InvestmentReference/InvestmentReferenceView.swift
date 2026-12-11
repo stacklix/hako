@@ -9,6 +9,7 @@ struct InvestmentReferenceView: View {
         }
     }
     @StateObject private var store = InvestmentReferenceStore.shared
+    @StateObject private var monitor = FinanceMonitorStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = Tab.home
     @State private var market = "A"
@@ -45,16 +46,24 @@ struct InvestmentReferenceView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { monitor.openNotifications = true } label: {
+                    Image(systemName: "tray.full").overlay(alignment: .topTrailing) {
+                        if monitor.unreadCount > 0 { Circle().fill(.red).frame(width: 7, height: 7).offset(x: 4, y: -3) }
+                    }
+                }.accessibilityLabel("金融通知中心，\(monitor.unreadCount)条未读")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showsSettings = true } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("金融数据设置")
             }
         }
         .sheet(isPresented: $showsSettings) { ReferenceSettingsView(store: store) }
+        .sheet(isPresented: $monitor.openNotifications) { FinanceNotificationCenter(monitor: monitor) }
         .sheet(isPresented: $showsAdd) { ReferenceAddStockView(store: store) }
         .sheet(item: $selected) { ReferenceStockDetail(store: store, item: $0) }
         .sheet(item: $history) { ReferenceHistoryDetail(store: store, item: $0) }
         .task(id: "\(tab.rawValue)|\(market)|\(scenePhase == .active)|\(store.scopeKey)") {
-            if scenePhase == .active { await refresh() }
+            if scenePhase == .active { await refresh(); await monitor.refresh() }
         }
         .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in
             store.credentialsChanged(); Task { await refresh(force: true) }
@@ -362,9 +371,13 @@ struct ReferenceSettingsView: View {
     @ObservedObject var store: InvestmentReferenceStore
     @State private var credentials = false
     @State private var caches = false
+    @State private var monitors = false
     var body: some View {
         SettingsSheet(title: "金融数据设置") {
             Form {
+                Section("价格监控") {
+                    Button { monitors = true } label: { Label("青龙监控与全部价位", systemImage: "checklist") }.hakoFormRow()
+                }
                 Section("本地数据") {
                     Button { caches = true } label: {
                         HStack { Label("缓存管理", systemImage: "internaldrive"); Spacer(); Text("\(store.snapshots.count)项").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
@@ -384,12 +397,13 @@ struct ReferenceSettingsView: View {
                         .font(.subheadline).hakoFormRow()
                     Text("无权限的美股基本面、分红明细和财报日历不发起请求。中国国债使用已接通的公开收益率数据。")
                         .font(.subheadline).hakoFormRow()
-                    Text("刷新失败保留上次成功数据并标记缓存。自选与笔记在当前设备保存，尚未跨设备同步。")
+                    Text("刷新失败保留上次成功数据并标记缓存。自选保存在当前设备；监控规则和金融通知保存在 Hako 服务器。")
                         .font(.subheadline).hakoFormRow()
                 }
             }
         }.sheet(isPresented: $credentials) { HakoTokensView() }
             .sheet(isPresented: $caches) { ReferenceCacheManagementView(store: store) }
+            .sheet(isPresented: $monitors) { FinanceMonitorManagementView(monitor: .shared) }
     }
 }
 
@@ -635,35 +649,13 @@ struct ReferenceHistoryContent: View {
                         if percentileMode { percentileContent }
                         else if showsPEComparison { peChart.hakoFormRow() }
                         else { historyChart.hakoFormRow() }
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("拖动选择日期").font(.caption).foregroundStyle(.secondary)
-                            Slider(value: selectionIndex, in: 0...Double(max(selectionPoints.count - 1, 1)), step: 1, onEditingChanged: { editing in
-                                if editing && selectedDate == nil { selectedDate = selectionPoints.last?.date }
-                            }) { Text("选择历史日期") }
-                                .disabled(selectionPoints.count < 2)
-                                .accessibilityValue(focused.map { ReferenceFormatting.date($0.period) + "，" + ReferenceFormatting.number($0.value, digits: item.digits) + item.unit } ?? "暂无数据")
-                        }.hakoFormRow()
-                        Text("点击或拖动曲线选点，查看最新值相比该点的涨跌幅。范围按最新数据日期回溯，缺失值不补零。")
-                            .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                         if let first = selectionPoints.first, let last = selectionPoints.last {
-                            Text(ReferenceFormatting.date(first.period) + " 至 " + ReferenceFormatting.date(last.period) + " · \(selectionPoints.count)条" + (item.monthly ? "月度数据" : "数据"))
+                            Text(ReferenceFormatting.date(first.period) + " 至 " + ReferenceFormatting.date(last.period))
                                 .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                         }
                     }
-                    Text(store.status(query.id, timeZone: item.zone.isEmpty ? nil : item.zone))
-                        .font(.caption).foregroundStyle(store.errors[query.id] == nil ? Color.secondary : Color.orange).hakoFormRow()
-                    if item.base.id == "newLoans" {
-                        Text("按统计月份绘图，只使用已公布的新增人民币贷款；预测值及前值不计入。")
-                            .font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    }
-                    if item.watch != nil {
-                        Text("涨跌幅和历史曲线均按最近已公布的日线收盘价计算。")
-                            .font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    } else if item.base.vendor == .twelve {
-                        Text("按接口日线日期展示。首页显示当前报价，历史图展示日线收盘值；当天数据可能尚未收盘。")
-                            .font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    }
-                    if store.errors[query.id] != nil {
+                    if let issue = store.errors[query.id] {
+                        Text(issue).font(.caption).foregroundStyle(.orange).hakoFormRow()
                         Button("重新获取历史数据") { Task { await load(force: true) } }.hakoFormRow()
                     }
                     if item.isPriceInstrument { peStatus }
@@ -672,7 +664,7 @@ struct ReferenceHistoryContent: View {
                 .task(id: preparationKey) { await prepareSeries() }
                 .onChange(of: range) { _, _ in selectedDate = nil }
                 .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in Task { await load(force: true) } }
-                if !points.isEmpty {
+                if item.watch == nil, !points.isEmpty {
                     Section("历史数值 · " + item.unit) {
                         ForEach(series.recent) { point in
                             LabeledContent(ReferenceFormatting.date(point.period), value: ReferenceFormatting.number(point.value, digits: item.digits)).hakoFormRow()
@@ -685,16 +677,6 @@ struct ReferenceHistoryContent: View {
     }
     private func load(force: Bool = false) async {
         await store.refresh(item.detailRequests, force: force)
-    }
-    private var selectionIndex: Binding<Double> {
-        Binding(get: {
-            guard let point = focused, let index = selectionPoints.firstIndex(where: { $0.id == point.id }) else { return Double(max(selectionPoints.count - 1, 0)) }
-            return Double(index)
-        }, set: { value in
-            let index = Int(value.rounded())
-            let values = selectionPoints
-            if values.indices.contains(index) { selectedDate = values[index].date }
-        })
     }
     private func historyReadout(_ point: ReferenceHistoryPoint) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -741,28 +723,13 @@ struct ReferenceHistoryContent: View {
         return series.comparison.first { $0.id == focused?.period }
     }
     @ViewBuilder private var peStatus: some View {
-            if percentileMode {
-                percentileStatus
-            } else if let request = item.peRequest() {
-                if showsPEComparison {
-                    Text("两条曲线以所选范围首个共同交易日为 100，点击或拖动查看当日实际值；无有效 PE 的日期不参与对比。")
-                        .font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    if store.errors[request.id] != nil {
-                        Text("PE 更新失败，显示已缓存数据").font(.caption).foregroundStyle(.orange).hakoFormRow()
-                    }
-                } else if preparing || store.loading.contains(request.id) {
-                    ProgressView("正在准备 PE 历史数据").hakoFormRow()
-                } else {
-                    Text(store.errors[request.id] == nil ? "所选范围暂无可比较的 PE 历史数据" : "PE 历史数据暂时无法获取")
-                        .foregroundStyle(.secondary).hakoFormRow()
-                }
-                if store.errors[request.id] != nil {
-                    Button("重新获取 PE 历史") { Task { await store.refresh([request], force: true) } }.hakoFormRow()
-                }
-            } else {
-                Text("当前数据渠道暂不支持该标的的历史 PE 对比。")
-                    .font(.caption).foregroundStyle(.secondary).hakoFormRow()
-            }
+        if percentileMode {
+            percentileStatus
+        } else if let request = item.peRequest(), store.errors[request.id] != nil {
+            Text(series.comparison.isEmpty ? "PE 历史数据暂时无法获取" : "PE 更新失败，显示已缓存数据")
+                .font(.caption).foregroundStyle(.orange).hakoFormRow()
+            Button("重新获取 PE 历史") { Task { await store.refresh([request], force: true) } }.hakoFormRow()
+        }
     }
     private var chartTabs: some View {
         HStack(spacing: 16) {
@@ -809,15 +776,10 @@ struct ReferenceHistoryContent: View {
             } else { Text("所选范围暂无有效 PE 百分位数据").foregroundStyle(.secondary).hakoFormRow() }
         } else {
             percentileChart.hakoFormRow()
-            if let sample = percentileFocus?.sample {
-                Text("\(sample.sampleCount) 个有效样本 · " + ReferenceFormatting.date(sample.sampleStart) + " 至 " + ReferenceFormatting.date(sample.period))
-                    .font(.caption).foregroundStyle(.secondary).hakoFormRow()
-            }
+
         }
     }
     @ViewBuilder private var percentileStatus: some View {
-        Text("逐日回看此前最多 5 年的有效 PE，历史不足时按实际样本计算。同值取平均排名，百分位仅表示历史位置。蓝线为价格（左轴），紫线为 PE 百分位（右轴）。")
-            .font(.caption).foregroundStyle(.secondary).hakoFormRow()
         if let request = item.percentileRequest(), store.errors[request.id] != nil {
             Text(series.percentilePrices.isEmpty ? "PE 百分位历史暂时无法获取" : "PE 百分位更新失败，显示已缓存数据")
                 .font(.caption).foregroundStyle(.orange).hakoFormRow()
@@ -937,16 +899,11 @@ struct ReferenceStockDetail: View {
     @ObservedObject var store: InvestmentReferenceStore
     let item: ReferenceWatch
     @Environment(\.dismiss) private var dismiss
-    @State private var note = ""
-    @State private var target = ""
+    @StateObject private var monitor = FinanceMonitorStore.shared
     @State private var error: String?
     @State private var removing = false
-    private var changed: Bool {
-        let current = store.watch.first { $0.id == item.id } ?? item
-        return current.note != note || current.target != target
-    }
     var body: some View {
-        SettingsSheet(title: item.name, hasChanges: changed, onSave: save, saveAccessibilityLabel: "保存并完成", showsCloseButton: false) {
+        SettingsSheet(title: item.name, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
             Form {
                 Section(item.symbol + " · " + item.currency) {
                     Text(ReferenceFormatting.number(store.value(item.quoteID, "close"))).font(.largeTitle.weight(.semibold)).monospacedDigit().hakoFormRow()
@@ -974,25 +931,18 @@ struct ReferenceStockDetail: View {
                     Section { Text(item.market == "HK" ? "港股通支持查看报价与价格历史，暂未接入估值与业绩数据。" : "当前渠道未开放通用美股基本面权限，先展示报价与历史走势。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
                 }
-                Section("我的观察") {
-                    ReferenceField("观察价 · " + item.currency, text: $target, keyboard: .decimalPad)
-                    ReferenceField("关注理由", text: $note, axis: .vertical)
-                    if let error { Text(error).foregroundStyle(.red).hakoFormRow() }
-                }
+                FinanceMonitorStockSections(watch: item, monitor: monitor)
                 Section { Button("移出自选", role: .destructive) { removing = true }.hakoFormRow() }
-            }.refreshable { await store.refreshDetail(item, force: true) }
+            }.refreshable { await store.refreshDetail(item, force: true); await monitor.refresh(force: true) }
         }
-        .task { let current = store.watch.first { $0.id == item.id } ?? item; note = current.note; target = current.target; await store.refreshDetail(item) }
+        .task { await store.refreshDetail(item) }
         .confirmationDialog("将\(item.name)移出自选？", isPresented: $removing, titleVisibility: .visible) {
             Button("移出自选", role: .destructive) { do { try store.remove(item.id); dismiss() } catch { self.error = error.localizedDescription } }
+        } message: {
+            if !monitor.rules(for: item).isEmpty { Text("已设置的价格监控仍会继续，可在金融数据设置的青龙监控中管理。") }
         }
     }
     private func detailRow(_ title: String, id: String, key: String) -> some View {
         LabeledContent(title, value: ReferenceFormatting.number(store.value(item.quoteID + id, key))).hakoFormRow()
-    }
-    private func save() {
-        guard changed else { dismiss(); return }
-        do { try store.observe(item.id, note: note, target: target); error = nil; dismiss() }
-        catch { self.error = error.localizedDescription }
     }
 }

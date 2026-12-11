@@ -1,7 +1,7 @@
 import Foundation
 
 enum RemoteNotificationDestination: Hashable, Sendable {
-    case builds, codeWorkshop
+    case builds, codeWorkshop, investmentReference
 }
 
 enum RemoteNotificationPolicy {
@@ -14,6 +14,7 @@ enum RemoteNotificationPolicy {
     static func destination(_ info: [AnyHashable: Any], defaultAction: Bool) -> RemoteNotificationDestination? {
         guard defaultAction else { return nil }
         switch info["type"] as? String {
+        case "finance_monitor": return .investmentReference
         case "workshop_terminal", "workshop_question": return .codeWorkshop
         case "build_completed", "build_result": return .builds
         default: return nil

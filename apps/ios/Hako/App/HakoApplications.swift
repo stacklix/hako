@@ -102,6 +102,11 @@ enum HakoApplications {
         for contribute in registration.notifications { contribute(registry) }
         return registry
     }()
+    @MainActor static let remoteNotifications: ApplicationRemoteNotificationRegistry = {
+        let registry = ApplicationRemoteNotificationRegistry()
+        for contribute in registration.remoteNotifications { contribute(registry) }
+        return registry
+    }()
 
     @MainActor static let pins: HakoPinRegistry = {
         let registry = HakoPinRegistry()

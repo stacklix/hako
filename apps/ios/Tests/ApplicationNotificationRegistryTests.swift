@@ -11,7 +11,7 @@ struct ApplicationNotificationRegistryTests {
     }
 
     @MainActor
-    static func main() {
+    static func main() async {
         let registry = ApplicationNotificationRegistry<String, Preview>()
         var created = 0
         var runtime: Runtime?
@@ -53,6 +53,16 @@ struct ApplicationNotificationRegistryTests {
         precondition(opened == 0, "Constructing a preview must not navigate")
         preview.onOpen()
         precondition(opened == 1, "The child preview must retain the host navigation callback")
+        let remote = ApplicationRemoteNotificationRegistry()
+        var receipts = 0
+        var openedID: String?
+        remote.register(for: .investmentReference, receive: { receipts += 1 }, open: { openedID = $0 })
+        precondition(receipts == 0 && openedID == nil, "Registration must remain lazy")
+        await remote.receive(.codeWorkshop)
+        precondition(receipts == 0)
+        await remote.receive(.investmentReference)
+        remote.open(.investmentReference, id: "finance-event")
+        precondition(receipts == 1 && openedID == "finance-event", "Route the notice identifier to its owning child")
         print("PASS: lazy notification registration, live visibility, destination isolation and deferred preview navigation")
     }
 }

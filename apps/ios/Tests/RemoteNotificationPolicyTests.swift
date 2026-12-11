@@ -58,6 +58,10 @@ import Foundation
             "A newly created visible conversation can match by its stable request ID")
         precondition(!notice.belongsToConversation(computerId: "PC", threadId: nil, operationId: nil))
         let build: [AnyHashable: Any] = ["type": "build_completed"]
+        let finance: [AnyHashable: Any] = ["type": "finance_monitor", "notificationId": "finance-event"]
+        precondition(RemoteNotificationPolicy.presentsInForeground(finance))
+        precondition(RemoteNotificationPolicy.destination(finance, defaultAction: true) == .investmentReference)
+        precondition(RemoteNotificationPolicy.destination(finance, defaultAction: false) == nil)
         precondition(RemoteNotificationPolicy.presentsInForeground(build))
         precondition(RemoteNotificationPolicy.destination(build, defaultAction: true) == .builds)
         precondition(RemoteNotificationPolicy.destination(["type": "build_result"], defaultAction: true) == .builds)

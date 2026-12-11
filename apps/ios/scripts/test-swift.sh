@@ -221,11 +221,13 @@ run_group() {
     investment)
       swiftc Hako/Features/InvestmentReference/InvestmentReferenceData.swift Hako/Features/InvestmentReference/InvestmentReferenceCalendar.swift Tests/InvestmentReferenceTests.swift -o "$test_output/hako-investment-reference-tests"
       "$test_output/hako-investment-reference-tests"
+      swiftc Hako/Features/InvestmentReference/InvestmentReferenceData.swift Hako/Features/InvestmentReference/InvestmentReferenceCalendar.swift Hako/Features/InvestmentReference/FinanceMonitorModels.swift Tests/FinanceMonitorTests.swift -o "$test_output/hako-finance-monitor-tests"
+      "$test_output/hako-finance-monitor-tests"
       if [[ "$(uname -s)" == "Darwin" || -n "${HAKO_IOS_SDK:-}" ]]; then
         ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
         ios_resource_flags=()
         if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then ios_resource_flags=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
-        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/SettingsSheet.swift Hako/Shared/UI/HakoChartInteraction.swift Hako/Features/InvestmentReference/InvestmentReferenceData.swift Hako/Features/InvestmentReference/InvestmentReferenceCalendar.swift Hako/Features/InvestmentReference/InvestmentReferenceStore.swift Hako/Features/InvestmentReference/InvestmentReferenceComponents.swift Hako/Features/InvestmentReference/InvestmentReferenceView.swift Tests/Fixtures/InvestmentReferenceUIContracts.swift
+        swiftc -Xfrontend -enable-cross-import-overlays -swift-version 5 -typecheck -target arm64-apple-ios27.0 -sdk "$ios_sdk" ${ios_resource_flags[@]+"${ios_resource_flags[@]}"} -module-cache-path "$test_output/ios-modules" Hako/Shared/UI/HakoStyle.swift Hako/Shared/UI/HakoActionButtonStyle.swift Hako/Shared/UI/SettingsSheet.swift Hako/Shared/UI/HakoChartInteraction.swift Hako/Features/InvestmentReference/InvestmentReferenceData.swift Hako/Features/InvestmentReference/InvestmentReferenceCalendar.swift Hako/Features/InvestmentReference/InvestmentReferenceStore.swift Hako/Features/InvestmentReference/InvestmentReferenceComponents.swift Hako/Features/InvestmentReference/InvestmentReferenceView.swift Hako/Features/InvestmentReference/FinanceMonitorModels.swift Hako/Features/InvestmentReference/FinanceMonitorStore.swift Hako/Features/InvestmentReference/FinanceMonitorView.swift Tests/Fixtures/InvestmentReferenceUIContracts.swift
       fi
       # Test investment assistant proposals and model protocols
       investment_storage_sources=(Hako/Shared/Infrastructure/SecureStorage.swift)

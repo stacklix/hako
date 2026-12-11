@@ -11,10 +11,24 @@ enum HTTPTransport {
     static func data(for request: URLRequest, source: HakoLogSource, secrets: [String], logBody: Bool) async throws -> (Data, URLResponse) { throw URLError(.unsupportedURL) }
     static func isTaskCancellation(_ error: Error) -> Bool { error is CancellationError || Task.isCancelled }
 }
-@MainActor final class ReferenceAuthenticationFixture {
+@MainActor protocol AuthenticatedServerAccess: AnyObject {
+    var serverURL: String { get }
+    var username: String { get }
+    var changes: AnyPublisher<Void, Never> { get }
+    var requestContext: String { get }
+    var authenticated: Bool { get }
+    func send(_ path: String, method: String, body: [String: Any]?, logSource: HakoLogSource) async throws -> Data
+}
+struct HakoError: LocalizedError { let message: String; var errorDescription: String? { message } }
+struct ServerHTTPError: Error { let status: Int; let code: String }
+@MainActor enum RemoteNotificationRegistration { static func prepare() async throws {} }
+@MainActor final class ReferenceAuthenticationFixture: AuthenticatedServerAccess {
     var serverURL = ""
     var username = ""
+    var requestContext: String { serverURL + username }
+    var authenticated = true
     var changes: AnyPublisher<Void, Never> { Empty().eraseToAnyPublisher() }
+    func send(_ path: String, method: String, body: [String: Any]?, logSource: HakoLogSource) async throws -> Data { throw URLError(.unsupportedURL) }
 }
 @MainActor enum AuthenticatedServerService { static let shared = ReferenceAuthenticationFixture() }
 extension String { var consoleDigest: String { self } }

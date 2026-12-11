@@ -191,6 +191,13 @@ struct HomeView: View {
                 buildPush.buildsRequested = false
                 HakoLog.record(.hako, "从构建通知打开构建与更新")
             }
+            .task(id: scenePhase == .active && buildPush.financeRequested) {
+                guard scenePhase == .active, buildPush.financeRequested else { return }
+                loginLink = nil
+                path = [.application(.investmentReference)]
+                HakoApplications.remoteNotifications.open(.investmentReference, id: buildPush.financeEventID)
+                buildPush.financeRequested = false
+            }
             .task(id: scenePhase == .active ? buildCenter.configuration.connection.publicURL : nil) {
                 guard scenePhase == .active else { return }
                 await BuildPushSubscription.shared.syncBuildService()
