@@ -7,26 +7,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"hako/server/internal/dbschema"
 )
 
-// This is a new database, independent of ledger schema/version and device caches.
+// Finance monitoring evolves independently of ledger schemas and device caches.
+const financeMonitorSchemaVersion = 3
+
 const financeMonitorSchema = `
 CREATE TABLE finance_monitor_instruments(id TEXT PRIMARY KEY, payload BLOB NOT NULL);
 CREATE TABLE finance_monitor_rules(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), enabled INTEGER NOT NULL, condition TEXT NOT NULL, threshold INTEGER NOT NULL, deleted_at INTEGER NOT NULL DEFAULT 0, payload BLOB NOT NULL);
 CREATE UNIQUE INDEX finance_monitor_rule_price ON finance_monitor_rules(instrument_id,condition,threshold) WHERE deleted_at=0;
-CREATE TABLE finance_monitor_checks(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), trade_date TEXT NOT NULL, status TEXT NOT NULL, worker_id TEXT NOT NULL, claim_hash TEXT NOT NULL, claimed_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, payload BLOB NOT NULL, UNIQUE(instrument_id,trade_date));
+CREATE TABLE finance_monitor_checks(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), trade_date TEXT NOT NULL, slot_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL, worker_id TEXT NOT NULL, claim_hash TEXT NOT NULL, claimed_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, payload BLOB NOT NULL, UNIQUE(instrument_id,trade_date,slot_at));
 CREATE TABLE finance_monitor_events(id TEXT PRIMARY KEY, check_id TEXT NOT NULL UNIQUE REFERENCES finance_monitor_checks(id), created_at INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0, payload BLOB NOT NULL);
 CREATE TABLE finance_monitor_event_rules(event_id TEXT NOT NULL REFERENCES finance_monitor_events(id), rule_id TEXT NOT NULL, revision INTEGER NOT NULL, covered_by_rule_id TEXT NOT NULL DEFAULT '', payload BLOB NOT NULL, PRIMARY KEY(event_id,rule_id));
 CREATE TABLE finance_notification_deliveries(id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES finance_monitor_events(id), channel TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0, lease_at INTEGER NOT NULL DEFAULT 0, worker_id TEXT NOT NULL DEFAULT '', claim_hash TEXT NOT NULL DEFAULT '', payload BLOB NOT NULL, UNIQUE(event_id,channel));
 CREATE TABLE finance_monitor_workers(id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, version TEXT NOT NULL);
 CREATE INDEX finance_monitor_events_date ON finance_monitor_events(created_at DESC,id);
 CREATE INDEX finance_monitor_delivery_pending ON finance_notification_deliveries(channel,status,next_attempt);
+CREATE TABLE finance_monitor_thresholds(instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id),trade_date TEXT NOT NULL,condition TEXT NOT NULL,threshold INTEGER NOT NULL,event_id TEXT NOT NULL REFERENCES finance_monitor_events(id),PRIMARY KEY(instrument_id,trade_date,condition,threshold));
 `
 
 type financeInstrument struct {
@@ -52,38 +57,46 @@ type financeRule struct {
 	CompletedAt   int64             `json:"completedAt"`
 }
 type financeCheck struct {
-	ID          string            `json:"id"`
-	Instrument  financeInstrument `json:"instrument"`
-	TradeDate   string            `json:"tradeDate"`
-	ScheduledAt int64             `json:"scheduledAt"`
-	ClaimedAt   int64             `json:"claimedAt"`
-	FinishedAt  int64             `json:"finishedAt"`
-	Status      string            `json:"status"`
-	Open        string            `json:"open"`
-	Source      string            `json:"source"`
-	SourceTime  string            `json:"sourceTime"`
-	Error       string            `json:"error"`
-	Rules       []financeRule     `json:"rules"`
-	Attempt     int               `json:"attempt"`
-	ClaimToken  string            `json:"claimToken,omitempty"`
+	ID            string            `json:"id"`
+	Instrument    financeInstrument `json:"instrument"`
+	TradeDate     string            `json:"tradeDate"`
+	ScheduledAt   int64             `json:"scheduledAt"`
+	ClaimedAt     int64             `json:"claimedAt"`
+	FinishedAt    int64             `json:"finishedAt"`
+	Status        string            `json:"status"`
+	ExpiresAt     int64             `json:"expiresAt"`
+	Price         string            `json:"price"`
+	PreviousClose string            `json:"previousClose"`
+	ChangePercent string            `json:"changePercent"`
+	QuoteKind     string            `json:"quoteKind"`
+	Source        string            `json:"source"`
+	SourceTime    string            `json:"sourceTime"`
+	Error         string            `json:"error"`
+	Rules         []financeRule     `json:"rules"`
+	Attempt       int               `json:"attempt"`
+	ClaimToken    string            `json:"claimToken,omitempty"`
 }
 type financeHit struct {
 	Rule    financeRule   `json:"rule"`
 	Covered []financeRule `json:"covered"`
 }
 type financeEvent struct {
-	ID         string            `json:"id"`
-	CheckID    string            `json:"checkId"`
-	Instrument financeInstrument `json:"instrument"`
-	TradeDate  string            `json:"tradeDate"`
-	Open       string            `json:"open"`
-	Importance string            `json:"importance"`
-	Title      string            `json:"title"`
-	Body       string            `json:"body"`
-	CreatedAt  int64             `json:"createdAt"`
-	ReadAt     int64             `json:"readAt"`
-	Hits       []financeHit      `json:"hits"`
-	Deliveries []financeDelivery `json:"deliveries"`
+	ID            string            `json:"id"`
+	CheckID       string            `json:"checkId"`
+	Instrument    financeInstrument `json:"instrument"`
+	TradeDate     string            `json:"tradeDate"`
+	Price         string            `json:"price"`
+	PreviousClose string            `json:"previousClose"`
+	ChangePercent string            `json:"changePercent"`
+	QuoteKind     string            `json:"quoteKind"`
+	SourceTime    string            `json:"sourceTime"`
+	Importance    string            `json:"importance"`
+	Title         string            `json:"title"`
+	Body          string            `json:"body"`
+	CreatedAt     int64             `json:"createdAt"`
+	ReadAt        int64             `json:"readAt"`
+	Hits          []financeHit      `json:"hits"`
+	Deliveries    []financeDelivery `json:"deliveries"`
 }
 type financeDelivery struct {
 	ID         string        `json:"id"`
@@ -104,6 +117,7 @@ type financeMonitorStore struct {
 	done       chan struct{}
 	closeOnce  sync.Once
 	closeError error
+	now        func() time.Time
 }
 
 func (f *financeMonitorStore) close() error {
@@ -122,14 +136,18 @@ func openFinanceMonitor(path string, aead cipher.AEAD) (*financeMonitorStore, er
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	f := &financeMonitorStore{db: db, aead: aead, stop: make(chan struct{}), done: make(chan struct{}), now: time.Now}
 	if _, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000`); err == nil {
-		err = dbschema.Initialize(db, func(tx *sql.Tx) error { _, e := tx.Exec(financeMonitorSchema); return e })
+		err = f.migrateOpeningChecks()
+	}
+	if err == nil {
+		err = dbschema.InitializeVersion(db, financeMonitorSchemaVersion, func(tx *sql.Tx) error { _, e := tx.Exec(financeMonitorSchema); return e })
 	}
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &financeMonitorStore{db: db, aead: aead, stop: make(chan struct{}), done: make(chan struct{})}, nil
+	return f, nil
 }
 func (f *financeMonitorStore) seal(key string, value any) ([]byte, error) {
 	plain, err := json.Marshal(value)
@@ -212,19 +230,19 @@ func (f *financeMonitorStore) putRule(tx *sql.Tx, r financeRule) error {
 	_, err = tx.Exec(`INSERT INTO finance_monitor_rules(id,instrument_id,enabled,condition,threshold,payload) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,condition=excluded.condition,threshold=excluded.threshold,payload=excluded.payload`, r.ID, r.Instrument.ID, r.Enabled, r.Condition, price, data)
 	return err
 }
-func financeSelect(rules []financeRule, price int64) []financeHit {
+func financeSelect(rules []financeRule, price, previous int64) []financeHit {
 	hits := []financeHit{}
-	for _, condition := range []string{"lt", "gt"} {
+	for _, condition := range []string{"lt", "gt", "rise", "fall"} {
 		matched := []financeRule{}
 		selected := -1
 		var threshold int64
 		for _, r := range rules {
 			v, ok := financePrice(r.Price)
-			if !ok || !r.Enabled || r.CompletedAt != 0 || r.Condition != condition || !(condition == "lt" && price < v || condition == "gt" && price > v) {
+			if !ok || !r.Enabled || r.CompletedAt != 0 || r.Condition != condition || !financeMatches(condition, price, previous, v) {
 				continue
 			}
 			matched = append(matched, r)
-			if selected < 0 || condition == "lt" && v < threshold || condition == "gt" && v > threshold {
+			if selected < 0 || financeDeeper(condition, v, threshold) {
 				selected = len(matched) - 1
 				threshold = v
 			}
@@ -241,6 +259,56 @@ func financeSelect(rules []financeRule, price int64) []financeHit {
 	}
 	return hits
 }
+func financeDeeper(condition string, value, prior int64) bool {
+	if condition == "lt" {
+		return value < prior
+	}
+	return value > prior
+}
+func financeMatches(condition string, price, previous, threshold int64) bool {
+	if condition == "lt" {
+		return price < threshold
+	}
+	if condition == "gt" {
+		return price > threshold
+	}
+	if previous <= 0 {
+		return false
+	}
+	difference := price - previous
+	if condition == "fall" {
+		difference = -difference
+	}
+	if difference <= 0 {
+		return false
+	}
+	left := new(big.Int).Mul(big.NewInt(difference), big.NewInt(100_000_000))
+	right := new(big.Int).Mul(big.NewInt(threshold), big.NewInt(previous))
+	return left.Cmp(right) > 0
+}
+func financeChangePercent(price, previous int64) string {
+	if previous <= 0 {
+		return ""
+	}
+	value := new(big.Rat).SetFrac(new(big.Int).Mul(big.NewInt(price-previous), big.NewInt(100)), big.NewInt(previous)).FloatString(6)
+	value = strings.TrimRight(strings.TrimRight(value, "0"), ".")
+	if value == "-0" {
+		return "0"
+	}
+	return value
+}
+func financeRuleSummary(r financeRule) string {
+	switch r.Condition {
+	case "lt":
+		return "价格小于 " + r.Price + " " + r.Instrument.Currency
+	case "gt":
+		return "价格大于 " + r.Price + " " + r.Instrument.Currency
+	case "rise":
+		return "当日涨幅超过 " + r.Price + "%"
+	default:
+		return "当日跌幅超过 " + r.Price + "%"
+	}
+}
 func financeStoreError(err error) string {
 	if err == nil {
 		return ""
@@ -250,18 +318,18 @@ func financeStoreError(err error) string {
 	}
 	return "finance_storage_unavailable"
 }
-func financeMessage(i financeInstrument, date, open string, hits []financeHit) (string, string, string) {
+func financeMessage(i financeInstrument, date, price, change string, hits []financeHit) (string, string, string) {
 	importance := "normal"
 	conditions := []string{}
 	for _, h := range hits {
-		relation := "小于"
-		if h.Rule.Condition == "gt" {
-			relation = "大于"
-		}
-		conditions = append(conditions, relation+" "+h.Rule.Price)
+		conditions = append(conditions, financeRuleSummary(h.Rule))
 		if h.Rule.Importance == "critical" {
 			importance = "critical"
 		}
 	}
-	return i.Name + "开盘达到监控价", fmt.Sprintf("%s · 开盘 %s %s，%s", date, open, i.Currency, strings.Join(conditions, "；")), importance
+	context := fmt.Sprintf("%s · 价格 %s %s", date, price, i.Currency)
+	if change != "" {
+		context += " · 当日 " + change + "%"
+	}
+	return i.Name + "监控告警", context + "，" + strings.Join(conditions, "；"), importance
 }

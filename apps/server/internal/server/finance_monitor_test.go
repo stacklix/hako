@@ -15,7 +15,7 @@ func TestFinanceThresholdsSelectDeepestAndItsImportance(t *testing.T) {
 		want  string
 	}{{"34", "35"}, {"36", "38"}, {"35", "38"}, {"38", ""}, {"45", "40"}, {"46", "45"}} {
 		price, _ := financePrice(test.price)
-		hits := financeSelect(rules, price)
+		hits := financeSelect(rules, price, 0)
 		if test.want == "" {
 			if len(hits) != 0 {
 				t.Fatal(hits)
@@ -27,8 +27,8 @@ func TestFinanceThresholdsSelectDeepestAndItsImportance(t *testing.T) {
 		}
 	}
 	p, _ := financePrice("34")
-	hits := financeSelect(rules, p)
-	_, _, importance := financeMessage(financeInstrument{}, "", "", hits)
+	hits := financeSelect(rules, p, 0)
+	_, _, importance := financeMessage(financeInstrument{}, "", "", "", hits)
 	if importance != "normal" || len(hits[0].Covered) != 1 {
 		t.Fatal("covered critical threshold escalated notification")
 	}
@@ -70,7 +70,7 @@ func TestFinanceClaimsAndReceiptsAreAtomicAndIdempotent(t *testing.T) {
 	c.FinanceMonitorEnabled = false
 	c.MarketWriteEnabled = true
 	_ = f.s.store.update(func(st *state) error { st.AuthClients[c.ID] = c; return nil })
-	if w := marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]string{"version": "test"}); w.Code != 403 {
+	if w := marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]any{"version": "test", "protocolVersion": 2}); w.Code != 403 {
 		t.Fatal("market permission grants monitor access", w.Code)
 	}
 	c.FinanceMonitorEnabled = true
@@ -82,7 +82,7 @@ func TestFinanceClaimsAndReceiptsAreAtomicAndIdempotent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			w := marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]string{"version": "test"})
+			w := marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]any{"version": "test", "protocolVersion": 2})
 			if w.Code != 200 {
 				t.Errorf("claim %d %s", w.Code, w.Body.String())
 				return
@@ -103,7 +103,7 @@ func TestFinanceClaimsAndReceiptsAreAtomicAndIdempotent(t *testing.T) {
 		t.Fatalf("got %d market fetch claims, want 1", len(jobs))
 	}
 	job := jobs[0]
-	result := map[string]any{"claimToken": job.ClaimToken, "status": "completed", "tradeDate": job.TradeDate, "open": "34.8", "source": "tushare", "sourceTime": time.Now().UTC().Format(time.RFC3339)}
+	result := map[string]any{"claimToken": job.ClaimToken, "status": "completed", "tradeDate": job.TradeDate, "price": "34.8", "previousClose": "40", "source": "tushare", "sourceTime": time.Now().UTC().Format(time.RFC3339)}
 	path := "/api/v1/finance-monitor/worker/checks/" + job.ID + "/result"
 	result["tradeDate"] = "2000-01-01"
 	if w := marketCall(f, c, secret, "POST", path, result); w.Code != 400 {
@@ -195,7 +195,7 @@ func TestFinanceClaimsAndReceiptsAreAtomicAndIdempotent(t *testing.T) {
 	}
 	f.s.finance = reopened
 	f.s.startFinanceOutbox()
-	w = marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]string{"version": "after-restart"})
+	w = marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]any{"version": "after-restart", "protocolVersion": 2})
 	if w.Code != 200 || strings.Contains(w.Body.String(), job.ID) {
 		t.Fatal("restart repeated a completed check", w.Code, w.Body.String())
 	}

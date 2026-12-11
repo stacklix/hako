@@ -88,7 +88,7 @@ func (s *Server) financeState(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Status = status
 		c.Attempt = attempt
-		if status == "claimed" && time.Now().UnixMilli()-c.ClaimedAt > 10*60_000 {
+		if (status == "claimed" || status == "pending") && f.now().UnixMilli() >= c.ExpiresAt {
 			c.Status = "uncertain"
 		}
 		c.ClaimToken = ""
@@ -155,19 +155,18 @@ func (s *Server) financeState(w http.ResponseWriter, r *http.Request) {
 	if s.notifications != nil {
 		configured, registered = s.notifications.WorkshopReadiness(s.notifications.WorkshopConsole())
 	}
-	respond(w, 200, map[string]any{"rules": rules, "checks": checks, "notifications": events, "nextCursor": next, "unreadCount": unread, "workers": workers, "applications": applications, "calendarRequests": calendarRequests, "apnsConfigured": configured, "deviceRegistered": registered, "serverTime": time.Now().UnixMilli()})
+	respond(w, 200, map[string]any{"protocolVersion": 2, "rules": rules, "checks": checks, "notifications": events, "nextCursor": next, "unreadCount": unread, "workers": workers, "applications": applications, "calendarRequests": calendarRequests, "apnsConfigured": configured, "deviceRegistered": registered, "serverTime": time.Now().UnixMilli()})
 }
 func (s *Server) financeSaveRule(w http.ResponseWriter, r *http.Request) {
 	var input financeRule
 	if !decode(w, r, &input) {
 		return
 	}
-	price, valid := financePrice(input.Price)
-	if !valid || !input.Instrument.valid() || (input.Condition != "lt" && input.Condition != "gt") || (input.Importance != "normal" && input.Importance != "critical") || (input.Frequency != "daily" && input.Frequency != "once") || len(input.Note) > 2000 {
+	threshold, valid := financePrice(input.Price)
+	if !valid || !input.Instrument.valid() || (input.Condition != "lt" && input.Condition != "gt" && input.Condition != "rise" && input.Condition != "fall") || (input.Condition == "fall" && threshold >= 100_000_000) || (input.Importance != "normal" && input.Importance != "critical") || (input.Frequency != "daily" && input.Frequency != "once") || len(input.Note) > 2000 {
 		reject(w, 400, "invalid_finance_monitor_rule")
 		return
 	}
-	_ = price
 	if r.Method == http.MethodPost {
 		if !identifier.MatchString(input.ID) {
 			reject(w, 400, "invalid_finance_monitor_rule")
@@ -219,15 +218,7 @@ func (s *Server) financeSaveRule(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_, err = tx.Exec(`INSERT INTO finance_monitor_instruments(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, input.Instrument.ID, data)
 	}
-	now := time.Now().In(calendarLocation(input.Instrument.Market))
-	input.EffectiveFrom = now.Format(time.DateOnly)
-	var checked int
-	if err == nil {
-		err = tx.QueryRow(`SELECT count(*) FROM finance_monitor_checks WHERE instrument_id=? AND trade_date=?`, input.Instrument.ID, input.EffectiveFrom).Scan(&checked)
-	}
-	if checked > 0 {
-		input.EffectiveFrom = now.AddDate(0, 0, 1).Format(time.DateOnly)
-	}
+	input.EffectiveFrom = f.now().In(calendarLocation(input.Instrument.Market)).Format(time.DateOnly)
 	input.Revision = old.Revision + 1
 	input.CompletedAt = 0
 	if err == nil {
@@ -293,14 +284,23 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Version string `json:"version"`
+		Version         string `json:"version"`
+		ProtocolVersion int    `json:"protocolVersion"`
+		MaxChecks       int    `json:"maxChecks"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
-	if len(input.Version) > 40 {
+	if input.ProtocolVersion != 2 {
+		reject(w, 409, "finance_worker_upgrade_required")
+		return
+	}
+	if len(input.Version) > 40 || input.MaxChecks < 0 || input.MaxChecks > 20 {
 		reject(w, 400, "invalid_worker_version")
 		return
+	}
+	if input.MaxChecks == 0 {
+		input.MaxChecks = 6
 	}
 	calendars, err := s.financeCalendars(r.Context())
 	if err != nil {
@@ -321,8 +321,15 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
-	now := time.Now()
-	_, err = tx.Exec(`INSERT INTO finance_monitor_workers(id,last_seen,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,version=excluded.version`, c.ID, now.UnixMilli(), input.Version)
+	now := f.now()
+	_, err = tx.Exec(`UPDATE finance_monitor_checks SET status='uncertain' WHERE status IN ('claimed','pending') AND expires_at<=?`, now.UnixMilli())
+	if err == nil {
+		_, err = tx.Exec(`INSERT INTO finance_monitor_workers(id,last_seen,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,version=excluded.version`, c.ID, now.UnixMilli(), input.Version)
+	}
+	if err != nil {
+		reject(w, 503, "finance_storage_unavailable")
+		return
+	}
 	groups := map[string][]financeRule{}
 	missing := map[string]calendarRequest{}
 	for _, rule := range rules {
@@ -330,28 +337,22 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 			groups[rule.Instrument.ID] = append(groups[rule.Instrument.ID], rule)
 		}
 	}
+	pendingRows, err := tx.Query(`SELECT id,payload FROM finance_monitor_checks WHERE status='pending' AND expires_at>?`, now.UnixMilli())
 	if err != nil {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
-	pendingRows, pendingErr := tx.Query(`SELECT id,payload FROM finance_monitor_checks WHERE status='pending'`)
-	if pendingErr != nil {
-		reject(w, 503, "finance_storage_unavailable")
-		return
-	}
 	for pendingRows.Next() {
-		var pendingID string
+		var id string
 		var data []byte
 		var previous financeCheck
-		if err = pendingRows.Scan(&pendingID, &data); err == nil {
-			err = f.open(pendingID, data, &previous)
+		if err = pendingRows.Scan(&id, &data); err == nil {
+			err = f.open(id, data, &previous)
 		}
 		if err != nil {
 			break
 		}
-		if previous.TradeDate == now.In(calendarLocation(previous.Instrument.Market)).Format(time.DateOnly) && len(previous.Rules) > 0 {
-			// An explicit retry keeps the same frozen decision, even if the user
-			// has since changed tomorrow's rules or removed the stock from watch.
+		if len(previous.Rules) > 0 {
 			groups[previous.Instrument.ID] = previous.Rules
 		}
 	}
@@ -361,32 +362,53 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
+	// Give never-checked and least-recently-checked stocks priority when a
+	// provider's credit budget cannot accommodate the entire list in one run.
+	last := map[string]int64{}
+	rows, err := tx.Query(`SELECT instrument_id,max(claimed_at) FROM finance_monitor_checks GROUP BY instrument_id`)
+	if err != nil {
+		reject(w, 503, "finance_storage_unavailable")
+		return
+	}
+	for rows.Next() {
+		var id string
+		var date int64
+		if err = rows.Scan(&id, &date); err != nil {
+			break
+		}
+		last[id] = date
+	}
+	rowErr = rows.Err()
+	rows.Close()
+	if err != nil || rowErr != nil {
+		reject(w, 503, "finance_storage_unavailable")
+		return
+	}
 	ids := []string{}
 	for id := range groups {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	sort.Slice(ids, func(i, j int) bool {
+		if last[ids[i]] == last[ids[j]] {
+			return ids[i] < ids[j]
+		}
+		return last[ids[i]] < last[ids[j]]
+	})
 	jobs := []financeCheck{}
 	for _, id := range ids {
-		if err != nil || len(jobs) >= 20 {
+		if err != nil || len(jobs) >= input.MaxChecks {
 			break
 		}
 		rs := groups[id]
 		instrument := rs[0].Instrument
 		local := now.In(calendarLocation(instrument.Market))
 		date := local.Format(time.DateOnly)
-		sessions, known := calendarSessions(calendars, instrument.Market, local)
+		schedule, expires, known := financeCheckWindow(calendars, instrument.Market, now)
 		if !known {
-			key := instrument.Market + strconv.Itoa(local.Year())
-			missing[key] = calendarRequest{instrument.Market, local.Year()}
+			missing[instrument.Market+strconv.Itoa(local.Year())] = calendarRequest{instrument.Market, local.Year()}
 			continue
 		}
-		if len(sessions) == 0 {
-			continue
-		}
-		schedule := calendarTime(local, sessions[0].Open).Add(5 * time.Minute)
-		closeTime := calendarTime(local, sessions[len(sessions)-1].Close)
-		if now.Before(schedule) || !now.Before(closeTime) {
+		if schedule.IsZero() {
 			continue
 		}
 		active := []financeRule{}
@@ -400,7 +422,7 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		}
 		var existingID, status string
 		var attempt int
-		e := tx.QueryRow(`SELECT id,status,attempt FROM finance_monitor_checks WHERE instrument_id=? AND trade_date=?`, id, date).Scan(&existingID, &status, &attempt)
+		e := tx.QueryRow(`SELECT id,status,attempt FROM finance_monitor_checks WHERE instrument_id=? AND trade_date=? AND slot_at=?`, id, date, schedule.UnixMilli()).Scan(&existingID, &status, &attempt)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			err = e
 			break
@@ -409,7 +431,7 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		token := randomToken()
-		job := financeCheck{ID: existingID, Instrument: instrument, TradeDate: date, ScheduledAt: schedule.UnixMilli(), ClaimedAt: now.UnixMilli(), Status: "claimed", Rules: active, Attempt: attempt + 1}
+		job := financeCheck{ID: existingID, Instrument: instrument, TradeDate: date, ScheduledAt: schedule.UnixMilli(), ExpiresAt: expires.UnixMilli(), ClaimedAt: now.UnixMilli(), Status: "claimed", QuoteKind: "price", Rules: active, Attempt: attempt + 1}
 		if job.ID == "" {
 			job.ID = "fc_" + randomToken()[:24]
 		}
@@ -418,7 +440,7 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 			err = e
 			break
 		}
-		_, err = tx.Exec(`INSERT INTO finance_monitor_checks(id,instrument_id,trade_date,status,worker_id,claim_hash,claimed_at,attempt,payload) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(instrument_id,trade_date) DO UPDATE SET status=excluded.status,worker_id=excluded.worker_id,claim_hash=excluded.claim_hash,claimed_at=excluded.claimed_at,attempt=excluded.attempt,payload=excluded.payload WHERE finance_monitor_checks.status='pending'`, job.ID, id, date, "claimed", c.ID, digest(token), now.UnixMilli(), job.Attempt, data)
+		_, err = tx.Exec(`INSERT INTO finance_monitor_checks(id,instrument_id,trade_date,slot_at,expires_at,status,worker_id,claim_hash,claimed_at,attempt,payload) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(instrument_id,trade_date,slot_at) DO UPDATE SET status=excluded.status,worker_id=excluded.worker_id,claim_hash=excluded.claim_hash,claimed_at=excluded.claimed_at,attempt=excluded.attempt,payload=excluded.payload WHERE finance_monitor_checks.status='pending'`, job.ID, id, date, job.ScheduledAt, job.ExpiresAt, "claimed", c.ID, digest(token), now.UnixMilli(), job.Attempt, data)
 		job.ClaimToken = token
 		jobs = append(jobs, job)
 	}
@@ -430,13 +452,14 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requests := []calendarRequest{}
-	for _, v := range missing {
-		requests = append(requests, v)
+	for _, value := range missing {
+		requests = append(requests, value)
 	}
+	sort.Slice(requests, func(i, j int) bool { return requests[i].Market < requests[j].Market })
 	respond(w, 200, map[string]any{"checks": jobs, "calendarRequests": requests, "pollAfterSeconds": 60})
 }
 
-var financeResultErrors = map[string]bool{"provider_permission": true, "provider_unavailable": true, "date_unconfirmed": true, "no_data": true, "invalid_open": true, "credentials_missing": true}
+var financeResultErrors = map[string]bool{"provider_permission": true, "provider_unavailable": true, "date_unconfirmed": true, "no_data": true, "invalid_price": true, "stale_quote": true, "slot_expired": true, "credentials_missing": true}
 
 func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.financeWorker(w, r)
@@ -444,13 +467,14 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		ClaimToken string `json:"claimToken"`
-		Status     string `json:"status"`
-		TradeDate  string `json:"tradeDate"`
-		Open       string `json:"open"`
-		Source     string `json:"source"`
-		SourceTime string `json:"sourceTime"`
-		Error      string `json:"error"`
+		ClaimToken    string `json:"claimToken"`
+		Status        string `json:"status"`
+		TradeDate     string `json:"tradeDate"`
+		Price         string `json:"price"`
+		PreviousClose string `json:"previousClose"`
+		Source        string `json:"source"`
+		SourceTime    string `json:"sourceTime"`
+		Error         string `json:"error"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -484,38 +508,69 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
+	if input.Status != "completed" {
+		input.TradeDate = check.TradeDate
+		input.Price, input.PreviousClose, input.Source, input.SourceTime = "", "", "", ""
+	} else {
+		if input.Error != "" {
+			reject(w, 400, "invalid_finance_result")
+			return
+		}
+		if input.PreviousClose == "" {
+			for _, rule := range check.Rules {
+				if rule.Condition == "rise" || rule.Condition == "fall" {
+					input.Error = "previous_close_missing"
+					break
+				}
+			}
+		}
+	}
 	if status != "claimed" {
-		if check.Status == input.Status && check.Open == input.Open && check.Source == input.Source && check.SourceTime == input.SourceTime && check.Error == input.Error {
+		if check.Status == input.Status && check.Price == input.Price && check.PreviousClose == input.PreviousClose && check.TradeDate == input.TradeDate && check.Source == input.Source && check.SourceTime == input.SourceTime && check.Error == input.Error {
 			respond(w, 200, map[string]bool{"ok": true})
 			return
 		}
 		reject(w, 409, "finance_result_conflict")
 		return
 	}
-	value, valid := financePrice(input.Open)
+	value, valid := financePrice(input.Price)
+	previous, previousValid := financePrice(input.PreviousClose)
+	now := f.now()
+	if !now.Before(time.UnixMilli(check.ExpiresAt)) {
+		reject(w, 409, "finance_check_expired")
+		return
+	}
 	if input.Status == "completed" {
 		observed, e := time.Parse(time.RFC3339, input.SourceTime)
-		if !valid || input.TradeDate != check.TradeDate || (input.Source != "tushare" && input.Source != "twelve") || e != nil || observed.In(calendarLocation(check.Instrument.Market)).Format(time.DateOnly) != check.TradeDate || observed.After(time.Now().Add(2*time.Minute)) || observed.Before(time.UnixMilli(check.ScheduledAt).Add(-5*time.Minute)) {
+		if !valid || input.TradeDate != check.TradeDate || (input.Source != "tushare" && input.Source != "twelve") || e != nil || observed.In(calendarLocation(check.Instrument.Market)).Format(time.DateOnly) != check.TradeDate || observed.After(now.Add(2*time.Minute)) || observed.Before(time.UnixMilli(check.ScheduledAt).Add(-5*time.Minute)) || now.Sub(observed) > 5*time.Minute || (input.PreviousClose != "" && !previousValid) {
 			reject(w, 400, "finance_quote_date_unconfirmed")
 			return
 		}
 	} else {
-		input.Open = ""
+		input.Price = ""
+		input.PreviousClose = ""
 		input.SourceTime = ""
 		input.Source = ""
 	}
 	check.Status = input.Status
-	check.Open = input.Open
+	check.Price = input.Price
+	check.PreviousClose = input.PreviousClose
+	check.ChangePercent = financeChangePercent(value, previous)
+	check.QuoteKind = "price"
 	check.Source = input.Source
 	check.SourceTime = input.SourceTime
 	check.Error = input.Error
-	check.FinishedAt = time.Now().UnixMilli()
+	check.FinishedAt = now.UnixMilli()
 	check.ClaimToken = ""
 	if input.Status == "completed" {
-		hits := financeSelect(check.Rules, value)
+		hits, hitErr := f.freshHits(tx, check, value, previous)
+		if hitErr != nil {
+			reject(w, 503, "finance_storage_unavailable")
+			return
+		}
 		if len(hits) > 0 {
-			title, body, importance := financeMessage(check.Instrument, check.TradeDate, check.Open, hits)
-			event := financeEvent{ID: "fe_" + randomToken()[:24], CheckID: check.ID, Instrument: check.Instrument, TradeDate: check.TradeDate, Open: check.Open, Title: title, Body: body, Importance: importance, CreatedAt: check.FinishedAt, Hits: hits, Deliveries: []financeDelivery{}}
+			title, body, importance := financeMessage(check.Instrument, check.TradeDate, check.Price, check.ChangePercent, hits)
+			event := financeEvent{ID: "fe_" + randomToken()[:24], CheckID: check.ID, Instrument: check.Instrument, TradeDate: check.TradeDate, Price: check.Price, PreviousClose: check.PreviousClose, ChangePercent: check.ChangePercent, QuoteKind: "price", SourceTime: check.SourceTime, Title: title, Body: body, Importance: importance, CreatedAt: check.FinishedAt, Hits: hits, Deliveries: []financeDelivery{}}
 			blob, e := f.seal(event.ID, event)
 			if e != nil {
 				err = e
@@ -538,6 +593,10 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 						break
 					}
 					_, err = tx.Exec(`INSERT INTO finance_monitor_event_rules(event_id,rule_id,revision,covered_by_rule_id,payload) VALUES(?,?,?,?,?)`, event.ID, rule.ID, rule.Revision, coveredBy, snapshot)
+					if err == nil {
+						threshold, _ := financePrice(rule.Price)
+						_, err = tx.Exec(`INSERT INTO finance_monitor_thresholds(instrument_id,trade_date,condition,threshold,event_id) VALUES(?,?,?,?,?)`, check.Instrument.ID, check.TradeDate, rule.Condition, threshold, event.ID)
+					}
 				}
 			}
 			if importance == "critical" {
@@ -621,13 +680,13 @@ func (s *Server) financeRetryCheck(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
-	now := time.Now().In(calendarLocation(check.Instrument.Market))
-	sessions, known := calendarSessions(calendars, check.Instrument.Market, now)
-	if !known || len(sessions) == 0 || check.TradeDate != now.Format(time.DateOnly) || now.Before(calendarTime(now, sessions[0].Open).Add(5*time.Minute)) || !now.Before(calendarTime(now, sessions[len(sessions)-1].Close)) {
+	now := f.now()
+	schedule, _, known := financeCheckWindow(calendars, check.Instrument.Market, now)
+	if !known || schedule.IsZero() || schedule.UnixMilli() != check.ScheduledAt || now.UnixMilli() >= check.ExpiresAt {
 		reject(w, 409, "finance_check_not_retryable")
 		return
 	}
-	if status == "completed" || status == "pending" || (status == "claimed" && time.Now().UnixMilli()-claimed < 10*60_000) {
+	if status == "completed" || status == "pending" || (status == "claimed" && f.now().UnixMilli()-claimed < 2*60_000) {
 		reject(w, 409, "finance_check_not_retryable")
 		return
 	}

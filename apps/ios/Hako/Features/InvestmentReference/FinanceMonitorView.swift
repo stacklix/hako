@@ -39,17 +39,18 @@ struct FinanceMonitorStockSections: View {
                         .accessibilityLabel("添加监控价位")
                 }
             } footer: {
-                Text("比较当日开盘价，开盘后 5 分钟检查一次。同一方向只提醒命中最深的价位。")
+                Text("交易时段每 5 分钟检查。同一类型、同一方向只提醒最深档；同阈值每天一次，达到更深档可再提醒。")
             }
             if let check = monitor.check(for: watch) {
                 Section("最近检查") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(check.statusText + (check.open.isEmpty ? "" : " · 开盘 " + check.open + " " + watch.currency))
+                        Text(check.statusText + (check.price.isEmpty ? "" : " · 价格 " + check.price + " " + watch.currency))
+                        if !check.changePercent.isEmpty { Text("当日涨跌幅 " + check.changePercent + "%").font(.subheadline).monospacedDigit() }
                         Text(check.tradeDate + " · " + FinanceMonitorFormatting.time(check.finishedAt > 0 ? check.finishedAt : check.claimedAt))
                             .font(.caption).foregroundStyle(.secondary)
                         if !check.error.isEmpty { Text(FinanceMonitorFormatting.error(check.error)).font(.caption).foregroundStyle(.secondary) }
                         if check.status == "completed", !monitor.events.contains(where: { $0.checkId == check.id }) {
-                            Text("未产生通知时，表示没有达到已启用的监控价位。").font(.caption).foregroundStyle(.secondary)
+                            Text("未达到监控阈值，或该档当天已提醒。").font(.caption).foregroundStyle(.secondary)
                         }
                     }.hakoFormRow()
                     if let notice = monitor.events.first(where: { $0.checkId == check.id }) {
@@ -111,17 +112,21 @@ struct FinanceMonitorRuleEditor: View {
                       isBusy: saving, onSave: { save() }, saveInProgress: saving, saveAccessibilityLabel: "保存监控") {
             Form {
                 Section(initial.instrument.name + " · " + initial.instrument.symbol + " · " + initial.instrument.currency) {
-                    Picker("开盘价条件", selection: $draft.condition) {
-                        Text("小于").tag("lt"); Text("大于").tag("gt")
+                    Picker("监控类型", selection: Binding(get: { draft.kind }, set: { draft.kind = $0; draft.price = "" })) {
+                        ForEach(FinanceMonitorKind.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.menu).hakoFormRow()
-                    ReferenceField("监控价格 · " + draft.instrument.currency, text: $draft.price, keyboard: .decimalPad)
+                    Picker("触发条件", selection: $draft.condition) {
+                        if draft.kind == .price { Text("小于").tag("lt"); Text("大于").tag("gt") }
+                        else { Text("涨幅超过").tag("rise"); Text("跌幅超过").tag("fall") }
+                    }.pickerStyle(.menu).hakoFormRow()
+                    ReferenceField(draft.kind == .price ? "监控价格 · " + draft.instrument.currency : "涨跌幅阈值 · %", text: $draft.price, keyboard: .decimalPad)
                 }
                 Section {
                     Picker("重要性", selection: $draft.importance) {
                         Text("普通").tag("normal"); Text("极其重要").tag("critical")
                     }.pickerStyle(.menu).hakoFormRow()
                     Picker("提醒频率", selection: $draft.frequency) {
-                        Text("每个符合条件的交易日").tag("daily"); Text("仅提醒一次").tag("once")
+                        Text("每个交易日一次").tag("daily"); Text("仅提醒一次").tag("once")
                     }.pickerStyle(.menu).hakoFormRow()
                     Toggle("启用监控", isOn: $draft.enabled).hakoFormRow()
                     ReferenceField("备注", text: $draft.note, axis: .vertical)
@@ -129,7 +134,9 @@ struct FinanceMonitorRuleEditor: View {
                     Text(draft.importance == "critical" ? "每次触发发送 Hako 通知，并额外发送 Bark Critical Alert。" : "每次触发发送 Hako 通知，并保留通知历史。")
                 }
                 Section {
-                    Text("检查已完成时，新增或修改的规则从下一交易日生效。仅比较开盘价，不持续获取实时行情。")
+                    Text(draft.kind == .price ? "交易时段每 5 分钟检查，比较检查时的报价。" : "交易时段每 5 分钟检查，相对上一交易日收盘价计算。")
+                        .font(.caption).foregroundStyle(.secondary).hakoFormRow()
+                    Text("同一阈值每个交易日最多触发一次。当前轮次已领取时，修改从下一轮检查生效。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                     if let error { Text(error).foregroundStyle(.red).hakoFormRow() }
                 }
@@ -146,7 +153,7 @@ struct FinanceMonitorRuleEditor: View {
     private func save() {
         guard !saving else { return }
         guard context == monitor.scopeKey else { dismiss(); return }
-        guard draft.validPrice else { error = "请输入大于 0 的有效价格，最多支持 6 位小数。"; return }
+        guard draft.validPrice else { error = draft.condition == "fall" ? "请输入大于 0、小于 100 的跌幅百分比，最多支持 6 位小数。" : "请输入大于 0 的有效阈值，最多支持 6 位小数。"; return }
         saving = true; error = nil
         Task { defer { saving = false }; do { try await monitor.save(draft); dismiss() } catch { self.error = error.localizedDescription } }
     }
@@ -221,7 +228,10 @@ struct FinanceMonitorEventView: View {
                     if event.importance == "critical" { Label("极其重要", systemImage: "exclamationmark.triangle").foregroundStyle(.orange).hakoFormRow() }
                     Text(event.title).font(.title3.weight(.semibold)).hakoFormRow()
                     Text(event.instrument.symbol).foregroundStyle(.secondary).hakoFormRow()
-                    VStack(alignment: .leading, spacing: 6) { Text("当日开盘价").font(.subheadline).foregroundStyle(.secondary); Text(event.open + " " + event.instrument.currency).font(.largeTitle.weight(.semibold)).monospacedDigit() }.hakoFormRow()
+                    VStack(alignment: .leading, spacing: 6) { Text(event.quoteKind == "open" ? "当日开盘价" : "触发时价格").font(.subheadline).foregroundStyle(.secondary); Text(event.price + " " + event.instrument.currency).font(.largeTitle.weight(.semibold)).monospacedDigit() }.hakoFormRow()
+                    if !event.changePercent.isEmpty { LabeledContent("当日涨跌幅", value: event.changePercent + "%").monospacedDigit().hakoFormRow() }
+                    if !event.previousClose.isEmpty { LabeledContent("昨收", value: event.previousClose + " " + event.instrument.currency).hakoFormRow() }
+                    if !event.sourceTime.isEmpty { LabeledContent("行情时间", value: FinanceMonitorFormatting.quoteTime(event.sourceTime, market: event.instrument.market)).hakoFormRow() }
                 }
                 Section("命中价位") {
                     ForEach(event.hits) { hit in
@@ -266,7 +276,8 @@ struct FinanceMonitorChecksView: View {
                 ForEach(monitor.checks) { check in
                     Section(check.instrument.name + " · " + check.tradeDate) {
                         LabeledContent("状态", value: check.statusText).hakoFormRow()
-                        if !check.open.isEmpty { LabeledContent("开盘价", value: check.open + " " + check.instrument.currency).hakoFormRow() }
+                        if !check.price.isEmpty { LabeledContent(check.quoteKind == "open" ? "开盘价" : "检查时价格", value: check.price + " " + check.instrument.currency).hakoFormRow() }
+                        if !check.changePercent.isEmpty { LabeledContent("当日涨跌幅", value: check.changePercent + "%").hakoFormRow() }
                         LabeledContent("计划检查", value: FinanceMonitorFormatting.time(check.scheduledAt)).hakoFormRow()
                         LabeledContent("执行次数", value: String(check.attempt)).hakoFormRow()
                         if !check.error.isEmpty { Text(FinanceMonitorFormatting.error(check.error)).font(.caption).foregroundStyle(.secondary).hakoFormRow() }
@@ -280,7 +291,7 @@ struct FinanceMonitorChecksView: View {
         .task { await monitor.refresh(force: true) }
         .confirmationDialog("重新检查这只股票？", isPresented: Binding(get: { retry != nil }, set: { if !$0 { retry = nil } }), titleVisibility: .visible) {
             Button("重新检查") { if let retry { Task { do { try await monitor.retry(check: retry) } catch { self.error = error.localizedDescription } } }; retry = nil }
-        } message: { Text("青龙会按该次冻结的价位重新检查一次开盘价：" + (retry?.rules.map(\.summary).joined(separator: "、") ?? "") + "。仅在当日盘中执行；已完成的检查不能重复执行。") }
+        } message: { Text("青龙会按该次冻结的阈值重新检查：" + (retry?.rules.map(\.summary).joined(separator: "、") ?? "") + "。仅能在该五分钟轮次结束前重查；已完成的检查不能重复执行。") }
     }
 }
 
@@ -309,8 +320,9 @@ struct FinanceMonitorManagementView: View {
                     Text("开启投资记账行情同步所用的青龙应用，即可复用原 Client ID 和 Secret。此权限只允许领取检查、上报结果和处理 Bark 任务。")
                 }
                 Section("执行状态") {
-                    LabeledContent("检查方式", value: "每只股票每天一次").hakoFormRow()
-                    LabeledContent("执行时间", value: "开盘后 5 分钟").hakoFormRow()
+                    LabeledContent("检查方式", value: "同一股票复用一次报价").hakoFormRow()
+                    LabeledContent("执行时间", value: "交易时段每 5 分钟").hakoFormRow()
+                    LabeledContent("告警去重", value: "同一阈值每天一次").hakoFormRow()
                     if let worker = monitor.snapshot?.workers.first { LabeledContent("最近连接", value: FinanceMonitorFormatting.time(worker.lastSeen)).hakoFormRow() }
                     else { Text("青龙尚未连接金融监控接口").foregroundStyle(.secondary).hakoFormRow() }
                     Button("查看检查记录") { checks = true }.hakoFormRow()

@@ -12,6 +12,18 @@ import Foundation
         let encoded = try JSONEncoder().encode(rule)
         let decoded = try JSONDecoder().decode(FinanceMonitorRule.self, from: encoded)
         precondition(decoded == rule && decoded.importanceText == "极其重要")
+        precondition(rule.kind == .price && rule.summary == "价格小于 35 CNY")
+        rule.kind = .change
+        precondition(rule.condition == "fall" && rule.kind == .change)
+        for valid in ["0.000001", "2", "5.5", "99.999999"] { rule.price = valid; precondition(rule.validPrice) }
+        for invalid in ["0", "-5", "100", "100.000001"] { rule.price = invalid; precondition(!rule.validPrice) }
+        rule.condition = "rise"; rule.price = "100"
+        precondition(rule.validPrice && rule.summary == "当日涨幅超过 100%")
+        rule.kind = .price
+        precondition(rule.condition == "lt" && rule.summary == "价格小于 100 CNY")
+        let observation = #"{"id":"c","instrument":{"id":"i","market":"CN_A","symbol":"600036.SH","exchange":"SH","name":"招商银行","currency":"CNY","assetType":"stock"},"tradeDate":"2026-12-11","scheduledAt":1,"expiresAt":2,"claimedAt":1,"finishedAt":2,"status":"completed","price":"38","previousClose":"40","changePercent":"-5","quoteKind":"price","source":"tushare","sourceTime":"2026-12-11T01:35:00Z","error":"","rules":[],"attempt":1}"#
+        let check = try JSONDecoder().decode(FinanceMonitorCheck.self, from: Data(observation.utf8))
+        precondition(check.price == "38" && check.changePercent == "-5" && !check.retryable)
         let etf = ReferenceWatch(id: UUID(), name: "ETF", symbol: "510300.SH", market: "A-ETF", exchange: "SSE")
         precondition(FinanceMonitorInstrument(etf).assetType == "etf")
         let hk = ReferenceWatch(id: UUID(), name: "腾讯控股", symbol: "00700.HK", market: "HK", exchange: "HK_CONNECT")

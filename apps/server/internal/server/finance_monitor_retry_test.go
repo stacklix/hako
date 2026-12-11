@@ -21,7 +21,7 @@ func TestFinanceExplicitRetryKeepsFrozenRuleVersions(t *testing.T) {
 	}
 	claim := func() financeCheck {
 		t.Helper()
-		w := marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]string{"version": "test"})
+		w := marketCall(f, c, secret, "POST", "/api/v1/finance-monitor/worker/checks/claim", map[string]any{"version": "test", "protocolVersion": 2})
 		var result struct {
 			Checks []financeCheck `json:"checks"`
 		}
@@ -50,7 +50,7 @@ func TestFinanceExplicitRetryKeepsFrozenRuleVersions(t *testing.T) {
 	if retry.ID != job.ID || retry.Attempt != 2 || len(retry.Rules) != 1 || retry.Rules[0].Price != "35" {
 		t.Fatal("retry lost its frozen rule", retry)
 	}
-	w := marketCall(f, c, secret, "POST", path, map[string]string{"claimToken": retry.ClaimToken, "status": "completed", "tradeDate": retry.TradeDate, "open": "34", "source": "tushare", "sourceTime": time.Now().UTC().Format(time.RFC3339)})
+	w := marketCall(f, c, secret, "POST", path, map[string]string{"claimToken": retry.ClaimToken, "status": "completed", "tradeDate": retry.TradeDate, "price": "34", "previousClose": "40", "source": "tushare", "sourceTime": time.Now().UTC().Format(time.RFC3339)})
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
