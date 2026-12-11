@@ -475,7 +475,12 @@ enum ReferenceFailure: LocalizedError {
         case .configuration: "行情来源配置无效。"
         case .missingKey(let name): "请在金融 API Token 中配置 \(name)。"
         case .http(let status): "行情请求失败（HTTP \(status)）。"
-        case .denied(let endpoint, let code): "\(endpoint) 请求被拒绝（\(code)），请检查权限与额度。"
+        case .denied(let endpoint, 400): "\(endpoint) 请求参数无效（400）。"
+        case .denied(let endpoint, 401): "\(endpoint) API Key 无效或认证失败（401）。"
+        case .denied(let endpoint, 403): "\(endpoint) 当前 API Key 未开通所需权限（403）。"
+        case .denied(let endpoint, 404): "\(endpoint) 未找到对应标的或交易所的数据（404）。"
+        case .denied(let endpoint, 429): "\(endpoint) 请求额度已用尽（429），请稍后再试。"
+        case .denied(let endpoint, let code): "\(endpoint) 请求被拒绝（\(code)）。"
         case .malformed(let endpoint): "\(endpoint) 返回的数据格式、代码或数值无效。"
         case .empty(let title): "\(title) 暂无已公布数据。"
         case .invalid(let message): message
@@ -894,7 +899,9 @@ enum ReferenceSearch {
                           let name = row["instrument_name"]?.text, let mic = row["mic_code"]?.text, !mic.isEmpty else { continue }
                     candidate = .init(name: name, symbol: symbol, market: type == "ETF" ? "US-ETF" : "US", exchange: mic)
                 }
-                found[candidate.id] = candidate
+                // Preserve the provider's first match for US listings. A later
+                // secondary venue may have the same symbol but no daily data.
+                if market != "US" || found[candidate.id] == nil { found[candidate.id] = candidate }
             }
         }
         return Array(found.values).sorted { lhs, rhs in

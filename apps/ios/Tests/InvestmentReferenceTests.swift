@@ -160,6 +160,9 @@ import FoundationNetworking
         catch ReferenceFailure.denied(_, let code) { precondition(code == 40203) }
         do { _ = try await fetch(#"{"code":403,"status":"error","message":"upgrade"}"#, query: ReferenceCatalog.gold, status: 403); preconditionFailure("403 must fail") }
         catch ReferenceFailure.denied(_, let code) { precondition(code == 403) }
+        precondition(ReferenceFailure.denied("time_series", 404).localizedDescription.contains("未找到对应标的或交易所"))
+        precondition(!ReferenceFailure.denied("time_series", 404).localizedDescription.contains("额度"))
+        precondition(ReferenceFailure.denied("time_series", 429).localizedDescription.contains("额度已用尽"))
         for invalid in [
             #"{"code":0,"data":{"fields":["month","month"],"items":[["202611","202611"]]}}"#,
             #"{"code":0,"data":{"fields":["month","nt_yoy"],"items":[["202611"]]}}"#,
@@ -449,6 +452,12 @@ import FoundationNetworking
         precondition(us.count == 1 && us[0].market == "US-ETF")
         let usETF = ReferenceWatch(id: UUID(), name: us[0].name, symbol: us[0].symbol, market: us[0].market, exchange: us[0].exchange)
         precondition(usETF.marketGroup == "US" && usETF.currency == "USD" && usETF.quote.params["mic_code"] == "ARCX" && usETF.fundamentals.isEmpty)
+        let tltRows: [ReferenceRow] = ["XNMS", "IEXG"].map { mic in
+            ["country": .text("United States"), "currency": .text("USD"), "instrument_type": .text("ETF"), "symbol": .text("TLT"), "instrument_name": .text("iShares 20+ Year Treasury Bond ETF"), "mic_code": .text(mic)]
+        }
+        let tltQuery = ReferenceSearch.requests("TLT", market: "US")[0]
+        let tlt = ReferenceSearch.candidates("TLT", market: "US", snapshots: [tltQuery.id: snapshot(tltRows, date: "symbol")])
+        precondition(tlt.count == 1 && tlt[0].exchange == "XNMS", "Secondary listings must not overwrite the provider's first US match")
 
         precondition(ReferenceRequestBackoff.interval("频率超限(1次/小时)") == 3600 && ReferenceRequestBackoff.interval("频率超限(10次/分钟)") == 6)
         precondition(ReferenceRequestBackoff.interval("没有接口访问权限") == nil)
