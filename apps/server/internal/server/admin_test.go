@@ -213,7 +213,7 @@ func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 		}
 		spaPolicy = policy
 	}
-	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/style.css", "/consilium/sora-logo.svg", "/consilium/marked.js", "/consilium/workshop-markdown.js"} {
+	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/style.css", "/consilium/sora-logo.svg", "/consilium/marked.js", "/consilium/workshop-markdown.js", "/consilium/workshop-diagrams.js", "/consilium/mermaid.js", "/consilium/mermaid-LICENSE.txt"} {
 		status, data, res := a.request("GET", path, nil, "", "")
 		if status != 200 || len(data) == 0 || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") || res.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("embedded page or headers missing", path)
@@ -246,6 +246,19 @@ func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 	status, _, _ := a.request("GET", "/api/v1/agents", nil, "", "")
 	if status != 401 {
 		t.Fatal("admin cookie bypassed console authentication")
+	}
+}
+
+func TestMobilePrototypeFrameIsAlwaysSandboxed(t *testing.T) {
+	f := newFixture(t, true)
+	a := &adminClient{f: f}
+	status, data, res := a.request("GET", "/consilium/workshop-prototype-frame.html", nil, "", "")
+	policy := res.Header.Get("Content-Security-Policy")
+	if status != 200 || !bytes.Contains(data, []byte("event.source !== window.parent")) ||
+		!strings.Contains(policy, "sandbox allow-scripts;") || strings.Contains(policy, "allow-same-origin") ||
+		!strings.Contains(policy, "default-src 'none'") || !strings.Contains(policy, "form-action 'none'") ||
+		!strings.Contains(policy, "frame-ancestors 'self'") || res.Header.Get("X-Frame-Options") != "SAMEORIGIN" {
+		t.Fatal("mobile prototype frame must isolate scripts from the app and network", status, policy)
 	}
 }
 

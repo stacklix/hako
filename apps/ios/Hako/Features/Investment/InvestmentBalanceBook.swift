@@ -197,7 +197,11 @@ extension InvestmentBook {
     }
 
     func investmentBalance(_ account: InvestmentAccount, on day: Date) -> Decimal? {
-        value(account, on: day, requiresDailyPrices: true).flatMap { convert($0.value, from: account.currency, to: .cny, on: day) }
+        // Composition rows must use the same confirmed date and inputs as the total.
+        guard let date = lastCompleteSnapshotDay(through: day),
+              let saved = dailySnapshots?.accountValues?[account.id]?[date],
+              let holdings = saved.holdings else { return nil }
+        return closingValuationBook(on: date).convert(saved.cash + holdings, from: account.currency, to: .cny, on: date)
     }
 
     func balanceSnapshot(on day: Date, today: Date = Self.day(), updatedAt: Date? = nil) -> InvestmentBalanceSnapshot {

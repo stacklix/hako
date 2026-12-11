@@ -35,19 +35,19 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet build src/Hako/Hako.csproj -c Release
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- code-workshop
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- workshop-quota
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- workshop-stdio
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- agent-direct
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- agent-lan
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- agent-connection
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- workshop-direct-push
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- workshop-http
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- command-tasks
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- android
-      - run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- user-files
+      - run: dotnet build src/Kage/Kage.csproj -c Release
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- code-workshop
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- workshop-quota
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- workshop-stdio
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- agent-direct
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- agent-lan
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- agent-connection
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- workshop-direct-push
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- workshop-http
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- command-tasks
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- android
+      - run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- user-files
       - uses: actions/setup-go@v6
         with:
           go-version-file: apps/server/go.mod
@@ -56,7 +56,7 @@ jobs:
         working-directory: apps/server
         shell: pwsh
         run: |
-          $env:HAKO_WINDOWS_CHECKS = Join-Path $env:GITHUB_WORKSPACE 'apps/windows/tests/Hako.Checks/bin/Release/net10.0-windows/Hako.Checks.exe'
+          $env:HAKO_WINDOWS_CHECKS = Join-Path $env:GITHUB_WORKSPACE 'apps/windows/tests/Kage.Checks/bin/Release/net10.0-windows/Kage.Checks.exe'
           go test ./internal/server -run TestWindowsAgentEndToEnd -v
       - run: ./scripts/publish.ps1
       - name: Verify release source binding
@@ -68,18 +68,18 @@ jobs:
       - name: Verify startup under a restrictive Windows job
         run: ./tests/cli-smoke.ps1 -Executable ../../dist/windows/Kage.exe -RestrictBackgroundLaunch
       - name: Verify guardian update and recovery
-        run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- guardian ../../dist/windows/Kage.exe
+        run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- guardian ../../dist/windows/Kage.exe
       - name: Verify native candidate installation and survival
-        run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- guardian-install ../../dist/windows/Kage.exe
+        run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- guardian-install ../../dist/windows/Kage.exe
       - name: Verify guardian image refresh
-        run: dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- guardian-refresh ../../dist/windows/Kage.exe
+        run: dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- guardian-refresh ../../dist/windows/Kage.exe
       - name: Verify commands survive main and guardian replacement
         shell: pwsh
         run: |
           $project = Join-Path $env:USERPROFILE ('Code/hako-command-fixture-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path (Join-Path $project '.git') -Force | Out-Null
           try {
-            dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- command-host ../../dist/windows/Kage.exe $project
+            dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- command-host ../../dist/windows/Kage.exe $project
             if ($LASTEXITCODE -ne 0) { throw 'Command guardian checks failed.' }
           } finally {
             $resolved = [IO.Path]::GetFullPath($project)

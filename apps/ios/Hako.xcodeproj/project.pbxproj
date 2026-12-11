@@ -466,7 +466,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				MARKETING_VERSION = 0.13.137;
+				MARKETING_VERSION = 0.13.153;
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -500,7 +500,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				MARKETING_VERSION = 0.13.137;
+				MARKETING_VERSION = 0.13.153;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -522,7 +522,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Configuration/PacketTunnel-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.137;
+				MARKETING_VERSION = 0.13.153;
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.PacketTunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -551,7 +551,7 @@
 				HAKO_TUNNEL_SIGN_PROFILE = "";
 				INFOPLIST_FILE = "Configuration/PacketTunnel-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.137;
+				MARKETING_VERSION = 0.13.153;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.PacketTunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -582,7 +582,7 @@
 				HAKO_SIGN_TEAM = A23G28RL2L;
 				INFOPLIST_FILE = "Configuration/ShareExtension-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.137;
+				MARKETING_VERSION = 0.13.153;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -614,7 +614,7 @@
 				HAKO_SIGN_TEAM = A23G28RL2L;
 				INFOPLIST_FILE = "Configuration/ShareExtension-Info.plist";
 				LM_SKIP_METADATA_EXTRACTION = YES;
-				MARKETING_VERSION = 0.13.137;
+				MARKETING_VERSION = 0.13.153;
 				OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -639,7 +639,7 @@
                 HAKO_SIGN_STYLE = Automatic; HAKO_SIGN_TEAM = A23G28RL2L;
                 HAKO_WIDGET_SIGN_PROFILE = "";
                 INFOPLIST_FILE = "Configuration/ProxyActivityWidget-Info.plist";
-                MARKETING_VERSION = 0.13.137;
+                MARKETING_VERSION = 0.13.153;
                 OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
                 PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.Widgets;
                 PRODUCT_NAME = "$(TARGET_NAME)";
@@ -659,7 +659,7 @@
                 HAKO_SIGN_STYLE = Automatic; HAKO_SIGN_TEAM = A23G28RL2L;
                 HAKO_WIDGET_SIGN_PROFILE = "";
                 INFOPLIST_FILE = "Configuration/ProxyActivityWidget-Info.plist";
-                MARKETING_VERSION = 0.13.137;
+                MARKETING_VERSION = 0.13.153;
                 OTHER_CODE_SIGN_FLAGS = "$(HAKO_SIGN_FLAGS)";
                 PRODUCT_BUNDLE_IDENTIFIER = me.stackli.hako.Widgets;
                 PRODUCT_NAME = "$(TARGET_NAME)";

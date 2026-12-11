@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>手机原型预览</title>
+<script>
+  window.addEventListener('message', function load(event) {
+    if (window.parent === window || event.source !== window.parent || event.data?.type !== 'sora-prototype' || typeof event.data.html !== 'string') return;
+    window.removeEventListener('message', load);
+    document.open(); document.write(event.data.html); document.close();
+  });
+</script>

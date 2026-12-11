@@ -643,8 +643,16 @@ extension InvestmentBook {
         let newAccounts = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
         for id in Set(oldAccounts.keys).union(newAccounts.keys) {
             let old = oldAccounts[id], new = newAccounts[id]
-            let before = Dictionary(uniqueKeysWithValues: (old?.events ?? []).map { ($0.id, $0) })
-            let after = Dictionary(uniqueKeysWithValues: (new?.events ?? []).map { ($0.id, $0) })
+            func input(_ event: InvestmentEvent) -> (UUID, InvestmentEvent) {
+                var value = event
+                value.note = nil
+                value.version = nil
+                value.createdAt = nil
+                value.updatedAt = nil
+                return (value.id, value)
+            }
+            let before = Dictionary(uniqueKeysWithValues: (old?.events ?? []).map(input))
+            let after = Dictionary(uniqueKeysWithValues: (new?.events ?? []).map(input))
             for eventID in Set(before.keys).union(after.keys) where before[eventID] != after[eventID] {
                 include(before[eventID]?.day)
                 include(after[eventID]?.day)

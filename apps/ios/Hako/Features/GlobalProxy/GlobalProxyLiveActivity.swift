@@ -4,15 +4,14 @@ import UIKit
 @MainActor enum GlobalProxyLiveActivity {
     private static var publishers: [String: ProxyActivityPublisher] = [:]
 
-    // The host owns the activities it creates. Confirmed provider responses
-    // must update them here rather than relying only on extension enumeration.
-    static func update(state: ProxyActivityState) {
+    // The host owns the activity and updates its snapshot from confirmed replies.
+    static func update(state: ProxyActivityState, force: Bool = false) {
         for activity in Activity<ProxyActivityAttributes>.activities where activity.activityState == .active || activity.activityState == .stale {
             // A late statistics response must not undo a close-button action.
             guard activity.content.state.phase != .stopping || activity.activityState == .stale else { continue }
             let publisher = publishers[activity.id] ?? ProxyActivityPublisher(update: ProxyActivityUpdates.update, remove: ProxyActivityUpdates.end)
             publishers[activity.id] = publisher
-            publisher.publish(activity.id, state: state)
+            publisher.publish(activity.id, state: state, force: force)
         }
     }
 
@@ -30,7 +29,7 @@ import UIKit
         }
         do {
             let activity = try Activity.request(attributes: ProxyActivityAttributes(startedAt: .now),
-                content: ActivityContent(state: state, staleDate: .now.addingTimeInterval(75)), pushType: nil)
+                content: ActivityContent(state: state, staleDate: state.staleDate()), pushType: nil)
             HakoDiagnosticStore.shared.breadcrumb("全局代理实时活动创建请求成功", detail: "ActivityKit 状态：\(activity.activityState)")
             return activity.id
         } catch {

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <EmbeddedResource Include="../../src/Kage/Assets/scrcpy-server-v3.3.4" LogicalName="Kage.scrcpy-server-v3.3.4"/>
+    <EmbeddedResource Include="../../src/Kage/Assets/kage-video-api19.jar" LogicalName="Kage.video-api19"/>
+    <Compile Include="../../src/Kage/Core/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)"/>
+    <Compile Include="../../src/Kage/Cli/*.cs" Link="Cli/%(Filename)%(Extension)"/>
+    <Compile Include="../../src/Kage/Features/**/*.cs" Exclude="../../src/Kage/Features/**/*.xaml.cs"
+             Link="Features/%(RecursiveDir)%(Filename)%(Extension)"/>
+    <Compile Include="../../src/Kage/Platform/*.cs" Link="Platform/%(Filename)%(Extension)"/>
+  </ItemGroup>
+  <Target Name="UseAgentReleaseVersion" BeforeTargets="GetAssemblyVersion">
+    <XmlPeek XmlInputPath="$(MSBuildProjectDirectory)/../../src/Kage/Kage.csproj" Query="/Project/PropertyGroup/Version/text()">
+      <Output TaskParameter="Result" PropertyName="Version"/>
+    </XmlPeek>
+  </Target>
+</Project>

@@ -18,15 +18,19 @@ const assets = new Map([
   ['app.js', 'text/javascript'], ['applications.js', 'text/javascript'], ['investment.js', 'text/javascript'],
   ['system-data.js', 'text/javascript'], ['system-data.css', 'text/css'], ['style.css', 'text/css'],
   ['workshop.js', 'text/javascript'], ['workshop-commands.js', 'text/javascript'],
+  ['workshop-prototype-frame.html', 'text/html'],
   ['marked.js', 'text/javascript'], ['workshop-markdown.js', 'text/javascript'],
   ['workshop-connection.js', 'text/javascript'], ['workshop.css', 'text/css'], ['sora-logo.svg', 'image/svg+xml'],
-  ['terminal.js', 'text/javascript'], ['terminal-connection.js', 'text/javascript'], ['terminal.css', 'text/css'],
+  ['terminal.js', 'text/javascript'], ['session-dock.js', 'text/javascript'], ['terminal-connection.js', 'text/javascript'], ['terminal.css', 'text/css'],
   ['terminal-xterm.js', 'text/javascript'], ['terminal-xterm.css', 'text/css'], ['terminal-fit.js', 'text/javascript'],
   ['terminal-vendor-LICENSE.txt', 'text/plain']
 ]);
 for (const name of ['connection-backup.js', 'connection-backup-worker.js', 'connection-backup-argon.js']) assets.set(name, 'text/javascript');
 assets.set('connection-backup-LICENSE.txt', 'text/plain');
 assets.set('workshop-prototype.js', 'text/javascript');
+assets.set('workshop-diagrams.js', 'text/javascript');
+assets.set('mermaid.js', 'text/javascript');
+assets.set('mermaid-LICENSE.txt', 'text/plain');
 const page = /^\/consilium\/(?:|agents(?:\/(?:overview|terminal))?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|watchlist|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
 const server = http.createServer((req, res) => {
   const origin = [...origins].find(value => new URL(value).host === req.headers.host && (!req.headers.origin || req.headers.origin === value));
@@ -48,7 +52,8 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && page.test(url.pathname)) file = 'index.html';
   else if (req.method === 'GET' && url.pathname.startsWith('/consilium/') && assets.has(url.pathname.slice('/consilium/'.length))) file = url.pathname.slice('/consilium/'.length);
   if (file) {
-    const policy = file === 'connection-backup-worker.js' ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'" : "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' blob: data:; frame-src 'self' blob:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    const policy = file === 'workshop-prototype-frame.html' ? "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+      : file === 'connection-backup-worker.js' ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'" : "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' blob: data:; frame-src 'self' blob:; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     res.writeHead(200, {'Content-Type': (file === 'index.html' ? 'text/html' : assets.get(file)) + '; charset=utf-8', 'Cache-Control':'no-store', 'Content-Security-Policy':policy, 'X-Content-Type-Options':'nosniff'});
     fs.createReadStream(path.join(web, file)).on('error', () => res.destroy()).pipe(res); return;
   }

@@ -258,6 +258,10 @@ struct InvestmentServerRecords {
         let oldDetails = previous["investment_derivative_event_details"] ?? []
         let newDetails = tables["investment_derivative_event_details"] ?? []
         let changedAssets = Set(book.assets.values.filter { oldBook.asset($0.id) != $0 }.map { $0.id.uuidString })
+        let annotations: Set<String> = ["note", "version", "created_at", "updated_at"]
+        func financial(_ rows: [InvestmentServerRow]) -> [InvestmentServerRow] {
+            rows.map { $0.filter { !annotations.contains($0.key) } }
+        }
         for account in book.accounts {
             let id = account.id.uuidString
             let events = newEvents[id] ?? []
@@ -266,7 +270,7 @@ struct InvestmentServerRecords {
                 != newDetails.filter { eventIDs.contains($0["event_id"] ?? "") }
             let accountChanged = (tables["investment_accounts"] ?? []).first { $0["id"] == id }
                 != (previous["investment_accounts"] ?? []).first { $0["id"] == id }
-            guard accountChanged || events != (oldEvents[id] ?? []) || detailsChanged
+            guard accountChanged || financial(events) != financial(oldEvents[id] ?? []) || detailsChanged
                 || events.contains(where: { changedAssets.contains($0["asset_id"] ?? "") }) else { continue }
             _ = try book.ledger(account, validatingBalances: true)
         }
@@ -296,6 +300,7 @@ struct InvestmentServerRecords {
         row["settled_amount"] = string(event.settledAmount)
         row["transfer_id"] = event.transferID?.uuidString
         row["transfer_account_id"] = event.transferAccountID?.uuidString
+        row["note"] = event.note ?? ""
         row["version"] = String(event.version ?? 1)
         row["created_at"] = event.createdAt.map(timestamp.string(from:))
         row["updated_at"] = event.updatedAt.map(timestamp.string(from:))
@@ -535,7 +540,7 @@ struct InvestmentServerRecords {
             amount: decimal(row["amount"]) ?? 0, quantity: quantity, price: decimal(row["unit_price"]) ?? 0,
             margin: margin, settledAmount: decimal(row["settled_amount"]), fee: decimal(row["fee"]),
             transferAccountID: row["transfer_account_id"].flatMap(UUID.init(uuidString:)),
-            transferID: row["transfer_id"].flatMap(UUID.init(uuidString:)))
+            transferID: row["transfer_id"].flatMap(UUID.init(uuidString:)), note: row["note"].flatMap { $0.isEmpty ? nil : $0 })
         value.version = Int(row["version"] ?? "")
         value.createdAt = row["created_at"].flatMap(timestamp.date(from:))
         value.updatedAt = row["updated_at"].flatMap(timestamp.date(from:))

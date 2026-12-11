@@ -31,7 +31,7 @@ var investmentTables = []investmentTable{
 	{"market_derivative_specs", "instrument_id", "contract_multiplier expiry_date", false},
 	{"investment_accounts", "id", "name account_type currency sort_order archived_at", false},
 	{"investment_assets", "id", "instrument_id name asset_type settlement_unit annual_rate maturity_date position_side symbol quote_currency exchange", false},
-	{"investment_events", "id", "account_id asset_id event_type effective_date sequence amount quantity unit_price fee settled_amount transfer_id transfer_account_id version created_at updated_at deleted_at", false},
+	{"investment_events", "id", "account_id asset_id event_type effective_date sequence amount quantity unit_price fee settled_amount transfer_id transfer_account_id note version created_at updated_at deleted_at", false},
 	{"investment_derivative_event_details", "event_id", "trade_action position_side margin_delta", false},
 	{"investment_plans", "id", "account_id asset_id amount frequency schedule_day next_date enabled last_result sort_order", false},
 	{"investment_plan_runs", "plan_id scheduled_date", "status event_id executed_at result_detail", false},
@@ -139,6 +139,9 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")
+	if err == nil {
+		err = migrateInvestmentNotes(db)
+	}
 	if err == nil {
 		err = dbschema.InitializeVersion(db, investmentSchemaVersion, func(tx *sql.Tx) error {
 			if _, err := tx.Exec(`CREATE TABLE investment_books (

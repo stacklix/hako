@@ -29,3 +29,12 @@ test('desktop preview wraps the full document in a sandbox and escapes both HTML
   assert.match(preview.isolatedHTML(html), /default-src 'none'.*form-action 'none'/);
   assert.match(preview.isolatedHTML(html), /^<!doctype html><meta charset="utf-8">/);
 });
+
+test('mobile preview enables inline interaction in its isolated document and includes touch emulation', () => {
+  const html = preview.isolatedHTML('<button onclick="this.textContent=\'clicked\'">Tap</button>',true);
+  assert.match(html,/default-src 'none'; script-src 'unsafe-inline'/);
+  assert.doesNotMatch(html,/allow-same-origin|connect-src|unsafe-eval/);
+  assert.match(html,/new TouchEvent/);
+  assert.match(html,/pointerType:'touch'/);
+  assert.match(html,/cursor:/);
+});

@@ -269,6 +269,14 @@ func (t investmentTable) upsert(ctx context.Context, tx *sql.Tx, book string, ro
 	if err != nil {
 		return err
 	}
+	// Note is an optional annotation: omission keeps it, an explicit empty string clears it.
+	if t.name == "investment_events" {
+		if _, supplied := row["note"]; !supplied {
+			if note, stored := previous["note"]; stored {
+				row["note"] = note
+			}
+		}
+	}
 	if t.name == "market_daily_fx" && finalInvestmentFX(previous) {
 		// Confirm the stored record, rather than echoing an ignored replacement.
 		for key := range row {

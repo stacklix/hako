@@ -65,6 +65,12 @@
       if (token.type === 'space' || token.type === 'def') continue;
       if (depth > 32) { parent.append(node('p', token.raw || token.text || '')); continue; }
       if (token.type === 'code') {
+        const language = (token.lang || '').split(/\s/)[0].toLowerCase();
+        if (['mermaid','flowchart'].includes(language)) {
+          const fence = token.raw.match(/^ {0,3}(`{3,}|~{3,})/), body = token.raw.slice(token.raw.indexOf('\n') + 1).trimEnd();
+          const complete = !!fence && new RegExp('(?:^|\\n) {0,3}' + fence[1][0] + '{' + fence[1].length + ',}[\\t ]*$').test(body);
+          parent.append(window.hakoWorkshopDiagrams.render(token.text,complete)); continue;
+        }
         const pre = node('pre'), code = node('code', token.text);
         if (token.lang) code.setAttribute('data-language', token.lang.split(/\s/)[0]);
         pre.append(code); parent.append(pre);

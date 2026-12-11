@@ -10,13 +10,13 @@ enum InvestmentRoute {
 
 struct InvestmentView: View {
     private enum Tab: String, CaseIterable {
-        case overview = "总览", accounts = "账户", watch = "关注", balance = "资产负债"
+        case overview = "总览", accounts = "账户", flow = "流水", balance = "资产负债"
 
         var symbol: String {
             switch self {
             case .overview: "chart.line.uptrend.xyaxis"
             case .accounts: "wallet.bifold"
-            case .watch: "star"
+            case .flow: "list.bullet.rectangle"
             case .balance: "scalemass"
             }
         }
@@ -29,7 +29,6 @@ struct InvestmentView: View {
     @State private var dailyGainAccount: UUID?
     @State private var showsAgent = false
     @State private var showsSettings = false
-    @State private var showsWatchEditor = false
     @State private var showsBalanceAccounts = false
     @State private var hidesBalances = false
 
@@ -53,7 +52,7 @@ struct InvestmentView: View {
                 switch tab {
                 case .overview: EmptyView()
                 case .accounts: accounts
-                case .watch: watch
+                case .flow: InvestmentFlowView(store: store)
                 case .balance:
                     InvestmentBalanceView(store: store, hidesAmounts: $hidesBalances)
                         .refreshable { await store.refresh() }
@@ -195,63 +194,6 @@ struct InvestmentView: View {
         .overlay(alignment: .bottom) { Divider().padding(.horizontal, 20) }
     }
 
-    private var watch: some View {
-        InvestmentScroll {
-            HStack {
-                Text("关注列表").font(.headline)
-                Spacer()
-                Button { showsWatchEditor = true } label: { Label("添加关注", systemImage: "plus") }
-                    .font(.subheadline)
-            }
-            ForEach(store.book.watched, id: \.self) { id in
-                if let asset = store.book.asset(id) {
-                    InvestmentLink(route: .quote(id)) {
-                        watchRow(asset)
-                    }.buttonStyle(.plain)
-                }
-            }
-            if store.book.watched.isEmpty {
-                ContentUnavailableView("暂无关注标的", systemImage: "star",
-                                       description: Text("搜索标的并添加关注后，可查看报价和各周期涨跌幅。"))
-            }
-        }
-        .refreshable { await store.refresh() }
-        .sheet(isPresented: $showsWatchEditor) {
-            InvestmentAssetEditor(store: store, accountID: nil)
-        }
-    }
-
-    private func watchRow(_ asset: InvestmentAsset) -> some View {
-        let latest = store.book.closingValuationBook(on: InvestmentBook.day()).positionQuote(for: asset, on: InvestmentBook.day(), requiresDailyPrices: true)
-        return InvestmentCard {
-            HStack {
-                InvestmentTitle(asset.displayName, subtitle: asset.displayCode + " · " + asset.kindLabel)
-                Spacer()
-                if let latest {
-                    VStack(alignment: .trailing) {
-                        Text(InvestmentText.price(latest.price, asset.currency)).monospacedDigit()
-                        Text(InvestmentText.quoteDetail(latest)).font(.caption2).foregroundStyle(.secondary)
-                    }
-                } else { Text("待报价").font(.caption).foregroundStyle(.secondary) }
-                InvestmentChevron()
-            }
-            HStack(alignment: .top, spacing: 3) {
-                ForEach(InvestmentRange.watch) { range in
-                    let base = latest.flatMap { quote in
-                        store.book.positionQuote(for: asset,
-                            on: InvestmentBook.addDays(asset.usesUSEquityClose ? 1 : 0, to: range.start(from: quote.day, earliest: nil)),
-                            requiresDailyPrices: true)
-                    }
-                    let change = latest.flatMap { quote in base.map { quote.price / $0.price - 1 } }
-                    VStack(spacing: 4) {
-                        Text(range.rawValue).foregroundStyle(.secondary)
-                        Text(InvestmentText.percent(change)).foregroundStyle(InvestmentText.tint(change))
-                            .monospacedDigit().minimumScaleFactor(0.72)
-                    }.font(.caption2).frame(maxWidth: .infinity)
-                }
-            }
-        }
-    }
 }
 
 struct InvestmentAccountView: View {

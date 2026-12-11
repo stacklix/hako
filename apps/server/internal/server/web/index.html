@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop-prototype.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
+  <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-diagrams.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop-prototype.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
 <script src="/consilium/connection-backup.js" defer></script><link rel="stylesheet" href="/consilium/terminal-xterm.css"><link rel="stylesheet" href="/consilium/terminal.css"><script src="/consilium/terminal-xterm.js" defer></script><script src="/consilium/terminal-fit.js" defer></script><script src="/consilium/terminal-connection.js" defer></script><script src="/consilium/terminal.js" defer></script></head>
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
@@ -85,10 +85,16 @@
             <div id="workshop-error" class="form-error" role="alert" hidden></div>
             <div id="workshop-transcript" class="workshop-transcript" tabindex="0" aria-label="会话消息"><button id="workshop-history-more" type="button" class="quiet" hidden>加载更早消息</button><div class="workshop-welcome"><span aria-hidden="true">⌘</span><h3>想做点什么？</h3><p>项目与会话就在左侧。<br>在这里提问、修改代码，或继续未完成的工作。</p></div></div>
             <div id="workshop-approvals"></div>
+            <section id="workshop-question-panel" class="workshop-question-panel" aria-label="待补充回答" hidden>
+              <div class="workshop-question-heading"><strong>需要你补充回答</strong><div><button id="workshop-question-prev" type="button" class="quiet" aria-label="上一个问题">←</button><span id="workshop-question-page" aria-live="polite"></span><button id="workshop-question-next" type="button" class="quiet" aria-label="下一个问题">→</button></div></div>
+              <p id="workshop-question-title"></p><div id="workshop-question-options" class="workshop-question-options"></div>
+              <label>你的回答<textarea id="workshop-question-answer" rows="2" maxlength="2000" placeholder="选择选项，或在这里填写回答"></textarea></label>
+              <div class="workshop-question-footer"><small id="workshop-question-status" role="status"></small><button id="workshop-question-send" type="button" class="primary">发送回答</button></div>
+            </section>
             <form id="workshop-compose" class="workshop-compose" hidden>
               <div id="workshop-attachments" class="workshop-attachments"></div>
               <textarea id="workshop-message" rows="3" maxlength="4000" placeholder="描述你的任务…" aria-label="消息内容"></textarea>
-              <div class="workshop-compose-actions"><div><button id="workshop-attach" type="button" class="quiet">＋ 图片</button><input id="workshop-files" type="file" accept="image/*" multiple hidden><span class="muted">Enter 发送 · Ctrl / ⌘ + Enter 换行</span></div><div><button id="workshop-stop" type="button" class="danger" hidden>停止任务</button><button id="workshop-send" type="submit" class="primary">发送 ↑</button></div></div>
+              <div class="workshop-compose-actions"><div><button id="workshop-attach" type="button" class="quiet">＋ 图片</button><label class="workshop-plan-mode" title="用于下一条消息：先讨论方案，再开始实现"><input id="workshop-plan-mode" type="checkbox">计划模式</label><input id="workshop-files" type="file" accept="image/*" multiple hidden><span class="muted">Enter 发送 · Ctrl / ⌘ + Enter 换行</span></div><div><button id="workshop-stop" type="button" class="danger" hidden>停止任务</button><button id="workshop-send" type="submit" class="primary">发送 ↑</button></div></div>
               <p id="workshop-send-status" class="muted" role="status"></p><button id="workshop-retry" type="button" hidden>核对并重试原消息</button>
             </form>
           </section>
@@ -97,8 +103,9 @@
             <div class="workshop-panel-rail" role="group" aria-label="工作区面板">
             <button id="workshop-plan-toggle" class="workshop-plan-toggle" type="button" aria-controls="workshop-plan-body" aria-expanded="false" aria-label="展开执行计划" title="执行计划">
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 5h9M8 10h9M8 15h9M3 5h2M3 10h2M3 15h2"/></svg>
+              <span id="workshop-plan-badge" class="workshop-panel-badge" aria-live="polite" aria-atomic="true" hidden></span>
             </button>
-            <button id="workshop-sidechat-toggle" type="button" class="workshop-plan-toggle" aria-controls="workshop-sidechat-body" aria-expanded="false" aria-label="展开侧聊" title="侧聊"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 3h12a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6l-5 3v-3H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg></button>
+            <button id="workshop-sidechat-toggle" type="button" class="workshop-plan-toggle" aria-controls="workshop-sidechat-body" aria-expanded="false" aria-label="展开侧聊" title="侧聊"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 3h12a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6l-5 3v-3H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg><span id="workshop-sidechat-badge" class="workshop-panel-badge" aria-live="polite" aria-atomic="true" hidden></span></button>
             <button id="workshop-prototype-toggle" type="button" class="workshop-plan-toggle" aria-controls="workshop-prototype-body" aria-expanded="false" aria-label="展开原型预览" title="原型预览"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="2" width="10" height="16" rx="2"/><path d="M8 4h4M9 15h2"/></svg></button>
             </div>
             <div id="workshop-plan-body" class="workshop-plan-body" tabindex="0" aria-label="执行计划步骤" hidden>
@@ -112,6 +119,12 @@
               <p id="workshop-sidechat-error" class="form-error" role="alert" hidden></p>
               <div id="workshop-sidechat-transcript" class="workshop-sidechat-transcript" tabindex="0" aria-label="侧聊消息"></div>
               <div id="workshop-sidechat-approvals" class="workshop-sidechat-approvals"></div>
+              <section id="workshop-sidechat-question-panel" class="workshop-question-panel" aria-label="侧聊待补充回答" hidden>
+                <div class="workshop-question-heading"><strong>需要你补充回答</strong><div><button id="workshop-sidechat-question-prev" type="button" class="quiet" aria-label="上一个问题">←</button><span id="workshop-sidechat-question-page" aria-live="polite"></span><button id="workshop-sidechat-question-next" type="button" class="quiet" aria-label="下一个问题">→</button></div></div>
+                <p id="workshop-sidechat-question-title"></p><div id="workshop-sidechat-question-options" class="workshop-question-options"></div>
+                <label>你的回答<textarea id="workshop-sidechat-question-answer" rows="2" maxlength="2000" placeholder="选择选项，或在这里填写回答"></textarea></label>
+                <div class="workshop-question-footer"><small id="workshop-sidechat-question-status" role="status"></small><button id="workshop-sidechat-question-send" type="button" class="primary">发送回答</button></div>
+              </section>
               <form id="workshop-sidechat-compose" class="workshop-sidechat-compose" hidden>
                 <label>侧聊消息<textarea id="workshop-sidechat-message" rows="3" maxlength="4000" placeholder="在这里讨论主任务…"></textarea></label>
                 <div class="workshop-sidechat-send-actions"><span id="workshop-sidechat-state" class="muted" role="status"></span><button id="workshop-sidechat-stop" type="button" class="danger" hidden>停止</button><button id="workshop-sidechat-send" type="submit" class="primary">发送 ↑</button></div>
@@ -122,9 +135,9 @@
               <div class="workshop-prototype-heading"><h3 id="workshop-prototype-name">原型预览</h3><button id="workshop-prototype-refresh" type="button" class="quiet" disabled>刷新</button></div>
               <label class="workshop-prototype-mode">显示方式<select id="workshop-prototype-device" disabled><option value="" hidden>请选择</option><option value="mobile">iPhone 14</option><option value="desktop">桌面 · 新标签页</option></select></label>
               <p id="workshop-prototype-status" class="workshop-prototype-status" role="status" aria-live="polite">点击会话中的原型，在这里查看手机预览。</p>
-              <div id="workshop-prototype-stage" class="workshop-prototype-stage" hidden><div id="workshop-prototype-fit" class="workshop-prototype-fit"><div id="workshop-prototype-phone" class="workshop-prototype-phone"><iframe id="workshop-prototype-frame" title="iPhone 14 原型预览" width="390" height="844" sandbox="" referrerpolicy="no-referrer"></iframe><span class="workshop-prototype-home-indicator" aria-hidden="true"></span></div></div></div>
+              <div id="workshop-prototype-stage" class="workshop-prototype-stage" hidden><div id="workshop-prototype-fit" class="workshop-prototype-fit"><div id="workshop-prototype-phone" class="workshop-prototype-phone"><iframe id="workshop-prototype-frame" title="iPhone 14 原型预览" width="390" height="844" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><span class="workshop-prototype-home-indicator" aria-hidden="true"></span></div></div></div>
               <div id="workshop-prototype-desktop" class="workshop-prototype-desktop" hidden><p>桌面原型使用完整浏览器宽度查看。</p><a id="workshop-prototype-desktop-link" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">打开新标签页 ↗</a></div>
-              <p class="workshop-prototype-note">静态预览 · 脚本和外部网络资源已隔离</p>
+              <p class="workshop-prototype-note">手机预览支持点击和拖动手势</p>
             </section>
           </section>
           </div>
@@ -202,7 +215,7 @@
 </dialog>
 <dialog id="workshop-settings-dialog" aria-labelledby="workshop-settings-heading">
   <div class="section-heading"><h2 id="workshop-settings-heading">会话设置</h2><button id="workshop-settings-close" type="button" class="quiet" aria-label="关闭会话设置">✕</button></div>
-  <div class="workshop-settings"><div class="workshop-options"><label>模型<select id="workshop-model"></select></label><label>推理强度<select id="workshop-effort"></select></label><label>速度<select id="workshop-tier"></select></label><label>权限<select id="workshop-permission"><option value="auto">自动 · 项目内修改</option><option value="ask">每次询问</option><option value="full">完全访问</option><option value="custom">沿用 Codex 配置</option></select></label></div><label>新会话名称<input id="workshop-session-name" maxlength="120" placeholder="留空由首条消息命名"></label><label>新会话系统提示词<textarea id="workshop-system-prompt" rows="2" maxlength="4000" placeholder="留空沿用 Codex 默认设置"></textarea></label></div>
+  <div class="workshop-settings"><div class="workshop-options"><label>模型<select id="workshop-model"></select></label><label>推理强度<select id="workshop-effort"></select></label><label>速度<select id="workshop-tier"></select></label><label>权限<select id="workshop-permission"><option value="auto">自动 · 项目内修改</option><option value="ask">每次询问</option><option value="full">完全访问</option><option value="custom">沿用 Codex 配置</option></select></label></div><label>任务执行中发送的消息<select id="workshop-delivery"><option value="">跟随全局设置</option><option value="queue">排队，等待当前任务结束</option><option value="steer">自动追加到当前任务</option></select></label><label>新会话名称<input id="workshop-session-name" maxlength="120" placeholder="留空由首条消息命名"></label><label>新会话系统提示词<textarea id="workshop-system-prompt" rows="2" maxlength="4000" placeholder="留空沿用 Codex 默认设置"></textarea></label></div>
   <p class="muted">设置保存在当前浏览器，并在本会话中使用。</p>
 </dialog>
 <dialog id="workshop-connection-dialog" aria-labelledby="workshop-connection-heading">
@@ -251,8 +264,9 @@
   <h2 id="workshop-prototype-type-heading">选择原型类型</h2><p id="workshop-prototype-type-name"></p><p class="muted">这个原型没有明确标记显示类型，请选择打开方式。本会话会记住你的选择。</p>
   <div class="workshop-prototype-type-actions"><button id="workshop-prototype-type-cancel" type="button" class="quiet">取消</button><button id="workshop-prototype-type-mobile" type="button" class="primary">iPhone 14 预览</button><button id="workshop-prototype-type-desktop" type="button">桌面 · 新标签页 ↗</button></div>
 </dialog>
-<dialog id="workshop-preview-dialog"><div class="section-heading"><h2 id="workshop-preview-title">原型预览</h2><button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button></div><p class="muted">静态预览。页面脚本和外部网络资源已隔离。</p><iframe id="workshop-preview-frame" title="原型静态预览" sandbox="" referrerpolicy="no-referrer"></iframe></dialog>
-<button id="terminal-resume" class="terminal-resume" type="button" hidden aria-label="返回终端工作区">终端 <span id="terminal-global-count"></span></button>
+<dialog id="workshop-preview-dialog"><div class="section-heading"><h2 id="workshop-preview-title">图片预览</h2><button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button></div><iframe id="workshop-preview-frame" title="图片预览" sandbox="" referrerpolicy="no-referrer"></iframe></dialog>
+<button id="terminal-resume" class="terminal-resume session-dock" data-session-dock type="button" hidden aria-label="返回终端工作区" title="返回终端工作区 · 拖动可调整位置"><span class="session-dock-grip" aria-hidden="true">⋮</span><span class="session-dock-label">终端 <span id="terminal-global-count"></span></span></button>
+<script src="/consilium/session-dock.js" defer></script>
 <dialog id="terminal-editor" aria-labelledby="terminal-editor-heading">
   <div class="section-heading"><h2 id="terminal-editor-heading">新增连接</h2><button id="terminal-editor-close" type="button" class="quiet" aria-label="关闭连接编辑">✕</button></div>
   <form id="terminal-form">

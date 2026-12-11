@@ -224,7 +224,7 @@ struct InvestmentPresentation {
                     return total + InvestmentPrecision.rounded(amount + (event.fee ?? 0))
                 }
             let basis = previousValue.map { $0 + purchases }
-            return DailyAssetGain(id: id, name: asset.name, code: asset.code, kindLabel: asset.kindLabel, gain: gain,
+            return DailyAssetGain(id: id, name: asset.name, code: asset.kind == .generic ? "" : asset.code, kindLabel: asset.kindLabel, gain: gain,
                                   rate: basis.flatMap { basis in basis > 0 ? gain.map { $0 / basis } : nil })
         }.sorted { left, right in
             switch (left.gain, right.gain) {
@@ -343,7 +343,10 @@ struct InvestmentRecordChange: Codable {
             let upserts = next.filter { row in
                 guard let old = previous[key(row)] else { return true }
                 // Quote revisions are assigned by the server, not encoded from the book.
-                return old.filter { $0.key != "revision" } != row.filter { $0.key != "revision" }
+                func comparable(_ value: InvestmentServerRow) -> InvestmentServerRow {
+                    value.filter { $0.key != "revision" && !(table == "investment_events" && $0.key == "note" && $0.value.isEmpty) }
+                }
+                return comparable(old) != comparable(row)
             }
             let deletes = (InvestmentServerRecords.sharedTables.contains(table) ? [] : (current[table] ?? [])).filter { !available.contains(key($0)) }.map { row in
                 Dictionary(uniqueKeysWithValues: columns.compactMap { column in row[column].map { (column, $0) } })

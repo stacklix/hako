@@ -609,6 +609,7 @@ struct InvestmentEvent: Codable, Equatable, Identifiable {
     var fee: Decimal?
     var transferAccountID: UUID?
     var transferID: UUID?
+    var note: String?
     var version: Int?
     var createdAt: Date?
     var updatedAt: Date?
@@ -631,6 +632,20 @@ struct InvestmentAccount: Codable, Identifiable {
     var earliest: Date? { events.map(\.day).min() }
     var kinds: [InvestmentKind] { type.kinds(in: currency) }
     var allowsStockConnect: Bool { currency == .cny && type == .securities }
+}
+
+extension InvestmentBook {
+    mutating func annotateNewEvents(comparedTo previous: InvestmentBook, note: String) throws {
+        guard note.utf8.count <= 16_384 else { throw InvestmentError.invalid("备注内容过长，请控制在 16 KB 以内。") }
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = Dictionary(uniqueKeysWithValues: previous.accounts.map { ($0.id, Set($0.events.map(\.id))) })
+        for index in accounts.indices {
+            let known = old[accounts[index].id] ?? []
+            for eventIndex in accounts[index].events.indices where !known.contains(accounts[index].events[eventIndex].id) {
+                accounts[index].events[eventIndex].note = trimmed.isEmpty ? nil : trimmed
+            }
+        }
+    }
 }
 
 extension InvestmentBook {
@@ -1222,6 +1237,9 @@ struct InvestmentBook: Codable {
     private mutating func write(_ input: InvestmentEvent, accountID: UUID, today: Date,
                                 autoFundCash: Bool = false, replacing: Bool) throws {
         var event = input
+        guard (event.note?.utf8.count ?? 0) <= 16_384 else {
+            throw InvestmentError.invalid("备注内容过长，请控制在 16 KB 以内。")
+        }
         let now = Date.now
         guard let index = accounts.firstIndex(where: { $0.id == accountID }), event.day <= today else {
             throw InvestmentError.invalid("请选择有效的账户和记账日期。")
@@ -1395,6 +1413,7 @@ struct InvestmentBook: Codable {
             }
             var other = existing
             other.day = edited.day
+            if original.note != edited.note { other.note = edited.note }
             if owner.currency == target.currency {
                 other.amount = -edited.amount
             } else if let counterpartAmount {

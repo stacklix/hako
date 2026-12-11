@@ -130,7 +130,8 @@ struct InvestmentDailyGainView: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(asset.name).font(.subheadline.weight(.medium))
-                        Text(asset.code + " · " + asset.kindLabel).font(.caption2).foregroundStyle(.secondary)
+                        Text([asset.code, asset.kindLabel].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 6)
                     amount(asset.gain, rate: asset.rate, currency: account.currency)

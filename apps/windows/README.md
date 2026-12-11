@@ -27,7 +27,7 @@ CLI 配置：`Kage.exe config set --direct-port <端口> --json`；查看 `Kage.
 
 「服务器设置 → 启动设置」提供「登录 Windows 后自动启动」开关，切换后立即生效，无需保存服务器配置或管理员权限。开启后在当前用户的启动文件夹创建 `Kage Agent.lnk`，登录后在托盘后台运行并自动连接；关闭仅删除对应快捷方式，不退出当前 Agent。开关进入设置页时读取快捷方式的目标与参数，设置失败恢复实际状态并显示错误。独立 `--data-dir` 配置使用各自的启动项，互不影响。移动 EXE 后，在新位置重新开启以更新快捷方式。
 
-EXE、窗口与系统托盘统一使用独立的 Kage 图标（`src/Hako/Assets/Kage.ico`，包含 16–256 像素尺寸）；矢量源文件和导出脚本位于 `branding/`。CLI `connect` 启动的后台实例也保留托盘入口，不自动弹出主窗口。
+EXE、窗口与系统托盘统一使用独立的 Kage 图标（`src/Kage/Assets/Kage.ico`，包含 16–256 像素尺寸）；矢量源文件和导出脚本位于 `branding/`。CLI `connect` 启动的后台实例也保留托盘入口，不自动弹出主窗口。
 
 Agent 使用 WebSocket v4，在认证时上报注册动作与版本。`Core/AgentDispatcher.cs` 注册和分发主进程动作，新增动作时同步维护处理器与 `MainCapabilities`，测试核对二者一致；`GuardianDispatcher` 加入守护进程的管理能力。服务端透传 JSON 参数、结果和业务错误，无需为每个动作升级。当前注册 `query.system.metrics` v1、`query.codex.usage` v1 和 `query.network.listeners` v1（参数均为 `{}`），以及 `action.network.http.check` v1（参数 `url`），并支持 `query.all` v1 聚合常规查询。部署时同步更新服务端与客户端。
 
@@ -69,7 +69,7 @@ Python / pythonw 在端口列表中显示正在运行的脚本名或 `-m` 模块
 
 ## 运行与退出记录
 
-Agent 在当前配置目录的 `logs/` 保存 `agent-lifecycle.jsonl` 和 `agent-session.json`。默认位置为 `%LOCALAPPDATA%/Hako/logs/`，使用 `--data-dir` 时随配置隔离。
+Agent 在当前配置目录的 `logs/` 保存 `agent-lifecycle.jsonl` 和 `agent-session.json`。默认位置为 `%LOCALAPPDATA%/Kage/logs/`，使用 `--data-dir` 时随配置隔离。
 
 记录包括启动版本与进程号、就绪、每 30 秒一次的主线程心跳、CLI 或托盘退出请求、Windows 注销或关机，以及未处理异常的类型和调用栈。异常消息、配置、密钥和任务内容不写入日志。日志达到 1 MiB 后轮转，最多保留当前文件和 3 个历史文件。
 
@@ -138,30 +138,30 @@ CLI 直接使用当前配置中已加密保存的 Agent 密钥签名 HTTP 请求
 
 这是 GUI/CLI 共用的 Windows EXE，PowerShell 脚本应通过上述管道等待完成并读取输出；需要进程退出码时可用 `Start-Process -FilePath .\Kage.exe -ArgumentList 'status','--json' -Wait -PassThru` 的 `ExitCode`。机器读取时优先使用 `--json`。
 
-`--data-dir <目录>` 可为任意命令选择独立配置和实例，默认仍为 `%LOCALAPPDATA%/Hako`。本机控制使用仅允许当前 Windows 用户的命名管道，不监听 TCP 端口；CLI 和运行中的应用应使用相同的用户和权限级别。
+`--data-dir <目录>` 可为任意命令选择独立配置和实例，默认为 `%LOCALAPPDATA%/Kage`。本机控制使用仅允许当前 Windows 用户的命名管道，不监听 TCP 端口；CLI 和运行中的应用应使用相同的用户和权限级别。
 
 ## 源码目录
 
-- `src/Hako/App/` 放主窗口、托盘和服务器设置界面。WPF 应用入口 `App.xaml` 位于项目根目录。
-- `src/Hako/Core/` 管理 Agent 生命周期和能力分发。`Connection/` 放 WebSocket、版本检查和 SSH 会话，`Configuration/` 放配置和密钥。Kage 通过 SSH.NET 为设备终端建立最多 8 个独立 Shell，支持本机、WSL、自定义端口和远程主机，以及密码或设备私钥认证；协议和信任流程见 [Kage SSH 终端](../../docs/device-monitoring.md#kage-ssh-终端)。
-- `src/Hako/Cli/` 放命令解析、帮助、本地消息格式和命名管道。
-- `src/Hako/Features/` 按功能组织系统监控、网络诊断、Git 仓库和 Codex 用量。
-- `src/Hako/Platform/` 放 Windows 系统适配，例如加密存储、开机启动、控制台和进程检查。
-- `tests/Hako.Checks/` 链接这些目录中的非界面源码，验证 Agent 能力和协议。
+- `src/Kage/App/` 放主窗口、托盘和服务器设置界面。WPF 应用入口 `App.xaml` 位于项目根目录。
+- `src/Kage/Core/` 管理 Agent 生命周期和能力分发。`Connection/` 放 WebSocket、版本检查和 SSH 会话，`Configuration/` 放配置和密钥。Kage 通过 SSH.NET 为设备终端建立最多 8 个独立 Shell，支持本机、WSL、自定义端口和远程主机，以及密码或设备私钥认证；协议和信任流程见 [Kage SSH 终端](../../docs/device-monitoring.md#kage-ssh-终端)。
+- `src/Kage/Cli/` 放命令解析、帮助、本地消息格式和命名管道。
+- `src/Kage/Features/` 按功能组织系统监控、网络诊断、Git 仓库和 Codex 用量。
+- `src/Kage/Platform/` 放 Windows 系统适配，例如加密存储、开机启动、控制台和进程检查。
+- `tests/Kage.Checks/` 链接这些目录中的非界面源码，验证 Agent 能力和协议。
 
 ## 构建和验证
 
 在 Windows 安装 .NET 10 SDK，从本目录执行：
 
 ```powershell
-dotnet build src/Hako/Hako.csproj -c Release
-dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release
-dotnet run --project src/Hako/Hako.csproj -c Release
+dotnet build src/Kage/Kage.csproj -c Release
+dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release
+dotnet run --project src/Kage/Kage.csproj -c Release
 ```
 
 检查程序验证 DPAPI 加解密和篡改拒绝、RSA 3072 位密钥生成、公钥导出与验签、私钥导入、URL 约束、CLI 参数和帮助、配置隔离、命名管道控制，以及真实 Windows CPU/内存/网络采样。网络检查另覆盖网卡筛选（排除硬件不存在的 USB 接口记录，保留未连接的物理网卡）、多网卡汇总、真实时间窗口、64 位计数器精度、空闲、计数器重置、网卡增减和读取失败。
 
-快捷命令由手机保存和传入，在守护进程内按需启用执行器，运行 PowerShell 7。守护进程使用独立程序副本并持有命令连接，主 Agent 更新时仍能查询日志；守护进程自身更新时停止接收新任务，等待现有任务结束。运行 `dotnet run --project tests/Hako.Checks/Hako.Checks.csproj -c Release -- command-tasks` 验证日志游标、去重、取消、超时和安装事务；命令协议与更新脚本集成见[代码工坊](../../docs/code-workshop.md#快捷命令)。
+快捷命令由手机保存和传入，在守护进程内按需启用执行器，运行 PowerShell 7。守护进程使用独立程序副本并持有命令连接，主 Agent 更新时仍能查询日志；守护进程自身更新时停止接收新任务，等待现有任务结束。运行 `dotnet run --project tests/Kage.Checks/Kage.Checks.csproj -c Release -- command-tasks` 验证日志游标、去重、取消、超时和安装事务；命令协议与更新脚本集成见[代码工坊](../../docs/code-workshop.md#快捷命令)。
 
 `query.all` 能力检查使用独立的临时 Codex 日志，验证已知调用数、Token 用量及日志缺失场景，避免本机真实日志量和运行状态影响聚合查询断言；CPU、内存、网络仍执行真实 Windows 采样。失败信息分别标识采样次数、结果结构和 Codex 用量错误。监听端口检查创建短期回环 TCP / UDP 套接字，验证 IPv4 / IPv6 及多 IP 合并、PID 和进程启动时长、非监听连接排除，并覆盖多进程、重复地址、未知进程信息、参数和取消处理。
 
@@ -176,7 +176,7 @@ dotnet run --project src/Hako/Hako.csproj -c Release
 
 CLI 冒烟检查使用独立配置目录，验证发布 EXE 的帮助、JSON、退出码、密钥、指标和后台/GUI 实例控制，不改动当前用户的默认配置。
 
-也可直接执行 `dotnet publish src/Hako/Hako.csproj -c Release -p:PublishProfile=Standalone`，输出相同位置。首次运行时，运行组件会自动解压到系统的应用缓存目录；配置和私钥仍保存在当前用户的本机加密配置中，不包含在 EXE 中。
+也可直接执行 `dotnet publish src/Kage/Kage.csproj -c Release -p:PublishProfile=Standalone`，输出相同位置。首次运行时，运行组件会自动解压到系统的应用缓存目录；配置和私钥仍保存在当前用户的本机加密配置中，不包含在 EXE 中。
 
 协议和三端关系见 [设备监控协议](../../docs/device-monitoring.md)。
 

@@ -8,6 +8,7 @@ struct InvestmentCostAdjustmentEditor: View {
     private let openedEvents: [InvestmentEvent]
     private let initialPrice: String
     @State private var price: String
+    @State private var note: String
     @State private var saving = false
     @State private var error: String?
     @State private var confirmsDeletion = false
@@ -22,10 +23,11 @@ struct InvestmentCostAdjustmentEditor: View {
         let cost = event?.price ?? (position.quantity == 0 ? 0 : position.netCost / (position.quantity * asset.multiplier))
         let text = InvestmentPrecision.string(cost, unitPrice: true)
         initialPrice = text; _price = State(initialValue: text)
+        _note = State(initialValue: event?.note ?? "")
     }
 
     private var day: Date { event?.day ?? InvestmentBook.day() }
-    private var hasChanges: Bool { price != initialPrice }
+    private var hasChanges: Bool { price != initialPrice || note != (event?.note ?? "") }
     private var before: InvestmentPosition {
         if let event { return store.book.positionBefore(event, accountID: account.id) ?? InvestmentPosition() }
         return store.book.account(account.id).flatMap { try? store.book.ledger($0) }?.positions[asset.id] ?? InvestmentPosition()
@@ -56,6 +58,7 @@ struct InvestmentCostAdjustmentEditor: View {
                 } footer: {
                     Text("先通过买卖对齐实际持仓数量，再修改成本价。数量和现金保持不变；成本差额计入记录当天的盈亏，月累计和收益率沿用现有计算规则。仅能新增今天的记录，编辑保留原日期。")
                 }
+                Section { HakoFormTextInput(title: "备注", placeholder: "选填", text: $note, lineLimit: 2...6) }
                 if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
                 if event != nil {
                     Section {
@@ -78,6 +81,8 @@ struct InvestmentCostAdjustmentEditor: View {
         do {
             var record = event ?? InvestmentEvent(day: day, kind: .costAdjustment, assetID: asset.id)
             record.price = try InvestmentPrecision.parseCost(price)
+            let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            record.note = trimmed.isEmpty ? nil : trimmed
             try await store.update { book in
                 guard book.account(account.id)?.events == openedEvents else {
                     throw InvestmentError.invalid("账户流水已变化，请重新打开并核对当前持仓和成本。")

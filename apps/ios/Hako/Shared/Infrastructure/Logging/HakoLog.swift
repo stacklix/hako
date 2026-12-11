@@ -6,7 +6,7 @@ enum HakoLogSource: String, Codable, CaseIterable, Sendable {
     case stockTrade = "A 股选股"
     case codeWorkshop = "代码工坊"
     case investment = "投资记账"
-    case investmentReference = "投资参考"
+    case investmentReference = "金融数据"
     case hako = "Hako", cloudServers = "云服务器", containers = "容器管理", devices = "设备监控", usage = "使用时间", qinglong = "青龙", headplane = "组网管理", crypto = "加密资产"
 }
 

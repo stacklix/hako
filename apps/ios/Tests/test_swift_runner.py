@@ -71,6 +71,9 @@ class SwiftRunnerTests(unittest.TestCase):
                                "Hako/Features/GlobalProxy/GlobalProxyStore.swift",
                                "ProxyActivityWidget/ProxyActivityWidget.swift"):
                     self.assertEqual(sum(source in args for args in checks), 1)
+                provider = next(args for args in checks if "PacketTunnel/PacketTunnelProvider.swift" in args)
+                self.assertIn("PacketTunnel/ProxyCoreLifecycle.swift", provider)
+                self.assertEqual(sum("Tests/ProxyCoreLifecycleTests.swift" in args for args in calls), 1)
                 for args in checks:
                     self.assertNotIn("", args)
                     self.assertEqual(args[args.index("-sdk") + 1], "/fixture/iOS SDK")
@@ -88,7 +91,7 @@ class SwiftRunnerTests(unittest.TestCase):
         result, calls = self.run_fixture(expansion_error=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("hako_fixture_missing", result.stderr)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertTrue(all("-typecheck" not in args for args in calls))
 
 

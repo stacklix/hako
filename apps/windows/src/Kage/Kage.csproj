@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Kage.ico</ApplicationIcon>
+    <AssemblyName>Kage</AssemblyName>
+    <Version>1.8.13</Version>
+    <Product>Kage</Product>
+    <Title>Kage</Title>
+    <Description>Kage Windows Agent for Hako</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <Resource Include="Assets\Kage.ico"/>
+    <EmbeddedResource Include="Assets\scrcpy-server-v3.3.4" LogicalName="Kage.scrcpy-server-v3.3.4"/>
+    <EmbeddedResource Include="Assets\kage-video-api19.jar" LogicalName="Kage.video-api19"/>
+    <EmbeddedResource Include="Assets\scrcpy-LICENSE.txt" LogicalName="Kage.scrcpy-LICENSE.txt"/>
+  </ItemGroup>
+</Project>

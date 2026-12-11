@@ -9,5 +9,5 @@ final class ProxyPacketBridge {
     func start(completion: @escaping (Error?) -> Void, onFailure: @escaping (Error) -> Void) { }
     func send(_ packets: [Data], protocols: [NSNumber]) { }
     func pause() { }
-    func stop(completion: @escaping () -> Void) { }
+    func stop(completion: @escaping (Result<Void, Error>) -> Void) { }
 }

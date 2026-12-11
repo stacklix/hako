@@ -30,8 +30,67 @@
     }
     return hints.size === 1 ? [...hints][0] : 'unknown';
   }
-  function isolatedHTML(html) {
-    return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; form-action \'none\'; base-uri \'none\'">' + html;
+  function mobileInput() {
+    const cursor = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'%3E%3Ccircle cx=\'16\' cy=\'16\' r=\'11\' fill=\'%23ffffff88\' stroke=\'%23253630\' stroke-width=\'2\'/%3E%3C/svg%3E") 16 16, crosshair';
+    const style = document.createElement('style');
+    style.textContent = 'html,body,body *{cursor:' + cursor + '!important}input,textarea,[contenteditable], [contenteditable] *{cursor:text!important}';
+    document.head.append(style);
+    let gesture = null, suppressClick = false;
+    const editable = target => target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
+    function dispatch(event, phase) {
+      const target = gesture.target;
+      const pointer = new PointerEvent('pointer' + phase, {bubbles:true,cancelable:true,composed:true,
+        pointerId:event.pointerId,pointerType:'touch',isPrimary:true,clientX:event.clientX,clientY:event.clientY,
+        screenX:event.screenX,screenY:event.screenY,button:0,buttons:phase === 'up' || phase === 'cancel' ? 0 : 1,
+        width:22,height:22,pressure:phase === 'up' || phase === 'cancel' ? 0 : 0.5});
+      let allowed = target.dispatchEvent(pointer);
+      const touch = new Touch({identifier:event.pointerId,target,clientX:event.clientX,clientY:event.clientY,
+        screenX:event.screenX,screenY:event.screenY,pageX:event.pageX,pageY:event.pageY,radiusX:11,radiusY:11,force:0.5});
+      const ended = phase === 'up' || phase === 'cancel';
+      const type = {down:'touchstart',move:'touchmove',up:'touchend',cancel:'touchcancel'}[phase];
+      allowed = target.dispatchEvent(new TouchEvent(type, {bubbles:true,cancelable:true,composed:true,
+        touches:ended ? [] : [touch],targetTouches:ended ? [] : [touch],changedTouches:[touch]})) && allowed;
+      return allowed;
+    }
+    function scroll(target, dx, dy) {
+      for (let element = target; element; element = element.parentElement) {
+        const style = getComputedStyle(element);
+        if (style.touchAction === 'none') return;
+        const root = element === document.scrollingElement;
+        const left = element.scrollLeft, top = element.scrollTop;
+        if ((root || /auto|scroll/.test(style.overflowY)) && style.touchAction !== 'pan-x') element.scrollTop -= dy;
+        if ((root || /auto|scroll/.test(style.overflowX)) && style.touchAction !== 'pan-y') element.scrollLeft -= dx;
+        if (element.scrollLeft !== left || element.scrollTop !== top || /contain|none/.test(style.overscrollBehavior)) return;
+      }
+    }
+    for (const phase of ['down','move','up','cancel']) window.addEventListener('pointer' + phase, event => {
+      if (!event.isTrusted || event.pointerType !== 'mouse') return;
+      if (phase === 'down') {
+        if (event.button !== 0 || editable(event.target)) return;
+        suppressClick = false;
+        gesture = {id:event.pointerId,target:event.target,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,moved:false};
+        event.target.setPointerCapture(event.pointerId);
+      }
+      if (!gesture || gesture.id !== event.pointerId) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const allowed = dispatch(event, phase);
+      if (phase === 'down') gesture.allowScroll = allowed;
+      if (phase === 'move') {
+        if (Math.hypot(event.clientX - gesture.startX,event.clientY - gesture.startY) > 5) gesture.moved = true;
+        if (gesture.moved && gesture.allowScroll && allowed) scroll(gesture.target,event.clientX - gesture.x,event.clientY - gesture.y);
+        gesture.x = event.clientX; gesture.y = event.clientY;
+      }
+      if (phase === 'up' || phase === 'cancel') { suppressClick = gesture.moved || phase === 'cancel'; gesture = null; }
+    }, {capture:true,passive:false});
+    window.addEventListener('click', event => {
+      if (suppressClick && event.isTrusted && event.detail) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false; }
+    }, true);
+    window.addEventListener('blur', () => { gesture = null; });
+  }
+  function isolatedHTML(html, mobile = false) {
+    const script = mobile ? " script-src 'unsafe-inline';" : '';
+    return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';' + script + ' style-src \'unsafe-inline\'; img-src data:; form-action \'none\'; base-uri \'none\'">' +
+      (mobile ? '<script>(' + mobileInput.toString() + ')();</script>' : '') + html;
   }
   function desktopHTML(html, title) {
     // Keep untrusted HTML inside a sandbox even in a separate browser tab.

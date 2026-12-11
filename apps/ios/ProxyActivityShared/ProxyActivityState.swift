@@ -19,8 +19,17 @@ struct ProxyActivityState: Codable, Hashable {
     var scope: String
     var protocolName: String
 
-    // A stale card must never claim that forwarding is still working.
-    func title(stale: Bool) -> String { stale ? "状态待确认" : phase.title }
+    // Connection values are local snapshots, not a background health signal.
+    func title(stale: Bool) -> String {
+        switch phase {
+        case .stopping: stale ? "关闭未确认" : phase.title
+        case .stopUnconfirmed: phase.title
+        default: "最近确认：" + phase.title
+        }
+    }
+    func staleDate(at date: Date = .now) -> Date? {
+        phase == .stopping ? date.addingTimeInterval(15) : nil
+    }
     var canStop: Bool { phase != .stopping }
 }
 
@@ -31,7 +40,6 @@ import ActivityKit
 struct ProxyActivityAttributes: ActivityAttributes {
     typealias ContentState = ProxyActivityState
     static let providerID = "me.stackli.hako.PacketTunnel"
-    static let startOption = "hako.proxy.liveActivity"
     var startedAt: Date
 }
 #endif

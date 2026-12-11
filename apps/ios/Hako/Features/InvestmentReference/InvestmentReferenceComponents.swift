@@ -1,5 +1,21 @@
 import SwiftUI
 
+struct ReferenceReturnPeriods: View {
+    var values: [ReferenceIndexReturn]?
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(values ?? ReferenceIndexReturn.periods.map { .init(months: $0.0, label: $0.1, value: nil) }) { period in
+                VStack(spacing: 4) {
+                    Text(period.label).font(.caption2).foregroundStyle(.secondary)
+                    Text(ReferenceFormatting.number(period.value, signed: true) + (period.value == nil ? "" : "%"))
+                        .font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
+                        .foregroundStyle(period.value == nil || period.value == 0 ? Color.secondary : period.value! > 0 ? Color.red : Color.green)
+                }.frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
 struct ReferenceScreen<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {

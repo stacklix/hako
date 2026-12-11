@@ -36,10 +36,13 @@ jobs:
       - run: node --check internal/server/web/workshop-prototype.js
       - run: node --check internal/server/web/marked.js
       - run: node --check internal/server/web/workshop-markdown.js
+      - run: node --check internal/server/web/workshop-diagrams.js
+      - run: node --check internal/server/web/mermaid.js
       - run: node --check internal/server/web/workshop-connection.js
       - run: node --check internal/server/web/workshop-commands.js
       - run: node --check internal/server/web/terminal-connection.js
       - run: node --check internal/server/web/terminal.js
+      - run: node --check internal/server/web/session-dock.js
       - run: node --check internal/server/web/terminal-xterm.js
       - run: node --check internal/server/web/terminal-fit.js
       - run: node --check internal/server/web/connection-backup.js

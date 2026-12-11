@@ -1,14 +1,13 @@
 import Foundation
 
-// Called only on the tunnel's serial queue. Preserve ordering across ActivityKit
-// suspension points, including stop immediately after a connection update.
+// Called from the owning app's serial context. Preserve snapshot ordering across
+// ActivityKit suspension points, including ending immediately after an update.
 final class ProxyActivityPublisher {
     private let update: (String, ProxyActivityState) async -> Void
     private let remove: (String) async -> Void
     private var pending: Task<Void, Never>?
     private var lastID: String?
     private var lastState: ProxyActivityState?
-    private var lastPublish = Date.distantPast
     private var ended = false
 
     init(update: @escaping (String, ProxyActivityState) async -> Void,
@@ -16,10 +15,10 @@ final class ProxyActivityPublisher {
         self.update = update; self.remove = remove
     }
 
-    func publish(_ id: String?, state: ProxyActivityState, at date: Date = .now) {
+    func publish(_ id: String?, state: ProxyActivityState, force: Bool = false) {
         guard let id, !ended else { return }
-        guard id != lastID || state != lastState || date.timeIntervalSince(lastPublish) >= 30 else { return }
-        lastID = id; lastState = state; lastPublish = date
+        guard force || id != lastID || state != lastState else { return }
+        lastID = id; lastState = state
         let previous = pending, update = update
         pending = Task {
             await previous?.value

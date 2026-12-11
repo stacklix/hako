@@ -15,6 +15,8 @@ struct SettingsSheet<Content: View>: View {
     private let saveTitle: String?
     private let closePlacement: ToolbarItemPlacement
     private let closeSystemImage: String
+    private let closeAccessibilityLabel: String
+    private let showsCloseButton: Bool
     private let content: Content
     private let onClose: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -28,6 +30,8 @@ struct SettingsSheet<Content: View>: View {
          cancelTitle: String? = nil, saveTitle: String? = nil,
          closePlacement: ToolbarItemPlacement = .topBarLeading,
          closeSystemImage: String = "xmark",
+         closeAccessibilityLabel: String = "关闭",
+         showsCloseButton: Bool = true,
          onClose: (() -> Void)? = nil,
          @ViewBuilder content: () -> Content) {
         self.title = title
@@ -43,6 +47,8 @@ struct SettingsSheet<Content: View>: View {
         self.saveTitle = saveTitle
         self.closePlacement = closePlacement
         self.closeSystemImage = closeSystemImage
+        self.closeAccessibilityLabel = closeAccessibilityLabel
+        self.showsCloseButton = showsCloseButton
         self.onClose = onClose
         self.content = content()
     }
@@ -53,13 +59,15 @@ struct SettingsSheet<Content: View>: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: closePlacement) {
+                    if showsCloseButton {
+                      ToolbarItem(placement: closePlacement) {
                         Button(action: requestDismiss) {
                             if let cancelTitle { Text(cancelTitle) }
                             else { Image(systemName: closeSystemImage) }
                         }
-                            .accessibilityLabel(Text(cancelTitle ?? "关闭"))
+                            .accessibilityLabel(Text(cancelTitle ?? closeAccessibilityLabel))
                             .disabled(isBusy)
+                      }
                     }
                     if let onSave {
                         ToolbarItem(placement: .topBarTrailing) {

@@ -1,0 +1,71 @@
+<UserControl x:Class="Kage.Features.SystemMonitor.MonitorView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <UserControl.Resources>
+  <DataTemplate x:Key="ListenerPortTemplate">
+   <Expander Header="{Binding Title}" Margin="0,0,0,10" HorizontalContentAlignment="Stretch">
+    <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Margin="16,8,0,8"/>
+   </Expander>
+  </DataTemplate>
+ </UserControl.Resources>
+ <TabControl>
+ <TabItem Header="系统监控">
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+ <StackPanel>
+  <TextBlock Text="设备监控" FontSize="26" FontWeight="Bold" Margin="0,12,0,12"/>
+  <TextBlock Text="按需采样本机资源，并响应管理客户端的查询。" Foreground="#526175" Margin="0,0,0,32"/>
+  <TextBlock Text="CPU 使用率" FontSize="16"/><TextBlock x:Name="Cpu" Text="—" FontSize="44" FontWeight="SemiBold" Margin="0,8,0,24"/>
+  <TextBlock Text="内存使用率" FontSize="16"/><TextBlock x:Name="Memory" Text="—" FontSize="44" FontWeight="SemiBold" Margin="0,8,0,4"/>
+  <TextBlock x:Name="MemorySize" Text="尚未采样" FontSize="16" Foreground="#526175" Margin="0,0,0,24"/>
+  <TextBlock Text="网络速率" FontSize="16"/>
+  <TextBlock x:Name="NetworkRate" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
+  <TextBlock x:Name="NetworkScope" Text="物理网卡合计，含局域网流量" FontSize="14" Foreground="#526175" Margin="0,0,0,24" TextWrapping="Wrap"/>
+  <Button x:Name="Refresh" Content="刷新本机状态" Click="RefreshClick" HorizontalAlignment="Left"/>
+  <TextBlock x:Name="SampleTime" TextWrapping="Wrap" Margin="0,16" Foreground="#526175"/>
+  <TextBlock Text="监听端口" FontSize="18" FontWeight="SemiBold" Margin="0,12,0,8"/>
+  <TextBlock x:Name="ListenerStatus" Text="刷新后查看 TCP 监听及 UDP 绑定端口" Foreground="#526175" TextWrapping="Wrap" Margin="0,0,0,12"/>
+  <TabControl>
+   <TabItem x:Name="UserListenerTab" Header="用户">
+    <StackPanel Margin="8">
+     <TextBlock x:Name="UserListenerEmpty" Text="刷新后查看用户监听端口" Foreground="#526175" Margin="0,0,0,8"/>
+     <ItemsControl x:Name="UserListenerPorts" ItemTemplate="{StaticResource ListenerPortTemplate}"/>
+    </StackPanel>
+   </TabItem>
+   <TabItem x:Name="SystemListenerTab" Header="系统">
+    <StackPanel Margin="8">
+     <TextBlock x:Name="SystemListenerEmpty" Text="刷新后查看系统监听端口" Foreground="#526175" Margin="0,0,0,8"/>
+     <ItemsControl x:Name="ListenerPorts" ItemTemplate="{StaticResource ListenerPortTemplate}"/>
+    </StackPanel>
+   </TabItem>
+  </TabControl>
+ </StackPanel>
+ </ScrollViewer>
+ </TabItem>
+ <TabItem Header="服务监控">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+   <StackPanel Margin="12" Loaded="ServicesLoaded">
+    <TextBlock Text="服务监控" FontSize="26" FontWeight="Bold" Margin="0,12,0,12"/>
+    <TextBlock Text="读取本机 ~/.codex/server.json，检查登记端口与 HTTP 检测地址。可通过 healthPath 指定路径；未指定时检查根路径是否响应。" TextWrapping="Wrap" Foreground="#526175" Margin="0,0,0,16"/>
+    <Button x:Name="RefreshServices" Content="刷新服务状态" Click="RefreshServicesClick" HorizontalAlignment="Left"/>
+    <TextBlock x:Name="ServiceStatus" Text="等待检查服务状态" TextWrapping="Wrap" Foreground="#526175" Margin="0,16"/>
+    <ItemsControl x:Name="Services">
+     <ItemsControl.ItemTemplate>
+      <DataTemplate>
+       <Expander Header="{Binding Title}" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
+        <StackPanel Margin="16,8,0,8">
+         <TextBlock Text="{Binding Detail}" TextWrapping="Wrap"/>
+         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+          <Button Content="启动服务" Tag="{Binding Name}" IsEnabled="{Binding CanStart}" Click="StartServiceClick" Margin="0,0,12,0"/>
+          <Button Content="关闭服务" Tag="{Binding Name}" IsEnabled="{Binding CanStop}" Click="StopServiceClick"/>
+         </StackPanel>
+        </StackPanel>
+       </Expander>
+      </DataTemplate>
+     </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <TextBlock Text="HTTP 4xx 仍表示服务已响应，5xx 标记为服务异常；端口进程按端口匹配，HTTP 响应不代表业务健康检查通过。" TextWrapping="Wrap" Foreground="#526175" Margin="0,8"/>
+   </StackPanel>
+  </ScrollViewer>
+ </TabItem>
+ </TabControl>
+</UserControl>

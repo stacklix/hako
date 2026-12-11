@@ -5,8 +5,29 @@ private struct InvestmentFieldPlaceholders: EnvironmentKey {
 }
 
 private struct InvestmentEditingDraftKey: EnvironmentKey { static let defaultValue = false }
+private struct InvestmentWholeRowFocusKey: EnvironmentKey { static let defaultValue = false }
+private struct InvestmentEventNoteKey: EnvironmentKey { static let defaultValue: InvestmentEventNoteDraft? = nil }
+
+final class InvestmentEventNoteDraft: ObservableObject {
+    @Published var text = ""
+}
+
+struct InvestmentEventNoteField: View {
+    @ObservedObject var draft: InvestmentEventNoteDraft
+    var body: some View {
+        HakoFormTextInput(title: "备注", placeholder: "选填", text: $draft.text, lineLimit: 2...6)
+    }
+}
 
 extension EnvironmentValues {
+    var investmentEventNote: InvestmentEventNoteDraft? {
+        get { self[InvestmentEventNoteKey.self] }
+        set { self[InvestmentEventNoteKey.self] = newValue }
+    }
+    var investmentWholeRowFocus: Bool {
+        get { self[InvestmentWholeRowFocusKey.self] }
+        set { self[InvestmentWholeRowFocusKey.self] = newValue }
+    }
     var investmentEditingDraft: Bool {
         get { self[InvestmentEditingDraftKey.self] }
         set { self[InvestmentEditingDraftKey.self] = newValue }
@@ -19,6 +40,8 @@ extension EnvironmentValues {
 
 struct InvestmentField: View {
     @Environment(\.investmentFieldPlaceholders) private var showsPlaceholder
+    @Environment(\.investmentWholeRowFocus) private var focusesWholeRow
+    @Environment(\.isEnabled) private var enabled
     @FocusState private var focused: Bool
     let title: String
     @Binding var text: String
@@ -43,12 +66,15 @@ struct InvestmentField: View {
     }
 
     var body: some View {
-        if focusesOnRowTap {
+        if focusesOnRowTap || focusesWholeRow {
             field
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded { _ in focused = true })
+                .background {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { if enabled { focused = true } }
+                }
+                .hakoFormInputFocusRegion(enabled: enabled)
                 .listRowInsets(EdgeInsets())
         } else {
             field
@@ -58,8 +84,12 @@ struct InvestmentField: View {
     private var field: some View {
         VStack(alignment: .leading, spacing: 6) {
             Group {
-                if let help { InvestmentFieldKey(title: title, help: help) }
-                else { Text(title) }
+                if let help {
+                    InvestmentFieldKey(title: title, help: help, onTitleTap: focusRow)
+                } else {
+                    Text(title).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .onTapGesture(perform: focusRow)
+                }
             }
             .font(.subheadline).foregroundStyle(.secondary)
             TextField(showsPlaceholder ? title : "", text: $text, axis: axis)
@@ -73,6 +103,10 @@ struct InvestmentField: View {
                     .font(.caption).foregroundStyle(.red)
             }
         }.investmentListRow()
+    }
+
+    private func focusRow() {
+        if enabled && (focusesOnRowTap || focusesWholeRow) { focused = true }
     }
 }
 
@@ -104,10 +138,12 @@ private struct InvestmentFieldHelp: View {
 private struct InvestmentFieldKey: View {
     let title: String
     let help: String
+    var onTitleTap: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(title)
+            if let onTitleTap { Text(title).contentShape(Rectangle()).onTapGesture(perform: onTitleTap) }
+            else { Text(title) }
             InvestmentFieldHelp(title: title, help: help)
         }
     }
@@ -136,10 +172,12 @@ private struct InvestmentSaveError: Identifiable {
 
 private struct InvestmentEditor<Content: View>: View {
     @Environment(\.investmentEditingDraft) private var editingDraft
+    @Environment(\.investmentEventNote) private var eventNote
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var saving = false
     @State private var initialDraftValues: [AnyHashable]?
+    @State private var noteHasChanges = false
     let title: String
     var inSheet = false
     var hasChanges = false
@@ -150,7 +188,7 @@ private struct InvestmentEditor<Content: View>: View {
     let save: () async throws -> Void
 
     private var changed: Bool {
-        guard editingDraft, let draftValues else { return hasChanges }
+        guard editingDraft, let draftValues else { return hasChanges || noteHasChanges }
         return initialDraftValues.map { $0 != draftValues } ?? false
     }
 
@@ -189,6 +227,11 @@ private struct InvestmentEditor<Content: View>: View {
         ScrollViewReader { scroll in
             Form {
                 content
+                if let eventNote {
+                    Section {
+                        InvestmentEventNoteField(draft: eventNote).onReceive(eventNote.$text) { noteHasChanges = !$0.isEmpty }
+                    }
+                }
                 Section {
                     if editingDraft {
                         Text("完成修改后更新预览，确认预览才会写入账本。").font(.footnote).foregroundStyle(.secondary)
@@ -302,6 +345,7 @@ struct InvestmentAccountEditor: View {
 }
 
 struct InvestmentTransferEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     @State private var date = InvestmentBook.day()
     @ObservedObject var store: InvestmentStore
@@ -347,12 +391,13 @@ struct InvestmentTransferEditor: View {
                     "date": InvestmentEditorDraft.day.string(from: date)])
                 return
             }
-            try await store.update { try $0.transfer(from: account.id, to: targetID, amount: amount, remaining: remaining, received: received, on: date) }
+            try await store.update(note: eventNote?.text) { try $0.transfer(from: account.id, to: targetID, amount: amount, remaining: remaining, received: received, on: date) }
         }
     }
 }
 
 struct InvestmentCashEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     @ObservedObject var store: InvestmentStore
     let account: InvestmentAccount
@@ -384,7 +429,7 @@ struct InvestmentCashEditor: View {
                 try await editorDraft.submit(["amount": InvestmentEditorDraft.text(value), "date": InvestmentEditorDraft.day.string(from: day)])
                 return
             }
-            try await store.update { book in
+            try await store.update(note: eventNote?.text) { book in
                 guard let account = book.account(account.id) else { return }
                 let delta: Decimal
                 switch kind {
@@ -399,6 +444,7 @@ struct InvestmentCashEditor: View {
 }
 
 struct InvestmentHoldingAdjustmentEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     @ObservedObject var store: InvestmentStore
     let account: InvestmentAccount
@@ -447,7 +493,7 @@ struct InvestmentHoldingAdjustmentEditor: View {
                     "amount": supportsDividends ? cash : balance, "quantity": shares])
                 return
             }
-            try await store.update { book in
+            try await store.update(note: eventNote?.text) { book in
                 if supportsDividends {
                     let cash = investmentTrim(cash).isEmpty ? 0 : try investmentDecimal(cash, "分红金额", allowZero: true)
                     let shares = investmentTrim(shares).isEmpty ? 0 : try investmentDecimal(shares, "送股股数", allowZero: true, preservesPrecision: true)
@@ -466,6 +512,7 @@ struct InvestmentHoldingAdjustmentEditor: View {
 }
 
 struct InvestmentFuturesSettlementEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     let store: InvestmentStore
     let account: InvestmentAccount
@@ -496,7 +543,7 @@ struct InvestmentFuturesSettlementEditor: View {
                     "amount": InvestmentEditorDraft.text(value), "direction": isLoss ? "decrease" : "increase"])
                 return
             }
-            try await store.update {
+            try await store.update(note: eventNote?.text) {
                 try $0.post(.init(day: InvestmentBook.day(date), kind: .derivativeSettlement,
                     assetID: asset.id, amount: isLoss ? -value : value, price: price), accountID: account.id)
             }
@@ -505,6 +552,7 @@ struct InvestmentFuturesSettlementEditor: View {
 }
 
 struct InvestmentMarginTransferEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     private enum Direction: String {
         case increase = "增加"
@@ -553,7 +601,7 @@ struct InvestmentMarginTransferEditor: View {
                     "direction": direction == .increase ? "increase" : "decrease"])
                 return
             }
-            try await store.update {
+            try await store.update(note: eventNote?.text) {
                 try $0.post(.init(day: day, kind: .marginTransfer, assetID: asset.id,
                                   amount: direction == .increase ? value : -value), accountID: account.id)
             }
@@ -1024,6 +1072,7 @@ private struct InvestmentAutomaticCashFunding: View {
 }
 
 struct InvestmentAssetEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     var entryKind: InvestmentEventKind = .buy
     private struct WatchQuoteResult {
@@ -1135,7 +1184,7 @@ struct InvestmentAssetEditor: View {
                     try await editorDraft.submit(["enabled": "true"], asset: watchAsset)
                     return
                 }
-                try await store.update { book in
+                try await store.update(note: eventNote?.text) { book in
                     let id = try book.register(watchAsset)
                     book.addQuotes(quotes, assetID: id)
                     if !book.watched.contains(id) { book.watched.append(id) }
@@ -1161,7 +1210,7 @@ struct InvestmentAssetEditor: View {
             let preparedAsset = try draft.asset(currency: currency, reusing: existing)
             _ = try trade.entryValues(assetID: preparedAsset.id, book: store.book)
             let market = try await store.prepareEntryValuation(for: preparedAsset, account: account)
-            try await store.update { book in
+            try await store.update(note: eventNote?.text) { book in
                 var asset = preparedAsset
                 if var tracked = watchOnlyDerivative {
                     tracked.multiplier = asset.multiplier
@@ -1219,11 +1268,13 @@ struct InvestmentAssetEditor: View {
 }
 
 struct InvestmentTradeEditor: View {
+    @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     @ObservedObject var store: InvestmentStore
     let account: InvestmentAccount
     let asset: InvestmentAsset
     let kind: InvestmentEventKind
+    var inSheet = false
     @State private var date = InvestmentBook.day()
     @State private var quantity = ""
     @State private var price = ""
@@ -1238,8 +1289,9 @@ struct InvestmentTradeEditor: View {
             date: $date, quantity: $quantity, price: $price, fee: $fee, margin: $margin,
             settlement: $settlement)
         let title = asset.kind.usesBalance || kind == .insuranceWithdrawal ? asset.transactionTitle(kind) : "记" + asset.transactionTitle(kind)
-        let hasChanges = !price.isEmpty || !settlement.isEmpty || autoFundCash || date != InvestmentBook.day()
-        return InvestmentEditor(title: title, inSheet: asset.kind.usesBalance || kind == .insuranceWithdrawal, hasChanges: hasChanges,
+        let hasChanges = !quantity.isEmpty || !price.isEmpty || !fee.isEmpty || !margin.isEmpty || !settlement.isEmpty
+            || autoFundCash || date != InvestmentBook.day()
+        return InvestmentEditor(title: title, inSheet: inSheet || asset.kind.usesBalance || kind == .insuranceWithdrawal, hasChanges: hasChanges,
                                 draftValues: [date, quantity, price, fee, margin, settlement, autoFundCash]) {
             Section(asset.displayName + " · " + account.name) {
                 if kind == .buy { InvestmentAutomaticCashFunding(enabled: $autoFundCash) }
@@ -1254,7 +1306,7 @@ struct InvestmentTradeEditor: View {
             }
             _ = try trade.entryValues(assetID: asset.id, book: store.book)
             let market = try await store.prepareEntryValuation(for: asset, account: account)
-            try await store.update { book in
+            try await store.update(note: eventNote?.text) { book in
                 if !market.quotes.isEmpty { book.addQuotes(market.quotes, assetID: asset.id) }
                 for (currency, quotes) in market.rates { book.addExchangeRates(quotes, for: currency) }
                 _ = try trade.post(assetID: asset.id, accountID: account.id, to: &book, autoFundCash: autoFundCash)

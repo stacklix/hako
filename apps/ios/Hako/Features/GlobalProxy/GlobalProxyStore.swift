@@ -100,11 +100,11 @@ import NetworkExtension
         catch { self.error = "无法读取代理流量记录：" + error.localizedDescription }
     }
 
-    private func applyTraffic(_ value: ProxyTrafficLedger, confirmed: Bool = false) {
+    private func applyTraffic(_ value: ProxyTrafficLedger, confirmed: Bool = false, forceActivityUpdate: Bool = false) {
         traffic = value
         if confirmed, active, let snapshot = value.activityState {
             confirmedSessionID = value.sessionID
-            GlobalProxyLiveActivity.update(state: snapshot)
+            GlobalProxyLiveActivity.update(state: snapshot, force: forceActivityUpdate)
         }
         if let message = errorReporter.message(from: value, active: active) {
             error = message
@@ -191,7 +191,9 @@ import NetworkExtension
             tunnel.serverAddress = "Hako 全局代理"
             tunnel.disconnectOnSleep = false
             tunnel.includeAllNetworks = true
-            tunnel.excludeLocalNetworks = false
+            // Keep on-link services, including paired-device control, outside
+            // the tunnel. The relay cannot preserve incoming LAN connections.
+            tunnel.excludeLocalNetworks = true
             tunnel.excludeAPNs = false
             tunnel.excludeCellularServices = false
             value.protocolConfiguration = tunnel
@@ -206,13 +208,11 @@ import NetworkExtension
             let context = ProxyTunnelStartContext(trustedWiFi: LocalNetworkService.shared.isLocal)
             _ = try configuration.connectionCandidates()
             await GlobalProxyLiveActivity.finishExisting()
-            // Wait for this connection's own card before handing its ID to the
-            // extension. Notification permission never blocks the VPN itself.
+            // Create the local snapshot before starting this connection.
+            // Activity authorization never blocks the VPN itself.
             do { activityID = try GlobalProxyLiveActivity.start(state: activityState); activityWarning = nil }
             catch { activityWarning = error.localizedDescription }
-            var options = context.options
-            if let activityID { options[ProxyActivityAttributes.startOption] = activityID as NSString }
-            try value.connection.startVPNTunnel(options: options)
+            try value.connection.startVPNTunnel(options: context.options)
             handoff.submitted(request)
             error = nil; refresh()
             watchHandoff(request)
@@ -250,11 +250,11 @@ import NetworkExtension
         guard preferencesLoaded, active, !busy, let session = manager?.connection as? NETunnelProviderSession else { return }
         let generation = connectionGeneration
         do {
-            guard let id = try GlobalProxyLiveActivity.start(state: activityState) else { return }
-            try session.sendProviderMessage(Data(("liveActivity:" + id).utf8)) { [weak self] data in
+            _ = try GlobalProxyLiveActivity.start(state: activityState)
+            try session.sendProviderMessage(Data("statistics".utf8)) { [weak self] data in
                 Task { @MainActor in
                     guard let self, self.active, self.connectionGeneration == generation, let data else { return }
-                    do { self.applyTraffic(try JSONDecoder().decode(ProxyTrafficLedger.self, from: data), confirmed: true) }
+                    do { self.applyTraffic(try JSONDecoder().decode(ProxyTrafficLedger.self, from: data), confirmed: true, forceActivityUpdate: true) }
                     catch { self.activityWarning = "无法同步锁屏卡片的当前连接状态。" }
                 }
             }

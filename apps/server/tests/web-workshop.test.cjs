@@ -3,6 +3,7 @@ const {test} = require('node:test');
 const {readFileSync} = require('node:fs');
 const {webcrypto, createHash} = require('node:crypto');
 const vm = require('node:vm');
+const prototypeRef = (path, title) => 'visualize' + JSON.stringify({path,...(title ? {title} : {})}) + '';
 
 async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'已有内容'}], artifacts = [], storage = new Map(), options = {}) {
   const elements = new Map(), calls = [], sources = [], timers = [], observers = [], revoked = [], uploads = [], opened = [];
@@ -56,6 +57,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
         case 'applications.list': result = {applications:[app], sessions:[{id:thread,title:'修复菜单',applicationId:app.id,cwd:options.cwd || app.path,preview:'已有内容',state:'completed',lastSentAt:100}],nextCursor:null}; break;
         case 'worktrees.list': result = {worktrees:app.worktrees || [], branches:['master','feature']}; break;
         case 'models.list': result = {models:[]}; break;
+        case 'sidechat.list': result = {sessions:options.sideSessions || [],nextCursor:null}; break;
         case 'history.read': result = {entries:history,artifacts,nextCursor:options.historyCursor || null}; break;
         case 'operation.read': result = {cursor:frame.params.cursor,events:[],operation:{id:frame.params.operationId,threadId:thread,state:'running'},approvals:[],artifacts:[],followups:[]}; break;
         case 'commands.list': result = {tasks:[]}; break;
@@ -373,7 +375,7 @@ test('native completion adds the footer before operation polling catches up and 
   emitPlanPage(w, 2, 'round', [{id:'turn-round',kind:'turn',turnId:'round',turn}]);
   assert.equal(descendants(w.el('workshop-transcript'), 'workshop-message-metadata').length, 1);
   assert.match(text(w.el('workshop-transcript')), /耗时 1 分 0 秒/);
-  assert.equal(w.el('workshop-transcript').children.filter(child => child.tag === 'article').length, 2, 'Native turn control records have no empty message row');
+  assert.equal(w.el('workshop-transcript').children.filter(child => child.tag === 'article').length, 3, 'The accepted user message is retained; native turn control records have no empty row');
   emitPlanPage(w, 3, 'round', [{...reply,turn:{...turn,state:'inProgress',completedAt:null,durationMs:null}}], 'completed');
   await tick();
   assert.match(text(w.el('workshop-transcript')), /耗时 1 分 0 秒/);
@@ -403,6 +405,8 @@ test('execution plan restores history but each page starts collapsed without mov
   const storage = new Map(), plan = executionPlan('round');
   const w = await workshop([plan], [], storage);
   assert.equal(w.el('workshop-plan-count').textContent, '1/3');
+  assert.equal(w.el('workshop-plan-badge').textContent, '3');
+  assert.equal(w.el('workshop-plan-badge').hidden, false);
   assert.equal(w.el('workshop-plan-summary').textContent, '验证结果');
   assert.match(text(w.el('workshop-plan-content')), /已完成.*进行中.*待开始/);
   assert.equal(w.el('workshop-plan-body').hidden, true);
@@ -440,12 +444,14 @@ test('plan updates replace steps, preserve independent scroll, and retain actual
 test('new turns cannot reuse older plans and empty plans clear both panel and historical card', async () => {
   const w = await workshop([executionPlan('old')]); await w.send('新任务');
   assert.equal(w.el('workshop-plan-count').textContent, '', 'A starting operation has no current plan');
+  assert.equal(w.el('workshop-plan-badge').hidden,true);
   emitPlanPage(w, 1, 'next', []);
   assert.match(text(w.el('workshop-plan-content')), /当前轮次暂无执行计划/);
   emitPlanPage(w, 2, 'next', [executionPlan('next')]);
   assert.equal(w.el('workshop-plan-count').textContent, '1/3');
   emitPlanPage(w, 3, 'next', [executionPlan('next', [])]);
   assert.equal(w.el('workshop-plan-count').textContent, '');
+  assert.equal(w.el('workshop-plan-badge').hidden,true);
   assert.equal(descendants(w.el('workshop-transcript'), 'workshop-plan-details').length, 1, 'Only the previous turn remains in history');
 });
 
@@ -509,10 +515,10 @@ test('prototype cards belong to their delivered messages and match complete path
   assert.equal(cards(rows[1]).length,0,'User messages do not receive prototype cards');
   assert.match(text(cards(rows[2])[0]),/构建进度.*原型 · 点击预览/);
   assert.match(text(cards(rows[3])[0]),/另一份构建原型/);
-  assert.match(text(cards(rows[4])[0]),/file-change/);
+  assert.equal(cards(rows[4]).length,0,'HTML source changes are not prototype deliveries');
   assert.equal(cards(rows[5]).length,0,'A shared basename cannot take a different prototype');
-  assert.match(text(rows[6]),/会话原型.*archive/,'Unplaced files remain accessible inside the transcript');
-  assert.equal(descendants(w.el('workshop-transcript'),'workshop-artifact-card').length,4);
+  assert.equal(rows.length,6,'Unplaced files must not create a trailing prototype gallery');
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-artifact-card').length,2);
   assert.doesNotMatch(text(w.el('workshop-transcript')),/visualize|构建进度"/);
   assert.equal(w.calls.filter(call => call.method === 'artifact.read').length,0,'Cards do not eagerly read every HTML file');
   w.context.window.hakoWorkshop.reset();
@@ -535,9 +541,52 @@ test('streaming prototype references render one card and hide incomplete control
   w.context.window.hakoWorkshop.reset();
 });
 
+test('completion history refresh keeps delivered cards in place without appending unmatched prototypes', async () => {
+  const first = {id:'a'.repeat(24),name:'first',path:'C:/Code/hako/work/first.html',threadId:'thread-1'};
+  const second = {id:'b'.repeat(24),name:'second',path:'C:/Code/hako/work/second.html',threadId:'thread-1'};
+  const unplaced = {id:'c'.repeat(24),name:'draft',path:'C:/Code/hako/work/draft.html',threadId:'thread-1'};
+  const delivered = {id:'reply',kind:'item',role:'assistant',text:'交付 ' + prototypeRef(second.path)};
+  const w = await workshop([{id:'old',kind:'item',role:'assistant',text:prototypeRef(first.path)}],[first]);
+  await w.send('继续');
+  const source = w.sources.at(-1), transcript = w.el('workshop-transcript');
+  const cards = () => descendants(transcript,'workshop-artifact-card');
+  const live = w.page(1,[delivered]); live.artifacts = [second]; source.emit(live);
+  assert.equal(cards().length,2,'Page-scoped metadata must retain the historical card');
+  source.emit(w.page(2,[]));
+  assert.equal(cards().length,2,'An event page without artifacts must not remove delivered cards');
+  const previous = w.context.api;
+  w.context.api = async (...args) => args[2]?.method === 'history.read'
+    ? {kind:'result',result:{entries:[delivered],artifacts:[second,second,unplaced],nextCursor:null}}
+    : previous(...args);
+  source.emit(w.page(3,[],'completed'));
+  await tick(); await tick();
+  assert.equal(cards().length,2,'Completion refresh must neither duplicate cards nor add unmatched files');
+  assert.equal(descendants(transcript,'workshop-message workshop-prototype-files').length,0);
+  assert.doesNotMatch(text(transcript),/会话原型|draft/);
+  const reply = transcript.children.find(row => row.children?.some(child => child.className === 'workshop-artifact-cards' && text(child).includes('second')));
+  assert.match(text(reply),/交付.*second/);
+  w.context.window.hakoWorkshop.reset();
+});
+
+test('loading older history merges artifact metadata without moving or removing newer cards', async () => {
+  const latest = {id:'a'.repeat(24),name:'latest',path:'C:/Code/hako/work/latest.html',threadId:'thread-1'};
+  const older = {id:'b'.repeat(24),name:'older',path:'C:/Code/hako/work/older.html',threadId:'thread-1'};
+  const w = await workshop([{id:'new',kind:'item',role:'assistant',text:prototypeRef(latest.path)}],[latest],new Map(),{historyCursor:'older'});
+  const previous = w.context.api;
+  w.context.api = async (...args) => args[2]?.method === 'history.read'
+    ? {kind:'result',result:{entries:[{id:'old',kind:'item',role:'assistant',text:prototypeRef(older.path)}],artifacts:[older],nextCursor:null}}
+    : previous(...args);
+  w.el('workshop-history-more').events.click(); await tick(); await tick();
+  const rows = w.el('workshop-transcript').children.filter(child => child.tag === 'article');
+  assert.equal(rows.length,2);
+  assert.match(text(descendants(rows[0],'workshop-artifact-card')[0]),/older/);
+  assert.match(text(descendants(rows[1],'workshop-artifact-card')[0]),/latest/);
+  w.context.window.hakoWorkshop.reset();
+});
+
 test('mobile prototype cards open the isolated phone panel and keep the plan tab independent', async () => {
   const artifact = {id:'a'.repeat(24),name:'progress',path:'C:/Code/hako/work/progress.html',threadId:'thread-1'};
-  const w = await workshop([{id:'reply',kind:'item',role:'assistant',text:'原型：' + artifact.path}],[artifact]);
+  const w = await workshop([{id:'reply',kind:'item',role:'assistant',text:'原型：' + prototypeRef(artifact.path)}],[artifact]);
   const api = w.context.api, reads = [], html = Buffer.from('<meta name="hako-prototype-device" content="mobile"><h1>构建进度</h1><script>window.test = true</script>');
   w.context.api = async (...args) => {
     if (args[2]?.method !== 'artifact.read') return api(...args);
@@ -552,7 +601,12 @@ test('mobile prototype cards open the isolated phone panel and keep the plan tab
   assert.equal(w.el('workshop-prototype-toggle').attributes['aria-expanded'],'true');
   assert.equal(w.el('workshop-plan-body').hidden,true);
   const url = w.el('workshop-prototype-frame').src;
-  const document = await (await fetch(url)).text();
+  assert.match(url,/^\/consilium\/workshop-prototype-frame.html#/);
+  let payload;
+  w.el('workshop-prototype-frame').contentWindow = {postMessage:value => { payload = value; }};
+  w.el('workshop-prototype-frame').events.load();
+  assert.equal(payload.type,'sora-prototype');
+  const document = payload.html;
   assert.match(document,/Content-Security-Policy.*default-src 'none'/);
   assert.match(document,/<h1>构建进度<\/h1>/);
   w.el('workshop-plan-toggle').events.click();
@@ -562,16 +616,16 @@ test('mobile prototype cards open the isolated phone panel and keep the plan tab
   assert.equal(w.el('workshop-prototype-frame').src,url);
   assert.equal(reads.length,1,'Switching tabs does not reload the prototype');
   w.context.window.hakoWorkshop.reset();
-  assert.ok(w.revoked.includes(url));
+  assert.equal(w.revoked.length,2,'Both cached blob URLs are released');
   const index = readFileSync(new URL('../internal/server/web/index.html', `file://${__filename}`),'utf8');
   assert.match(index,/<iframe id="workshop-preview-frame"[^>]*sandbox=""/);
-  assert.match(index,/<iframe id="workshop-prototype-frame"[^>]*sandbox=""/);
+  assert.match(index,/<iframe id="workshop-prototype-frame"[^>]*sandbox="allow-scripts"/);
   assert.doesNotMatch(index,/id="workshop-artifacts"/,'The fixed strip above the composer is removed');
 });
 
 test('desktop prototype opens a separate tab, keeps a reopen link and permits a manual device correction', async () => {
   const artifact={id:'desktop',name:'Dashboard',path:'C:/Code/hako/desktop.html',threadId:'thread-1'};
-  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:artifact.path}],[artifact]);
+  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:prototypeRef(artifact.path)}],[artifact]);
   w.context.window.hakoWorkshopConnection.artifact=async()=>new Blob(['<meta name="hako-prototype-device" content="desktop"><h1>Dashboard</h1>']);
   const card=descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0];
   await card.events.click();
@@ -587,7 +641,7 @@ test('desktop prototype opens a separate tab, keeps a reopen link and permits a 
 
 test('refreshing an automatically classified artifact reads the updated device marker', async () => {
   const artifact={id:'changing',name:'Changing',path:'C:/Code/hako/changing.html',threadId:'thread-1'};
-  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:artifact.path}],[artifact]);
+  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:prototypeRef(artifact.path)}],[artifact]);
   let type='mobile';
   w.context.window.hakoWorkshopConnection.artifact=async()=>new Blob([`<meta name="hako-prototype-device" content="${type}">`]);
   await descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0].events.click();
@@ -598,7 +652,7 @@ test('refreshing an automatically classified artifact reads the updated device m
 
 test('unclassified prototypes ask for a device and cancelling or hiding the workshop prevents late previews', async () => {
   const artifact={id:'unclassified',name:'Example',path:'C:/Code/hako/example.html',threadId:'thread-1'};
-  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:artifact.path}],[artifact]);
+  const w=await workshop([{id:'reply',kind:'item',role:'assistant',text:prototypeRef(artifact.path)}],[artifact]);
   w.context.window.hakoWorkshopConnection.artifact=async()=>new Blob(['<h1>Example</h1>']);
   const card=descendants(w.el('workshop-transcript'),'workshop-artifact-card')[0];
   const opening=card.events.click();await tick();assert.equal(w.el('workshop-prototype-type-dialog').open,true);
@@ -614,7 +668,7 @@ test('unclassified prototypes ask for a device and cancelling or hiding the work
   w.context.window.hakoWorkshop.setVisible(false);w.el('workshop-page').hidden=true;
   finish(new Blob(['<meta name="hako-prototype-device" content="desktop">']));await tick();await tick();
   assert.equal(w.opened.length,0);assert.equal(w.el('workshop-prototype-type-dialog').open,false);
-  w.context.window.hakoWorkshop.reset();assert.ok(w.revoked.includes(url));
+  w.context.window.hakoWorkshop.reset();assert.ok(w.revoked.length > 0);
 });
 
 test('message images display inline, retain captions and reuse downloads across stream updates and previews', async () => {
@@ -722,11 +776,12 @@ test('workshop groups sessions under projects and preserves drafts when switchin
   assert.ok(w.calls.filter(call => call.method.endsWith('.read') || call.method.endsWith('.list')).every(call => call.passive));
 });
 
-test('uncertain workshop sends retain input and retry with the same operation request ID', async () => {
+test('uncertain workshop sends retain the message in the transcript and retry with the same operation request ID', async () => {
   const w = await workshop();
   w.failNextSend();
   await w.send('请修复菜单');
-  assert.equal(w.el('workshop-message').value, '请修复菜单');
+  assert.equal(w.el('workshop-message').value, '');
+  assert.match(text(w.el('workshop-transcript')), /请修复菜单.*重试/);
   assert.equal(w.el('workshop-retry').hidden, false);
   assert.equal(w.el('workshop-send').disabled, true);
   await w.retry();
@@ -736,6 +791,80 @@ test('uncertain workshop sends retain input and retry with the same operation re
   assert.equal(sends[0].params.message, sends[1].params.message);
   assert.equal(w.el('workshop-message').value, '');
   assert.equal(w.el('workshop-retry').hidden, true);
+});
+
+test('Enter immediately clears the composer and renders a message before authentication or delivery completes', async () => {
+  const w = await workshop(), api = w.context.api;
+  let release;
+  w.context.api = async (...args) => args[0] === 'session' ? new Promise(resolve => { release = () => resolve({csrfToken:'token'}); }) : api(...args);
+  w.el('workshop-message').value = '立即显示，不等网络';
+  w.el('workshop-message').events.keydown({key:'Enter',preventDefault(){}});
+  assert.equal(w.el('workshop-message').value,'');
+  assert.match(text(w.el('workshop-transcript')),/立即显示，不等网络.*发送中/);
+  assert.equal(w.calls.filter(call=>call.method==='turn.start').length,0);
+  release();await tick();await tick();
+  const request=w.calls.find(call=>call.method==='turn.start');
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message user').length,1);
+  w.sources.at(-1).emit(w.page(1,[{id:request.params.requestId,kind:'item',role:'user',text:request.params.message}]));
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message user').length,1,'The canonical echo replaces the local row');
+  assert.doesNotMatch(text(w.el('workshop-transcript')),/发送中/);
+});
+
+test('starting another turn keeps accepted local messages before their native history echo arrives', async () => {
+  const w=await workshop();await w.send('第一条本地消息');
+  w.sources.at(-1).emit(w.page(1,[],'completed'));
+  await w.send('第二条本地消息');
+  const rows=descendants(w.el('workshop-transcript'),'workshop-message user');
+  assert.equal(rows.length,2);
+  assert.match(text(rows[0]),/第一条本地消息/);assert.match(text(rows[1]),/第二条本地消息/);
+});
+
+test('definite rejection keeps an inline retry and editing restores the message without creating a second failed row', async () => {
+  const w=await workshop(),api=w.context.api;let reject=true;
+  w.context.api=async (...args)=>{
+    if(args[2]?.method==='turn.start'&&reject) throw new Error('任务忙，请稍后发送',{cause:'codex_busy'});
+    return api(...args);
+  };
+  await w.send('修改前的消息');
+  const delivery=descendants(w.el('workshop-transcript'),'workshop-message-delivery')[0];
+  assert.match(text(delivery),/发送失败.*重试.*编辑/);
+  await delivery.children.find(child=>child.textContent==='编辑').events.click();
+  assert.equal(w.el('workshop-message').value,'修改前的消息');
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message user').length,0);
+  reject=false;await w.send('修改后的消息');
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message user').length,1);
+  assert.match(text(w.el('workshop-transcript')),/修改后的消息/);
+});
+
+test('read query timeouts retry twice with visible progress and keep existing sessions, while writes never retry automatically', async () => {
+  const w=await workshop(),api=w.context.api;let reads=0;
+  w.context.api=async (...args)=>{
+    if(args[2]?.method==='applications.list'){reads++;throw new Error('原始超时提示',{cause:'query_timeout'});}
+    return api(...args);
+  };
+  w.el('workshop-refresh').events.click();await tick();
+  assert.match(w.el('workshop-catalog-status').textContent,/自动重试（1\/2）/);
+  await w.timers.at(-1)();await tick();
+  assert.match(w.el('workshop-catalog-status').textContent,/自动重试（2\/2）/);
+  await w.timers.at(-1)();await tick();
+  assert.equal(reads,3);
+  assert.match(w.el('workshop-catalog-status').textContent,/同步超时，已保留现有内容/);
+  assert.ok(descendants(w.el('workshop-projects'),'workshop-session').length);
+  w.failNextSend();await w.send('不能自动重发');
+  assert.equal(w.calls.filter(call=>call.method==='turn.start').length,1);
+});
+
+test('a successful history sync clears its old timeout warning', async () => {
+  const w=await workshop(),api=w.context.api;let timeout=true;
+  w.context.document.hidden=true;
+  w.context.api=async (...args)=>{
+    if(timeout&&args[2]?.method==='history.read')throw new Error('慢查询',{cause:'query_timeout'});
+    return api(...args);
+  };
+  await w.el('workshop-refresh').events.click();await tick();await tick();
+  assert.match(w.el('workshop-error').textContent,/同步超时/);
+  timeout=false;await w.el('workshop-refresh').events.click();await tick();await tick();
+  assert.equal(w.el('workshop-error').hidden,true);
 });
 
 test('workshop streaming merges deltas once and resumes at the applied cursor', async () => {
@@ -911,12 +1040,101 @@ test('streaming updates keep an in-progress approval answer intact', async () =>
   const source = w.sources.at(-1), page = w.page(10, []);
   page.approvals = [{id:'approval',kind:'question',detail:'补充信息',questions:[{id:'q1',question:'选择实现方式',options:[]}]}];
   source.emit(page);
-  const form = w.el('workshop-approvals').children[0];
-  const input = form.children.find(child => child.tag === 'label').children[0];
-  input.value = '正在输入的回答';
+  const input = w.el('workshop-question-answer');
+  input.value = '正在输入的回答'; input.events.input();
   source.emit({...page,cursor:20,events:[{kind:'delta',id:'answer',role:'assistant',text:'继续输出'}]});
-  assert.equal(w.el('workshop-approvals').children[0], form);
+  assert.equal(w.el('workshop-approvals').children.length, 0);
+  assert.equal(w.el('workshop-question-panel').hidden, false);
   assert.equal(input.value, '正在输入的回答');
+});
+
+test('pinned questions paginate without touching the composer, send all answers together and keep draft images', async () => {
+  const w=await workshop();await w.send('开始');
+  const api=w.context.api;
+  w.context.api=async (...args)=>{
+    const frame=args[2];
+    if(frame?.method==='message.queue'){w.calls.push(frame);return {kind:'result',result:{id:frame.params.requestId,revision:1,state:'queued'}};}
+    if(frame?.method==='message.steer'){w.calls.push(frame);return {kind:'result',result:{state:'steered'}};}
+    return api(...args);
+  };
+  w.el('workshop-message').value='不要覆盖的草稿';w.el('workshop-message').events.input();
+  const image={kind:'file',type:'image/png',getAsFile:()=>({name:'draft.png',size:1})};
+  w.el('workshop-message').events.paste({clipboardData:{items:[image],getData:()=>''},preventDefault(){}});
+  await until(()=>w.el('workshop-attachments').children.length===1);
+  const page=w.page(10,[{id:'question',questionId:'question-group',kind:'item',role:'assistant',text:'需要你确认',questions:[
+    {title:'选择外观',options:['浅色','深色']},{title:'补充说明',options:[]}
+  ]}]);
+  const source=w.sources.at(-1);source.emit(page);
+  assert.equal(w.el('workshop-question-panel').hidden,false);
+  assert.equal(w.el('workshop-question-page').textContent,'1 / 2');
+  await w.el('workshop-question-options').children[1].events.click();
+  assert.equal(w.el('workshop-question-answer').value,'深色');
+  assert.equal(w.el('workshop-question-send').disabled,true);
+  w.el('workshop-question-next').events.click();
+  w.el('workshop-question-answer').value='保留现有入口';w.el('workshop-question-answer').events.input();
+  source.emit({...page,cursor:20,events:[]});
+  assert.equal(w.el('workshop-question-answer').value,'保留现有入口');
+  w.el('workshop-question-prev').events.click();
+  assert.equal(w.el('workshop-question-answer').value,'深色');
+  // Options remain usable after pagination and streaming redraws.
+  await w.el('workshop-question-options').children[0].events.click();
+  assert.equal(w.el('workshop-question-answer').value,'浅色');
+  assert.equal(w.el('workshop-message').value,'不要覆盖的草稿');
+  await w.el('workshop-question-send').events.click();await tick();
+  const reply=w.calls.find(call=>call.method==='message.queue');
+  assert.equal(reply.params.questionId,'question-group');
+  assert.equal(reply.params.message,'选择外观\n浅色\n\n补充说明\n保留现有入口');
+  assert.deepEqual([...reply.params.imageIds],[]);
+  assert.equal('collaborationMode' in reply.params,false,'Answers inherit the active task mode');
+  assert.ok(w.calls.some(call=>call.method==='message.steer'));
+  assert.equal(w.el('workshop-message').value,'不要覆盖的草稿');
+  assert.equal(w.el('workshop-attachments').children.length,1);
+  assert.equal(w.el('workshop-question-panel').hidden,true);
+});
+
+test('failed pinned answers retain their own retry request without consuming the main draft', async () => {
+  const question={id:'question',kind:'item',role:'assistant',text:'请确认',questions:[{title:'如何处理？',options:['继续']}]};
+  const w=await workshop([question]);
+  w.el('workshop-message').value='保留消息';w.el('workshop-message').events.input();
+  await w.el('workshop-question-options').children[0].events.click();
+  w.failNextSend();await w.el('workshop-question-send').events.click();await tick();
+  assert.equal(w.el('workshop-question-panel').hidden,false);
+  assert.equal(w.el('workshop-question-send').textContent,'重试发送');
+  assert.equal(w.el('workshop-question-answer').value,'继续');
+  assert.equal(w.el('workshop-message').value,'保留消息');
+  await w.el('workshop-question-send').events.click();await tick();
+  const sends=w.calls.filter(call=>call.method==='turn.start');
+  assert.equal(sends.length,2);assert.equal(sends[0].params.requestId,sends[1].params.requestId);
+  assert.equal(sends[1].params.questionId,'question');
+  assert.equal(w.el('workshop-message').value,'保留消息');
+  assert.equal(w.el('workshop-question-panel').hidden,true);
+});
+
+test('approval questions send their answer map from the pinned panel and never send a chat message', async () => {
+  const w=await workshop();await w.send('开始');
+  const source=w.sources.at(-1),page=w.page(10,[],'waiting');
+  page.approvals=[{id:'approval',kind:'question',detail:'确认配置',questions:[{id:'name',question:'叫什么？',options:[]},{id:'color',question:'颜色？',options:['绿色']}]}];
+  source.emit(page);
+  w.el('workshop-question-answer').value='Sora';w.el('workshop-question-answer').events.input();
+  w.el('workshop-question-next').events.click();await w.el('workshop-question-options').children[0].events.click();
+  await w.el('workshop-question-send').events.click();await tick();
+  const reply=w.calls.find(call=>call.method==='approval.reply');
+  assert.deepEqual(JSON.parse(JSON.stringify(reply.params.answers)),{name:'Sora',color:'绿色'});
+  assert.equal(w.calls.filter(call=>call.method==='turn.start').length,1);
+  assert.equal(w.calls.filter(call=>call.method==='message.queue').length,0);
+  assert.equal(w.el('workshop-question-panel').hidden,true);
+});
+
+test('switching conversations hides another conversation questions and restores its answers on return', async () => {
+  const w=await workshop([{id:'q',kind:'item',role:'assistant',text:'确认',questions:[{title:'问题？',options:[]}]}]);
+  w.el('workshop-question-answer').value='待发送回答';w.el('workshop-question-answer').events.input();
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  assert.equal(w.el('workshop-question-panel').hidden,true);
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  assert.equal(w.el('workshop-question-answer').value,'待发送回答');
+  w.context.window.hakoWorkshop.reset();
+  assert.equal(w.el('workshop-question-panel').hidden,true);
+  assert.equal(w.el('workshop-question-answer').value,'');
 });
 
 
@@ -941,6 +1159,51 @@ test('pasted images use the attachment upload flow while text paste remains nati
   assert.equal(w.el('workshop-attachments').children.length, 0);
 });
 
+test('image messages appear locally before upload succeeds and retry keeps the same image and send IDs', async () => {
+  const w=await workshop(),image={kind:'file',type:'image/png',getAsFile:()=>({name:'preview.png',size:1})};
+  w.el('workshop-message').events.paste({clipboardData:{items:[image],getData:()=>''},preventDefault(){}});
+  await until(()=>w.el('workshop-attachments').children.length===1);
+  const localURL=w.el('workshop-attachments').children[0].children[0].children[0].src,files=[];
+  let failed=true;
+  w.context.window.hakoWorkshopConnection.upload=async (pc,file)=>{files.push(file.id);if(failed)throw new Error('图片上传中断');return file.id;};
+  await w.send('带图片的消息');
+  const images=descendants(w.el('workshop-transcript'),'workshop-message-images');
+  assert.equal(images.length,1);assert.equal(images[0].children[0].children[0].src,localURL);
+  images[0].children[0].events.click();
+  assert.equal(w.el('workshop-preview-dialog').open,true,'An image waiting for upload retry can still be previewed');
+  assert.equal(w.el('workshop-attachments').children.length,0);
+  assert.equal(w.revoked.includes(localURL),false);
+  failed=false;await w.retry();
+  assert.equal(files[0],files[1]);
+  assert.equal(w.calls.find(call=>call.method==='turn.start').params.imageIds[0],files[0]);
+  assert.equal(w.revoked.includes(localURL),true);
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-message user').length,1);
+  w.context.window.hakoWorkshop.reset();
+});
+
+test('unsent image previews stay local, preserve the draft and release their independent URL on close', async () => {
+  const w = await workshop(), image = {kind:'file',type:'image/png',getAsFile:() => ({name:'draft.png',size:1})};
+  w.el('workshop-message').value = '尚未发送的草稿'; w.el('workshop-message').events.input();
+  w.el('workshop-message').events.paste({clipboardData:{items:[image],getData:() => ''},preventDefault() {}});
+  await until(() => w.el('workshop-attachments').children.length === 1);
+  const attachment = w.el('workshop-attachments').children[0], originalURL = attachment.children[0].children[0].src;
+  attachment.children[0].events.click();
+  const previewURL = w.el('workshop-preview-frame').src;
+  assert.equal(w.el('workshop-preview-dialog').open,true);
+  assert.equal(w.el('workshop-preview-title').textContent,'draft.png');
+  assert.notEqual(previewURL,originalURL,'Removing or sending a draft cannot revoke its open preview');
+  assert.equal(w.el('workshop-message').value,'尚未发送的草稿');
+  assert.equal(w.uploads.length,0);
+  assert.equal(w.calls.filter(call => ['image.read','turn.start','message.queue'].includes(call.method)).length,0);
+  attachment.children[1].events.click();
+  assert.equal(w.el('workshop-attachments').children.length,0);
+  assert.ok(w.revoked.includes(originalURL));
+  assert.equal(w.revoked.includes(previewURL),false);
+  w.el('workshop-preview-dialog').close(); w.el('workshop-preview-dialog').events.close();
+  assert.ok(w.revoked.includes(previewURL));
+  w.context.window.hakoWorkshop.reset();
+});
+
 test('pasting more than three images reports the existing attachment limit', async () => {
   const w = await workshop();
   const image = {kind:'file',type:'image/png',getAsFile:() => ({name:'image.png',size:1})};
@@ -954,10 +1217,59 @@ test('pasting more than three images reports the existing attachment limit', asy
 test('session settings persist in the browser and are restored on reopening', async () => {
   const storage = new Map(), first = await workshop(undefined, [], storage);
   first.el('workshop-permission').value = 'ask'; first.el('workshop-permission').events.change();
+  first.el('workshop-delivery').value = 'steer'; first.el('workshop-delivery').events.change();
   first.el('workshop-session-name').value = 'saved name'; first.el('workshop-session-name').events.input();
   const second = await workshop(undefined, [], storage);
   assert.equal(second.el('workshop-permission').value, 'ask');
+  assert.equal(second.el('workshop-delivery').value, 'steer');
   assert.equal(second.el('workshop-session-name').value, 'saved name');
+});
+
+test('plan mode is saved per conversation and new conversations start unchecked', async () => {
+  const storage=new Map(),w=await workshop(undefined,[],storage);
+  assert.equal(w.el('workshop-plan-mode').checked,false);
+  w.el('workshop-plan-mode').checked=true;w.el('workshop-plan-mode').events.change();
+  const reopened=await workshop(undefined,[],storage);
+  assert.equal(reopened.el('workshop-plan-mode').checked,true);
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  assert.equal(w.el('workshop-plan-mode').checked,false);
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  assert.equal(w.el('workshop-plan-mode').checked,true);
+});
+
+test('plan mode is captured at submission and an uncertain retry keeps it after the checkbox changes', async () => {
+  const w=await workshop();
+  w.el('workshop-plan-mode').checked=true;w.el('workshop-plan-mode').events.change();
+  w.failNextSend();await w.send('先讨论方案');
+  assert.equal(w.calls.find(call=>call.method==='turn.start').params.collaborationMode,'plan');
+  assert.equal(w.el('workshop-plan-mode').disabled,false,'The next message mode can be changed while a receipt is pending');
+  w.el('workshop-plan-mode').checked=false;w.el('workshop-plan-mode').events.change();
+  await w.retry();
+  const requests=w.calls.filter(call=>call.method==='turn.start');
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].params.collaborationMode,'plan');
+  assert.equal(requests[1].params.requestId,requests[0].params.requestId);
+  await w.send('开始实现');
+  assert.equal(w.calls.find(call=>call.method==='message.queue').params.collaborationMode,'default');
+});
+
+test('unchecked mode explicitly restores default and mode conflicts keep a plan message queued', async () => {
+  const storage=new Map([['hako.workshop.defaults.v1',JSON.stringify({delivery:'steer'})]]),w=await workshop(undefined,[],storage);
+  await w.send('普通任务');
+  assert.equal(w.calls.find(call=>call.method==='turn.start').params.collaborationMode,'default');
+  const api=w.context.api;
+  w.context.api=async (...args)=>{
+    const frame=args[2];
+    if(frame?.method==='message.queue'){w.calls.push(frame);return {kind:'result',result:{id:frame.params.requestId,revision:0,state:'queued'}};}
+    if(frame?.method==='message.steer')throw new Error('模式不同，消息仍在队列中',{cause:'codex_mode_conflict'});
+    return api(...args);
+  };
+  w.el('workshop-plan-mode').checked=true;w.el('workshop-plan-mode').events.change();
+  await w.send('下一轮先做计划');
+  assert.equal(w.calls.find(call=>call.method==='message.queue').params.collaborationMode,'plan');
+  assert.equal(w.el('workshop-retry').hidden,true);
+  assert.match(w.el('workshop-send-status').textContent,/消息已接收，未能自动追加/);
+  assert.equal(w.calls.filter(call=>call.method==='turn.start').length,1);
 });
 
 test('Enter sends while modifier and composition Enter preserve text entry', async () => {
@@ -996,6 +1308,36 @@ test('global auto steer queues first and uses the returned message revision', as
   assert.equal(w.el('workshop-send-status').textContent, '');
 });
 
+test('session delivery overrides the global default, can follow it again and stays isolated from new sessions', async () => {
+  const storage = new Map([['hako.workshop.defaults.v1',JSON.stringify({delivery:'steer'})]]);
+  const w = await workshop(undefined,[],storage), previous = w.context.api;
+  await w.send('开始');w.sources.at(-1).emit(w.page(10,[]));
+  w.context.api = async (...args) => {
+    const frame = args[2];
+    if (frame?.method === 'message.queue' || frame?.method === 'message.steer') {
+      w.calls.push({method:frame.method,params:frame.params});
+      return {kind:'result',result:frame.method === 'message.queue' ? {id:frame.params.requestId,revision:1,state:'queued'} : {state:'steered'}};
+    }
+    return previous(...args);
+  };
+  w.el('workshop-message').value = '保留草稿';w.el('workshop-message').events.input();
+  w.el('workshop-delivery').value = 'queue';w.el('workshop-delivery').events.change();
+  assert.equal(w.el('workshop-message').value,'保留草稿');
+  assert.equal(w.el('workshop-send').textContent,'排队发送 ↑');
+  await w.send('只排队');
+  assert.equal(w.calls.filter(call => call.method === 'message.steer').length,0);
+  w.el('workshop-delivery').value = '';w.el('workshop-delivery').events.change();
+  assert.equal(w.el('workshop-send').textContent,'追加发送 ↑');
+  await w.send('跟随全局追加');
+  assert.equal(w.calls.filter(call => call.method === 'message.steer').length,1);
+  w.el('workshop-delivery').value = 'queue';w.el('workshop-delivery').events.change();
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  assert.equal(w.el('workshop-delivery').value,'','Another session follows the global default');
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  assert.equal(w.el('workshop-delivery').value,'queue');
+  assert.equal(JSON.parse(storage.get('hako.workshop.defaults.v1')).delivery,'steer');
+});
+
 test('uncertain automatic steer retries the same steer without resending the queue message', async () => {
   const storage = new Map([['hako.workshop.defaults.v1', JSON.stringify({delivery:'steer'})]]), w = await workshop(undefined, [], storage);
   await w.send('开始'); w.sources.at(-1).emit(w.page(10, []));
@@ -1005,7 +1347,9 @@ test('uncertain automatic steer retries the same steer without resending the que
     if (args[2]?.method === 'message.steer') { w.calls.push({method:'message.steer',params:args[2].params}); if (++tries === 1) throw new Error('connection lost'); return {kind:'result',result:{state:'steered'}}; }
     return api(...args);
   };
-  await w.send('追加'); await w.retry();
+  await w.send('追加');
+  w.el('workshop-delivery').value = 'queue';w.el('workshop-delivery').events.change();
+  await w.retry();
   assert.equal(w.calls.filter(call => call.method === 'message.queue').length, 1);
   const attempts = w.calls.filter(call => call.method === 'message.steer'); assert.equal(attempts.length, 2);
   assert.equal(attempts[0].params.requestId, attempts[1].params.requestId);
@@ -1062,19 +1406,21 @@ test('file expansion survives streamed record updates without expanding neighbor
   assert.equal(records[1].children[0].open,false);
 });
 
-test('grouping file changes retains their visible prototype cards outside the folded log', async () => {
+test('HTML source changes and file links remain execution records without creating prototype cards', async () => {
   const artifact = {id:'a'.repeat(24),name:'preview',path:'C:/Code/hako/work/preview.html',threadId:'thread-1'};
   const w = await workshop([
     {id:'cmd',kind:'commandExecution',text:'生成原型'},
     {id:'file',kind:'fileChange',text:artifact.path},
-    {id:'check',kind:'commandExecution',text:'检查原型'}
+    {id:'check',kind:'commandExecution',role:'assistant',text:prototypeRef(artifact.path)},
+    {id:'code',kind:'item',role:'assistant',text:'修改了 [index.html](' + artifact.path + ')'}
   ],[artifact]);
   const groups = descendants(w.el('workshop-transcript'),'workshop-message workshop-command-group');
   assert.equal(groups.length,1);
   const records = descendants(groups[0],'workshop-tool-entry');
   assert.equal(records[1].children[0].open,false);
-  assert.equal(records[1].children[1].className,'workshop-artifact-cards');
-  assert.equal(descendants(groups[0],'workshop-artifact-card').length,1);
+  assert.equal(records[1].children.length,1);
+  assert.equal(descendants(w.el('workshop-transcript'),'workshop-artifact-card').length,0);
+  assert.match(text(w.el('workshop-transcript')),/index.html/);
 });
 
 test('sidechat uses the same mixed execution groups and preserves expansion on updates', async () => {
@@ -1219,6 +1565,55 @@ async function sideFixture(storage = new Map(), options = {}) {
   return {...w,sideCalls,sideEvents,records,failSide() {failure=true;},failSteer() {steerFailure=true;}};
 }
 
+test('collapsed sidechat badge counts active sessions across pages and clears when switching conversations', async () => {
+  const w = await workshop(), previous = w.context.api;
+  w.context.api = async (...args) => {
+    const frame = args[2];
+    if (frame?.method !== 'sidechat.list') return previous(...args);
+    const session = (id,state,parentThreadId='thread-1') => ({id,state,parentThreadId});
+    return {kind:'result',result:frame.params.cursor
+      ? {sessions:[session('second','waiting'),session('first','running'),session('done','completed')],nextCursor:null}
+      : {sessions:[session('first','running'),session('foreign','running','other-parent')],nextCursor:'page-2'}};
+  };
+  w.context.window.hakoWorkshop.setVisible(true);await tick();await tick();
+  assert.equal(w.el('workshop-sidechat-body').hidden,true);
+  assert.equal(w.el('workshop-sidechat-badge').textContent,'2');
+  assert.equal(w.el('workshop-sidechat-badge').hidden,false);
+  assert.equal(w.calls.filter(call => call.method === 'history.read').length,1,'Counting sidechats does not load their transcripts');
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  assert.equal(w.el('workshop-sidechat-badge').hidden,true);
+  assert.equal(w.el('workshop-plan-badge').hidden,true);
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();await tick();
+  assert.equal(w.el('workshop-sidechat-badge').textContent,'2');
+});
+
+test('sidechat badge follows live completion and a delayed list cannot restore stale activity', async () => {
+  const w = await sideFixture();await w.openSide();await w.sendSide('开始讨论');
+  assert.equal(w.el('workshop-sidechat-badge').textContent,'1');
+  const source = w.sources.find(source => source.url.includes('side-operation')), previous = w.context.api;
+  let finish;
+  w.context.api = async (...args) => args[2]?.method === 'sidechat.list' ? new Promise(resolve => { finish = resolve; }) : previous(...args);
+  w.context.window.hakoWorkshop.setVisible(true);await tick();
+  source.emit({...w.page(1,[],'completed'),operation:{id:'side-operation',threadId:'side-thread',state:'completed'}});
+  assert.equal(w.el('workshop-sidechat-badge').hidden,true);
+  finish({kind:'result',result:{sessions:[{id:'side-thread',parentThreadId:'thread-1',state:'running'}],nextCursor:null}});
+  await tick();await tick();
+  assert.equal(w.el('workshop-sidechat-badge').hidden,true);
+});
+
+test('sidechat renders a submitted message immediately and keeps it while the network is pending', async () => {
+  const w=await sideFixture();await w.openSide();
+  const api=w.context.api;let release;
+  w.context.api=async (...args)=>args[0]==='session'?new Promise(resolve=>{release=()=>resolve({csrfToken:'token'});}):api(...args);
+  w.el('workshop-sidechat-message').value='侧聊立即显示';
+  w.el('workshop-sidechat-message').events.keydown({key:'Enter',preventDefault(){}});
+  assert.equal(w.el('workshop-sidechat-message').value,'');
+  assert.match(text(w.el('workshop-sidechat-transcript')),/侧聊立即显示.*发送中/);
+  assert.equal(w.sideCalls.filter(frame=>frame.method==='turn.start').length,0);
+  release();await tick();await tick();
+  assert.equal(descendants(w.el('workshop-sidechat-transcript'),'workshop-message user').length,1);
+});
+
 test('sidechat opens beside the main conversation and creates an independent parent fork', async () => {
   const w = await sideFixture();
   w.el('workshop-message').value = '主会话草稿'; w.el('workshop-message').events.input();
@@ -1261,10 +1656,12 @@ test('uncertain sidechat forks persist across reload and retry the same request 
   const storage=new Map(), first=await sideFixture(storage); await first.openSide(); first.failSide(); await first.sendSide('不确定的侧聊');
   const accepted=first.sideCalls.find(f=>f.method==='turn.start').params;
   assert.equal(first.el('workshop-sidechat-retry').hidden,false);
-  assert.equal(first.el('workshop-sidechat-message').value,'不确定的侧聊');
+  assert.equal(first.el('workshop-sidechat-message').value,'');
+  assert.match(text(first.el('workshop-sidechat-transcript')),/不确定的侧聊.*重试/);
   const second=await sideFixture(storage); await second.openSide();
   assert.equal(second.sideCalls.filter(f=>f.method==='turn.start').length,0,'Opening never replays a write');
-  assert.equal(second.el('workshop-sidechat-message').value,'不确定的侧聊');
+  assert.equal(second.el('workshop-sidechat-message').value,'');
+  assert.match(text(second.el('workshop-sidechat-transcript')),/不确定的侧聊.*重试/);
   await second.el('workshop-sidechat-retry').events.click(); await tick(); await tick();
   const retried=second.sideCalls.find(f=>f.method==='turn.start').params;
   assert.deepEqual(JSON.parse(JSON.stringify(retried)),JSON.parse(JSON.stringify(accepted)));
@@ -1280,6 +1677,21 @@ test('automatic steer in a sidechat retries the steer without duplicating the qu
   const steers=w.sideCalls.filter(f=>f.method==='message.steer');
   assert.equal(steers.length,2); assert.equal(steers[0].params.requestId,steers[1].params.requestId);
   assert.equal(w.sideCalls.filter(f=>f.method==='message.queue').length,1);
+});
+
+test('sidechat delivery follows the parent session override and updates its send label immediately', async () => {
+  const w = await sideFixture();await w.openSide();await w.sendSide('讨论');
+  assert.equal(w.el('workshop-sidechat-send').textContent,'排队发送 ↑');
+  w.el('workshop-delivery').value = 'steer';w.el('workshop-delivery').events.change();
+  assert.equal(w.el('workshop-sidechat-send').textContent,'追加发送 ↑');
+  await w.sendSide('立即追加');
+  assert.equal(w.sideCalls.filter(call => call.method === 'message.steer').length,1);
+  w.el('workshop-delivery').value = '';w.el('workshop-delivery').events.change();
+  assert.equal(w.el('workshop-sidechat-send').textContent,'排队发送 ↑');
+  w.el('workshop-default-delivery').value = 'steer';
+  w.el('workshop-defaults-form').events.submit({preventDefault(){}});
+  assert.equal(w.el('workshop-delivery').value,'');
+  assert.equal(w.el('workshop-sidechat-send').textContent,'追加发送 ↑','Following the global default remains dynamic');
 });
 
 test('sidechat drafts restore locally and quoting appends to the main draft without sending', async () => {
@@ -1371,14 +1783,34 @@ test('sidechat clarification answers target only the child operation and preserv
   const approval={id:'child-question',kind:'question',detail:'选择讨论方向',questions:[{id:'direction',question:'哪一项？',options:['界面','接口']}]};
   const page=cursor=>({cursor,events:[],hasMore:false,operation:{id:'side-operation',threadId:'side-thread',state:'waiting'},approvals:[approval]});
   source.emit(page(1));
-  const form=w.el('workshop-sidechat-approvals').children[0],input=form.children.find(item=>item.tag==='label').children[0];
-  input.value='接口';source.emit(page(2));
-  assert.equal(w.el('workshop-sidechat-approvals').children[0],form);
-  await form.events.submit({preventDefault(){}}); await tick();
+  const input=w.el('workshop-sidechat-question-answer');
+  input.value='接口';input.events.input();source.emit(page(2));
+  assert.equal(input.value,'接口');
+  assert.equal(w.el('workshop-sidechat-question-panel').hidden,false);
+  await w.el('workshop-sidechat-question-send').events.click(); await tick();
   const reply=w.sideCalls.find(item=>item.method==='approval.reply');
   assert.equal(reply.params.operationId,'side-operation');
   assert.equal(reply.params.answers.direction,'接口');
   assert.equal(w.el('workshop-sidechat-approvals').children.length,0);
+});
+
+test('sidechat native questions are pinned and answered independently of both conversation drafts', async () => {
+  const w=await sideFixture();await w.openSide();await w.sendSide('讨论');
+  w.el('workshop-message').value='主会话草稿';w.el('workshop-message').events.input();
+  w.el('workshop-sidechat-message').value='侧聊草稿';w.el('workshop-sidechat-message').events.input();
+  const source=w.sources.find(item=>item.url.includes('side-operation'));
+  source.emit({cursor:10,events:[{id:'side-question',kind:'item',role:'assistant',text:'确认讨论方向',questions:[{title:'先看哪里？',options:['接口']}]}],hasMore:false,
+    operation:{id:'side-operation',threadId:'side-thread',state:'running'},approvals:[]});
+  assert.equal(w.el('workshop-sidechat-question-panel').hidden,false);
+  await w.el('workshop-sidechat-question-options').children[0].events.click();
+  await w.el('workshop-sidechat-question-send').events.click();await tick();await tick();
+  const reply=w.sideCalls.find(frame=>frame.method==='message.queue');
+  assert.equal(reply.params.operationId,'side-operation');
+  assert.equal(reply.params.questionId,'side-question');
+  assert.equal(reply.params.message,'接口');
+  assert.equal(w.el('workshop-sidechat-message').value,'侧聊草稿');
+  assert.equal(w.el('workshop-message').value,'主会话草稿');
+  assert.equal(w.el('workshop-sidechat-question-panel').hidden,true);
 });
 async function newCatalogFixture(withThread = true) {
   const w=await workshop(),original=w.context.api,created=[]; let indexed=[],held=null,hold=false;
@@ -1416,6 +1848,7 @@ test('an accepted new session immediately appears in active sessions while the s
   await w.el('workshop-refresh').events.click();await tick();
   rows=descendants(w.el('workshop-projects'),'workshop-session');
   assert.equal(rows.length,1);assert.match(text(rows[0]),/后台确认的新任务/);
+  assert.equal(w.el('workshop-title').textContent,'后台确认的新任务');
 });
 
 test('accepted sessions without a native thread can be reopened and multiple new sessions stay separate', async () => {
@@ -1440,7 +1873,7 @@ test('the catalog binds a pending new session even when the computer clock is be
   await w.el('workshop-refresh').events.click();await tick();
   const rows=descendants(w.el('workshop-projects'),'workshop-session');assert.equal(rows.length,1);
   await rows[0].events.click();
-  assert.equal(w.el('workshop-title').textContent,'等待原生会话');
+  assert.equal(w.el('workshop-title').textContent,'原生会话已确认');
   assert.ok(w.calls.some(call=>call.method==='history.read'&&call.params.threadId==='native-thread'));
 });
 
@@ -1458,6 +1891,103 @@ test('an unconfirmed send does not create an accepted active-session row', async
   await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
   w.el('workshop-tab-active').events.click();w.failNextSend();await w.send('结果未确认的新消息');
   assert.equal(descendants(w.el('workshop-projects'),'workshop-session').length,0);
-  assert.equal(w.el('workshop-message').value,'结果未确认的新消息');
+  assert.equal(w.el('workshop-message').value,'');
+  assert.match(text(w.el('workshop-transcript')),/结果未确认的新消息.*重试/);
   assert.equal(w.el('workshop-retry').hidden,false);
+});
+
+test('late title and prediction updates apply without advancing the transcript cursor or starting another turn', async () => {
+  const w=await workshop();await w.send('修复标题');
+  const source=w.sources.at(-1),page=w.page(10,[],'completed');
+  page.operation={...page.operation,turnId:'turn-1',title:'修复菜单',predictionPending:true};
+  source.emit(page);await tick();
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…');
+  page.operation={...page.operation,title:'完善会话标题与建议',predictionPending:false,prediction:{sourceTurnId:'turn-1',text:'运行测试'}};
+  source.emit(page);
+  assert.equal(w.el('workshop-title').textContent,'完善会话标题与建议');
+  assert.match(text(w.el('workshop-projects')),/完善会话标题与建议/);
+  assert.equal(w.el('workshop-message').placeholder,'运行测试  · Tab 接受');
+  assert.equal(w.el('workshop-message').value,'','The suggestion is not draft content before acceptance');
+  const calls=w.calls.length;
+  let prevented=false;w.el('workshop-message').focus();
+  w.el('workshop-message').events.keydown({key:'Tab',preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.equal(w.calls.length,calls,'Using a suggestion must not submit a turn');
+  assert.equal(w.el('workshop-message').value,'运行测试');
+  assert.equal(w.el('workshop-message').focused,true);
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…');
+  assert.equal(w.el('workshop-message').selectionStart,'运行测试'.length);
+  assert.equal(w.el('workshop-message').selectionEnd,'运行测试'.length);
+  source.emit({...page,cursor:9,operation:{...page.operation,title:'过期标题'}});
+  assert.equal(w.el('workshop-title').textContent,'完善会话标题与建议');
+  assert.equal(w.el('workshop-message').value,'运行测试');
+});
+
+test('predictions respect the completed turn, existing drafts, attachments and selected conversation', async () => {
+  const w=await workshop();await w.send('修改');
+  const source=w.sources.at(-1),page=w.page(10,[],'completed');
+  page.operation={...page.operation,turnId:'turn-2',prediction:{sourceTurnId:'turn-1',text:'旧建议'}};
+  source.emit(page);await tick();
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…','A prediction from a previous turn is discarded');
+  page.operation.prediction={sourceTurnId:'turn-2',text:'检查改动'};
+  w.el('workshop-message').value='正在写的草稿';w.el('workshop-message').events.input();source.emit(page);
+  let prevented=false;
+  w.el('workshop-message').events.keydown({key:'Tab',preventDefault(){prevented=true;}});
+  assert.equal(prevented,false,'Tab navigation remains native while a draft exists');
+  assert.equal(w.el('workshop-message').value,'正在写的草稿');
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…');
+  w.el('workshop-message').value='';w.el('workshop-message').events.input();
+  assert.equal(w.el('workshop-message').placeholder,'检查改动  · Tab 接受');
+  w.el('workshop-files').files=[{type:'image/png',size:10,name:'example.png'}];
+  w.el('workshop-files').events.change({target:w.el('workshop-files')});
+  await until(() => w.el('workshop-attachments').children.length === 1);
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…','An image draft also suppresses suggestions');
+  await w.el('workshop-attachments').children[0].children[1].events.click();
+  assert.equal(w.el('workshop-message').placeholder,'检查改动  · Tab 接受');
+  source.emit({...page,operation:{...page.operation,state:'running'}});
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…');
+  source.emit(page);
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  assert.equal(w.el('workshop-message').placeholder,'描述你的任务…','A new conversation must not inherit the previous suggestion');
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  assert.equal(w.el('workshop-message').placeholder,'检查改动  · Tab 接受');
+});
+
+test('only unmodified Tab accepts an inline suggestion outside IME composition and editable fields', async () => {
+  const w=await workshop();await w.send('修改');
+  const source=w.sources.at(-1),page=w.page(10,[],'completed');
+  page.operation={...page.operation,turnId:'turn-1',prediction:{sourceTurnId:'turn-1',text:'检查结果'}};
+  source.emit(page);await tick();
+  const input=w.el('workshop-message');
+  for(const flags of [{shiftKey:true},{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{keyCode:229}]) {
+    let prevented=false;
+    input.events.keydown({key:'Tab',...flags,preventDefault(){prevented=true;}});
+    assert.equal(prevented,false);assert.equal(input.value,'');
+  }
+  for(const field of ['readOnly','disabled']) {
+    input[field]=true;let prevented=false;
+    input.events.keydown({key:'Tab',preventDefault(){prevented=true;}});
+    assert.equal(prevented,false);assert.equal(input.value,'');input[field]=false;
+  }
+  source.emit({...page,operation:{...page.operation,prediction:null}});
+  let prevented=false;input.events.keydown({key:'Tab',preventDefault(){prevented=true;}});
+  assert.equal(prevented,false,'Without a suggestion Tab keeps its normal focus behavior');
+});
+
+test('catalog refresh synchronizes titles of cached conversations and keeps unrelated drafts', async () => {
+  const w=await workshop(),original=w.context.api;
+  w.context.api=async (...args)=>{
+    const reply=await original(...args);
+    if(args[2]?.method==='applications.list')reply.result.sessions[0].title='新生成的标题';
+    return reply;
+  };
+  w.el('workshop-message').value='保留草稿';w.el('workshop-message').events.input();
+  await w.el('workshop-refresh').events.click();await tick();
+  assert.equal(w.el('workshop-title').textContent,'新生成的标题');
+  assert.match(text(w.el('workshop-projects')),/新生成的标题/);
+  assert.equal(w.el('workshop-message').value,'保留草稿');
+  await descendants(w.el('workshop-projects'),'workshop-project-new')[0].events.click({preventDefault(){},stopPropagation(){}});
+  await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
+  assert.equal(w.el('workshop-title').textContent,'新生成的标题');
+  assert.equal(w.el('workshop-message').value,'保留草稿');
 });

@@ -50,6 +50,7 @@ struct InvestmentBookTests {
         try depositsUseRecordedBalancesAndCashMovements()
         try balanceSheetKeepsDatedBalancesAndUsesInvestmentValuation()
         try balanceSummaryUsesLatestConfirmedInvestment()
+        try balanceAccountsUseTheTotalsConfirmedSnapshot()
         try balanceHistoryFiltersAndReplaysEditedRecords()
         try investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth()
         try balanceTrendUsesEveryDailySnapshotBeforeFirstMonthClose()
@@ -1012,6 +1013,43 @@ struct InvestmentBookTests {
         var manualOnly = InvestmentClosingPriceFixtures.book()
         manualOnly.balanceSheet = sheet
         precondition(manualOnly.balanceSnapshot(on: today, today: today).assets == 300)
+    }
+
+    static func balanceAccountsUseTheTotalsConfirmedSnapshot() throws {
+        let close = date(10), today = date(11)
+        let securities = InvestmentAccount(name: "证券账户", currency: .cny, type: .securities)
+        let dollars = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [securities, dollars])
+        try book.post(.init(day: close, kind: .deposit, amount: 100), accountID: securities.id)
+        try book.post(.init(day: close, kind: .deposit, amount: 10), accountID: dollars.id)
+        book.usesServerSnapshots = true
+        book.fx[.usd] = [.init(day: close, price: 7, isDailyClose: true),
+                         .init(day: today, price: 8, isDailyClose: false)]
+        book.dailySnapshots = .init(through: today, values: [
+            close: .init(value: 370, gain: 0, valueUSD: 370 / 7),
+            today: .init(value: 999, gain: 0)
+        ], accountValues: [
+            securities.id: [close: .init(cash: 100, holdings: 200, gain: 0),
+                            today: .init(cash: 100, holdings: nil, gain: nil)],
+            dollars.id: [close: .init(cash: 5, holdings: 5, gain: 0),
+                         today: .init(cash: 50, holdings: 50, gain: 0)]
+        ])
+        precondition(book.investmentBalance(securities, on: today) == 300,
+                     "Read saved holdings even when current quotes are unavailable")
+        precondition(book.investmentBalance(dollars, on: today) == 70,
+                     "All rows and FX must use the total's date, not each account's latest date")
+        let rows = book.accounts.compactMap { book.investmentBalance($0, on: today) }
+        precondition(rows.reduce(0, +) == book.balanceSnapshot(on: today, today: today).investment)
+        precondition(book.investmentBalance(securities, on: InvestmentBook.addDays(-1, to: close)) == nil)
+
+        book.dailySnapshots?.accountValues?[securities.id]?[close] = .init(cash: 100, holdings: nil, gain: nil)
+        precondition(book.investmentBalance(securities, on: today) == nil,
+                     "Missing snapshot inputs must remain missing instead of using live ledger values")
+        book.fx.removeValue(forKey: .usd)
+        precondition(book.investmentBalance(dollars, on: today) == nil)
+        book.dailySnapshots?.values[close]?.valueUSD = nil
+        precondition(book.investmentBalance(dollars, on: today) == nil,
+                     "No confirmed total means there is no common composition date")
     }
 
     static func investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth() throws {

@@ -234,9 +234,13 @@ final class InvestmentStore: ObservableObject {
         }
     }
 
-    func update(scheduleSnapshots: Bool = true, _ change: (inout InvestmentBook) throws -> Void) async throws {
+    func update(scheduleSnapshots: Bool = true, note: String? = nil, _ change: (inout InvestmentBook) throws -> Void) async throws {
         try await InvestmentDiagnostics.run("保存投资账本变更") {
-            try await updateBook(scheduleSnapshots: scheduleSnapshots, change)
+            try await updateBook(scheduleSnapshots: scheduleSnapshots) { draft in
+                let previous = draft
+                try change(&draft)
+                if let note { try draft.annotateNewEvents(comparedTo: previous, note: note) }
+            }
         }
     }
 

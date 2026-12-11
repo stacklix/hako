@@ -25,8 +25,10 @@ struct ProxyConnectionActivity: Widget {
                     stop(context)
                 }
                 HStack(spacing: 5) {
-                    Text("已开启")
-                    Text(context.attributes.startedAt, style: .timer).monospacedDigit()
+                    Text("开始于")
+                    Text(context.attributes.startedAt, style: .time).monospacedDigit()
+                    Spacer(minLength: 8)
+                    Text("打开应用更新状态")
                 }.font(.caption).foregroundStyle(.secondary)
             }
             .padding(16)
@@ -51,8 +53,9 @@ struct ProxyConnectionActivity: Widget {
             } compactLeading: {
                 Image(systemName: "network")
             } compactTrailing: {
-                Image(systemName: context.isStale ? "questionmark.circle" : context.state.phase == .connected ? "checkmark.circle.fill" : "ellipsis.circle")
-                    .foregroundStyle(context.isStale ? Color.orange : context.state.phase == .connected ? Color.green : Color.secondary)
+                Image(systemName: stopNeedsRetry(context) ? "exclamationmark.circle" : context.state.phase == .stopping ? "ellipsis.circle" : "clock")
+                    .foregroundStyle(stopNeedsRetry(context) ? Color.orange : Color.secondary)
+                    .accessibilityLabel(context.state.title(stale: context.isStale))
             } minimal: {
                 Image(systemName: "network")
             }
@@ -61,7 +64,11 @@ struct ProxyConnectionActivity: Widget {
 
     private func status(_ context: ActivityViewContext<ProxyActivityAttributes>) -> some View {
         Text(context.state.title(stale: context.isStale)).font(.caption.weight(.medium))
-            .foregroundStyle(context.isStale ? Color.orange : context.state.phase == .connected ? Color.green : Color.secondary)
+            .foregroundStyle(stopNeedsRetry(context) ? Color.orange : Color.secondary)
+    }
+
+    private func stopNeedsRetry(_ context: ActivityViewContext<ProxyActivityAttributes>) -> Bool {
+        context.state.phase == .stopUnconfirmed || (context.state.phase == .stopping && context.isStale)
     }
 
     private func stop(_ context: ActivityViewContext<ProxyActivityAttributes>) -> some View {

@@ -34,7 +34,7 @@ func (s *Server) adminRoutes() {
 	for view := range investmentAdminTables {
 		pages["/consilium/investment/"+view] = "index.html"
 	}
-	for _, file := range []string{"terminal.js", "terminal-connection.js", "terminal.css", "terminal-xterm.js", "terminal-xterm.css", "terminal-fit.js", "terminal-vendor-LICENSE.txt"} {
+	for _, file := range []string{"terminal.js", "session-dock.js", "terminal-connection.js", "terminal.css", "terminal-xterm.js", "terminal-xterm.css", "terminal-fit.js", "terminal-vendor-LICENSE.txt"} {
 		pages["/consilium/"+file] = file
 	}
 	pages["/consilium/system/data"] = "index.html"
@@ -44,7 +44,11 @@ func (s *Server) adminRoutes() {
 	pages["/consilium/system-data.css"] = "system-data.css"
 	pages["/consilium/marked.js"] = "marked.js"
 	pages["/consilium/workshop-markdown.js"] = "workshop-markdown.js"
+	for _, file := range []string{"workshop-diagrams.js", "mermaid.js", "mermaid-LICENSE.txt"} {
+		pages["/consilium/"+file] = file
+	}
 	pages["/consilium/workshop-prototype.js"] = "workshop-prototype.js"
+	pages["/consilium/workshop-prototype-frame.html"] = "workshop-prototype-frame.html"
 	for _, file := range []string{"connection-backup.js", "connection-backup-worker.js", "connection-backup-argon.js", "connection-backup-LICENSE.txt"} {
 		pages["/consilium/"+file] = file
 	}
@@ -55,6 +59,12 @@ func (s *Server) adminRoutes() {
 				return
 			}
 			adminHeaders(w)
+			if file == "workshop-prototype-frame.html" {
+				// The preview can run inline interactions but never shares the app's origin,
+				// even when opened directly instead of inside its sandboxed iframe.
+				w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+				w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			}
 			if file == "connection-backup-worker.js" {
 				w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'")
 			}

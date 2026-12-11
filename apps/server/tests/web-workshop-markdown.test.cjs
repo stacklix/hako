@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const vm = require('node:vm');
 
-function renderer() {
+function renderer(diagrams = []) {
   const node = (tag, textContent, className) => ({tag, textContent, className, children:[], attributes:{},
     append(...items) { this.children.push(...items); }, setAttribute(key, value) { this.attributes[key] = value; }});
-  const context = vm.createContext({window:{}, node, document:{createElement:tag => node(tag)}});
+  const context = vm.createContext({window:{hakoWorkshopDiagrams:{render(source,complete){diagrams.push({source,complete});return node('figure',source,'workshop-diagram');}}}, node, document:{createElement:tag => node(tag)}});
   for (const script of ['marked.js', 'workshop-markdown.js']) {
     vm.runInContext(readFileSync(new URL('../internal/server/web/' + script, `file://${__filename}`), 'utf8'), context);
   }
@@ -67,6 +67,23 @@ test('reference links resolve without displaying their definitions as message te
   assert.equal(content.children.length, 1);
   assert.equal(text(content), '查看说明');
   assert.equal(all(content, 'a')[0].attributes.href, '/help');
+});
+
+test('Mermaid and flowchart fences render diagrams after completion while partial streams keep waiting', () => {
+  const diagrams=[],render=renderer(diagrams);
+  const complete=render('```mermaid\nflowchart TD\n A[开始] --> B[完成]\n```');
+  assert.equal(all(complete,'figure').length,1);
+  assert.equal(diagrams[0].complete,true);
+  render('```flowchart\nflowchart LR\n A --> B\n```');
+  assert.equal(diagrams[1].complete,true);
+  render('```mermaid\nflowchart TD\n A -->');
+  assert.equal(diagrams[2].complete,false);
+  render('~~~~mermaid\nsequenceDiagram\n A->>B: 消息\n~~~~');
+  assert.equal(diagrams[3].complete,true);
+  render('````mermaid\nflowchart TD\n A --> B\n```');
+  assert.equal(diagrams[4].complete,false,'The closing fence must match the opening length');
+  assert.equal(diagrams.length,5);
+  assert.equal(all(render('```js\nflowchart\n```'),'figure').length,0);
 });
 
 test('the parser and renderer are local assets loaded before workshop messages', () => {

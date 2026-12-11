@@ -1,0 +1,218 @@
+<div id="investment-flow-d7a491" class="viz-dotted-background">
+  <div class="if-app" lang="zh-CN">
+    <header class="if-nav"><span class="if-back">‹ <span>金融</span></span><span class="if-sample">示例账本</span><span class="if-nav-icons" aria-hidden="true"><i data-lucide="message-circle"></i><i data-lucide="sliders-horizontal"></i></span></header>
+    <div class="if-brand">投资记账</div>
+    <main class="if-main"></main>
+    <nav class="if-tabs" aria-label="投资记账导航">
+      <button data-tab="overview"><i data-lucide="chart-no-axes-combined" aria-hidden="true"></i><span>总览</span></button>
+      <button data-tab="accounts"><i data-lucide="wallet" aria-hidden="true"></i><span>账户</span></button>
+      <button data-tab="flow" aria-current="page"><i data-lucide="list-collapse" aria-hidden="true"></i><span>流水</span></button>
+      <button data-tab="balance"><i data-lucide="scale" aria-hidden="true"></i><span>资产负债</span></button>
+    </nav>
+    <div class="if-home" aria-hidden="true"><span></span></div>
+    <div class="if-overlay" hidden><section class="if-sheet" role="dialog" aria-modal="true" aria-labelledby="if-sheet-title"></section></div>
+    <div class="if-toast" role="status" hidden></div>
+  </div>
+</div>
+<style>
+#investment-flow-d7a491{padding:18px 0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light dark}
+#investment-flow-d7a491 *{box-sizing:border-box}
+#investment-flow-d7a491 [hidden]{display:none!important}
+#investment-flow-d7a491 .if-app{--if-bg:light-dark(#f3f3f7,#131315);--if-card:light-dark(#fff,#222225);--if-text:light-dark(#202024,#eeeef2);--if-muted:light-dark(#73737b,#a6a6b1);--if-line:light-dark(#e7e7ec,#35353a);--if-soft:light-dark(#f0f0f4,#303035);--if-green:light-dark(#28744b,#81cda0);--if-red:light-dark(#b44648,#f29c9e);position:relative;isolation:isolate;background:var(--if-bg);color:var(--if-text);width:100%;max-width:430px;margin:auto;min-height:830px;border-radius:26px;overflow:hidden;box-shadow:0 12px 55px light-dark(#1b1b2412,#0004);font-size:14px;line-height:1.45}
+#investment-flow-d7a491 button,#investment-flow-d7a491 input,#investment-flow-d7a491 select,#investment-flow-d7a491 textarea{font:inherit;color:inherit}
+#investment-flow-d7a491 button{border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#investment-flow-d7a491 button:focus-visible,#investment-flow-d7a491 input:focus-visible,#investment-flow-d7a491 select:focus-visible,#investment-flow-d7a491 textarea:focus-visible{outline:2px solid var(--if-muted);outline-offset:2px}
+#investment-flow-d7a491 .if-nav{display:flex;align-items:center;justify-content:space-between;padding:14px 20px 0;height:52px}
+#investment-flow-d7a491 .if-back{font-size:28px;display:flex;align-items:center;gap:4px}.if-back span{font-size:15px}
+#investment-flow-d7a491 .if-sample{font-size:11px;letter-spacing:1px;color:var(--if-muted)}
+#investment-flow-d7a491 .if-nav-icons{display:flex;gap:20px}#investment-flow-d7a491 svg{width:21px;height:21px;stroke-width:1.6}
+#investment-flow-d7a491 .if-brand{font-size:28px;letter-spacing:-.7px;font-weight:650;padding:18px 20px 16px}
+#investment-flow-d7a491 .if-app{height:850px;min-height:0;display:flex;flex-direction:column}
+#investment-flow-d7a491 .if-main{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;padding:0 20px 25px}
+#investment-flow-d7a491 .if-nav,#investment-flow-d7a491 .if-brand,#investment-flow-d7a491 .if-tabs,#investment-flow-d7a491 .if-home{flex-shrink:0}
+#investment-flow-d7a491 .if-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:17px;gap:10px}
+#investment-flow-d7a491 h1{font-size:21px;font-weight:600;margin:0;letter-spacing:-.4px}
+#investment-flow-d7a491 h2{font-size:16px;font-weight:600;margin:0}
+#investment-flow-d7a491 .if-sub{font-size:12px;color:var(--if-muted);margin-top:3px}
+#investment-flow-d7a491 .if-add{display:flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;background:var(--if-text);color:var(--if-card);border-radius:10px;font-weight:500;white-space:nowrap}
+#investment-flow-d7a491 .if-add svg{width:16px;height:16px}
+#investment-flow-d7a491 .if-search{background:var(--if-soft);border-radius:11px;display:flex;align-items:center;gap:8px;padding:10px 12px;color:var(--if-muted);cursor:text}
+#investment-flow-d7a491 .if-search svg{width:17px;height:17px;flex-shrink:0}
+#investment-flow-d7a491 .if-search input{border:0;background:none;width:100%;min-width:0;padding:0;font-size:14px;outline:none;color:var(--if-text)}
+#investment-flow-d7a491 .if-search:focus-within{outline:2px solid var(--if-muted);outline-offset:2px}
+#investment-flow-d7a491 .if-search input:focus-visible{outline:none}
+#investment-flow-d7a491 .if-filters{display:grid;grid-template-columns:1.2fr 1fr .95fr;gap:7px;margin:12px 0 17px}
+#investment-flow-d7a491 .if-filter{display:flex;align-items:center;justify-content:center;gap:4px;font-size:12px;border-radius:9px;min-height:37px;background:var(--if-card);white-space:nowrap;padding:0 4px}
+#investment-flow-d7a491 .if-filter svg{width:12px;height:12px;flex-shrink:0}
+#investment-flow-d7a491 .if-filter.active{background:var(--if-text);color:var(--if-card)}
+#investment-flow-d7a491 .if-meta{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--if-muted);margin:0 2px 12px;gap:4px}
+#investment-flow-d7a491 .if-reset{font-size:11px;text-decoration:underline;color:var(--if-muted);padding:2px}
+#investment-flow-d7a491 .if-date{display:flex;justify-content:space-between;align-items:center;margin:21px 3px 9px;font-size:12px;color:var(--if-muted)}
+#investment-flow-d7a491 .if-date:first-child{margin-top:0}
+#investment-flow-d7a491 .if-group{border-radius:14px;background:var(--if-card);padding:0 14px}
+#investment-flow-d7a491 .if-record{width:100%;padding:15px 0;display:flex;align-items:center;gap:11px;text-align:left;border-bottom:1px solid var(--if-line)}
+#investment-flow-d7a491 .if-record:last-child{border:0}
+#investment-flow-d7a491 .if-badge{height:32px;width:32px;flex-shrink:0;border-radius:10px;background:var(--if-soft);display:grid;place-items:center;font-size:12px;font-weight:500;color:var(--if-muted)}
+#investment-flow-d7a491 .if-badge.buy{color:var(--if-green);background:color-mix(in srgb,var(--if-green) 9%,var(--if-card))}
+#investment-flow-d7a491 .if-badge.sell{color:var(--if-red);background:color-mix(in srgb,var(--if-red) 9%,var(--if-card))}
+#investment-flow-d7a491 .if-record-body{flex:1;min-width:0}
+#investment-flow-d7a491 .if-record-title{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-size:14px;font-weight:550}
+#investment-flow-d7a491 .if-record-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#investment-flow-d7a491 .if-amount{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
+#investment-flow-d7a491 .if-record-sub{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:var(--if-muted);margin-top:5px}
+#investment-flow-d7a491 .if-record-sub span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+#investment-flow-d7a491 .if-record-sub span:last-child{flex-shrink:0}
+#investment-flow-d7a491 .if-record>svg{width:11px;height:11px;color:var(--if-muted);flex-shrink:0}
+#investment-flow-d7a491 .if-note{font-size:11px;color:var(--if-muted);text-align:center;padding:22px 5px 4px}
+#investment-flow-d7a491 .if-tabs{display:flex;padding:10px 10px 2px;border-top:1px solid var(--if-line);background:var(--if-card)}
+#investment-flow-d7a491 .if-tabs button{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;padding:3px 0 5px;min-height:49px;font-size:11px;color:var(--if-muted)}
+#investment-flow-d7a491 .if-tabs button[aria-current=page]{color:var(--if-text);font-weight:650}
+#investment-flow-d7a491 .if-tabs button[aria-current=page] svg{stroke-width:2.2}
+#investment-flow-d7a491 .if-home{height:24px;background:var(--if-card);display:flex;justify-content:center;align-items:center}
+#investment-flow-d7a491 .if-home span{width:114px;height:4px;background:var(--if-text);border-radius:5px;opacity:.8}
+#investment-flow-d7a491 .if-overlay{position:absolute;inset:0;z-index:5;background:light-dark(#0005,#0009);display:flex;align-items:flex-start;padding-top:105px}
+#investment-flow-d7a491 .if-sheet{width:100%;background:var(--if-bg);border-radius:22px 22px 0 0;height:100%;overflow-y:auto;scrollbar-width:none;padding:9px 20px 28px;box-shadow:0 -8px 25px #0001}
+#investment-flow-d7a491 .if-handle{width:34px;height:4px;background:var(--if-muted);border-radius:4px;margin:0 auto 13px;opacity:.4}
+#investment-flow-d7a491 .if-sheet-nav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;margin-bottom:20px}
+#investment-flow-d7a491 .if-sheet-nav h2{text-align:center}
+#investment-flow-d7a491 .if-icon-btn{display:grid;place-items:center;width:40px;min-height:40px;border-radius:50%;background:var(--if-soft)}
+#investment-flow-d7a491 .if-detail-hero{text-align:center;margin:4px 0 25px}
+#investment-flow-d7a491 .if-detail-hero strong{font-size:30px;display:block;font-weight:600;font-variant-numeric:tabular-nums;margin:7px 0}
+#investment-flow-d7a491 .if-detail-hero .if-badge{margin:auto auto 12px;width:42px;height:42px;border-radius:13px}
+#investment-flow-d7a491 .if-fields{border-radius:14px;background:var(--if-card);padding:0 15px;margin:12px 0 18px}
+#investment-flow-d7a491 .if-detail-row{display:flex;justify-content:space-between;gap:18px;padding:14px 0;border-bottom:1px solid var(--if-line);font-size:13px}
+#investment-flow-d7a491 .if-detail-row:last-child{border:0}
+#investment-flow-d7a491 .if-detail-row>span:first-child{color:var(--if-muted);flex-shrink:0}
+#investment-flow-d7a491 .if-detail-row>span:last-child{text-align:right;overflow-wrap:anywhere}
+#investment-flow-d7a491 .if-primary{background:var(--if-text);color:var(--if-card);border-radius:10px;min-height:44px;width:100%;font-weight:500;padding:10px 15px;display:block}
+#investment-flow-d7a491 .if-secondary{background:var(--if-soft);border-radius:10px;min-height:44px;width:100%;padding:10px 15px}
+#investment-flow-d7a491 .if-option{width:100%;padding:15px 0;border-bottom:1px solid var(--if-line);display:flex;justify-content:space-between;align-items:center;text-align:left;min-height:48px}
+#investment-flow-d7a491 .if-option:last-child{border:0}
+#investment-flow-d7a491 .if-option[aria-pressed=true]{font-weight:600}
+#investment-flow-d7a491 .if-form-field{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-bottom:1px solid var(--if-line);cursor:text}
+#investment-flow-d7a491 .if-form-field:last-child{border:0}
+#investment-flow-d7a491 .if-form-field>span{font-size:12px;color:var(--if-muted)}
+#investment-flow-d7a491 .if-form-field input,#investment-flow-d7a491 .if-form-field select,#investment-flow-d7a491 .if-form-field textarea{background:transparent;border:0;min-height:25px;width:100%;min-width:0;outline-offset:1px;padding:0;font-size:16px}
+#investment-flow-d7a491 .if-form-field select option{color:var(--if-text);background:var(--if-card)}
+#investment-flow-d7a491 .if-form-field textarea{min-height:46px;resize:vertical}
+#investment-flow-d7a491 .if-error{color:var(--if-red);font-size:12px;padding:0 0 12px}
+#investment-flow-d7a491 .if-empty{text-align:center;padding:65px 12px;background:var(--if-card);border-radius:14px}
+#investment-flow-d7a491 .if-empty svg{width:30px;height:30px;color:var(--if-muted);margin-bottom:14px}
+#investment-flow-d7a491 .if-empty h2{margin-bottom:8px}
+#investment-flow-d7a491 .if-empty p{color:var(--if-muted);font-size:12px;margin:0 0 18px}
+#investment-flow-d7a491 .if-toast{position:absolute;bottom:95px;left:20px;right:20px;background:var(--if-text);color:var(--if-card);padding:12px;border-radius:12px;text-align:center;z-index:8;font-size:13px}
+#investment-flow-d7a491 .if-overview-value{font-size:30px;letter-spacing:-1px;margin:12px 0 22px;font-variant-numeric:tabular-nums}
+#investment-flow-d7a491 .if-context{background:var(--if-card);border-radius:14px;padding:18px;margin:12px 0 18px}
+#investment-flow-d7a491 .if-mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+#investment-flow-d7a491 .if-mini-grid strong{display:block;font-size:16px;margin-top:4px;font-weight:500}
+@media(max-width:470px){#investment-flow-d7a491{padding:0}#investment-flow-d7a491 .if-app{border-radius:0;box-shadow:none}#investment-flow-d7a491 .if-main{padding-left:16px;padding-right:16px}#investment-flow-d7a491 .if-brand{padding-left:16px}}
+@media(prefers-reduced-motion:no-preference){#investment-flow-d7a491 button{transition:background .15s}#investment-flow-d7a491 button:active{opacity:.7}}
+</style>
+<script>
+(() => {
+  const root = document.getElementById('investment-flow-d7a491');
+  const main = root.querySelector('.if-main'), overlay = root.querySelector('.if-overlay'), sheet = root.querySelector('.if-sheet');
+  const accounts = ['招商证券','盈透证券','招商银行','富途证券'];
+  const currencies = {'招商证券':'CNY','盈透证券':'USD','招商银行':'CNY','富途证券':'HKD'};
+  const records = [
+    {id:1,date:'2026-12-11',account:'招商证券',type:'买入',asset:'沪深300 ETF',code:'510300',amount:-3865,quantity:'1,000 份',price:'3.860 CNY',fee:5,note:'每月定投'},
+    {id:2,date:'2026-12-11',account:'盈透证券',type:'分红',asset:'苹果',code:'AAPL',amount:24.8,quantity:'',fee:0,note:'税后实收分红'},
+    {id:3,date:'2026-12-10',account:'招商证券',counter:'招商银行',type:'转账',asset:'账户间划转',amount:-10000,fee:0,note:'闲置资金转回银行'},
+    {id:4,date:'2026-12-10',account:'招商证券',type:'卖出',asset:'贵州茅台',code:'600519',amount:151994.75,quantity:'100 股',price:'1,520.000 CNY',fee:5.25,note:''},
+    {id:5,date:'2026-12-08',account:'富途证券',type:'买入',asset:'腾讯控股',code:'00700',amount:-42920,quantity:'100 股',price:'429.000 HKD',fee:20,note:''},
+    {id:6,date:'2026-12-08',account:'招商银行',type:'利息',asset:'活期利息',amount:18.36,fee:0,note:'银行结息'},
+    {id:7,date:'2026-12-05',account:'招商证券',type:'入金',asset:'资金转入',amount:20000,fee:0,note:'追加投资本金'},
+    {id:8,date:'2026-12-05',account:'盈透证券',type:'费用',asset:'账户管理费',amount:-2,fee:0,note:''},
+    {id:9,date:'2026-12-03',account:'招商证券',type:'送股',asset:'示例股票',code:'示例',amount:0,quantity:'200 股',fee:0,note:'仅增加持仓数量，无现金变动'},
+    {id:10,date:'2026-12-02',account:'招商银行',type:'出金',asset:'资金提取',amount:-3000,fee:0,note:''},
+    {id:11,date:'2026-11-30',account:'盈透证券',type:'买入',asset:'标普500 ETF',code:'VOO',amount:-5560,quantity:'10 股',price:'555.900 USD',fee:1,note:''},
+    {id:12,date:'2026-11-28',account:'招商银行',type:'入金',asset:'资金转入',amount:15000,fee:0,note:''}
+  ];
+  const state = {tab:'flow',account:'全部账户',type:'全部类型',period:'本月',query:'',start:'2026-12-01',end:'2026-12-11'};
+  const appearance = {compact:false};
+  let currentID = null, lastFocus = null, saveEntry = null;
+  const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const icon = name => `<i data-lucide="${name}" aria-hidden="true"></i>`;
+  const icons = () => { if(globalThis.lucide) lucide.createIcons(); };
+  const currency = r => currencies[r.account];
+  const money = (n,c,signed=true) => (signed && n>0?'+':n<0?'−':'')+({CNY:'¥',USD:'US$',HKD:'HK$'}[c])+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const badgeClass = r => r.type==='买入'?'buy':r.type==='卖出'?'sell':'';
+  const badge = r => ({买入:'买',卖出:'卖',分红:'分',转账:'转',利息:'息',入金:'入',出金:'出',费用:'费',送股:'送',调整:'调'}[r.type]);
+  const amount = r => r.type==='送股'?`+${r.quantity}`:money(r.amount,currency(r));
+  function filtered(){return records.filter(r => (state.account==='全部账户'||r.account===state.account||r.counter===state.account) && (state.type==='全部类型'||r.type===state.type) && (state.period==='全部时间'||(state.period==='本月'?r.date>='2026-12-01':state.period==='近30天'?r.date>='2026-11-12':r.date>=state.start&&r.date<=state.end)) && (!state.query||[r.asset,r.code,r.account,r.counter,r.note,r.type].some(s=>(s||'').toLowerCase().includes(state.query.toLowerCase())))).sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);}
+  function row(r){const accountLabel=r.counter?`${r.account} → ${r.counter}`:r.account;return `<button class="if-record" data-record="${r.id}" aria-label="${esc(r.asset+'，'+r.type+'，'+amount(r))}"><span class="if-badge ${badgeClass(r)}">${badge(r)}</span><span class="if-record-body"><span class="if-record-title"><span class="if-record-name">${esc(r.asset)}</span><span class="if-amount">${esc(amount(r))}</span></span><span class="if-record-sub"><span>${esc(accountLabel)}</span><span>${esc(r.type==='买入'||r.type==='卖出'?r.type+' · '+r.quantity:r.type==='转账'?'账户间转账':r.type==='送股'?'数量变动':r.type)}</span></span></span>${icon('chevron-right')}</button>`;}
+  function renderList(){
+    const list=filtered();const node=main.querySelector('.if-list');if(!node)return;
+    let markup='',last='';
+    for(const r of list){if(r.date!==last){if(last)markup+='</div>';const count=list.filter(x=>x.date===r.date).length;const names={'2026-12-11':'今天','2026-12-10':'昨天'};markup+=`<div class="if-date"><span>${esc(r.date.replaceAll('-','.'))}${names[r.date]?' · '+names[r.date]:''}</span><span>${count} 笔</span></div><div class="if-group">`;last=r.date;}markup+=row(r);}
+    node.innerHTML=list.length?markup+'</div><div class="if-note">已显示全部流水</div>':`<div class="if-empty">${icon('search')}<h2>没有符合条件的流水</h2><p>试试其他账户、类型或时间范围</p><button class="if-secondary" data-reset>清除筛选</button></div>`;
+    main.querySelector('.if-count').textContent=`共 ${list.length} 笔`;
+    main.querySelector('[data-reset]').hidden=state.account==='全部账户'&&state.type==='全部类型'&&state.period==='本月'&&!state.query;
+    icons();
+  }
+  function render(){
+    root.querySelectorAll('[data-tab]').forEach(b=>{if(b.dataset.tab===state.tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+    if(state.tab==='flow'){
+      main.innerHTML=`<div class="if-head"><div><h1>流水</h1><div class="if-sub">每一笔投资，都有迹可循</div></div><button class="if-add" data-add>${icon('plus')}记一笔</button></div><label class="if-search">${icon('search')}<input type="search" placeholder="搜索标的、账户或备注" aria-label="搜索标的、账户或备注" value="${esc(state.query)}"></label><div class="if-filters">${[['account',state.account],['type',state.type],['period',state.period]].map(([key,value])=>`<button class="if-filter ${value!=='全部账户'&&value!=='全部类型'&&value!=='本月'?'active':''}" data-filter="${key}">${esc(value)}${icon('chevron-down')}</button>`).join('')}</div><div class="if-meta"><span class="if-count" aria-live="polite"></span><button class="if-reset" data-reset hidden>清除筛选</button><span>转账合并展示 · 保留原币种</span></div><div class="if-list"></div>`;
+      main.querySelector('input').addEventListener('input',e=>{state.query=e.target.value;renderList();saveState();});
+      renderList();
+    }else{
+      const heading={overview:'总览',accounts:'账户',balance:'资产负债'}[state.tab];
+      main.innerHTML=`<div class="if-head"><h1>${heading}</h1></div>`;
+      if(state.tab==='accounts')main.innerHTML+=`<div class="if-group">${accounts.map((a,i)=>`<button class="if-record" data-account-link="${a}"><span class="if-badge">${icon('wallet')}</span><span class="if-record-body"><span class="if-record-title">${a}</span><span class="if-record-sub">${currencies[a]} · ${records.filter(r=>r.account===a||r.counter===a).length} 笔流水</span></span>${icon('chevron-right')}</button>`).join('')}</div><div class="if-note">点击账户查看该账户的流水</div>`;
+      else main.innerHTML+=`<div class="if-context"><div class="if-sub">${state.tab==='overview'?'总资产 · 折合人民币':'净资产 · 折合人民币'}</div><div class="if-overview-value">¥ 826,580.42</div><div class="if-mini-grid"><div class="if-sub">${state.tab==='overview'?'历史总盈亏':'总资产'}<strong>${state.tab==='overview'?'+¥ 62,418.20':'¥ 826,580.42'}</strong></div><div class="if-sub">${state.tab==='overview'?'昨日盈亏':'总负债'}<strong>${state.tab==='overview'?'+¥ 1,268.34':'¥ 0.00'}</strong></div></div></div><h2>最近流水</h2><div class="if-group" style="margin-top:12px">${[...records].sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id).slice(0,3).map(row).join('')}</div><button class="if-secondary" data-view-flow style="margin-top:16px">查看全部流水</button>`;
+    }icons();
+  }
+  function open(title,content,save=false){lastFocus=document.activeElement;sheet.innerHTML=`<div class="if-handle"></div><header class="if-sheet-nav"><button class="if-icon-btn" data-close aria-label="关闭">${icon('x')}</button><h2 id="if-sheet-title">${title}</h2>${save?`<button class="if-icon-btn" data-submit aria-label="保存">${icon('check')}</button>`:'<span></span>'}</header>${content}`;overlay.hidden=false;icons();sheet.querySelector('button').focus();}
+  function close(){overlay.hidden=true;sheet.innerHTML='';if(lastFocus&&lastFocus.isConnected)lastFocus.focus();}
+  const detailRow=(label,value)=>`<div class="if-detail-row"><span>${esc(label)}</span><span>${esc(value)}</span></div>`;
+  function detail(id){
+    const r=records.find(r=>r.id===id);currentID=id;
+    open('流水详情',`<div class="if-detail-hero"><span class="if-badge ${badgeClass(r)}">${badge(r)}</span><div>${esc(r.asset)} · ${r.type}</div><strong>${esc(amount(r))}</strong><div class="if-sub">${r.type==='送股'?'持仓数量变动':r.type==='转账'?'转出账户现金变动':'账户现金变动'}</div></div><div class="if-fields">${detailRow('交易日期',r.date)}${detailRow(r.counter?'转出账户':'所属账户',r.account)}${r.counter?detailRow('转入账户',r.counter)+detailRow('转入金额',money(-r.amount,currencies[r.counter])):''}${detailRow('流水类型',r.type)}${r.code?detailRow('标的代码',r.code):''}${r.quantity?detailRow('数量',r.quantity):''}${r.price?detailRow('成交价',r.price):''}${r.fee?detailRow('费用（已计入现金变动）',money(r.fee,currency(r),false)):''}${detailRow('备注',r.note||'—')}</div><button class="if-primary" data-edit>编辑流水</button>`);
+  }
+  function filter(key){
+    const options=key==='account'?['全部账户',...accounts]:key==='type'?['全部类型','买入','卖出','分红','转账','入金','出金','费用','利息','送股']:['本月','近30天','全部时间','自定义'];
+    open({account:'选择账户',type:'流水类型',period:'时间范围'}[key],`<div class="if-fields">${options.map(o=>`<button class="if-option" data-choice="${o}" data-key="${key}" aria-pressed="${state[key]===o}">${o}${state[key]===o?icon('check'):''}</button>`).join('')}</div>`);
+  }
+  function customDates(){open('自定义时间',`<div class="if-fields"><label class="if-form-field"><span>开始日期</span><input id="if-start" type="date" value="${state.start}" max="2026-12-11"></label><label class="if-form-field"><span>结束日期</span><input id="if-end" type="date" value="${state.end}" max="2026-12-11"></label></div><div class="if-error" role="alert"></div><button class="if-primary" data-dates>应用</button>`);}
+  function editor(id){
+    const r=id?records.find(r=>r.id===id):null;currentID=id||null;
+    const select=(name,label,values,value)=>`<label class="if-form-field"><span>${label}</span><select name="${name}">${values.map(v=>`<option ${v===value?'selected':''}>${v}</option>`).join('')}</select></label>`;
+    const field=(name,label,value,type='text',extra='')=>`<label class="if-form-field"><span>${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+    open(r?'编辑流水':'记一笔',`<form id="if-entry"><div class="if-fields">${select('account','所属账户',accounts,r?.account||accounts[0])}${select('type','流水类型',['买入','卖出','分红','转账','入金','出金','费用','利息','送股'],r?.type||'买入')}${field('date','交易日期',r?.date||'2026-12-11','date','max="2026-12-11" required')}<label class="if-form-field" data-target-row ${r?.type==='转账'?'':'hidden'}><span>转入账户</span><select name="counter">${accounts.map(a=>`<option ${a===(r?.counter||accounts[2])?'selected':''}>${a}</option>`).join('')}</select></label>${field('asset','标的 / 摘要',r?.asset||'','text','placeholder="例如：沪深300 ETF" required')}${field('quantity','数量（送股时必填）',r?.quantity||'','text','placeholder="例如：1,000 份"')}${field('amount','现金变动金额（'+(r?currency(r):'CNY')+'）',r?Math.abs(r.amount):'','number','min="0" step="0.01" placeholder="0.00" required')}<label class="if-form-field"><span>备注</span><textarea name="note" placeholder="选填">${esc(r?.note||'')}</textarea></label></div><div class="if-sub" style="margin-bottom:14px">金额填写实际现金变动，包含相关费用。送股只记录数量。</div><div class="if-error" role="alert"></div><button class="if-primary" type="button" data-save-entry>${r?'保存修改':'保存流水'}</button><div class="if-note">原型操作仅保存在当前预览中</div></form>`,true);
+    const form=sheet.querySelector('form');
+    const updateFields=()=>{const type=form.elements.type.value;form.querySelector('[data-target-row]').hidden=type!=='转账';const amt=form.elements.amount;amt.parentElement.querySelector('span').textContent='现金变动金额（'+currencies[form.elements.account.value]+'）';amt.disabled=type==='送股';amt.required=type!=='送股';form.elements.quantity.required=type==='送股';};
+    form.elements.type.addEventListener('change',updateFields);form.elements.account.addEventListener('change',updateFields);updateFields();
+    saveEntry=()=>{if(!form.reportValidity())return;const values=Object.fromEntries(new FormData(form));const error=form.querySelector('.if-error');if(values.type==='转账'&&values.account===values.counter){error.textContent='转出与转入账户不能相同';return;}if(values.type==='转账'&&currencies[values.account]!==currencies[values.counter]){error.textContent='此原型请先选择同币种账户转账';return;}if(values.type!=='送股'&&!(Number(values.amount)>0)){error.textContent='请填写大于 0 的金额';return;}if(!values.asset.trim()){error.textContent='请填写标的或摘要';return;}
+      const negative=['买入','转账','出金','费用'].includes(values.type);const replacement={...(r||{}),id:r?.id||Date.now(),date:values.date,account:values.account,type:values.type,asset:values.asset.trim(),quantity:values.quantity.trim(),amount:values.type==='送股'?0:Number(values.amount)*(negative?-1:1),counter:values.type==='转账'?values.counter:undefined,note:values.note.trim(),fee:r?.fee||0};
+      if(r)records.splice(records.findIndex(x=>x.id===r.id),1,replacement);else records.push(replacement);
+      Object.assign(state,{tab:'flow',query:'',account:'全部账户',type:'全部类型',period:'全部时间'});close();render();toast(r?'流水已更新（示例）':'流水已添加（示例）');saveState();
+    };
+    form.addEventListener('submit',e=>{e.preventDefault();saveEntry();});
+    form.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName!=='TEXTAREA'){e.preventDefault();saveEntry();}});
+  }
+  function toast(message){const t=root.querySelector('.if-toast');t.textContent=message;t.hidden=false;setTimeout(()=>t.hidden=true,2500);}
+  function reset(){Object.assign(state,{account:'全部账户',type:'全部类型',period:'本月',query:''});render();saveState();}
+  function saveState(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{tab:state.tab,account:state.account,type:state.type,period:state.period},privateContent:{query:state.query,start:state.start,end:state.end}}).catch(()=>{});}
+  function restore(saved){if(saved?.modelContent)Object.assign(state,saved.modelContent);if(saved?.privateContent)Object.assign(state,saved.privateContent);render();}
+  root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.tab){state.tab=b.dataset.tab;render();saveState();}
+    else if(b.hasAttribute('data-record'))detail(Number(b.dataset.record));
+    else if(b.hasAttribute('data-filter'))filter(b.dataset.filter);
+    else if(b.hasAttribute('data-close'))close();
+    else if(b.hasAttribute('data-choice')){if(b.dataset.choice==='自定义'){customDates();return;}state[b.dataset.key]=b.dataset.choice;close();render();saveState();}
+    else if(b.hasAttribute('data-dates')){const start=sheet.querySelector('#if-start').value,end=sheet.querySelector('#if-end').value;if(!start||!end||start>end){sheet.querySelector('.if-error').textContent='请选择有效的起止日期';return;}Object.assign(state,{start,end,period:'自定义'});close();render();saveState();}
+    else if(b.hasAttribute('data-add'))editor();
+    else if(b.hasAttribute('data-edit'))editor(currentID);
+    else if(b.hasAttribute('data-submit')||b.hasAttribute('data-save-entry'))saveEntry?.();
+    else if(b.hasAttribute('data-reset'))reset();
+    else if(b.hasAttribute('data-account-link')){Object.assign(state,{tab:'flow',account:b.dataset.accountLink,period:'全部时间',type:'全部类型',query:''});render();saveState();}
+    else if(b.hasAttribute('data-view-flow')){state.tab='flow';render();saveState();}
+  });
+  overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
+  root.addEventListener('keydown',e=>{if(overlay.hidden)return;if(e.key==='Escape'){close();return;}if(e.key==='Tab'){const focusable=[...sheet.querySelectorAll('button,input,select,textarea')].filter(n=>!n.disabled&&n.getClientRects().length);const first=focusable[0],last=focusable.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+  restore(window.openai?.widgetState);
+  window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState);});
+  if(globalThis.Tweak){const tweak=new Tweak({container:root.querySelector('.if-app'),onChange:()=>{root.querySelector('.if-app').style.height=appearance.compact?'760px':'850px';}});tweak.addToggle(appearance,'compact',{label:'紧凑页面'});}
+})();
+</script>

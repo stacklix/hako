@@ -32,7 +32,7 @@
 - 服务端、iOS、Android Nami 和 Windows Agent 每次发布、部署或安装有内容变化的新版时，都必须递增该组件发布版本的第三段（补丁版本），例如 `1.4.5 → 1.4.6`。界面、资源、内部实现、问题修复、测试或构建流程改动产生新的交付产物时同样适用，不再以是否改变接口作为递增版本的前提。不得仅靠构建号或 `+提交哈希` 区分同一发布版本下的不同交付产物。
 - 各端各自递增实际发生变更并交付的组件版本，不要求无关组件同步升级。递增前核对源码、已安装或部署、已发布及待交付候选的版本，确保新版高于同一兼容版本线已有的最高版本。未经交付的普通编辑和内部验证构建不必逐次递增；同一已验证产物的上传、部署或安装重试复用原版本。
 - 打破兼容性的接口变更递增第二段并将第三段归零，同时调整受影响的对端版本要求。单纯递增发布版本不代表兼容性发生变化，不因此提高最低对端版本或改变兼容版本线；构建号仍按构建流程另外生成。
-- 版本入口分别为服务端 `apps/server/internal/server/version.go` 的 `releaseVersion`、iOS `apps/ios/Hako.xcodeproj/project.pbxproj` 的 `MARKETING_VERSION`（Debug 和 Release 同步），以及 Agent `apps/windows/src/Hako/Hako.csproj` 的 `Version`。
+- 版本入口分别为服务端 `apps/server/internal/server/version.go` 的 `releaseVersion`、iOS `apps/ios/Hako.xcodeproj/project.pbxproj` 的 `MARKETING_VERSION`（Debug 和 Release 同步），以及 Agent `apps/windows/src/Kage/Kage.csproj` 的 `Version`。
 - 客户端兼容要求由服务端统一声明，按完整三段版本逐段数值比较。当前版本大于或等于对应最低版本即兼容，允许更高次版本和主版本。例如最低 `0.1.2` 时，`0.1.10`、`0.2.0` 和 `1.0.0` 均兼容；`0.1.1` 低于要求。客户端不硬编码服务端兼容版本线。
 - 服务端通过无需登录的 `GET /api/v1/version` 返回 `serverVersion`、`minimumIosVersion`、`minimumAgentVersion`（Windows Kage）和 `minimumAndroidVersion`（Nami）。后端接口变更时维护 `apps/server/internal/server/version.go` 中的服务端版本和各客户端要求，Android 与 Windows 不共用版本下限。
 - iOS 在启动及回到前台时检查，Agent 在连接时检查。客户端仅将自身版本与服务端声明的对应下限比较；低于要求、元数据无效或版本接口不可用时给出提示，不中断后续连接、认证和业务逻辑。不轮询等待版本兼容再连接；真实协议、网络及认证错误仍按实际结果处理。

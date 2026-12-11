@@ -11,6 +11,7 @@ struct InvestmentEventEditor: View {
     @State private var date: Date
     @State private var values: [Field: String]
     @State private var decreases: Bool
+    @State private var note: String
     @State private var confirmsDeletion = false
     @State private var error: String?
     @State private var saving = false
@@ -53,13 +54,16 @@ struct InvestmentEventEditor: View {
         _values = State(initialValue: populated)
         _date = State(initialValue: originalDate)
         _decreases = State(initialValue: originalDecreases)
+        _note = State(initialValue: event.note ?? "")
     }
 
     private var account: InvestmentAccount? { store.book.account(accountID) }
     private var asset: InvestmentAsset? { store.book.asset(event.assetID) }
     private var editsSpotBalance: Bool { editorDraft == nil && asset?.kind == .crypto && [.stakingReward, .spotAdjustment].contains(event.kind) }
     private var recordTitle: String { editsSpotBalance ? "余额调整" : (editorDraft?.proposal.book ?? store.book).eventTitle(event, accountID: accountID) }
-    private var hasChanges: Bool { date != originalDate || values != originalValues || decreases != originalDecreases }
+    private var hasChanges: Bool {
+        date != originalDate || values != originalValues || decreases != originalDecreases || note != (event.note ?? "")
+    }
 
     @ViewBuilder var body: some View {
         if event.kind == .costAdjustment, editorDraft == nil, let account, let asset {
@@ -82,6 +86,9 @@ struct InvestmentEventEditor: View {
                     fields
                 } header: {
                     Text(account?.name ?? "流水")
+                }
+                if editorDraft == nil {
+                    Section { HakoFormTextInput(title: "备注", placeholder: "选填", text: $note, lineLimit: 2...6) }
                 }
                 if editorDraft == nil { Section {
                     HakoDeleteButton(title: "删除交易记录") { confirmsDeletion = true }
@@ -270,6 +277,8 @@ struct InvestmentEventEditor: View {
                     otherAmount = try number(.counterpart, "对方金额") * (entry.kind == .transferOut ? -1 : 1)
                 }
             }
+            let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            edited.note = trimmedNote.isEmpty ? nil : trimmedNote
             if let editorDraft {
                 var inputs = InvestmentEditorDraft.eventValues(edited)
                 inputs["counterpart_amount"] = otherAmount.map { InvestmentEditorDraft.text(abs($0)) } ?? ""

@@ -14,7 +14,7 @@ if (-not $staging.StartsWith($buildRoot + [System.IO.Path]::DirectorySeparatorCh
 }
 
 try {
-    $publishArguments = @('publish', (Join-Path $appRoot 'src/Hako/Hako.csproj'), '-c', 'Release', '-p:PublishProfile=Standalone', '-o', $staging)
+    $publishArguments = @('publish', (Join-Path $appRoot 'src/Kage/Kage.csproj'), '-c', 'Release', '-p:PublishProfile=Standalone', '-o', $staging)
     if ($NoRestore) { $publishArguments += '--no-restore' }
     & dotnet @publishArguments
     if ($LASTEXITCODE -ne 0) { throw "Publish failed: $LASTEXITCODE" }

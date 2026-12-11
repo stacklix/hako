@@ -2,23 +2,39 @@ import Foundation
 import NetworkExtension
 import Darwin
 import HakoProxyCore
+import OSLog
 
 // A bounded datagram socket pair adapts Apple's public packetFlow API to hev's
 // Darwin tunnel framing. No utun descriptor discovery or private KVC is used.
 final class ProxyPacketBridge {
+    private static let lease = ProxyCoreLease()
+    private static let log = Logger(subsystem: ProxySharedStore.providerID, category: "ProxyCoreLifecycle")
+    private let leaseID = UUID()
     private let flow: NEPacketTunnelFlow
     private let configuration: Data
     private let callbackQueue: DispatchQueue
     private let io = DispatchQueue(label: "me.stackli.hako.proxy.packets")
+    private let quitQueue = DispatchQueue(label: "me.stackli.hako.proxy.core-stop")
     private let lock = NSLock()
     private var counts = ProxyByteCount()
     private var accepting = true
     private var exited = false
     private var stopping = false
     private var ready = false
+    private var started = false
+    private var quitPending = false
+    private var exitCode: Int32?
+    private var startReply: ((Error?) -> Void)?
     private var reader: DispatchSourceRead?
     private var stopTimer: DispatchSourceTimer?
-    private var stopReply: (() -> Void)?
+    private lazy var stopState = ProxyCoreStop(schedule: { [weak self] work in
+        self?.callbackQueue.asyncAfter(deadline: .now() + ProxyCoreStop.timeout, execute: work)
+    }, onTimeout: { [weak self] in
+        guard let self else { return }
+        Self.log.error("Proxy core stop timed out; retaining worker lease")
+        self.stopTimer?.cancel(); self.stopTimer = nil
+        self.reader?.cancel(); self.reader = nil
+    })
     private var failure: ((Error) -> Void)?
     private var descriptors: [Int32] = [-1, -1]
     var bytes: ProxyByteCount { lock.lock(); defer { lock.unlock() }; return counts }
@@ -35,7 +51,16 @@ final class ProxyPacketBridge {
         }
     }
     func start(completion: @escaping (Error?) -> Void, onFailure: @escaping (Error) -> Void) {
+        guard !started else { completion(ProxyFailure("转发内核不能重复启动。")); return }
+        started = true
+        guard Self.lease.acquire(leaseID) else {
+            exited = true; pause(); close(descriptors[0]); close(descriptors[1])
+            stopState.workerExited()
+            completion(ProxyFailure("旧代理内核尚未退出，无法启动新的转发内核。"))
+            return
+        }
         failure = onFailure
+        startReply = completion
         let peer = descriptors[0], core = descriptors[1]
         let reader = DispatchSource.makeReadSource(fileDescriptor: peer, queue: io)
         reader.setEventHandler { [weak self] in self?.drain() }
@@ -47,20 +72,32 @@ final class ProxyPacketBridge {
             }
             close(core)
             self.callbackQueue.async {
-                self.exited = true
+                self.exited = true; self.exitCode = code
                 self.lock.lock(); self.accepting = false; self.lock.unlock()
                 self.reader?.cancel(); self.reader = nil
                 self.stopTimer?.cancel(); self.stopTimer = nil
-                if self.stopping { let reply = self.stopReply; self.stopReply = nil; reply?() }
-                else {
-                    let error = ProxyFailure("代理转发内核已停止（\(code)）。")
-                    if self.ready { self.failure?(error) } else { completion(error) }
-                }
+                Self.log.info("Proxy core worker exited; code=\(code)")
+                self.completeExit()
             }
         }
         callbackQueue.asyncAfter(deadline: .now() + 0.15) {
             guard !self.exited, !self.stopping else { return }
-            self.ready = true; completion(nil)
+            self.ready = true
+            let reply = self.startReply; self.startReply = nil; reply?(nil)
+        }
+    }
+
+    private func completeExit() {
+        // A slow quit() must not block the provider queue or hit a successor.
+        // Release HEV only after both run() and the last quit() have returned.
+        guard !quitPending, let code = exitCode else { return }
+        exitCode = nil
+        Self.lease.release(leaseID)
+        stopState.workerExited()
+        let reply = startReply; startReply = nil
+        if !stopping {
+            let error = ProxyFailure("代理转发内核已停止（\(code)）。")
+            if ready { failure?(error) } else { reply?(error) }
         }
     }
     // Called on the provider queue. EAGAIN drops a packet instead of allocating
@@ -88,17 +125,30 @@ final class ProxyPacketBridge {
             lock.unlock()
         }
     }
-    func stop(completion: @escaping () -> Void) {
-        guard !stopping else { return }
+    func stop(completion: @escaping (Result<Void, Error>) -> Void) {
         lock.lock(); stopping = true; accepting = false; lock.unlock()
-        if exited { completion(); return }
-        stopReply = completion
+        stopState.stop(completion: completion)
+        guard stopState.shouldRequestStop, stopTimer == nil else { return }
         // Quit may race initialisation; repeat until the worker really exits.
         // A successor is never started while hev's process-global state is live.
         let timer = DispatchSource.makeTimerSource(queue: callbackQueue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(50))
-        timer.setEventHandler { hako_proxy_core_stop() }
+        timer.setEventHandler { [weak self] in
+            guard let self, self.stopState.shouldRequestStop, !self.exited, !self.quitPending else { return }
+            self.quitPending = true
+            self.quitQueue.async {
+                hako_proxy_core_stop()
+                self.callbackQueue.async {
+                    self.quitPending = false
+                    self.completeExit()
+                }
+            }
+        }
         stopTimer = timer; timer.resume()
     }
     func pause() { lock.lock(); accepting = false; lock.unlock() }
+
+    deinit {
+        if !started { for fd in descriptors where fd >= 0 { close(fd) } }
+    }
 }

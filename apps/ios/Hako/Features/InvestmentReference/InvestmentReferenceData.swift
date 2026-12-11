@@ -40,10 +40,10 @@ indirect enum ReferenceValue: Codable, Equatable, Sendable {
 typealias ReferenceRow = [String: ReferenceValue]
 
 enum ReferenceVendor: String, Codable, Sendable {
-    case tushare, twelve, chinaBond
-    var credentialKey: String? { switch self { case .tushare: "tushare.token"; case .twelve: "twelve-data.api-key"; case .chinaBond: nil } }
+    case tushare, twelve, chinaBond, usBondCalendar, continuousCalendar
+    var credentialKey: String? { switch self { case .tushare: "tushare.token"; case .twelve: "twelve-data.api-key"; case .chinaBond, .usBondCalendar, .continuousCalendar: nil } }
 }
-enum ReferenceResponseKind: String, Sendable { case table, quote, series, exchangeRate, search, chinaYield }
+enum ReferenceResponseKind: String, Sendable { case table, series, search, chinaYield }
 enum ReferenceStatusPolicy: String, Codable, Sendable { case latest, latestDate, collection }
 struct ReferenceRequest: Sendable {
     let id: String
@@ -57,7 +57,252 @@ struct ReferenceRequest: Sendable {
     var lifetime: TimeInterval = 1800
     var incremental: ReferenceHistoryCache?
     var statusPolicy: ReferenceStatusPolicy = .latest
-    var source: String { switch vendor { case .tushare: "Tushare Pro"; case .twelve: "Twelve Data"; case .chinaBond: "财政部中国国债收益率曲线" } }
+    var macroIndicator: ReferenceMacroIndicator? {
+        guard vendor == .tushare else { return nil }
+        switch endpoint {
+        case "shibor_lpr": return .lpr
+        case "cn_cpi": return .cpi
+        case "cn_m": return .moneySupply
+        case "sf_month": return .socialFinancing
+        case "eco_cal" where id == "newLoans" || incremental?.publishedLoans == true: return .newLoans
+        default: return nil
+        }
+    }
+    // Keep one disposable macro status across the daily refresh boundary;
+    // historical observations remain in the separate permanent archive.
+    var statusRetention: TimeInterval { macroIndicator == nil ? lifetime : 2 * 86400 }
+    var source: String { switch vendor { case .tushare: "Tushare Pro"; case .twelve: "Twelve Data"; case .chinaBond: "财政部中国国债收益率曲线"; case .usBondCalendar: "SIFMA 美国债市日历"; case .continuousCalendar: "Twelve Data 连续日线日历" } }
+    var dailyMarket: ReferenceTradingMarket? {
+        if vendor == .tushare {
+            if ["daily", "fund_daily", "daily_basic", "index_daily", "index_dailybasic", "daily_info", "margin", "sw_daily"].contains(endpoint) { return .china }
+            if endpoint == "hk_daily" { return .hongKong }
+            if ["index_global", "vix_index"].contains(endpoint) { return .usa }
+            if endpoint == "sge_daily" { return .shanghaiGold }
+            if endpoint == "us_tycr" { return .usTreasury }
+        }
+        if vendor == .chinaBond { return .chinaBond }
+        if vendor == .twelve, kind == .series, params["timezone"] == "America/New_York" || incremental?.closedDayZone == "America/New_York" { return .usa }
+        if vendor == .twelve, kind == .series {
+            if params["symbol"] == "XAU/USD" { return .spotGold }
+            if params["symbol"] == "USD/CNY" { return .foreignExchange }
+        }
+        return nil
+    }
+    func dailyStatus(cached: ReferenceSnapshot?, archive: ReferenceSnapshot?, now: Date = .now) -> ReferenceSnapshot? {
+        guard dailyMarket != nil || macroIndicator != nil, incremental == nil, let archive, archive.isUsable(for: self),
+              cached == nil || (archive.dataDate ?? "") > (cached?.dataDate ?? "") else { return cached }
+        let summary = archive.currentStatus(for: self, now: now)
+        return summary.rows.isEmpty ? cached : summary
+    }
+}
+
+enum ReferenceMacroIndicator: String, CaseIterable, Sendable {
+    case lpr, cpi, moneySupply, socialFinancing, newLoans
+    static func checkID(_ query: ReferenceRequest) -> String { "macro-daily-check-" + query.id }
+    static func checked(_ entry: ReferenceStatusEntry?, now: Date = .now) -> Bool {
+        guard let entry, entry.isValid(now: now) else { return false }
+        return entry.snapshot.latest?["date"]?.text == ReferenceFormatting.day(now)
+    }
+    static func shouldFetch(_ query: ReferenceRequest, cached: ReferenceSnapshot?, entry: ReferenceStatusEntry?, now: Date = .now) -> Bool {
+        if checked(entry, now: now) { return false }
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        if let cached, cached.isUsable(for: query), cached.fetchedAt <= now, calendar.isDate(cached.fetchedAt, inSameDayAs: now) { return false }
+        return true
+    }
+    static func checkEntry(now: Date = .now) -> ReferenceStatusEntry {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
+        let snapshot = ReferenceSnapshot(rows: [["date": .text(ReferenceFormatting.day(now))]], fetchedAt: now, source: "本机每日获取记录", dateField: "date")
+        return .init(snapshot: snapshot, expiresAt: end)
+    }
+}
+
+/// Exchange calendars decide when a new daily observation can be requested.
+/// Completed observations remain in the permanent history archive.
+enum ReferenceTradingMarket: String, CaseIterable, Sendable {
+    case china, usa, hongKong, shanghaiGold, chinaBond, usTreasury, spotGold, foreignExchange
+    var title: String {
+        switch self {
+        case .china: "A 股交易日历"
+        case .usa: "美股交易日历"
+        case .hongKong: "港股交易日历"
+        case .shanghaiGold: "上海黄金交易所日历"
+        case .chinaBond: "国内银行间债市日历"
+        case .usTreasury: "美国国债交易日历"
+        case .spotGold: "国际黄金数据日历"
+        case .foreignExchange: "外汇数据日历"
+        }
+    }
+    var continuous: Bool { self == .spotGold || self == .foreignExchange }
+    var zone: TimeZone {
+        TimeZone(identifier: continuous ? "Australia/Sydney" : self == .usa || self == .usTreasury ? "America/New_York" : self == .hongKong ? "Asia/Hong_Kong" : "Asia/Shanghai")!
+    }
+    var calendarID: String { "history-trading-calendar-" + rawValue }
+    // Allow the vendor's end-of-day publication window after the market closes.
+    var publicationHour: Int { continuous ? 0 : self == .chinaBond ? 17 : self == .shanghaiGold ? 16 : 18 }
+    var publicationMinute: Int { continuous ? 15 : self == .chinaBond ? 30 : 0 }
+    // The source labels continuous candles by their opening date. Finalize
+    // yesterday's candle only after the next Sydney midnight, with a buffer.
+    var publicationDayOffset: Int { continuous ? 1 : 0 }
+
+    func calendarRequest(now: Date = .now) -> ReferenceRequest {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
+        let year = calendar.component(.year, from: now)
+        var params = ["start_date": "\(year - 1)0101", "end_date": "\(year + 1)1231", "limit": "2000"]
+        if continuous || self == .usTreasury {
+            return .init(id: calendarID, title: title, vendor: continuous ? .continuousCalendar : .usBondCalendar,
+                endpoint: "publication_calendar", params: params, fields: ["cal_date", "is_open"], dateField: "cal_date", lifetime: 86400, statusPolicy: .collection)
+        }
+        if self != .usa && self != .hongKong { params["exchange"] = self == .shanghaiGold ? "SGE" : self == .chinaBond ? "IB" : "SSE" }
+        return ReferenceCatalog.table(calendarID, title, self == .usa ? "us_tradecal" : self == .hongKong ? "hk_tradecal" : "trade_cal",
+            fields: "cal_date,is_open", params: params, date: "cal_date", lifetime: 86400, statusPolicy: .collection)
+    }
+
+    func publishedDay(in snapshot: ReferenceSnapshot?, now: Date = .now) throws -> (period: String, release: Date) {
+        guard let snapshot, snapshot.isUsable(for: calendarRequest(now: now)) else {
+            throw ReferenceFailure.invalid(title + "暂不可用，继续显示已有数据。")
+        }
+        var days: [String: Bool] = [:]
+        for row in snapshot.rows {
+            guard let day = row["cal_date"]?.text, day.count == 8, day.allSatisfy(\.isNumber),
+                  let open = row["is_open"]?.number, open == 0 || open == 1,
+                  days.updateValue(open == 1, forKey: day) == nil else { throw ReferenceFailure.malformed(title) }
+        }
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone; formatter.dateFormat = "yyyyMMdd"
+        func release(_ date: Date) -> Date {
+            let day = calendar.date(byAdding: .day, value: publicationDayOffset, to: date)!
+            return calendar.date(bySettingHour: publicationHour, minute: publicationMinute, second: 0, of: day)!
+        }
+        var date = calendar.date(byAdding: .day, value: -publicationDayOffset, to: calendar.startOfDay(for: now))!
+        if now < release(date) { date = calendar.date(byAdding: .day, value: -1, to: date)! }
+        for _ in 0..<370 {
+            let period = formatter.string(from: date)
+            guard let open = days[period] else { throw ReferenceFailure.invalid(title + "未覆盖所需日期，继续显示已有数据。") }
+            if open {
+                return (period, release(date))
+            }
+            date = calendar.date(byAdding: .day, value: -1, to: date)!
+        }
+        throw ReferenceFailure.malformed(title)
+    }
+
+    func request(_ query: ReferenceRequest, cached: ReferenceSnapshot?, calendar: ReferenceSnapshot?, force: Bool = false, now: Date = .now) throws -> ReferenceRequest? {
+        let target = try publishedDay(in: calendar, now: now)
+        if let cached, cached.isUsable(for: query) {
+            let latest = cached.dataDate?.replacingOccurrences(of: "-", with: "") ?? ""
+            if latest > target.period || (latest == target.period && cached.fetchedAt >= target.release) { return nil }
+            // An empty/not-yet-published response may be checked again after the
+            // request interval; the first check after a new release bypasses TTL.
+            if !force, cached.fetchedAt >= target.release, cached.isFresh(for: query, now: now) { return nil }
+        }
+        var result = query
+        if let incremental = query.incremental {
+            guard let addition = incremental.request(query, cached: cached, now: now) else { return nil }
+            result = addition
+        }
+        let startKey = query.vendor == .chinaBond ? "startDate" : "start_date"
+        let endKey = query.vendor == .chinaBond ? "endDate" : "end_date"
+        let end = query.vendor == .twelve || query.vendor == .chinaBond ? ReferenceFormatting.date(target.period) : target.period
+        result.params[endKey] = end + (continuous ? " 23:59:59" : "")
+        if let first = result.params[startKey], first > result.params[endKey]! { return nil }
+        return result
+    }
+}
+
+enum ReferencePublicationCalendar {
+    private static func rows(_ query: ReferenceRequest, years: Set<Int>, holidays: Set<String>, weekendsOpen: Bool) throws -> [ReferenceRow] {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
+        guard let first = query.params["start_date"], let last = query.params["end_date"],
+              var date = formatter.date(from: first), let end = formatter.date(from: last), date <= end,
+              end.timeIntervalSince(date) < 1500 * 86400 else { throw ReferenceFailure.malformed(query.title) }
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
+        var result: [ReferenceRow] = []
+        while date <= end {
+            if years.contains(calendar.component(.year, from: date)) {
+                let day = formatter.string(from: date), weekday = calendar.component(.weekday, from: date)
+                let open = (weekendsOpen || weekday != 1 && weekday != 7) && !holidays.contains(day)
+                result.append(["cal_date": .text(day), "is_open": .number(open ? 1 : 0)])
+            }
+            date = calendar.date(byAdding: .day, value: 1, to: date)!
+        }
+        guard !result.isEmpty else { throw ReferenceFailure.malformed(query.title) }
+        return result
+    }
+
+    static func continuous(_ query: ReferenceRequest, now: Date) throws -> ReferenceSnapshot {
+        let year = Calendar(identifier: .gregorian).component(.year, from: now)
+        let values = try rows(query, years: Set((year - 2)...(year + 2)), holidays: [], weekendsOpen: true)
+        return .init(rows: values, fetchedAt: now, source: query.source, dateField: "cal_date")
+    }
+
+    /// Read the official U.S. section, including the next-year tab's server
+    /// records. Dates in <span> are full closes; early-close notes in <p> remain
+    /// trading days. Fail closed on missing sections, broken references or years.
+    static func usTreasury(_ html: String, query: ReferenceRequest, now: Date) throws -> ReferenceSnapshot {
+        let bad = ReferenceFailure.malformed(query.title)
+        let expression = try NSRegularExpression(pattern: #"self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)"#)
+        let matches = expression.matches(in: html, range: NSRange(html.startIndex..., in: html))
+        var stream = ""
+        for match in matches {
+            guard let range = Range(match.range(at: 1), in: html),
+                  let chunk = try JSONSerialization.jsonObject(with: Data(html[range].utf8), options: .fragmentsAllowed) as? String else { throw bad }
+            stream += chunk
+        }
+        var records: [String: Any] = [:]
+        for line in stream.split(separator: "\n") {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = String(line[..<colon]), body = line[line.index(after: colon)...]
+            if let value = try? JSONSerialization.jsonObject(with: Data(body.utf8), options: .fragmentsAllowed) { records[key] = value }
+        }
+        func containsUS(_ value: Any) -> Bool {
+            if let object = value as? [String: Any] { return object["id"] as? String == "us" || object.values.contains(where: containsUS) }
+            if let values = value as? [Any] { return values.contains(where: containsUS) }
+            return false
+        }
+        let roots = records.values.filter(containsUS)
+        guard roots.count == 1, let root = roots.first else { throw bad }
+        var missingReference = false
+        func visit(_ node: Any, depth: Int = 0, body: (Any) -> Void) {
+            guard depth < 80 else { missingReference = true; return }
+            if let key = node as? String, key.hasPrefix("$L") {
+                guard let value = records[String(key.dropFirst(2))] else { missingReference = true; return }
+                visit(value, depth: depth + 1, body: body); return
+            }
+            body(node)
+            if let object = node as? [String: Any] {
+                for value in object.values { visit(value, depth: depth + 1, body: body) }
+            } else if let values = node as? [Any] {
+                for (index, value) in values.enumerated() {
+                    // Component/module identifiers are not data references.
+                    if index == 1, values.first as? String == "$" { continue }
+                    visit(value, depth: depth + 1, body: body)
+                }
+            }
+        }
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "America/New_York"); formatter.dateFormat = "EEEE, MMMM d, yyyy"; formatter.isLenient = false
+        let dayFormatter = DateFormatter(); dayFormatter.locale = formatter.locale; dayFormatter.timeZone = formatter.timeZone; dayFormatter.dateFormat = "yyyyMMdd"
+        var coveredYears = Set<Int>(), holidays = Set<String>()
+        visit(root) { node in
+            guard let object = node as? [String: Any], let value = object["value"] as? String,
+                  let year = Int(value.prefix(4)), value.dropFirst(4).hasPrefix("-") else { return }
+            var dates = Set<String>()
+            visit(object) { child in
+                guard let parts = child as? [Any], parts.count == 4, parts[1] as? String == "span",
+                      let props = parts[3] as? [String: Any], let raw = props["children"] as? String,
+                      let date = formatter.date(from: raw) else { return }
+                dates.insert(dayFormatter.string(from: date))
+            }
+            guard dates.count >= 8, dates.contains(where: { $0.hasPrefix("\(year)01") }), dates.contains(where: { $0.hasPrefix("\(year)12") }) else { return }
+            coveredYears.insert(year); holidays.formUnion(dates)
+        }
+        guard !coveredYears.isEmpty, !missingReference else { throw bad }
+        let values = try rows(query, years: coveredYears, holidays: holidays, weekendsOpen: false)
+        return .init(rows: values, fetchedAt: now, source: query.source, dateField: "cal_date")
+    }
 }
 
 struct ReferenceSnapshot: Codable, Sendable {
@@ -78,8 +323,14 @@ struct ReferenceSnapshot: Codable, Sendable {
         if request.fields.contains("close") {
             candidates = candidates.filter { ($0["close"]?.number ?? 0) > 0 }
         }
-        guard let last = candidates.max(by: { ($0[dateField]?.text ?? "") < ($1[dateField]?.text ?? "") }) else {
+        guard var last = candidates.max(by: { ($0[dateField]?.text ?? "") < ($1[dateField]?.text ?? "") }) else {
             return .init(rows: [], fetchedAt: fetchedAt, source: source, dateField: dateField)
+        }
+        if request.kind == .series, let day = last[dateField]?.text, let close = last["close"]?.number,
+           let previous = candidates.filter({ ($0[dateField]?.text ?? "") < day }).max(by: { ($0[dateField]?.text ?? "") < ($1[dateField]?.text ?? "") }),
+           let baseline = previous["close"]?.number, baseline > 0 {
+            let percent = (close / baseline - 1) * 100
+            if percent.isFinite { last["percent_change"] = .number(percent) }
         }
         let current = request.statusPolicy == .latestDate ? candidates.filter { $0[dateField] == last[dateField] } : [last]
         return .init(rows: current, fetchedAt: fetchedAt, source: source, dateField: dateField)
@@ -105,9 +356,10 @@ struct ReferenceSnapshot: Codable, Sendable {
 struct ReferenceStatusEntry: Codable, Sendable {
     let snapshot: ReferenceSnapshot
     let expiresAt: Date
+    init(snapshot: ReferenceSnapshot, expiresAt: Date) { self.snapshot = snapshot; self.expiresAt = expiresAt }
     init(_ snapshot: ReferenceSnapshot, request: ReferenceRequest, now: Date = .now) {
         self.snapshot = snapshot.currentStatus(for: request, now: now)
-        expiresAt = snapshot.fetchedAt.addingTimeInterval(request.lifetime)
+        expiresAt = snapshot.fetchedAt.addingTimeInterval(request.statusRetention)
     }
     func isValid(now: Date) -> Bool { snapshot.fetchedAt <= now && now < expiresAt }
 }
@@ -126,10 +378,11 @@ struct ReferenceCacheContents: Sendable {
 struct ReferenceHistoryCache: Sendable {
     var closedDayZone: String?
     var closeHour = 24
+    var closeMinute = 0
     var publishedLoans = false
 
     private func upperDate(now: Date, calendar: Calendar) -> Date {
-        closedDayZone == nil || calendar.component(.hour, from: now) >= closeHour ? now : calendar.date(byAdding: .day, value: -1, to: now)!
+        closedDayZone == nil || calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now) >= closeHour * 60 + closeMinute ? now : calendar.date(byAdding: .day, value: -1, to: now)!
     }
 
     private func formatter(_ query: ReferenceRequest) -> DateFormatter {
@@ -216,7 +469,7 @@ actor ReferenceDiskCache {
 }
 
 enum ReferenceFailure: LocalizedError {
-    case configuration, missingKey(String), http(Int), denied(String, Int), malformed(String), empty(String), invalid(String)
+    case configuration, missingKey(String), http(Int), denied(String, Int), malformed(String), empty(String), invalid(String), rateLimited(String, TimeInterval)
     var errorDescription: String? {
         switch self {
         case .configuration: "行情来源配置无效。"
@@ -226,7 +479,23 @@ enum ReferenceFailure: LocalizedError {
         case .malformed(let endpoint): "\(endpoint) 返回的数据格式、代码或数值无效。"
         case .empty(let title): "\(title) 暂无已公布数据。"
         case .invalid(let message): message
+        case .rateLimited(let endpoint, let interval): "\(endpoint) 调用频率受限，约 \(max(1, Int(ceil(interval / 60)))) 分钟后可再次获取。"
         }
+    }
+}
+
+enum ReferenceRequestBackoff {
+    static func id(_ query: ReferenceRequest) -> String { "api-backoff-" + query.vendor.rawValue + "-" + query.endpoint }
+    static func interval(_ message: String) -> TimeInterval? {
+        guard let expression = try? NSRegularExpression(pattern: #"(\d+)次/(小时|分钟)"#),
+              let match = expression.firstMatch(in: message, range: NSRange(message.startIndex..., in: message)),
+              let countRange = Range(match.range(at: 1), in: message), let count = Double(message[countRange]), count > 0,
+              let unitRange = Range(match.range(at: 2), in: message) else { return nil }
+        return (message[unitRange] == "小时" ? 3600 : 60) / count
+    }
+    static func entry(_ query: ReferenceRequest, interval: TimeInterval, now: Date = .now) -> ReferenceStatusEntry {
+        let snapshot = ReferenceSnapshot(rows: [["date": .text(ReferenceFormatting.day(now)), "endpoint": .text(query.endpoint)]], fetchedAt: now, source: "接口限频记录", dateField: "date")
+        return .init(snapshot: snapshot, expiresAt: now.addingTimeInterval(interval))
     }
 }
 
@@ -234,12 +503,13 @@ struct ReferenceConfiguration: Decodable, Sendable {
     let tushare: URL
     let twelve: URL
     let chinaBond: URL
+    let usBondCalendar: URL
     static func load(bundle: Bundle = .main) throws -> Self {
         guard let url = bundle.url(forResource: "InvestmentReferenceEndpoints", withExtension: "json") else {
             throw ReferenceFailure.configuration
         }
         let config = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
-        for endpoint in [config.tushare, config.twelve, config.chinaBond] {
+        for endpoint in [config.tushare, config.twelve, config.chinaBond, config.usBondCalendar] {
             guard endpoint.scheme == "https", endpoint.host != nil else { throw ReferenceFailure.configuration }
             guard endpoint.user == nil, endpoint.password == nil else { throw ReferenceFailure.configuration }
             guard endpoint.query == nil, endpoint.fragment == nil else { throw ReferenceFailure.configuration }
@@ -254,6 +524,17 @@ struct ReferenceProvider: Sendable {
     let send: Transport
 
     func fetch(_ query: ReferenceRequest, key: String, now: Date = .now) async throws -> ReferenceSnapshot {
+        if query.vendor == .continuousCalendar { return try ReferencePublicationCalendar.continuous(query, now: now) }
+        if query.vendor == .usBondCalendar {
+            var request = URLRequest(url: configuration.usBondCalendar, timeoutInterval: 20)
+            request.setValue("text/html", forHTTPHeaderField: "Accept")
+            let (data, response) = try await send(request, "")
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else { throw ReferenceFailure.malformed(query.title) }
+            guard http.statusCode == 200 else { throw ReferenceFailure.http(http.statusCode) }
+            guard let html = String(data: data, encoding: .utf8) else { throw ReferenceFailure.malformed(query.title) }
+            return try ReferencePublicationCalendar.usTreasury(html, query: query, now: now)
+        }
         if query.vendor == .chinaBond { return try await fetchChinaYields(query, now: now) }
         if query.vendor == .tushare, query.endpoint == "vix_index", query.incremental != nil {
             return try await fetchVIXHistory(query, key: key, now: now)
@@ -282,16 +563,19 @@ struct ReferenceProvider: Sendable {
            body["message"]?.text == "No data is available on the specified dates. Try setting different start/end dates." {
             return .init(rows: [], fetchedAt: now, source: query.source, dateField: query.dateField)
         }
-        if query.vendor == .tushare, let code = body["code"]?.number, code != 0 { throw ReferenceFailure.denied(query.endpoint, Int(code)) }
+        if query.vendor == .tushare, let code = body["code"]?.number, code != 0 {
+            if let message = body["msg"]?.text, let interval = ReferenceRequestBackoff.interval(message) { throw ReferenceFailure.rateLimited(query.endpoint, interval) }
+            throw ReferenceFailure.denied(query.endpoint, Int(code))
+        }
         if query.vendor == .twelve, body["status"]?.text == "error" || http.statusCode == 403 || http.statusCode == 429 {
             throw ReferenceFailure.denied(query.endpoint, Int(body["code"]?.number ?? Double(http.statusCode)))
         }
         guard http.statusCode == 200 else { throw ReferenceFailure.http(http.statusCode) }
-        let rows = try Self.rows(body: body, query: query)
+        let rows = try Self.rows(body: body, query: query, now: now)
         return .init(rows: rows, fetchedAt: now, source: query.source, dateField: query.dateField)
     }
 
-    static func rows(body: ReferenceRow, query: ReferenceRequest) throws -> [ReferenceRow] {
+    static func rows(body: ReferenceRow, query: ReferenceRequest, now: Date = .now) throws -> [ReferenceRow] {
         let bad = ReferenceFailure.malformed(query.endpoint)
         switch query.kind {
         case .chinaYield:
@@ -324,24 +608,15 @@ struct ReferenceProvider: Sendable {
                 if let symbol = query.params["ts_code"], fields.contains("ts_code"), row["ts_code"]?.text != symbol { throw bad }
                 return row
             }
-        case .quote:
-            guard body["symbol"]?.text == query.params["symbol"], let price = body["close"]?.number, price > 0,
-                  body["datetime"]?.text != nil else { throw bad }
-            if let mic = query.params["mic_code"], !mic.isEmpty {
-                guard body["mic_code"]?.text == mic, body["currency"]?.text == "USD" else { throw bad }
-            }
-            return [body]
-        case .exchangeRate:
-            guard body["symbol"]?.text == query.params["symbol"], let price = body["rate"]?.number, price > 0,
-                  let timestamp = body["timestamp"]?.number, timestamp > 0 else { throw bad }
-            return [body]
         case .series:
             guard body["meta"]?.object?["symbol"]?.text == query.params["symbol"], let values = body["values"]?.array else { throw bad }
             if let mic = query.params["mic_code"], !mic.isEmpty {
                 guard body["meta"]?.object?["mic_code"]?.text == mic, body["meta"]?.object?["currency"]?.text == "USD" else { throw bad }
             }
-            return try values.map { value in
-                guard let row = value.object, row["datetime"]?.text != nil, let price = row["close"]?.number, price > 0 else { throw bad }
+            return try values.map { value -> ReferenceRow in
+                guard var row = value.object, let day = row["datetime"]?.text, day.count == 10,
+                      let price = row["close"]?.number, price > 0 else { throw bad }
+                row["symbol"] = .text(query.params["symbol"]!)
                 return row
             }
         case .search:
@@ -445,19 +720,27 @@ struct ReferenceIndexReturn: Identifiable, Sendable {
         }
         let rows = (history?.rows ?? []).filter {
             $0["ts_code"]?.text == index.id && $0["trade_date"]?.text != nil && ($0["close"]?.number ?? 0) > 0
-        }.sorted { $0["trade_date"]!.text! > $1["trade_date"]!.text! }
+        }
+        let snapshot = ReferenceSnapshot(rows: rows, fetchedAt: history?.fetchedAt ?? now, source: "", dateField: "trade_date")
+        return calculate(latest: .init(period: raw, date: date, value: close), history: ReferenceHistory.index(index).points(in: snapshot, now: now))
+    }
+
+    static func calculate(stock: ReferenceWatch, quote: ReferenceSnapshot?, history: ReferenceSnapshot?, now: Date = .now) -> [Self] {
+        let points = ReferenceHistory.stock(stock).points(in: history, now: now)
+        return calculate(latest: stock.latestPoint(quote: quote, history: points, now: now), history: points)
+    }
+
+    private static func calculate(latest: ReferenceHistoryPoint?, history: [ReferenceHistoryPoint]) -> [Self] {
+        guard let latest else { return periods.map { .init(months: $0.0, label: $0.1, value: nil) } }
+        let rows = history.sorted { $0.date > $1.date }
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
         return periods.map { months, label in
-            let target = calendar.date(byAdding: .month, value: -months, to: date)!
-            let targetRaw = formatter.string(from: target)
+            let target = calendar.date(byAdding: .month, value: -months, to: latest.date)!
             // Weekends and holidays use the prior close; a large history gap stays missing.
             let oldest = calendar.date(byAdding: .day, value: -14, to: target)!
-            let baseline = rows.first { row in
-                let raw = row["trade_date"]!.text!
-                guard raw <= targetRaw, raw.count == 8, let date = formatter.date(from: raw), formatter.string(from: date) == raw else { return false }
-                return date >= oldest
-            }?["close"]?.number
-            let value = baseline.map { (close / $0 - 1) * 100 }
+            let baseline = rows.first { $0.date <= target && $0.date >= oldest }?.value
+            let value = baseline.flatMap { ReferenceHistoryComparison.percentage(latest: latest.value, selected: $0) }
             return Self(months: months, label: label, value: value.flatMap { $0.isFinite ? $0 : nil })
         }
     }
@@ -474,7 +757,13 @@ enum ReferenceCatalog {
               params: ["startDate": ReferenceFormatting.day(Date.now.addingTimeInterval(-14 * 86400), format: "yyyy-MM-dd"), "endDate": ReferenceFormatting.day(.now, format: "yyyy-MM-dd"), "gjqx": "0", "locale": "cn_ZH", "qxmc": "1"],
               fields: ["trade_date", "y1", "y2", "y5", "y10", "y30"], kind: .chinaYield)
     }
-    static let gold = ReferenceRequest(id: "gold", title: "国际现货黄金", vendor: .twelve, endpoint: "quote", params: ["symbol": "XAU/USD"], dateField: "datetime", kind: .quote, lifetime: 300)
+    static func dailySeries(_ id: String, _ title: String, symbol: String, zone: String, exchange: String = "") -> ReferenceRequest {
+        var params = ["symbol": symbol, "interval": "1day", "outputsize": "2", "timezone": zone]
+        if !exchange.isEmpty { params["mic_code"] = exchange }
+        return .init(id: id, title: title, vendor: .twelve, endpoint: "time_series", params: params,
+            fields: ["datetime", "close"], dateField: "datetime", kind: .series)
+    }
+    static let gold = dailySeries("gold", "国际现货黄金", symbol: "XAU/USD", zone: "Australia/Sydney")
     static let domesticGold = table("domesticGold", "上海黄金 Au99.99", "sge_daily", fields: "ts_code,trade_date,close", params: ["ts_code": "Au99.99"])
     static let fixing = table("fixing", "人民币中间价", "fx_midrate", fields: "ts_code,trade_date,mid_rate", params: ["ts_code": "CNYUSD"])
     static let vix = table("vix", "VIX 波动率", "vix_index", fields: "trade_date,close,pct_change")
@@ -486,7 +775,7 @@ enum ReferenceCatalog {
         table("newLoans", "每月新增人民币贷款", "eco_cal", fields: "date,country,currency,event,value", params: ["country": "中国", "currency": "CNY", "event": "中国新增人民币贷款*", "start_date": ReferenceFormatting.day(Date.now.addingTimeInterval(-400 * 86400)), "end_date": ReferenceFormatting.day(.now), "limit": "100"], date: "date", lifetime: 21600)
     }
     static func fx(_ symbol: String) -> ReferenceRequest {
-        .init(id: symbol, title: symbol, vendor: .twelve, endpoint: "exchange_rate", params: ["symbol": symbol], dateField: "timestamp", kind: .exchangeRate, lifetime: 300)
+        dailySeries(symbol, symbol, symbol: symbol, zone: "Australia/Sydney")
     }
     static var home: [ReferenceRequest] { ReferenceIndex.china.map(\.request) + ReferenceIndex.usa.map(\.request) + [yields, chinaYields, gold, domesticGold, vix, lpr, cpi, moneySupply, socialFinancing, newLoans, fx("USD/CNY")] }
     static let market = [
@@ -510,24 +799,46 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
     let exchange: String
     var note = ""
     var target = ""
-    var currency: String { market == "A" ? "CNY" : "USD" }
+    var marketGroup: String { market == "A-ETF" ? "A" : market == "US-ETF" ? "US" : market }
+    var isETF: Bool { market == "A-ETF" || market == "US-ETF" }
+    var usesTushare: Bool { marketGroup != "US" }
+    var currency: String { marketGroup == "A" ? "CNY" : marketGroup == "HK" ? "HKD" : "USD" }
+    var quoteZone: String { marketGroup == "HK" ? "香港交易日 · 收盘" : marketGroup == "A" ? "北京交易日 · 收盘" : "美东交易日 · 收盘" }
     var quoteID: String { "watch-" + id.uuidString }
     var quote: ReferenceRequest {
-        if market == "A" { return ReferenceCatalog.table(quoteID, name, "rt_k", fields: "ts_code,close,trade_time", params: ["ts_code": symbol], date: "trade_time", lifetime: 300) }
-        var params = ["symbol": symbol]
-        if !exchange.isEmpty { params["mic_code"] = exchange }
-        return .init(id: quoteID, title: name, vendor: .twelve, endpoint: "quote", params: params, dateField: "datetime", kind: .quote, lifetime: 300)
+        if usesTushare {
+            return ReferenceCatalog.table(quoteID, name, market == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily",
+                fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol])
+        }
+        return ReferenceCatalog.dailySeries(quoteID, name, symbol: symbol, zone: "America/New_York", exchange: exchange)
     }
     var history: ReferenceRequest {
-        let end = ReferenceFormatting.day(.now), start = ReferenceFormatting.day(Date.now.addingTimeInterval(-120 * 86400))
-        if market == "A" {
-            var query = ReferenceCatalog.table(quoteID + "-history", name, "daily", fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol, "limit": "2000", "start_date": start, "end_date": end])
-            query.incremental = .init(closedDayZone: "Asia/Shanghai", closeHour: 18)
+        history(now: .now)
+    }
+    func history(now: Date) -> ReferenceRequest {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let end = ReferenceFormatting.day(now), start = ReferenceFormatting.day(calendar.date(byAdding: .year, value: -5, to: now)!)
+        if usesTushare {
+            var query = ReferenceCatalog.table("history-" + quoteID, name + "历史走势", market == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily", fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol, "limit": "2000", "start_date": start, "end_date": end])
+            query.incremental = .init(closedDayZone: market == "HK" ? "Asia/Hong_Kong" : "Asia/Shanghai", closeHour: 18)
             return query
         }
-        var params = ["symbol": symbol, "interval": "1day", "outputsize": "2000", "start_date": ReferenceFormatting.date(start), "end_date": ReferenceFormatting.date(end)]
+        var params = ["symbol": symbol, "interval": "1day", "outputsize": "2000", "timezone": "America/New_York", "start_date": ReferenceFormatting.date(start), "end_date": ReferenceFormatting.date(end)]
         if !exchange.isEmpty { params["mic_code"] = exchange }
-        return .init(id: quoteID + "-history", title: name, vendor: .twelve, endpoint: "time_series", params: params, dateField: "datetime", kind: .series, incremental: .init(closedDayZone: "America/New_York", closeHour: 18))
+        return .init(id: "history-" + quoteID, title: name + "历史走势", vendor: .twelve, endpoint: "time_series", params: params, dateField: "datetime", kind: .series, incremental: .init(closedDayZone: "America/New_York", closeHour: 18))
+    }
+    func latestPoint(quote: ReferenceSnapshot?, history: [ReferenceHistoryPoint], now: Date = .now) -> ReferenceHistoryPoint? {
+        let fallback = history.last
+        guard let row = quote?.latest,
+              row[usesTushare ? "ts_code" : "symbol"]?.text == symbol,
+              let raw = row[self.quote.dateField]?.text,
+              let value = row["close"]?.number, value.isFinite, value > 0 else { return fallback }
+        let period = String(raw.prefix(10)).replacingOccurrences(of: "-", with: "")
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
+        guard period.count == 8, let date = formatter.date(from: period), formatter.string(from: date) == period,
+              period <= ReferenceFormatting.day(now, format: "yyyyMMdd"),
+              fallback == nil || period >= fallback!.period else { return fallback }
+        return .init(period: period, date: date, value: value)
     }
     var fundamentals: [ReferenceRequest] {
         guard market == "A" else { return [] }
@@ -545,6 +856,57 @@ struct ReferenceCandidate: Identifiable, Sendable {
     let market: String
     let exchange: String
     var id: String { market + "|" + symbol }
+    var marketLabel: String { market == "A-ETF" ? "A 股 ETF" : market == "US-ETF" ? "美股 ETF" : market == "HK" ? "港股通" : market == "A" ? "A 股" : "美股" }
+}
+
+enum ReferenceSearch {
+    static func requests(_ query: String, market: String) -> [ReferenceRequest] {
+        if market == "A" {
+            return [ReferenceCatalog.table("stock-catalog", "A 股目录", "stock_basic", fields: "ts_code,name,exchange,market", params: ["list_status": "L", "limit": "10000"], date: "ts_code", lifetime: 86400, statusPolicy: .collection),
+                ReferenceCatalog.table("etf-catalog", "ETF 目录", "etf_basic", fields: "ts_code,csname,extname,exchange", params: ["list_status": "L", "limit": "5000"], date: "ts_code", lifetime: 86400, statusPolicy: .collection)]
+        }
+        if market == "HK" {
+            return ["SH_HK", "SZ_HK"].map { type in
+                ReferenceCatalog.table("connect-catalog-" + type, "港股通目录", "stock_hsgt", fields: "ts_code,trade_date,type,name", params: ["type": type, "limit": "2000"], lifetime: 86400, statusPolicy: .latestDate)
+            }
+        }
+        return [.init(id: "search-" + query, title: "美股目录搜索", vendor: .twelve, endpoint: "symbol_search", params: ["symbol": query, "outputsize": "50"], dateField: "symbol", kind: .search, lifetime: 300, statusPolicy: .collection)]
+    }
+    static func candidates(_ query: String, market: String, snapshots: [String: ReferenceSnapshot]) -> [ReferenceCandidate] {
+        var found: [String: ReferenceCandidate] = [:]
+        for request in requests(query, market: market) {
+            let data = snapshots[request.id]
+            let rows = market == "HK" ? data?.rows.filter { $0["trade_date"]?.text == data?.dataDate } ?? [] : data?.rows ?? []
+            for row in rows {
+                let candidate: ReferenceCandidate
+                if market == "A" {
+                    let etf = request.endpoint == "etf_basic"
+                    guard let symbol = row["ts_code"]?.text, let name = row[etf ? "csname" : "name"]?.text,
+                          symbol.localizedCaseInsensitiveContains(query) || name.localizedCaseInsensitiveContains(query) || row["extname"]?.text?.localizedCaseInsensitiveContains(query) == true else { continue }
+                    candidate = .init(name: name, symbol: symbol, market: etf ? "A-ETF" : "A", exchange: row["exchange"]?.text ?? "")
+                } else if market == "HK" {
+                    guard row["type"]?.text == request.params["type"], let symbol = row["ts_code"]?.text, symbol.hasSuffix(".HK"), let name = row["name"]?.text,
+                          symbol.localizedCaseInsensitiveContains(query) || name.localizedCaseInsensitiveContains(query) || numericMatch(query, symbol) else { continue }
+                    candidate = .init(name: name, symbol: symbol, market: "HK", exchange: "HKEX")
+                } else {
+                    guard row["country"]?.text == "United States", row["currency"]?.text == "USD",
+                          let type = row["instrument_type"]?.text, ["Common Stock", "ETF"].contains(type), let symbol = row["symbol"]?.text,
+                          let name = row["instrument_name"]?.text, let mic = row["mic_code"]?.text, !mic.isEmpty else { continue }
+                    candidate = .init(name: name, symbol: symbol, market: type == "ETF" ? "US-ETF" : "US", exchange: mic)
+                }
+                found[candidate.id] = candidate
+            }
+        }
+        return Array(found.values).sorted { lhs, rhs in
+            let a = lhs.symbol.caseInsensitiveCompare(query) == .orderedSame || numericMatch(query, lhs.symbol)
+            let b = rhs.symbol.caseInsensitiveCompare(query) == .orderedSame || numericMatch(query, rhs.symbol)
+            return a != b ? a : lhs.symbol == rhs.symbol ? lhs.market < rhs.market : lhs.symbol < rhs.symbol
+        }.prefix(50).map { $0 }
+    }
+    private static func numericMatch(_ query: String, _ symbol: String) -> Bool {
+        guard !query.isEmpty, query.allSatisfy(\.isNumber), let code = Int(query), let numeric = Int(symbol.split(separator: ".").first ?? "") else { return false }
+        return code == numeric
+    }
 }
 
 enum ReferenceFormatting {
@@ -596,9 +958,9 @@ struct ReferenceLoan {
 }
 
 enum ReferenceHistoryRange: String, CaseIterable, Identifiable, Sendable {
-    case month = "1月", quarter = "3月", year = "1年", threeYears = "3年", fiveYears = "5年"
+    case month = "1月", quarter = "3月", year = "1年", twoYears = "2年", threeYears = "3年", fiveYears = "5年"
     var id: Self { self }
-    var months: Int { switch self { case .month: 1; case .quarter: 3; case .year: 12; case .threeYears: 36; case .fiveYears: 60 } }
+    var months: Int { switch self { case .month: 1; case .quarter: 3; case .year: 12; case .twoYears: 24; case .threeYears: 36; case .fiveYears: 60 } }
 }
 
 struct ReferenceHistoryPoint: Identifiable, Equatable, Sendable {
@@ -619,10 +981,107 @@ enum ReferenceHistoryComparison {
 struct ReferenceHistorySeries: Sendable {
     let points: [ReferenceHistoryPoint]
     let recent: [ReferenceHistoryPoint]
-    static let empty = Self(points: [], recent: [])
-    static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, range: ReferenceHistoryRange, now: Date = .now) -> Self {
+    let comparison: [ReferencePEPoint]
+    let percentiles: [ReferencePEPercentilePoint]
+    let percentilePrices: [ReferencePEPercentilePricePoint]
+    static let empty = Self(points: [], recent: [], comparison: [], percentiles: [], percentilePrices: [])
+    static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, valuation: ReferenceSnapshot? = nil, percentileValuation: ReferenceSnapshot? = nil, range: ReferenceHistoryRange, now: Date = .now) -> Self {
         let points = item.points(in: snapshot, range: range, now: now)
-        return .init(points: points, recent: Array(points.reversed().prefix(60)))
+        let comparison = ReferencePEPoint.prepare(prices: points, valuation: valuation, symbol: item.watch?.symbol ?? item.base.params["ts_code"])
+        let percentiles = item.watch.map { ReferencePEPercentilePoint.prepare(snapshot: percentileValuation, symbol: $0.symbol, range: range, now: now) } ?? []
+        let samples = Dictionary(uniqueKeysWithValues: percentiles.map { ($0.period, $0) })
+        let paired = points.compactMap { point -> ReferencePEPercentilePricePoint? in
+            guard let sample = samples[point.period], point.value > 0 else { return nil }
+            return .init(point: point, sample: sample)
+        }
+        return .init(points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison, percentiles: percentiles, percentilePrices: paired)
+    }
+}
+
+struct ReferencePEPercentilePricePoint: Identifiable, Sendable {
+    let point: ReferenceHistoryPoint
+    let sample: ReferencePEPercentilePoint
+    var id: String { point.period }
+}
+
+struct ReferencePEPercentilePoint: Identifiable, Sendable {
+    let period: String
+    let date: Date
+    let pe: Double
+    let percentile: Double
+    let sampleCount: Int
+    let sampleStart: String
+    var id: String { period }
+
+    static func prepare(snapshot: ReferenceSnapshot?, symbol: String, range: ReferenceHistoryRange, now: Date = .now) -> [Self] {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
+        let upper = formatter.string(from: now)
+        var values: [String: Double] = [:]
+        for row in snapshot?.rows ?? [] {
+            guard row["ts_code"]?.text == symbol, let period = row["trade_date"]?.text, period <= upper,
+                  let pe = row["pe_ttm"]?.number, pe.isFinite, pe > 0,
+                  let date = formatter.date(from: period), formatter.string(from: date) == period else { continue }
+            values[period] = pe
+        }
+        let observations = values.keys.sorted().map { (period: $0, date: formatter.date(from: $0)!, pe: values[$0]!) }
+        guard let latest = observations.last else { return [] }
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
+        let displayStart = calendar.date(byAdding: .month, value: -range.months, to: latest.date)!
+        let levels = Array(Set(observations.map(\.pe))).sorted()
+        let ranks = Dictionary(uniqueKeysWithValues: levels.enumerated().map { ($0.element, $0.offset + 1) })
+        var counts = Array(repeating: 0, count: levels.count + 1)
+        func total(_ rank: Int) -> Int {
+            var index = rank, result = 0
+            while index > 0 { result += counts[index]; index -= index & -index }
+            return result
+        }
+        var first = 0, result: [Self] = []
+        for (index, observation) in observations.enumerated() {
+            let cutoff = calendar.date(byAdding: .year, value: -5, to: observation.date)!
+            while observations[first].date < cutoff {
+                var rank = ranks[observations[first].pe]!
+                while rank < counts.count { counts[rank] -= 1; rank += rank & -rank }
+                first += 1
+            }
+            let rank = ranks[observation.pe]!
+            var insertion = rank
+            while insertion < counts.count { counts[insertion] += 1; insertion += insertion & -insertion }
+            let lower = total(rank - 1), equal = total(rank) - lower, count = index - first + 1
+            // Midrank handles ties; counts contain only observations available
+            // on this date, so future PE values cannot affect its percentile.
+            let percentile = (Double(lower) + Double(equal) / 2) / Double(count) * 100
+            if observation.date >= displayStart {
+                result.append(.init(period: observation.period, date: observation.date, pe: observation.pe,
+                    percentile: percentile, sampleCount: count, sampleStart: observations[first].period))
+            }
+        }
+        return result
+    }
+}
+
+struct ReferencePEPoint: Identifiable, Sendable {
+    let point: ReferenceHistoryPoint
+    let pe: Double
+    let indexedPrice: Double
+    let indexedPE: Double
+    var id: String { point.period }
+
+    static func prepare(prices: [ReferenceHistoryPoint], valuation: ReferenceSnapshot?, symbol: String?) -> [Self] {
+        guard let symbol else { return [] }
+        var values: [String: Double] = [:]
+        for row in valuation?.rows ?? [] {
+            guard row["ts_code"]?.text == symbol, let period = row["trade_date"]?.text,
+                  let pe = row["pe_ttm"]?.number, pe.isFinite, pe > 0 else { continue }
+            values[period] = pe
+        }
+        let paired = prices.filter { $0.value.isFinite && $0.value > 0 && values[$0.period] != nil }
+        guard let first = paired.first, let firstPE = values[first.period] else { return [] }
+        return paired.compactMap { price in
+            let pe = values[price.period]!, indexedPrice = price.value / first.value * 100, indexedPE = pe / firstPE * 100
+            guard indexedPrice.isFinite, indexedPE.isFinite else { return nil }
+            return .init(point: price, pe: pe, indexedPrice: indexedPrice, indexedPE: indexedPE)
+        }
     }
 }
 
@@ -638,14 +1097,49 @@ struct ReferenceHistory: Identifiable, Sendable {
     var positiveOnly = false
     var zone = ""
     var digits = 2
+    var watch: ReferenceWatch?
     var id: String { base.id + "-" + field }
     var ranges: [ReferenceHistoryRange] { monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases }
+    var isPriceInstrument: Bool { watch != nil || base.endpoint == "index_daily" || base.endpoint == "index_global" }
+    var detailRequests: [ReferenceRequest] {
+        (isPriceInstrument ? [watch?.quote ?? base] : []) + [request()] + [peRequest(), percentileRequest()].compactMap { $0 }
+    }
+    func percentileRequest(now: Date = .now) -> ReferenceRequest? {
+        guard let watch, watch.market == "A" else { return nil }
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        // Ten years supplies the five-year reference window for every point
+        // shown in the five-year chart, without changing existing PE caches.
+        var request = ReferenceCatalog.table("history-pe-percentile-" + watch.quoteID, title + " PE 百分位样本", "daily_basic",
+            fields: "ts_code,trade_date,pe_ttm", params: ["ts_code": watch.symbol, "limit": "4000",
+            "start_date": ReferenceFormatting.day(calendar.date(byAdding: .year, value: -10, to: now)!), "end_date": ReferenceFormatting.day(now)])
+        request.incremental = .init(closedDayZone: "Asia/Shanghai", closeHour: 18)
+        return request
+    }
+    func peRequest(now: Date = .now) -> ReferenceRequest? {
+        let symbol: String, endpoint: String, key: String
+        if let watch {
+            guard watch.market == "A" else { return nil }
+            symbol = watch.symbol; endpoint = "daily_basic"; key = watch.quoteID
+        } else {
+            guard base.endpoint == "index_daily", let code = base.params["ts_code"] else { return nil }
+            symbol = code; endpoint = "index_dailybasic"; key = base.id
+        }
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        var request = ReferenceCatalog.table("history-pe-" + key, title + " PE TTM 历史", endpoint,
+            fields: "ts_code,trade_date,pe_ttm", params: ["ts_code": symbol, "limit": "2000",
+            "start_date": ReferenceFormatting.day(calendar.date(byAdding: .year, value: -5, to: now)!), "end_date": ReferenceFormatting.day(now)])
+        request.incremental = .init(closedDayZone: "Asia/Shanghai", closeHour: 18)
+        return request
+    }
 
     func request(now: Date = .now) -> ReferenceRequest {
+        if let watch { return watch.history(now: now) }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let start = calendar.date(byAdding: .year, value: -5, to: now)!
         let isMacro = Self.domestic.contains { $0.base.id == base.id }
-        let cache = ReferenceHistoryCache(closedDayZone: isMacro ? nil : base.vendor == .twelve ? "UTC" : base.id == "yields" || zone == "美东交易日" ? "America/New_York" : "Asia/Shanghai", closeHour: base.vendor == .twelve ? 24 : 18, publishedLoans: base.id == "newLoans")
+        let market = base.vendor == .twelve ? (base.id == "gold" ? ReferenceTradingMarket.spotGold : ReferenceTradingMarket.foreignExchange) : base.dailyMarket
+        let cache = ReferenceHistoryCache(closedDayZone: isMacro ? nil : market?.zone.identifier ?? (base.id == "yields" || zone == "美东交易日" ? "America/New_York" : "Asia/Shanghai"),
+            closeHour: market?.publicationHour ?? 18, closeMinute: market?.publicationMinute ?? 0, publishedLoans: base.id == "newLoans")
         if base.vendor == .chinaBond {
             var params = base.params
             params["startDate"] = ReferenceFormatting.day(start, format: "yyyy-MM-dd"); params["endDate"] = ReferenceFormatting.day(now, format: "yyyy-MM-dd")
@@ -655,6 +1149,7 @@ struct ReferenceHistory: Identifiable, Sendable {
         if base.vendor == .twelve {
             return .init(id: "history-" + base.id, title: title + "历史走势", vendor: .twelve, endpoint: "time_series",
                          params: ["symbol": base.params["symbol"]!, "interval": "1day", "outputsize": "2000",
+                                  "timezone": market!.zone.identifier,
                                   "start_date": ReferenceFormatting.day(start, format: "yyyy-MM-dd"), "end_date": ReferenceFormatting.day(now, format: "yyyy-MM-dd")],
                          dateField: "datetime", kind: .series, lifetime: 1800, incremental: cache)
         }
@@ -683,6 +1178,7 @@ struct ReferenceHistory: Identifiable, Sendable {
             }
         } else {
             for row in snapshot?.rows ?? [] {
+                if let watch, watch.usesTushare, row["ts_code"]?.text != watch.symbol { continue }
                 let dateField = base.vendor == .twelve ? "datetime" : base.dateField
                 guard let raw = row[dateField]?.text, let value = row[field]?.number else { continue }
                 let period = base.vendor == .twelve ? raw.replacingOccurrences(of: "-", with: "") : raw
@@ -702,6 +1198,10 @@ struct ReferenceHistory: Identifiable, Sendable {
 
     static func index(_ index: ReferenceIndex) -> Self {
         .init(title: index.name, unit: "点", base: index.request, field: "close", positiveOnly: true, zone: index.market == "A" ? "北京交易日" : "美东交易日")
+    }
+    static func stock(_ stock: ReferenceWatch) -> Self {
+        .init(title: stock.name, unit: stock.currency, base: stock.history, field: "close", positiveOnly: true,
+              zone: stock.marketGroup == "A" ? "北京交易日" : stock.marketGroup == "HK" ? "香港交易日" : "美东交易日", watch: stock)
     }
     static let domestic: [Self] = [
         .init(title: "M2 余额", unit: "万亿元", base: ReferenceCatalog.moneySupply, field: "m2", multiplier: 0.0001, monthly: true),

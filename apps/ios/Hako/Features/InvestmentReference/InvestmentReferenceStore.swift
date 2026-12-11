@@ -12,6 +12,8 @@ import Foundation
     @Published private(set) var cacheVersion = 0
     @Published private(set) var indexReturns: [String: [ReferenceIndexReturn]] = [:]
     private var indexReturnVersions: [String: [Date?]] = [:]
+    @Published private(set) var stockReturns: [String: [ReferenceIndexReturn]] = [:]
+    private var stockReturnVersions: [String: [Date?]] = [:]
     private let disk = ReferenceDiskCache()
     private var diskRevision: UInt64 = 0
     private var scope = ""
@@ -48,6 +50,7 @@ import Foundation
             snapshots = [:]; errors = [:]; loading = []; watch = []; lastBreadthDay = nil
             statusEntries = [:]
             indexReturns = [:]; indexReturnVersions = [:]
+            stockReturns = [:]; stockReturnVersions = [:]
             if let data = UserDefaults.standard.data(forKey: watchKey) {
                 do { watch = try JSONDecoder().decode([ReferenceWatch].self, from: data) }
                 catch { storageError = "自选记录读取失败，原文件已保留。" }
@@ -84,43 +87,82 @@ import Foundation
         await activate()
         guard !managingCache else { return }
         let current = generation
-        await withTaskGroup(of: Void.self) { group in
-            for query in queries {
+        let markets = Set(queries.compactMap(\.dailyMarket))
+        let calendarQueries = markets.sorted { $0.rawValue < $1.rawValue }.map { $0.calendarRequest() }
+            .filter { snapshots[$0.id]?.isFresh(for: $0) != true }
+        if !calendarQueries.isEmpty {
+            await refresh(calendarQueries)
+            guard current == generation, !Task.isCancelled else { return }
+        }
+        // Finish history updates first so their latest daily observation can
+        // supply the summary without a second call to the same daily endpoint.
+        for historyFirst in [true, false] {
+          await withTaskGroup(of: Void.self) { group in
+            for query in queries where (query.incremental != nil) == historyFirst {
                 // Search tasks change while the shared stock directory is loading.
                 // Wait for that load instead of returning a false empty result.
                 while loading.contains(query.id), current == generation, !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
                 }
                 guard current == generation, !Task.isCancelled else { break }
-                if !force && snapshots[query.id]?.isFresh(for: query) == true { continue }
+                if !force && query.dailyMarket == nil && query.macroIndicator == nil && snapshots[query.id]?.isFresh(for: query) == true { continue }
                 loading.insert(query.id)
-                group.addTask { await self.fetch(query, generation: current) }
+                group.addTask { await self.fetch(query, generation: current, force: force) }
             }
+          }
         }
         guard current == generation else { return }
         do { try await persistCaches() }
         catch { storageError = "行情已更新，但缓存写入失败。" }
         await prepareIndexReturns(ReferenceIndex.china + ReferenceIndex.usa)
+        await prepareStockReturns()
     }
 
-    private func fetch(_ query: ReferenceRequest, generation current: UUID) async {
+    private func fetch(_ query: ReferenceRequest, generation current: UUID, force: Bool = false) async {
         defer { if current == generation { loading.remove(query.id) } }
         do {
-            let previous = snapshots[query.id]
+            // A daily summary can be reconstructed from the permanent archive
+            // after its disposable status entry expires or the app restarts.
+            let previous = query.dailyStatus(cached: snapshots[query.id], archive: snapshots["history-" + query.id])
+            if let previous, snapshots[query.id]?.dataDate != previous.dataDate || snapshots[query.id]?.fetchedAt != previous.fetchedAt {
+                snapshots[query.id] = previous
+                cacheVersion += 1
+            }
             let actual: ReferenceRequest
-            if let incremental = query.incremental {
+            if query.macroIndicator != nil, !ReferenceMacroIndicator.shouldFetch(query, cached: previous, entry: statusEntries[ReferenceMacroIndicator.checkID(query)]) {
+                await rememberMacroCheck(query, cached: previous)
+                return
+            }
+            if let market = query.dailyMarket {
+                let calendar = snapshots[market.calendarID]
+                let addition = try await Task.detached(priority: .utility) {
+                    try market.request(query, cached: previous, calendar: calendar, force: force)
+                }.value
+                guard current == generation else { return }
+                guard let addition else { errors[query.id] = nil; return }
+                actual = addition
+            } else if let incremental = query.incremental {
                 let addition = await Task.detached(priority: .utility) { incremental.request(query, cached: previous) }.value
                 guard current == generation else { return }
                 guard let addition else { errors[query.id] = nil; return }
                 actual = addition
             } else { actual = query }
+            let backoffID = ReferenceRequestBackoff.id(query)
+            if let backoff = statusEntries[backoffID], backoff.isValid(now: .now) {
+                errors[query.id] = ReferenceFailure.rateLimited(query.endpoint, backoff.expiresAt.timeIntervalSinceNow).localizedDescription
+                return
+            }
             let keyName = query.vendor.credentialKey
             let key = try keyName.map { try HakoTokens.read($0) } ?? ""
             let config = try ReferenceConfiguration.load()
             let provider = ReferenceProvider(configuration: config) { request, secret in
-                try await MarketAPIRequestContext.$reason.withValue("投资参考 · " + query.title) {
+                try await MarketAPIRequestContext.$reason.withValue("金融数据 · " + query.title) {
                     try await HTTPTransport.data(for: request, source: .investmentReference, secrets: secret.isEmpty ? [] : [secret], logBody: false)
                 }
+            }
+            if query.macroIndicator != nil {
+                await rememberMacroCheck(query)
+                guard current == generation, !Task.isCancelled else { return }
             }
             var value = try await provider.fetch(actual, key: key)
             if let incremental = query.incremental {
@@ -135,14 +177,30 @@ import Foundation
             // An empty response must not replace a previously useful quote.
             guard !value.rows.isEmpty else { throw ReferenceFailure.empty(query.title) }
             snapshots[query.id] = value; errors[query.id] = nil
-            if query.incremental == nil { statusEntries[query.id] = .init(value, request: query) }
+            if query.incremental == nil, !ReferenceCacheIdentity.isHistory(query.id) { statusEntries[query.id] = .init(value, request: query) }
             cacheVersion += 1
-            do { try await persistCaches(writeHistory: query.incremental != nil) }
+            do { try await persistCaches(writeHistory: ReferenceCacheIdentity.isHistory(query.id)) }
             catch { if current == generation { storageError = "行情已更新，但缓存写入失败。" } }
         } catch {
             guard current == generation, !HTTPTransport.isTaskCancellation(error) else { return }
             errors[query.id] = error.localizedDescription
+            if let failure = error as? ReferenceFailure, case .rateLimited(_, let interval) = failure {
+                let id = ReferenceRequestBackoff.id(query), entry = ReferenceRequestBackoff.entry(query, interval: interval)
+                statusEntries[id] = entry; snapshots[id] = entry.snapshot; cacheVersion += 1
+                do { try await persistCaches(writeHistory: false) }
+                catch { storageError = "接口限频记录写入失败。" }
+            }
         }
+    }
+
+    private func rememberMacroCheck(_ query: ReferenceRequest, cached: ReferenceSnapshot? = nil) async {
+        let id = ReferenceMacroIndicator.checkID(query)
+        guard !ReferenceMacroIndicator.checked(statusEntries[id]) else { return }
+        let entry = ReferenceMacroIndicator.checkEntry()
+        statusEntries[id] = entry; snapshots[id] = entry.snapshot; cacheVersion += 1
+        if let cached, query.incremental == nil { statusEntries[query.id] = .init(cached, request: query) }
+        do { try await persistCaches(writeHistory: false) }
+        catch { storageError = "每日获取记录写入失败，重启后可能再次获取。" }
     }
 
     func refreshHome(force: Bool = false) async {
@@ -178,6 +236,30 @@ import Foundation
             indexReturnVersions[id] = version; updated[id] = values
         }
         indexReturns = updated
+    }
+
+    private func prepareStockReturns() async {
+        let current = generation
+        let inputs = watch.compactMap { stock -> (ReferenceWatch, ReferenceSnapshot?, ReferenceSnapshot?, [Date?])? in
+            let quote = snapshots[stock.quoteID], history = snapshots[stock.history.id]
+            let version = [quote?.fetchedAt, history?.fetchedAt]
+            guard stockReturnVersions[stock.quoteID] != version else { return nil }
+            return (stock, quote, history, version)
+        }
+        guard !inputs.isEmpty else { return }
+        let calculated = await Task.detached(priority: .utility) {
+            inputs.map { stock, quote, history, version in
+                (stock.quoteID, stock.history.id, version, ReferenceIndexReturn.calculate(stock: stock, quote: quote, history: history))
+            }
+        }.value
+        guard current == generation, scope == scopeKey, !Task.isCancelled else { return }
+        var updated = stockReturns
+        for (id, historyID, version, values) in calculated {
+            guard watch.contains(where: { $0.quoteID == id }),
+                  [snapshots[id]?.fetchedAt, snapshots[historyID]?.fetchedAt] == version else { continue }
+            stockReturnVersions[id] = version; updated[id] = values
+        }
+        stockReturns = updated
     }
 
     private func refreshBreadth(force: Bool) async {
@@ -222,9 +304,9 @@ import Foundation
         }
     }
 
-    func refreshWatch(force: Bool = false) async { await refresh(watch.map(\.quote), force: force) }
+    func refreshWatch(force: Bool = false) async { await refresh(watch.flatMap { [$0.quote, $0.history] }, force: force) }
     func refreshDetail(_ item: ReferenceWatch, force: Bool = false) async {
-        await refresh([item.quote, item.history] + item.fundamentals, force: force)
+        await refresh(ReferenceHistory.stock(item).detailRequests + item.fundamentals, force: force)
     }
 
     func refreshCalendar(force: Bool = false) async {
@@ -249,28 +331,14 @@ import Foundation
     func search(_ query: String, market: String) async throws -> [ReferenceCandidate] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let request: ReferenceRequest
-        if market == "A" {
-            request = ReferenceCatalog.table("stock-catalog", "A 股目录", "stock_basic", fields: "ts_code,name,exchange,market",
-                params: ["list_status": "L", "limit": "10000"], date: "ts_code", lifetime: 86400, statusPolicy: .collection)
-        } else {
-            request = .init(id: "search-" + trimmed, title: "美股目录搜索", vendor: .twelve, endpoint: "symbol_search",
-                params: ["symbol": trimmed, "outputsize": "50"], dateField: "symbol", kind: .search, lifetime: 300, statusPolicy: .collection)
-        }
-        await refresh([request])
+        let requests = ReferenceSearch.requests(trimmed, market: market)
+        await refresh(requests)
         try Task.checkCancellation()
-        if let issue = errors[request.id] { throw ReferenceFailure.invalid(issue) }
-        return (snapshots[request.id]?.rows ?? []).compactMap { row -> ReferenceCandidate? in
-            if market == "A" {
-                guard let symbol = row["ts_code"]?.text, let name = row["name"]?.text,
-                      symbol.localizedCaseInsensitiveContains(trimmed) || name.localizedCaseInsensitiveContains(trimmed) else { return nil }
-                return ReferenceCandidate(name: name, symbol: symbol, market: "A", exchange: row["exchange"]?.text ?? "")
-            }
-            guard row["country"]?.text == "United States", row["currency"]?.text == "USD",
-                  row["instrument_type"]?.text == "Common Stock", let symbol = row["symbol"]?.text,
-                  let name = row["instrument_name"]?.text, let mic = row["mic_code"]?.text, !mic.isEmpty else { return nil }
-            return ReferenceCandidate(name: name, symbol: symbol, market: "US", exchange: mic)
-        }.prefix(50).map { $0 }
+        let sources = snapshots
+        let results = await Task.detached(priority: .userInitiated) { ReferenceSearch.candidates(trimmed, market: market, snapshots: sources) }.value
+        try Task.checkCancellation()
+        if results.isEmpty, let issue = requests.compactMap({ errors[$0.id] }).first { throw ReferenceFailure.invalid(issue) }
+        return results
     }
 
     func add(_ candidate: ReferenceCandidate) throws {
@@ -322,18 +390,26 @@ import Foundation
             snapshots = remaining; errors = errors.filter { !ids.contains($0.key) }
             statusEntries = remainingStatuses
             indexReturns = [:]; indexReturnVersions = [:]; lastBreadthDay = nil
+            stockReturns = [:]; stockReturnVersions = [:]
             cacheVersion += 1; storageError = nil
             await prepareIndexReturns(ReferenceIndex.china + ReferenceIndex.usa)
+            await prepareStockReturns()
         } catch { storageError = "缓存清理未完成，请重试。" }
     }
 
     func cacheTitle(_ id: String) -> String {
-        let histories = (ReferenceIndex.china + ReferenceIndex.usa).map(ReferenceHistory.index) + ReferenceHistory.domestic
+        if id.hasPrefix("api-backoff-") { return "接口限频 · " + String(id.split(separator: "-").last ?? "") }
+        let checkPrefix = "macro-daily-check-"
+        if id.hasPrefix(checkPrefix) { return cacheTitle(String(id.dropFirst(checkPrefix.count))) + " · 每日获取记录" }
+        if let market = ReferenceTradingMarket.allCases.first(where: { $0.calendarID == id }) { return market.title }
+        let histories = (ReferenceIndex.china + ReferenceIndex.usa).map(ReferenceHistory.index) + watch.map(ReferenceHistory.stock) + ReferenceHistory.domestic
             + [.gold, .domesticGold, .exchangeRate, .vix, .turnover("marketSH"), .turnover("marketSZ"), .treasury(10), .chinaTreasury(10)]
-        if let item = histories.first(where: { "history-" + $0.base.id == id }) {
+        if let request = histories.compactMap({ $0.peRequest() }).first(where: { $0.id == id }) { return request.title }
+        if let request = histories.compactMap({ $0.percentileRequest() }).first(where: { $0.id == id }) { return request.title }
+        if let item = histories.first(where: { $0.request().id == id }) {
             if item.base.id == "yields" { return "美国国债历史" }
             if item.base.id == "chinaYields" { return "中国国债历史" }
-            return item.base.title + "历史"
+            return item.title + "历史"
         }
         let queries = ReferenceCatalog.home + ReferenceCatalog.market + watch.flatMap { [$0.quote, $0.history] + $0.fundamentals }
         return queries.first(where: { $0.id == id })?.title ?? (id == "breadth" ? "A 股涨跌分布" : id)
@@ -343,10 +419,7 @@ import Foundation
     func value(_ id: String, _ key: String) -> Double? { row(id)[key]?.number }
     func status(_ id: String, timeZone: String? = nil, showsSource: Bool = false) -> String {
         guard let data = snapshots[id] else { return errors[id] ?? (loading.contains(id) ? "正在获取…" : "暂无数据") }
-        let raw: String
-        if data.dateField == "timestamp", let stamp = data.latest?["timestamp"]?.number {
-            raw = ReferenceFormatting.day(Date(timeIntervalSince1970: stamp), format: "yyyy-MM-dd HH:mm") + " 北京时间"
-        } else { raw = ReferenceFormatting.date(data.dataDate) + (timeZone.map { " · " + $0 } ?? "") }
+        let raw = ReferenceFormatting.date(data.dataDate) + (timeZone.map { " · " + $0 } ?? "")
         let age = Date.now.timeIntervalSince(data.fetchedAt)
         let isHistory = ReferenceCacheIdentity.isHistory(id)
         return (showsSource ? data.source + " · " : "") + raw + (errors[id] != nil ? " · 更新失败，显示缓存" : !isHistory && age > 86400 ? " · 缓存超过1天" : "")

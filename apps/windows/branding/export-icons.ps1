@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 [xml]$source = Get-Content -Raw (Join-Path $PSScriptRoot 'kage.svg')
 $sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
-$assetDirectory = Join-Path $PSScriptRoot '../src/Hako/Assets'
+$assetDirectory = Join-Path $PSScriptRoot '../src/Kage/Assets'
 New-Item -ItemType Directory -Force -Path $assetDirectory | Out-Null
 
 function Render-Logo([int]$size) {

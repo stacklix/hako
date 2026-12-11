@@ -42,12 +42,18 @@ import Foundation
         let checkPolicy = ProxyBypassPolicy(configuration: .init(), proxyHosts: [], localNetwork: false)
         precondition(!checkPolicy.isDirect("check.example") && !checkPolicy.isDirect("192.168.0.1"))
         let connectedCard = ProxyActivityState(phase: .connected, client: "test", address: "", scope: "内网", protocolName: "SOCKS5")
-        precondition(connectedCard.title(stale: false) == "已连接")
-        precondition(connectedCard.title(stale: true) == "状态待确认")
+        precondition(connectedCard.title(stale: false) == "最近确认：已连接")
+        precondition(connectedCard.title(stale: true) == "最近确认：已连接")
+        precondition(connectedCard.staleDate() == nil, "A local snapshot does not claim a background heartbeat")
         var closingCard = connectedCard; closingCard.phase = .stopping
-        precondition(!closingCard.canStop)
+        let stopStarted = Date(timeIntervalSince1970: 100)
+        precondition(!closingCard.canStop && closingCard.title(stale: false) == "正在关闭")
+        precondition(closingCard.title(stale: true) == "关闭未确认")
+        precondition(closingCard.staleDate(at: stopStarted) == stopStarted.addingTimeInterval(15),
+                     "An interrupted close action must become retryable after its confirmation deadline")
         closingCard.phase = .stopUnconfirmed
         precondition(closingCard.canStop && closingCard.title(stale: false) == "关闭未确认")
+        precondition(closingCard.staleDate() == nil)
         let decodedCard = try JSONDecoder().decode(ProxyActivityState.self, from: JSONEncoder().encode(connectedCard))
         precondition(decodedCard == connectedCard)
         // Profile reloads can still report the previous disconnected state.

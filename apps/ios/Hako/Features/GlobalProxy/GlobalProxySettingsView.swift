@@ -6,7 +6,8 @@ struct GlobalProxySettingsView: View {
     @State private var error: String?
 
     var body: some View {
-        SettingsSheet(title: "代理客户端") {
+        SettingsSheet(title: "代理客户端", closePlacement: .topBarTrailing,
+                      closeSystemImage: "checkmark", closeAccessibilityLabel: "完成") {
             Form {
                 Section {
                     Picker("连接方式", selection: Binding(get: { store.configuration.mode }, set: { store.setMode($0) })) {
@@ -18,7 +19,6 @@ struct GlobalProxySettingsView: View {
                         VStack(spacing: 12) {
                             Image(systemName: "arrow.left.arrow.right").font(.title2).foregroundStyle(.secondary)
                             Text("还没有客户端").font(.headline)
-                            Button("添加客户端") { editor = .init(client: nil) }.buttonStyle(HakoActionButtonStyle())
                         }.padding(.vertical, 16).hakoFormRow(alignment: .center)
                     } else {
                         ForEach(Array(clients.enumerated()), id: \.element.id) { index, client in
@@ -33,10 +33,10 @@ struct GlobalProxySettingsView: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red).hakoFormRow() } }
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { editor = .init(client: nil) } label: { Image(systemName: "plus") }.accessibilityLabel("添加代理客户端")
-                }
+            .safeAreaInset(edge: .bottom) {
+                Button("添加客户端") { editor = .init(client: nil) }
+                    .buttonStyle(HakoActionButtonStyle())
+                    .padding(20).background(Color(uiColor: .systemGroupedBackground))
             }
             .sheet(item: $editor) { request in GlobalProxyClientEditor(store: store, client: request.client) }
         }
