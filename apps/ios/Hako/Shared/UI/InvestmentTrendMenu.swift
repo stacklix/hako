@@ -11,6 +11,7 @@ struct InvestmentTrendMenu<Option: Hashable>: View {
     @Binding var selection: Option
     @Binding var isExpanded: Bool
     var menuAlignment: Alignment = .topTrailing
+    var usesPopover = false
     let label: (Option) -> String
 
     var body: some View {
@@ -21,29 +22,35 @@ struct InvestmentTrendMenu<Option: Hashable>: View {
         .buttonStyle(.plain).accessibilityLabel(title)
         .accessibilityValue(label(selection) + (isExpanded ? "，已展开" : "，已收起"))
         .overlay(alignment: menuAlignment) {
-            if isExpanded {
-                VStack(spacing: 2) {
-                    ForEach(options, id: \.self) { option in
-                        Button { selection = option; isExpanded = false } label: {
-                            HStack(spacing: 12) {
-                                Text(label(option)); Spacer(minLength: 4)
-                                if selection == option { Image(systemName: "checkmark").font(.caption) }
-                            }
-                            .font(.subheadline)
-                            .foregroundStyle(selection == option ? HakoChartMenuStyle.tint : Color.primary)
-                            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .background(selection == option ? HakoChartMenuStyle.selection : .clear,
-                                        in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selection == option ? .isSelected : [])
+            if isExpanded && !usesPopover { optionsPanel.offset(y: 43) }
+        }
+        .popover(isPresented: Binding(get: { usesPopover && isExpanded }, set: { if usesPopover { isExpanded = $0 } }), arrowEdge: .top) {
+            optionsPanel.presentationCompactAdaptation(.popover)
+        }
+        .zIndex(isExpanded ? 20 : 0)
+    }
+
+    private var optionsPanel: some View {
+        VStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                Button { selection = option; isExpanded = false } label: {
+                    HStack(spacing: 12) {
+                        Text(label(option)); Spacer(minLength: 4)
+                        if selection == option { Image(systemName: "checkmark").font(.caption) }
                     }
-                }
-                .padding(5).frame(width: 174)
-                .background(HakoStyle.adaptive(0xffffff, 0x323237), in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(HakoStyle.line, lineWidth: 1).allowsHitTesting(false) }
-                .shadow(color: .black.opacity(0.16), radius: 12, y: 6).offset(y: 43)
-                .accessibilityElement(children: .contain).accessibilityLabel(title + "选项")
-                .accessibilityAction(.escape) { isExpanded = false }.zIndex(20)
+                    .font(.subheadline)
+                    .foregroundStyle(selection == option ? HakoChartMenuStyle.tint : Color.primary)
+                    .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(selection == option ? HakoChartMenuStyle.selection : .clear,
+                                in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(selection == option ? .isSelected : [])
             }
-        }.zIndex(isExpanded ? 20 : 0)
+        }
+        .padding(5).frame(width: 174)
+        .background(HakoStyle.adaptive(0xffffff, 0x323237), in: RoundedRectangle(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(HakoStyle.line, lineWidth: 1).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
+        .accessibilityElement(children: .contain).accessibilityLabel(title + "选项")
+        .accessibilityAction(.escape) { isExpanded = false }.zIndex(20)
     }
 }

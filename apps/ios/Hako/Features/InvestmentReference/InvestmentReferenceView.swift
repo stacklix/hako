@@ -659,7 +659,7 @@ struct ReferenceHistoryContent: View {
                     HStack {
                         Text("时间范围").font(.subheadline).foregroundStyle(.secondary)
                         Spacer()
-                        InvestmentTrendMenu(title: "选择时间范围", options: item.ranges, selection: $range, isExpanded: $showsRanges) { $0.rawValue }
+                        InvestmentTrendMenu(title: "选择时间范围", options: item.ranges, selection: $range, isExpanded: $showsRanges, usesPopover: true) { $0.rawValue }
                     }.hakoFormRow().zIndex(showsRanges ? 40 : 0)
                     if item.percentileRequest() != nil { chartTabs.hakoFormRow() }
                     if let point = focused {
