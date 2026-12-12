@@ -11,7 +11,7 @@ struct InvestmentTrendMenu<Option: Hashable>: View {
     @Binding var selection: Option
     @Binding var isExpanded: Bool
     var menuAlignment: Alignment = .topTrailing
-    var usesPopover = false
+    var usesOverlayHost = false
     let label: (Option) -> String
 
     var body: some View {
@@ -22,10 +22,12 @@ struct InvestmentTrendMenu<Option: Hashable>: View {
         .buttonStyle(.plain).accessibilityLabel(title)
         .accessibilityValue(label(selection) + (isExpanded ? "，已展开" : "，已收起"))
         .overlay(alignment: menuAlignment) {
-            if isExpanded && !usesPopover { optionsPanel.offset(y: 43) }
+            if isExpanded && !usesOverlayHost { optionsPanel.offset(y: 43) }
         }
-        .popover(isPresented: Binding(get: { usesPopover && isExpanded }, set: { if usesPopover { isExpanded = $0 } }), arrowEdge: .top) {
-            optionsPanel.presentationCompactAdaptation(.popover)
+        .anchorPreference(key: InvestmentTrendMenuAnchorKey.self, value: .bounds) { anchor in
+            usesOverlayHost && isExpanded ? InvestmentTrendMenuAnchor(
+                bounds: anchor, panel: AnyView(optionsPanel), initialHeight: CGFloat(options.count * 46 + 8),
+                dismiss: { isExpanded = false }) : nil
         }
         .zIndex(isExpanded ? 20 : 0)
     }
@@ -52,5 +54,57 @@ struct InvestmentTrendMenu<Option: Hashable>: View {
         .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
         .accessibilityElement(children: .contain).accessibilityLabel(title + "选项")
         .accessibilityAction(.escape) { isExpanded = false }.zIndex(20)
+    }
+}
+
+// Form rows clip their own overlays. Resolve the same menu panel above the Form
+// instead of introducing a system popover with a different shape and padding.
+private struct InvestmentTrendMenuAnchor {
+    let bounds: Anchor<CGRect>
+    let panel: AnyView
+    let initialHeight: CGFloat
+    let dismiss: () -> Void
+}
+
+private struct InvestmentTrendMenuAnchorKey: PreferenceKey {
+    static var defaultValue: InvestmentTrendMenuAnchor? { nil }
+    static func reduce(value: inout InvestmentTrendMenuAnchor?, nextValue: () -> InvestmentTrendMenuAnchor?) {
+        value = nextValue() ?? value
+    }
+}
+
+extension View {
+    func investmentTrendMenuOverlay() -> some View {
+        overlayPreferenceValue(InvestmentTrendMenuAnchorKey.self) { menu in
+            if let menu {
+                GeometryReader { geometry in
+                    Color.clear.contentShape(Rectangle()).onTapGesture(perform: menu.dismiss)
+                    InvestmentTrendMenuPanel(menu: menu, bounds: geometry[menu.bounds], available: geometry.size)
+                }
+            }
+        }
+    }
+}
+
+private struct InvestmentTrendMenuPanel: View {
+    let menu: InvestmentTrendMenuAnchor
+    let bounds: CGRect
+    let available: CGSize
+    @State private var measuredHeight: CGFloat = 0
+
+    var body: some View {
+        let height = min(measuredHeight > 0 ? measuredHeight : menu.initialHeight, max(1, available.height - 16))
+        let below = bounds.maxY + 5
+        let top = below + height <= available.height - 8 ? below : max(8, bounds.minY - height - 5)
+        ScrollView {
+            menu.panel.fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeight = $0 }
+        }
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+        .frame(width: 174, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
+        .offset(x: max(8, min(bounds.maxX - 174, available.width - 182)), y: top)
+        .accessibilityAction(.escape, menu.dismiss)
     }
 }

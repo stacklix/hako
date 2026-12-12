@@ -591,6 +591,7 @@ struct ReferenceHistoryDetail: View {
             .refreshable {
                 await store.refresh(item.detailRequests, force: true)
             }
+            .investmentTrendMenuOverlay()
         }
     }
 }
@@ -659,7 +660,7 @@ struct ReferenceHistoryContent: View {
                     HStack {
                         Text("时间范围").font(.subheadline).foregroundStyle(.secondary)
                         Spacer()
-                        InvestmentTrendMenu(title: "选择时间范围", options: item.ranges, selection: $range, isExpanded: $showsRanges, usesPopover: true) { $0.rawValue }
+                        InvestmentTrendMenu(title: "选择时间范围", options: item.ranges, selection: $range, isExpanded: $showsRanges, usesOverlayHost: true) { $0.rawValue }
                     }.hakoFormRow().zIndex(showsRanges ? 40 : 0)
                     if item.percentileRequest() != nil { chartTabs.hakoFormRow() }
                     if let point = focused {
@@ -694,6 +695,7 @@ struct ReferenceHistoryContent: View {
                 .onChange(of: range) { _, _ in selectedDate = nil; showsRanges = false }
                 .onChange(of: chartTab) { _, _ in selectedDate = nil; showsRanges = false }
                 .onChange(of: selectedDate) { _, _ in showsRanges = false }
+                .onDisappear { showsRanges = false }
                 .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in Task { await load(force: true) } }
                 if item.watch == nil, !points.isEmpty {
                     Section("历史数值 · " + item.unit) {
@@ -1074,6 +1076,7 @@ struct ReferenceStockDetail: View {
                 FinanceMonitorStockSections(watch: item, monitor: monitor, sheet: $monitorSheet)
                 Section { Button("移出自选", role: .destructive) { removing = true }.hakoFormRow() }
             }.refreshable { await store.refreshDetail(item, force: true); await monitor.refresh(force: true) }
+            .investmentTrendMenuOverlay()
         }
         .task { await store.refreshDetail(item) }
         .task { await monitor.refresh() }
