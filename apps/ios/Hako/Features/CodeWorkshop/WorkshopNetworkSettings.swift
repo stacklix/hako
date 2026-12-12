@@ -96,10 +96,12 @@ struct WorkshopConnectionEditor: View {
                     Button(action: test) { HakoConnectionTestLabel(local: local, testing: busy, feedback: feedback[local]) }
                         .buttonStyle(HakoActionButtonStyle(primary: false, outlined: true))
                         .disabled(busy || (!local && !draft.publicEnabled) || (try? draft.baseURL(local: local)) == nil)
+                        .hakoFormRow(alignment: .center)
                     if !draft.computerID.isEmpty {
                         LabeledContent("电脑身份", value: draft.computerID).font(.caption).textSelection(.enabled)
+                            .hakoFormRow()
                     }
-                    if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                    if let error { Text(error).font(.footnote).foregroundStyle(.red).hakoFormRow() }
                 } footer: { Text("新连接先测试一个可用地址，确认电脑身份。两个地址必须指向同一台电脑；连接失败不会自动换线重发。") }
             }.disabled(busy)
         }

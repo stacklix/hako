@@ -38,7 +38,7 @@ import Foundation
         for text in ["`![小猫](https://example.com/cat.png)`", "```text\n![小猫](https://example.com/cat.png)\n```", "\\![小猫](https://example.com/cat.png)", "![未完成](https://example.com", "![脚本](javascript:alert(1))", "![凭据](https://user:pass@example.com/cat.png)"] {
             precondition(!WorkshopMessage.parts(text).contains { if case .image = $0 { return true }; return false })
         }
-        for address in ["work/preview.png", "/C:/Users/xliqi/Code/hako/work/preview.png", "file:///C:/Code/hako/preview.png", "work/hello%20world.jpg"] {
+        for address in ["work/preview.png", "/C:/Projects/Sample/work/preview.png", "file:///C:/Projects/Sample/preview.png", "work/hello%20world.jpg"] {
             precondition(WorkshopMessage.parts("![原型](\(address))") == [.image("原型", URL(string: address)!)],
                 "Local Markdown images must reach the project-scoped preview rather than become prose")
         }
@@ -68,8 +68,8 @@ import Foundation
             precondition(WorkshopMessage.parts("[![小猫](https://example.com/cat.png)" + suffix) == expected,
                 "Incomplete or unsupported wrappers must not discard surrounding text")
         }
-        let command = "xkode tasks status 3cbd83c3c89b463098c2ef75065ada82 --details"
-        let windows = #"Get-Item "C:\Users\xliqi\Code\hako""#
+        let command = "builder tasks status 0123456789abcdef0123456789abcdef --details"
+        let windows = #"Get-Item "C:\Projects\Sample""#
         let cases: [(String, [WorkshopMessagePart])] = [
             ("查询： `\(command)`", [.text("查询： `\(command)`")]),
             ("`\(windows)`", [.text("`\(windows)`")]),
@@ -101,7 +101,7 @@ import Foundation
         precondition(WorkshopMessage.parts("版本 `1.0.11`\n```sh\necho ready\n```\n分支 `origin/master`") == [
             .text("版本 `1.0.11`\n"), .code("echo ready", language: "sh"), .text("分支 `origin/master`")
         ], "Only fenced code should interrupt the surrounding paragraphs")
-        let reference = "\u{E200}visualize\u{E202}" + #"{"path":"C:/Users/xliqi/Code/hako/docs/prototypes/workshop-swipe-archive.html","mode":"wide"}"# + "\u{E201}"
+        let reference = "\u{E200}visualize\u{E202}" + #"{"path":"C:/Projects/Sample/preview.html","mode":"wide"}"# + "\u{E201}"
         precondition(WorkshopMessage.parts("左滑归档。\n\n" + reference) == [.text("左滑归档。\n\n")],
             "Host references must not appear as missing-glyph boxes and JSON in native replies")
         precondition(WorkshopMessage.parts(reference + "\n" + reference).isEmpty)

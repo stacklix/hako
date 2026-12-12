@@ -397,9 +397,18 @@ import Combine
         guard authenticated, !logoutPending else { throw HakoError(message: "请先登录 Hako 服务器。") }
         let context = requestContext
         let data: Data
-        if let direct = try await lanData(agent, method: method, version: version, params: params) { data = direct }
+        if DeviceSecretCommand.requiresDirect(method) {
+            data = try await lan.invokeSecret(method: method, version: version, params: params) { [weak self] in
+                guard let self, self.requestContext == context else { throw CancellationError() }
+                let ticket = try await self.authorized("request", agentID: agent.id,
+                    body: ["method": DeviceSecretCommand.connection, "version": 1, "params": [String: Any]()])
+                guard self.requestContext == context else { throw CancellationError() }
+                return ticket
+            }
+        } else if let direct = try await lanData(agent, method: method, version: version, params: params) { data = direct }
         else { data = try await authorized("request", agentID: agent.id, body: ["method": method, "version": version, "params": params]) }
         guard context == requestContext else { throw CancellationError() }
+        try Task.checkCancellation()
         let reply = try JSONDecoder().decode(ConsoleAgentReply<Result>.self, from: data)
         switch reply {
         case .failure(let error): throw error

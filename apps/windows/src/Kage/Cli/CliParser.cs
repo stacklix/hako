@@ -19,6 +19,7 @@ public static class CliParser
         ["metrics"] = [], ["exit"] = [], ["show"] = [], ["pbcopy"] = ["trim", "encoding"],
         ["install"] = ["directory"], ["install-status"] = ["id"],
         ["server schema"] = [], ["server query"] = ["sql", "sql-file", "limit", "offset"],
+        ["secret add"] = ["key", "description", "stdin"], ["secret get"] = ["key"], ["secret list"] = [],
     };
     public static CliInvocation Parse(string[] args)
     {
@@ -50,7 +51,7 @@ public static class CliParser
             CliHelp.Get(topic);
             return new CliInvocation(profile, new AgentCommand("help", new() { ["topic"] = topic }), json, false);
         }
-        int wordCount = tokens[0] is "key" or "config" or "server" or "notifications" or "workshop" ? 2 : 1;
+        int wordCount = tokens[0] is "key" or "config" or "server" or "notifications" or "workshop" or "secret" ? 2 : 1;
         if (tokens.Count < wordCount) throw new CliUsageException("子命令不完整，请运行 Kage.exe help。");
         var command = string.Join(" ", tokens.Take(wordCount));
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -60,7 +61,7 @@ public static class CliParser
             if (!option.StartsWith("--", StringComparison.Ordinal)) throw new CliUsageException("存在多余参数，请查看该命令的 --help。");
             var name = option[2..];
             if (options.ContainsKey(name)) throw new CliUsageException("选项不能重复。");
-            if (name is "force" or "trim") options[name] = "true";
+            if (name is "force" or "trim" or "stdin") options[name] = "true";
             else
             {
                 if (i + 1 == tokens.Count || tokens[i + 1].StartsWith("--", StringComparison.Ordinal)) throw new CliUsageException("选项缺少值，请查看该命令的 --help。");
@@ -75,6 +76,8 @@ public static class CliParser
     }
     public static void Validate(AgentCommand request)
     {
+        if (request.SecretInput is not null && request.Command != "secret add")
+            throw new CliUsageException("此命令不接受密钥输入。");
         if (request.Command == "help") { CliHelp.Get(request.Options.GetValueOrDefault("topic", "")); return; }
         if (!Allowed.TryGetValue(request.Command, out var allowed) || request.Options.Keys.Any(k => !allowed.Contains(k)))
             throw new CliUsageException("未知命令或选项，请运行 Kage.exe help。");
@@ -85,6 +88,10 @@ public static class CliParser
             throw new CliUsageException("--device-port 必须为 0–65535 的整数，0 表示关闭。");
         if (request.Command == "notifications import" && !request.Options.ContainsKey("config")) throw new CliUsageException("notifications import 需要 --config APNs配置文件。");
         if (request.Command == "key import" && !request.Options.ContainsKey("input")) throw new CliUsageException("key import 需要 --input 私钥文件。");
+        if ((request.Command is "secret add" or "secret get") && !request.Options.ContainsKey("key"))
+            throw new CliUsageException("此命令需要 --key <Key>。");
+        if (request.Command == "secret add" && request.Options.GetValueOrDefault("stdin") != "true")
+            throw new CliUsageException("secret add 需要 --stdin，从标准输入读取密钥值。");
         if (request.Command == "install-status" && (!request.Options.TryGetValue("id", out var id) || !Guid.TryParseExact(id, "N", out _)))
             throw new CliUsageException("install-status 需要 --id <升级任务标识>。");
         if (request.Command == "server query")

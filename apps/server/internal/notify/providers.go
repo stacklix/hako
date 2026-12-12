@@ -355,6 +355,10 @@ func (c *apnsClient) send(ctx context.Context, id, environment, token, payload s
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("apns-topic", c.topic)
 	req.Header.Set("apns-push-type", "alert")
+	if backgroundAPNs(payload) {
+		req.Header.Set("apns-push-type", "background")
+		req.Header.Set("apns-priority", "5")
+	}
 	req.Header.Set("apns-id", id)
 	req.Header.Set("apns-expiration", strconv.FormatInt(expires/1000, 10))
 	resp, err := c.http.Do(req)

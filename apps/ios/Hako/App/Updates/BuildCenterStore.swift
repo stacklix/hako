@@ -41,7 +41,6 @@ import Foundation
                 self.states = self.states.filter { $0.key.source != .service }
                 Task {
                     await self.refresh()
-                    await BuildPushSubscription.shared.syncBuildService()
                 }
             }
     }

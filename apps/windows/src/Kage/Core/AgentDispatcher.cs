@@ -40,6 +40,7 @@ public sealed class AgentDispatcher : IAgentDispatcher
     internal Func<Uri?> StreamOrigin { get; set; } = () => null;
     internal Func<int> StreamPort { get; set; } = () => 0;
     internal Func<object> LanSnapshot { get; set; } = () => new { enabled = false, addresses = AgentLanEndpoint.Addresses(), port = 0 };
+    internal Func<object>? IssueSecretTicket { get; set; }
     public static IReadOnlyList<AgentCapability> MainCapabilities { get; } = [
         new(AgentLanEndpoint.Command, 1), new("query.system.metrics", 1), new("query.codex.usage", 1), new("query.network.listeners", 1),
         new(ResourceHistory.Command, 1),
@@ -49,7 +50,8 @@ public sealed class AgentDispatcher : IAgentDispatcher
         .. UserFiles.ActionCommands.Select(name => new AgentCapability(name, 1)),
         new("query.git.repositories", 1), new("query.git.repository", 1), new("query.git.operation", 1), new("query.git.remote", 1),
         .. AndroidManager.QueryCommands.Where(name => name != AndroidManager.ListCommand).Select(name => new AgentCapability(name, 1)),
-        .. UserFiles.QueryCommands.Select(name => new AgentCapability(name, 1))
+        .. UserFiles.QueryCommands.Select(name => new AgentCapability(name, 1)),
+        .. SecretCommands.Capabilities
     ];
     public IReadOnlyList<AgentCapability> Capabilities => queries.Concat(actions).Concat(onDemandQueries)
         .Select(entry => new AgentCapability(entry.Key, entry.Value.Version)).ToArray();
@@ -121,6 +123,12 @@ public sealed class AgentDispatcher : IAgentDispatcher
             ["query.git.operation"] = new(1, git.OperationAsync),
             ["query.git.remote"] = new(1, (parameters, token) => git.StartAsync(parameters, GitOperationKind.Fetch, token)),
         };
+        onDemandQueries[SecretCommands.Connection] = new(1, (parameters, token) =>
+        {
+            if (parameters.EnumerateObject().Any()) throw new AgentActionException("invalid_params", "密钥通道发现不接受参数。");
+            return Task.FromResult<object?>(IssueSecretTicket?.Invoke() ??
+                throw new AgentActionException("secret_direct_required", "请在 Kage 启用设备直连。"));
+        });
         queries[AndroidManager.ListCommand] = new(1, (p, t) => Android.QueryAsync(AndroidManager.ListCommand, p, t), Aggregate: false);
         foreach (var name in AndroidManager.QueryCommands.Where(name => name != AndroidManager.ListCommand))
             onDemandQueries[name] = new(1, (p, t) => Android.QueryAsync(name, p, t));

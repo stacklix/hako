@@ -317,7 +317,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         trace.Method = request[0] is "GET" or "POST" or "HEAD" or "OPTIONS" or "PUT" or "PATCH" or "DELETE" ? request[0] : "other";
         trace.Version = request.Length == 3 && request[2] is "HTTP/1.0" or "HTTP/1.1" or "HTTP/2.0" ? request[2] : "other";
         trace.Endpoint = request.Length < 2 ? "other" : request[1] switch {
-            "/health" => "health", "/workshop/v1" => "workshop", "/agent/v1/query" => "agent_query",
+            "/health" => "health", "/workshop/v1" => "workshop", "/agent/v1/query" => "agent_query", AgentLanEndpoint.SecretPath => "agent_secrets",
             var path when path.StartsWith("/workshop/v1/images/", StringComparison.Ordinal) => "image_upload",
             var path when path.StartsWith("/workshop/v1/artifacts/", StringComparison.Ordinal) => "artifact",
             var path when path.StartsWith("/workshop/v1/events/", StringComparison.Ordinal) => "events",
@@ -364,7 +364,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
             trace.Status = 404; trace.Reason = "endpoint_mismatch"; trace.Write("rejected");
             return null;
         }
-        if (request[0] == "POST" && request[1] == "/agent/v1/query" && deviceOnly && lan is not null && accessToken is null)
+        if (request[0] == "POST" && request[1] is "/agent/v1/query" or AgentLanEndpoint.SecretPath && deviceOnly && lan is not null && accessToken is null)
         {
             if (headers.ContainsKey("Transfer-Encoding") || !headers.TryGetValue("Content-Length", out var lengthText)
                 || !int.TryParse(lengthText, out var length) || length is < 1 or > 96 * 1024)
@@ -372,7 +372,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
             var body = new byte[length];
             await stream.ReadExactlyAsync(body, token);
             byte[] result;
-            try { result = await lan.HandleAsync(body, token); }
+            try { result = await lan.HandleAsync(body, token, secretChannel: request[1] == AgentLanEndpoint.SecretPath); }
             catch (Exception error) when (error is CryptographicException or JsonException or InvalidDataException or FormatException or KeyNotFoundException or InvalidOperationException)
             { throw trace.Reject("invalid_lan_request"); }
             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + result.Length

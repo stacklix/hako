@@ -1,9 +1,10 @@
 """Check the built UI using an isolated headless Chrome profile, with no HTTP server.
 
 Run npm run build:remote first, then python test/remote_ui_browser_test.py.
-Set CHROME_BIN if Chrome is not at the default Windows installation path.
-Use --screenshots for visual QA; output follows the local screenshot convention.
+Set CHROME_BIN to the Chrome executable for this test environment.
+Use --screenshots --screenshot-dir <directory> for visual QA.
 """
+import argparse
 from datetime import datetime
 import html
 import json
@@ -15,12 +16,21 @@ import sys
 import tempfile
 import uuid
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--screenshots', action='store_true')
+parser.add_argument('--screenshot-dir', type=Path)
+args = parser.parse_args()
+if args.screenshots and args.screenshot_dir is None:
+    parser.error('--screenshots requires --screenshot-dir')
+chrome = os.environ.get('CHROME_BIN')
+if not chrome:
+    parser.error('Set CHROME_BIN to the Chrome executable')
+
 root = Path(__file__).resolve().parents[1]
 assets = root / 'android/app/src/main/assets/remote'
 repo = root.parents[1]
 test_dir = repo / '.test-tmp/nami-remote-ui'
 test_dir.mkdir(parents=True, exist_ok=True)
-chrome = os.environ.get('CHROME_BIN', r'C:\Program Files\Google\Chrome\Application\chrome.exe')
 index = (assets / 'index.html').read_text(encoding='utf-8')
 script = re.search(r'src="/remote/([^"]+\.js)"', index).group(1)
 stylesheet = re.search(r'href="/remote/([^"]+\.css)"', index).group(1)
@@ -40,8 +50,8 @@ def write_page(width, capture=''):
     page.write_text(wrapper, encoding='utf-8')
 flags = ['--headless', '--no-sandbox', '--disable-gpu', '--disable-software-rasterizer', '--disable-gpu-sandbox', '--no-first-run', '--no-default-browser-check', '--allow-file-access-from-files', '--hide-scrollbars', '--run-all-compositor-stages-before-draw']
 
-if '--screenshots' in sys.argv:
-    image_dir = Path.home() / '.chore/public/images' / datetime.now().strftime('%Y%m%d')
+if args.screenshots:
+    image_dir = args.screenshot_dir.expanduser().resolve()
     image_dir.mkdir(parents=True, exist_ok=True)
     for name, width in [('overview', 1056), ('connection', 1056), ('key', 1056), ('connection', 430)]:
         filename = datetime.now().strftime('%Y%m%d-%H%M%S-%f')[:19] + '-' + uuid.uuid4().hex[:6] + '-nami-' + name + '.png'

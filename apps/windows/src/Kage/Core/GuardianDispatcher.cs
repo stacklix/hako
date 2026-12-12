@@ -18,6 +18,8 @@ internal sealed class GuardianDispatcher(string profile, RegisteredServices? reg
     public async Task<object?> InvokeAsync(string method, int version, JsonElement parameters, CancellationToken token)
     {
         if (parameters.ValueKind != JsonValueKind.Object) throw new AgentActionException("invalid_params", "命令参数必须是 JSON 对象。");
+        if (SecretCommands.RequiresDirect(method))
+            throw new AgentActionException("secret_direct_required", "密钥命令只通过加密设备直连处理。");
         if (method.StartsWith("admin.", StringComparison.Ordinal) && (version != 1 || !Capabilities.Any(value => value.Name == method && value.Version == version)))
             throw new AgentActionException("unsupported_method", "设备不支持此命令或版本。");
         if (method == RegisteredServices.Command)

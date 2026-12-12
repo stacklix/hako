@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -55,8 +56,9 @@ internal static class AgentLanChecks
         if (Encoding.UTF8.GetString(AgentLanEndpoint.Open(vectorKey, vector, "request")) != "LAN cross-platform test")
             throw new Exception("LAN cross-platform vector failed.");
         var dispatcher = new Dispatcher();
-        var lan = new AgentLanEndpoint(dispatcher);
         var directory = Path.Combine(Path.GetTempPath(), "hako-lan-" + Guid.NewGuid().ToString("N"));
+        var store = new SecretStore(directory);
+        var lan = new AgentLanEndpoint(dispatcher, new SecretCommands(store));
         try
         {
             await using var workshop = new WorkshopDispatcher(directory);
@@ -83,6 +85,9 @@ internal static class AgentLanChecks
             foreach (var method in new[] { "action.sms.send", "admin.services.start", "admin.services.stop" })
                 if ((await Send(Body(method))).GetProperty("error").GetProperty("code").GetString() != "query_only")
                     throw new Exception("LAN executed a non-query command.");
+            foreach (var method in new[] { SecretCommands.Connection, SecretCommands.Get, SecretCommands.List, SecretCommands.Add })
+                if ((await Send(Body(method))).GetProperty("error").GetProperty("code").GetString() != "secret_direct_required")
+                    throw new Exception("Ordinary LAN credentials reached the secret channel.");
             if (dispatcher.Calls != 1) throw new Exception("Rejected LAN action reached the dispatcher.");
             foreach (var body in new[] { Body("query.fixture", 1), Body("query.fixture", secret: new byte[32]), Encoding.UTF8.GetBytes("{}") })
             {
@@ -96,10 +101,158 @@ internal static class AgentLanChecks
             try { AgentLanEndpoint.Open(key, sealedBytes, "request"); throw new Exception("Modified ciphertext accepted."); }
             catch (CryptographicException) { }
             Console.WriteLine("LAN query roundtrip, authentication, action boundary, expiry and tamper checks passed.");
+            await CheckSecretsAsync(directory, lan, store, http);
         }
         finally
         {
             if (Directory.Exists(directory) && Path.GetFileName(directory).StartsWith("hako-lan-", StringComparison.Ordinal)) Directory.Delete(directory, true);
         }
+    }
+
+    private static async Task CheckSecretsAsync(string directory, AgentLanEndpoint lan, SecretStore store, HttpClient http)
+    {
+        var token = CancellationToken.None;
+        const string fixture = "secret test fixture\r\n第二行 ";
+        const string entry = "fixture.release";
+        const string description = "secret-store description";
+        var file = Path.Combine(directory, "secrets.dat");
+        if ((await store.ListAsync(token)).Length != 0) throw new Exception("A new vault should return an empty list.");
+        await ExpectError(() => store.GetAsync(entry, token), "secret_not_found");
+        await ExpectError(() => store.UpdateAsync(entry, description, fixture, token), "secret_not_found");
+        await ExpectError(() => store.DeleteAsync(entry, token), "secret_not_found");
+        if (File.Exists(file)) throw new Exception("A read or edit initialized a new vault.");
+
+        var ticket = JsonSerializer.SerializeToElement(lan.IssueSecretTicket());
+        var id = Guid.NewGuid().ToString();
+        var key = Convert.FromBase64String(ticket.GetProperty("token").GetString()!);
+        var request = JsonSerializer.SerializeToUtf8Bytes(new { id, timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            method = SecretCommands.Add, version = 1, @params = new { key = entry, description, value = fixture } });
+        byte[] Wire(byte[] encrypted) => JsonSerializer.SerializeToUtf8Bytes(new { version = 1, ticketId = ticket.GetProperty("id"),
+            payload = Convert.ToBase64String(encrypted) });
+        var cipher = AgentLanEndpoint.Seal(key, request, "secrets:request");
+        var tampered = (byte[])cipher.Clone();
+        tampered[^1] ^= 1;
+        async Task<HttpResponseMessage> Send(byte[] encrypted)
+        {
+            using var body = new ByteArrayContent(Wire(encrypted));
+            return await http.PostAsync($"http://127.0.0.1:{lan.Port}{AgentLanEndpoint.SecretPath}", body);
+        }
+        async Task ExpectRejected(byte[] encrypted)
+        {
+            try
+            {
+                using var rejected = await Send(encrypted);
+                if (rejected.IsSuccessStatusCode) throw new Exception("Invalid secret request accepted.");
+            }
+            catch (HttpRequestException) { }
+        }
+        await ExpectRejected(tampered);
+        if (File.Exists(file)) throw new Exception("A rejected registration initialized the vault.");
+        using (var good = await Send(cipher))
+        {
+            good.EnsureSuccessStatusCode();
+            using var wire = JsonDocument.Parse(await good.Content.ReadAsByteArrayAsync());
+            using var response = JsonDocument.Parse(AgentLanEndpoint.Open(key,
+                Convert.FromBase64String(wire.RootElement.GetProperty("payload").GetString()!), "secrets:response"));
+            if (response.RootElement.GetProperty("id").GetString() != id ||
+                response.RootElement.GetProperty("result").GetProperty("description").GetString() != description ||
+                response.RootElement.GetProperty("result").TryGetProperty("value", out _))
+                throw new Exception("The first on-device registration failed or disclosed the value.");
+        }
+        await ExpectRejected(cipher);
+        await using (var guardian = new GuardianDispatcher(directory))
+            await ExpectError(() => guardian.InvokeAsync(SecretCommands.Get, 1,
+                JsonSerializer.SerializeToElement(new { key = entry }), token), "secret_direct_required");
+
+        await ExpectError(() => store.AddAsync(entry, description, fixture, token), "secret_exists");
+        await ExpectError(() => new SecretCommands(store).InvokeAsync("action.secrets.configure", 1,
+            JsonSerializer.SerializeToElement(new { }), token), "unsupported_method");
+        var restartedStore = new SecretStore(directory);
+        if ((await restartedStore.GetAsync(entry, token)).Value != fixture) throw new Exception("The saved value did not survive a new store instance.");
+        var before = await File.ReadAllTextAsync(file, token);
+        if (before.Contains(entry) || before.Contains(description) || before.Contains("secret test fixture"))
+            throw new Exception("The vault exposed plaintext.");
+        await restartedStore.UpdateAsync(entry, "updated", null, token);
+        var after = await File.ReadAllTextAsync(file, token);
+        using var beforeEnvelope = JsonDocument.Parse(before);
+        using var afterEnvelope = JsonDocument.Parse(after);
+        foreach (var property in new[] { "nonce", "ciphertext" })
+            if (beforeEnvelope.RootElement.GetProperty(property).GetString() == afterEnvelope.RootElement.GetProperty(property).GetString())
+                throw new Exception("Editing did not refresh the encrypted envelope.");
+        var beforeKey = DataProtection.Unprotect(beforeEnvelope.RootElement.GetProperty("protectedKey").GetBytesFromBase64());
+        var afterKey = DataProtection.Unprotect(afterEnvelope.RootElement.GetProperty("protectedKey").GetBytesFromBase64());
+        try
+        {
+            if (beforeKey.Length != 32 || !CryptographicOperations.FixedTimeEquals(beforeKey, afterKey))
+                throw new Exception("Editing replaced the original AES key.");
+        }
+        finally { CryptographicOperations.ZeroMemory(beforeKey); CryptographicOperations.ZeroMemory(afterKey); }
+        if ((await restartedStore.GetAsync(entry, token)).Value != fixture) throw new Exception("Editing lost the original value.");
+        var list = CliParser.Parse(["secret", "list"]).Request!;
+        var listed = await SecretCli.ExecuteAsync(store, list, token);
+        if (listed.Data is not { } listData || listData[0].GetProperty("description").GetString() != "updated" ||
+            listData[0].TryGetProperty("value", out _)) throw new Exception("CLI list leaked values or returned stale metadata.");
+        var executable = Environment.GetEnvironmentVariable("KAGE_SECRET_CHECK_EXECUTABLE");
+        if (!string.IsNullOrWhiteSpace(executable))
+            await CheckExecutableAsync(executable, Path.Combine(directory, "cli"), fixture);
+        var concurrent = new SecretStore(Path.Combine(directory, "concurrent"));
+        await Task.WhenAll(Enumerable.Range(0, 10).Select(i =>
+            Task.Run(() => concurrent.AddAsync($"parallel.{i}", "", fixture, token))));
+        if ((await concurrent.ListAsync(token)).Length != 10) throw new Exception("Concurrent first registrations lost entries.");
+        await store.DeleteAsync(entry, token);
+        await ExpectError(() => store.GetAsync(entry, token), "secret_not_found");
+        using var latest = JsonDocument.Parse(await File.ReadAllTextAsync(file, token));
+        var tag = Convert.FromBase64String(latest.RootElement.GetProperty("tag").GetString()!);
+        tag[0] ^= 1;
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(new
+        {
+            version = 1, protectedKey = latest.RootElement.GetProperty("protectedKey"), nonce = latest.RootElement.GetProperty("nonce"),
+            tag = Convert.ToBase64String(tag), ciphertext = latest.RootElement.GetProperty("ciphertext")
+        }), token);
+        await ExpectError(() => store.ListAsync(token), "secret_store_error");
+        var damaged = await File.ReadAllTextAsync(file, token);
+        await ExpectError(() => store.AddAsync(entry, description, fixture, token), "secret_store_error");
+        if (damaged != await File.ReadAllTextAsync(file, token)) throw new Exception("Registration replaced an unreadable vault.");
+        Console.WriteLine("Secret vault, CLI data flow, encrypted device requests, first registration, concurrent writes and tamper checks passed.");
+    }
+
+    private static async Task ExpectError(Func<Task> call, string code)
+    {
+        try { await call(); }
+        catch (AgentActionException error) when (error.Code == code) { return; }
+        throw new Exception("Expected error: " + code);
+    }
+
+    private static async Task CheckExecutableAsync(string executable, string directory, string fixture)
+    {
+        async Task<JsonElement> RunAsync(string? stdin, params string[] args)
+        {
+            var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8 };
+            foreach (var arg in args.Concat(["--data-dir", directory, "--json"])) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start) ?? throw new Exception("Cannot start the candidate CLI.");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            if (stdin is not null) await process.StandardInput.WriteAsync(stdin.AsMemory(), timeout.Token);
+            process.StandardInput.Close();
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { process.Kill(); throw; }
+            using var json = JsonDocument.Parse(await output);
+            if (process.ExitCode != 0 || !json.RootElement.GetProperty("ok").GetBoolean())
+                throw new Exception("Candidate CLI command failed: " + string.Join(' ', args.Take(2)));
+            return json.RootElement.GetProperty("data").Clone();
+        }
+        var fresh = await RunAsync(null, "secret", "list");
+        if (fresh.GetArrayLength() != 0 || File.Exists(Path.Combine(directory, "secrets.dat")))
+            throw new Exception("The candidate CLI did not return an empty list for a fresh profile.");
+        var add = await RunAsync(fixture, "secret", "add", "--key", "cli.subprocess", "--stdin");
+        var get = await RunAsync(null, "secret", "get", "--key", "cli.subprocess");
+        var list = await RunAsync(null, "secret", "list");
+        if (add.TryGetProperty("value", out _) || get.GetProperty("value").GetString() != fixture ||
+            !list.EnumerateArray().Any(item => item.GetProperty("key").GetString() == "cli.subprocess") ||
+            list.EnumerateArray().Any(item => item.TryGetProperty("value", out _)))
+            throw new Exception("Candidate CLI stdout returned incorrect content.");
+        Console.WriteLine("Verified all three commands using the published Kage executable and an isolated profile.");
     }
 }

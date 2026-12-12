@@ -165,6 +165,8 @@ public partial class App : Application
             }
             CommandReply reply;
             try { reply = await RunCommandAsync(invocation); }
+            catch (AgentActionException error) when (invocation.Request.Command == "secret add")
+            { reply = CommandReply.Failure(1, error.Code, error.Message); }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException)
             { reply = CommandReply.Failure(4, "timeout", "命令超时，结果可能尚未确认，请查询 status 后重试。"); }
             catch (UnauthorizedAccessException)
@@ -265,6 +267,12 @@ public partial class App : Application
         // with this Windows user's protected Agent identity, without replacing live sockets.
         if (request.Command.StartsWith("server ", StringComparison.Ordinal))
             return await AgentDataQuery.ExecuteAsync(invocation.Profile.Store.Load(), request, CancellationToken.None);
+        if (request.Command == "secret add")
+        {
+            using var input = Console.OpenStandardInput();
+            using var inputDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            request = request with { SecretInput = await SecretCli.ReadInputAsync(input, Console.IsInputRedirected, inputDeadline.Token) };
+        }
         instance = new Mutex(false, invocation.Profile.MutexName);
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (true)

@@ -148,7 +148,10 @@ func writeError(w http.ResponseWriter, err error) {
 	writeJSON(w, 500, object{"code": "INTERNAL_ERROR", "message": "通知服务处理失败，请稍后重试"})
 }
 func decode(r *http.Request, dest any) error {
-	d := json.NewDecoder(r.Body)
+	return decodeJSON(r.Body, dest)
+}
+func decodeJSON(reader io.Reader, dest any) error {
+	d := json.NewDecoder(reader)
 	d.DisallowUnknownFields()
 	if err := d.Decode(dest); err != nil {
 		var large *http.MaxBytesError

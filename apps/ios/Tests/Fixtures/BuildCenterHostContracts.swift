@@ -22,7 +22,6 @@ enum SecureStorage {
 }
 @MainActor final class BuildPushSubscription {
     static let shared = BuildPushSubscription()
-    func syncBuildService() async {}
     func consumeBuildNotice(_ id: String) {}
 }
 @MainActor final class HakoDiagnosticStore {

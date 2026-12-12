@@ -31,3 +31,17 @@ Hako iOS 在已登录的设备管理会话内自动查询此能力，只选择�
 解密正文上限 64 KiB，HTTP 密文上限 96 KiB。监听限制连接并发、读取超时与查询执行时间。无凭据、错误密钥、篡改、超期请求均不返回设备数据；任何 LAN 失败都不会关闭云端连接。
 
 跨平台测试向量：密钥为字节 `00...1f`，nonce 为 `00...0b`，明文为 UTF-8 `LAN cross-platform test`，请求 AAD 如上。组合密文的 Base64 为 `AAECAwQFBgcICQoLC0OYO6aXrWj+bOfn0J0eAvG7p0CVCCsC7CiLRe9PkYVIZxJY51fa`。此为公开测试数据，不是实际会话密钥。
+
+## Kage 密钥通道
+
+已获设备访问权限的客户端通过服务器调用 `query.secrets.connection` v1，参数为 `{}`。Kage 返回一次性凭据的 `id`、`token`（32 字节标准 Base64）、局域网 `addresses` 和 `port`。凭据有效期 30 秒，在认证有效的请求执行前消费。
+
+客户端将密钥命令发送到设备直连的 `POST /agent/v1/secrets`。请求外层为 `{version:1,ticketId,payload}`，响应外层为 `{version:1,payload}`。加密正文格式和大小限制沿用设备查询协议。请求和响应的 AES-GCM AAD 分别为 `hako-agent-lan-v1:secrets:request` 和 `hako-agent-lan-v1:secrets:response`。密钥值只经密钥直连通道传输。若写入后连接中断，客户端刷新设备状态确认结果，避免自动重放写操作。
+
+| v1 命令 | 参数 | 结果 |
+| --- | --- | --- |
+| `query.secrets.get` | `{key}` | `{key,value}` |
+| `query.secrets.list` | `{}` | `[{key,description}]` |
+| `action.secrets.add` | `{key,description,value}` | `{key,description}` |
+| `action.secrets.update` | `{key,description,value?}`，省略 `value` 保留原值 | `{key,description}` |
+| `action.secrets.delete` | `{key}` | `{deleted:true}` |

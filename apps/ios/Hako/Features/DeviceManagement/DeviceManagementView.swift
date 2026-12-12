@@ -258,6 +258,8 @@ struct DeviceMetricsView: View {
                     .id(client.requestContext)
             } else if capability.name == DeviceFilesCommand.list, capability.version == 1 {
                 DeviceFilesView(agent: currentAgent).id(client.requestContext + currentAgent.id)
+            } else if capability.name == DeviceSecretCommand.list, capability.version == 1 {
+                DeviceSecretsView(agent: currentAgent).id(client.requestContext + "\n" + currentAgent.id)
             } else if capability.name == DeviceServiceCommand.status, capability.version == 1 {
                 DeviceServicesView(agent: currentAgent, entry: state.entries[capability.name], loaded: state.loaded)
                     .id(client.requestContext)
@@ -407,6 +409,7 @@ struct DeviceMetricsView: View {
         case (DeviceServiceCommand.status, 1): return "服务"
         case (DeviceGitCommand.list, 1): return "Git"
         case (DeviceFilesCommand.list, 1): return "文件"
+        case (DeviceSecretCommand.list, 1): return "密钥管理"
         case (KageAndroidCommand.list, 1): return "Android"
         default: return capability.name.split(separator: ".").last.map(String.init) ?? capability.name
         }
@@ -677,11 +680,14 @@ private extension ConsoleAgent {
             ($0.version != 1 || grouped.contains($0.name)) &&
             $0.name != "query.codex.usage" && $0.name != "action.xkode.tasks.manage" && !DeviceGitCommand.supporting.contains($0.name)
                 && $0.name != DeviceServiceCommand.start
+                && $0.name != DeviceServiceCommand.stop
                 && $0.name != DeviceAgentVersions.command
                 && $0.name != AgentLanDescriptor.command
                 && $0.name != DeviceResourceHistoryCommand.name
                 && !KageAndroidCommand.supporting.contains($0.name)
                 && !DeviceFilesCommand.supporting.contains($0.name)
+                && ($0.name == DeviceSecretCommand.list || !DeviceSecretCommand.requiresDirect($0.name))
+                && $0.name != DeviceSecretCommand.connection
         }
     }
 }

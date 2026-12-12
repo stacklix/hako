@@ -124,7 +124,7 @@ internal static class Program
             if (args.Length == 1 && args[0] == "guardian-cancellation") { await GuardianCancellationChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "workshop-takeover") { await WorkshopTakeoverChecks.RunAsync(); return 0; }
             if (args.Length == 3 && args[0] == "--workshop-takeover-lock-fixture") { await WorkshopTakeoverChecks.FixtureAsync(args[1], args[2]); return 0; }
-            if (args.Length == 3 && args[0] == "workshop-subagent-tasks-live") { await WorkshopSidechatChecks.ReadLiveTasksAsync(args[1], args[2]); return 0; }
+            if (args.Length == 4 && args[0] == "workshop-subagent-tasks-live") { await WorkshopSidechatChecks.ReadLiveTasksAsync(args[1], args[2], args[3]); return 0; }
             if (args.Length == 1 && args[0] == "code-workshop") { await CodeWorkshopChecks.RunAsync(); return 0; }
             if (args.Length == 1 && args[0] == "workshop-update-resume") { await WorkshopUpdateResumeChecks.RunIsolatedAsync(); return 0; }
             if (args.Length == 1 && args[0] == "workshop-worktrees") { await WorkshopWorktreeChecks.RunAsync(); return 0; }

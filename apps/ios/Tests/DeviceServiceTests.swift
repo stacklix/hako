@@ -28,7 +28,7 @@ import Foundation
         func snapshot(_ services: String) throws -> DeviceServiceSnapshot {
             try decoder.decode(DeviceServiceSnapshot.self, from: Data("{\"collectedAt\":\"2026-11-15T10:00:00Z\",\"services\":\(services),\"warnings\":[]}".utf8))
         }
-        let responding = #"{"name":"chore","port":8000,"description":"Image service","status":"responding","processes":[{"processId":1,"processName":"python","addresses":["0.0.0.0"]}],"http":{"url":"http://127.0.0.1:8000/","statusCode":404,"elapsedMs":5},"canStart":false,"canStop":true}"#
+        let responding = #"{"name":"image-service","port":8000,"description":"Image service","status":"responding","processes":[{"processId":1,"processName":"python","addresses":["0.0.0.0"]}],"http":{"url":"http://127.0.0.1:8000/","statusCode":404,"elapsedMs":5},"canStart":false,"canStop":true}"#
         let stopped = #"{"name":"workbench","port":8003,"status":"stopped","processes":[],"canStart":true,"canStop":false}"#
         let valid = try snapshot("[\(responding),\(stopped)]")
         precondition(valid.isValid && valid.services[0].status.title == "已响应")
@@ -58,10 +58,10 @@ import Foundation
         let failedSnapshot = try snapshot("[\(failed)]")
         precondition(failedSnapshot.isValid)
         let reply = try decoder.decode(DeviceServiceStartReply.self,
-            from: Data(#"{"name":"chore","requestId":"test-id","state":"starting","message":"已提交启动命令"}"#.utf8))
+            from: Data(#"{"name":"image-service","requestId":"test-id","state":"starting","message":"已提交启动命令"}"#.utf8))
         precondition(reply.state == "starting", "A submitted command must not be presented as a running service")
         let stopReply = try decoder.decode(DeviceServiceStartReply.self,
-            from: Data(#"{"name":"chore","requestId":"test-id","state":"stopping","message":"Stop submitted"}"#.utf8))
+            from: Data(#"{"name":"image-service","requestId":"test-id","state":"stopping","message":"Stop submitted"}"#.utf8))
         precondition(stopReply.state == "stopping", "A submitted stop must not be presented as a stopped service")
         let stopping = responding.replacingOccurrences(of: #""canStop":true"#, with: #""canStop":false,"shutdown":{"state":"stopping","message":"Stopping","requestedAt":"now"}"#)
         let stoppingSnapshot = try snapshot("[\(stopping)]")

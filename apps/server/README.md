@@ -167,16 +167,42 @@ docker compose up -d
 - 在「通知渠道 → Apple Push」配置 Apple Team ID、Key ID、Bundle ID（Hako 默认 `me.stackli.hako`）并上传 `.p8` 私钥。后台配置加密保存在通知网关数据库，保存后立即生效。未从后台保存配置时，继续读取 `APNS_TEAM_ID`、`APNS_KEY_ID`、`APNS_BUNDLE_ID` 和 `APNS_KEY_FILE`。设备登记后可在渠道页发送测试通知，也可在「消息中心 → Apple Push」直接发送文本通知，查看直接发送与 Webhooks 的投递结果。
 - Go 通知网关使用 Sora 数据目录下的 `notification-gateway/`。首次启动后在后台配置通知渠道并创建 Webhook，调用方使用生成的 Webhook 地址。
 
-Webhook 使用 `POST /webhook/notifications/{token}`。每次请求都必须通过字符串字段 `channel` 指定一个已启用的渠道，取值为 `wechat` 或 `apns`。向两个渠道发送时，分别发起请求。
+Webhook 使用 `POST /webhook/notifications/{token}`。公共信封只有 `channel` 和 `message`；`channel` 选择一个已启用的渠道，同时决定 `message` 的独立格式。向多个渠道发送时分别请求，不混用字段。
+
+Apple Push 使用原生 APNs payload，Apple 定义的字段放在 `message.aps`，应用自定义数据放在 `aps` 外：
 
 ```json
 {
   "channel": "apns",
-  "message": { "type": "text", "text": "部署成功" }
+  "message": {
+    "aps": {
+      "alert": { "title": "部署通知", "subtitle": "阅读应用", "body": "部署成功" },
+      "sound": "default",
+      "badge": 1
+    },
+    "url": "sample-app://details/example",
+    "event": "deployment_completed"
+  }
 }
 ```
 
-提交返回 `notificationId`。通过 `GET /webhook/notifications/{token}/{notificationId}` 查询投递状态。使用 `Idempotency-Key` 可在 24 小时内重放原任务，不同渠道的请求使用不同的幂等键。图片通知使用微信渠道。反向代理须允许至少 12 MB 的图片请求，并对 Webhook 路径中的 Token 脱敏或跳过访问日志。
+网关不解释应用自定义数据，不访问其中的链接，也不替换调用方的标题或业务类型。`notificationId` 是唯一保留字段，由网关生成，调用方不得提供。完整发送 payload（含网关生成的标识）不超过 4096 字节。可见通知使用 `apns-push-type=alert`；只有 `content-available:1` 且不含 alert、sound、badge 的后台通知使用 `background` 和优先级 5。推送目的设备、topic、环境和私钥仍由 Sora 管理，不能由消息自定义数据覆盖。
+
+微信文本使用自身结构：
+
+```json
+{ "channel": "wechat", "message": { "type": "text", "text": "部署成功" } }
+```
+
+微信图片使用 `type=image`，`image.url` 与 `image.base64` 必须且只能提供一个；支持 PNG、JPEG、GIF、WebP，单张不超过 8 MB：
+
+```json
+{ "channel": "wechat", "message": { "type": "image", "image": { "url": "https://example.com/report.png" } } }
+```
+
+提交返回 202 和 `notificationId`。通过 `GET /webhook/notifications/{token}/{notificationId}` 查询投递状态。`Idempotency-Key` 在 24 小时内重放同一通知；APNs 的完整原生 payload 参与校验，包括标题、声音和所有自定义数据。同一键更换内容或渠道返回 409。反向代理须允许至少 12 MB 的图片请求，并对 Webhook 路径中的 Token 脱敏或跳过访问日志。
+
+此协议从 Sora 0.14.0 起生效。APNs 不再接受旧的 `message.type/text/image` 通用格式或信封顶层 `url`；升级时同步更新 APNs 调用方，微信原有结构不变，不自动迁移或回退。
 
 
 ## Web 管理页

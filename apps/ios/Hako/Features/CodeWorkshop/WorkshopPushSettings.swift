@@ -21,7 +21,7 @@ struct WorkshopPushSettings: View {
             if let error { Text(error).foregroundStyle(.red) }
             if status == nil && !busy { Button("重新读取通知设置") { Task { await load() } }.disabled(store.selectedAgent == nil) }
         } header: { Text("当前电脑通知") } footer: {
-            Text("由电脑直接发送任务完成、失败及需要回答的通知，无需 Sora。每台手机独立设置；手机断开工坊后仍可接收，电脑需要能够访问 Apple 推送服务。通知包含会话名和简短摘要。")
+            Text("由电脑直接发送任务完成、失败及需要回答的通知。每台手机独立设置；手机断开工坊后仍可接收，电脑需要能够访问 Apple 推送服务。通知包含会话名和简短摘要。")
         }.task(id: store.selectedAgentID) { await load() }
     }
     private func load() async {

@@ -27,6 +27,7 @@ public sealed class AgentRuntime : IAsyncDisposable
     internal AndroidManager Android => dispatcher.Android;
     private readonly LocalRpcServer? rpc;
     private readonly AgentLanEndpoint lan;
+    private readonly SecretStore secrets;
     private WorkshopLocalServer? devices;
 
     public AgentRuntime(AgentSettingsStore store, bool running)
@@ -37,11 +38,13 @@ public sealed class AgentRuntime : IAsyncDisposable
         resourceHistorySampler = new ResourceHistorySampler(history, Metrics);
         dispatcher = new AgentDispatcher(Metrics, codexUsage: codexUsage, dataDirectory: store.DirectoryPath, resourceHistory: history);
         Connection = new GuardianConnection(store.DirectoryPath);
-        lan = new AgentLanEndpoint(dispatcher);
+        secrets = new SecretStore(store.DirectoryPath);
+        lan = new AgentLanEndpoint(dispatcher, new SecretCommands(secrets));
         dispatcher.StreamOrigin = () => Store.Load().Origin();
         dispatcher.StreamPort = () => lan.Port;
         lan.OpenStream = (id, socket, token) => Android.Video.AcceptAsync(id, socket, token);
         dispatcher.LanSnapshot = lan.Snapshot;
+        dispatcher.IssueSecretTicket = lan.IssueSecretTicket;
         Workshop = new WorkshopService(store.DirectoryPath, codexUsage, prewarmWorkers: running);
         Workshop.Dispatcher.ConfigurationCall = async (method, parameters, token) => {
             if (method == "settings.origins.read") { CodexJson.Keys(parameters); return new { origins = Store.Load().WorkshopOrigins }; }
@@ -63,6 +66,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         await Workshop.ConfigureLocalAsync(settings.DirectPort);
         if ((devices?.Port ?? 0) == settings.DevicePort) return;
         lan.Port = 0;
+        lan.ClearSecretTickets();
         if (devices != null) { await devices.DisposeAsync(); devices = null; }
         if (settings.DevicePort != 0)
             devices = new WorkshopLocalServer(Workshop.Dispatcher, settings.DevicePort, () => null, Store.DirectoryPath, lan: lan, deviceOnly: true, profileDirectory: Store.DirectoryPath);
@@ -109,6 +113,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             else next.ValidateDirectPort();
             if (connect) next.Validate();
             if (url != null || account != null || connect) await Connection.StopAsync(token);
+            if (url != null || account != null) lan.ClearSecretTickets();
             token.ThrowIfCancellationRequested();
             if (running) await ConfigureListenersAsync(next);
             Store.Save(next); configurationError = null;
@@ -127,6 +132,7 @@ public sealed class AgentRuntime : IAsyncDisposable
     {
         var current = Store.Load();
         await Connection.StopAsync(token);
+        lan.ClearSecretTickets();
         token.ThrowIfCancellationRequested();
         var next = current with { PrivateKey = pem };
         Store.Save(next); configurationError = null;
@@ -139,6 +145,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         try
         {
             await Connection.StopAsync();
+            lan.ClearSecretTickets();
             var next = Store.Load() with { Url = "", Username = "", PrivateKey = "" };
             Store.Save(next); configurationError = null;
             SettingsChanged?.Invoke(next, true);
@@ -151,6 +158,8 @@ public sealed class AgentRuntime : IAsyncDisposable
         {
             CliParser.Validate(request);
             if (request.Command == "help") return CliHelp.Reply(request.Options.GetValueOrDefault("topic", ""));
+            if (request.Command.StartsWith("secret ", StringComparison.Ordinal))
+                return await SecretCli.ExecuteAsync(secrets, request, token);
             if (request.Command.StartsWith("server ", StringComparison.Ordinal))
                 return await AgentDataQuery.ExecuteAsync(Store.Load(), request, token);
             if (request.Command == "notifications import")
@@ -210,7 +219,9 @@ public sealed class AgentRuntime : IAsyncDisposable
                         await Connection.StartAsync(connectionSettings);
                         return CommandReply.Success(Status(), "已发起连接；请使用 status 查看身份验证结果。");
                     case "disconnect":
-                        await Connection.StopAsync(token); return CommandReply.Success(Status(), "已断开连接，并停止自动重试。");
+                        await Connection.StopAsync(token);
+                        lan.ClearSecretTickets();
+                        return CommandReply.Success(Status(), "已断开连接，并停止自动重试。");
                     case "exit": return CommandReply.Success(new { exiting = running }, running ? "正在退出后台实例。" : "后台实例未运行。");
                     case "show": ShowRequested?.Invoke(); return CommandReply.Success(Status(), "已请求打开 Kage 窗口。");
                     default: throw new CliUsageException("未知命令。");
@@ -219,6 +230,8 @@ public sealed class AgentRuntime : IAsyncDisposable
             finally { operations.Release(); }
         }
         catch (CliUsageException error) { return CommandReply.Failure(2, "invalid_arguments", error.Message); }
+        catch (AgentActionException error) when (request.Command.StartsWith("secret ", StringComparison.Ordinal))
+        { return CommandReply.Failure(1, error.Code, error.Message); }
         catch (OperationCanceledException) { return CommandReply.Failure(4, "timeout", "操作超时，结果可能尚未确认，请查询状态后重试。"); }
         catch (Exception error) { return CommandReply.Failure(1, "operation_failed", error.Message); }
     }

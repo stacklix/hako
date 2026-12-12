@@ -59,7 +59,7 @@ func TestConsoleNotificationManagementAuthenticationAndLifecycle(t *testing.T) {
 		t.Fatal("list must only expose a token hint")
 	}
 	call("PATCH", path, map[string]any{"name": "更新通知", "rateLimit": 90, "enabled": false}, http.StatusOK)
-	if status, _ := f.call("POST", created.Path, map[string]any{"channel": "apns", "message": map[string]string{"type": "text", "text": "停用地址"}}, ""); status != http.StatusForbidden {
+	if status, _ := f.call("POST", created.Path, map[string]any{"channel": "apns", "message": map[string]any{"aps": map[string]any{"alert": "停用地址"}}}, ""); status != http.StatusForbidden {
 		t.Fatalf("disabled webhook accepted a notification: %d", status)
 	}
 	call("POST", path+"/test", map[string]any{}, http.StatusNotFound)

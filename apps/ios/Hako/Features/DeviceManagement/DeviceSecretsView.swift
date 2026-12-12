@@ -1,0 +1,285 @@
+import SwiftUI
+
+private struct DeviceSecret: Decodable, Identifiable {
+    let key: String
+    let description: String
+    var id: String { key }
+}
+
+private enum DeviceSecretEditor: Identifiable {
+    case add
+    case edit(DeviceSecret)
+
+    var id: String {
+        switch self {
+        case .add: "add"
+        case .edit(let secret): "edit:\(secret.key)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .add: "添加密钥"
+        case .edit: "编辑密钥"
+        }
+    }
+}
+
+struct DeviceSecretsView: View {
+    let agent: ConsoleAgent
+    @ObservedObject private var client = DeviceManagementClient.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var state = LoadState.loading
+    @State private var editing: DeviceSecretEditor?
+    @State private var reload = 0
+
+    private enum LoadState {
+        case loading, ready([DeviceSecret]), failed(String)
+    }
+
+    private struct LoadContext: Equatable {
+        let active: Bool
+        let online: Bool
+        let revision: Int
+    }
+
+    private var canAdd: Bool {
+        if case .ready = state { return agent.online }
+        return false
+    }
+
+    var body: some View {
+        let context = LoadContext(active: scenePhase == .active, online: agent.online, revision: reload)
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack { heading; Spacer(minLength: 8); addButton }
+                VStack(alignment: .leading, spacing: 8) { heading; addButton }
+            }
+            content
+        }
+        .task(id: context) { await load(context) }
+        .sheet(item: $editing) { item in
+            DeviceSecretEditorView(agent: agent, editor: item) { reload += 1 }
+        }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Kage 密钥").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("密钥由当前设备加密保存。").font(.subheadline).foregroundStyle(HakoStyle.muted)
+        }
+    }
+
+    private var addButton: some View {
+        Button { editing = .add } label: {
+            Label("添加密钥", systemImage: "plus")
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 36)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(HakoStyle.text)
+        .foregroundStyle(HakoStyle.card)
+        .disabled(!canAdd)
+    }
+
+    @ViewBuilder private var content: some View {
+        if !agent.online {
+            Text("设备重新上线后可以查看和管理密钥。")
+                .font(.subheadline).foregroundStyle(HakoStyle.muted)
+        } else {
+            switch state {
+            case .loading:
+                ProgressView("正在读取密钥…")
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(message).font(.subheadline)
+                    Button("重新读取") { reload += 1 }.buttonStyle(.bordered)
+                }
+                .devicePagePanel()
+            case .ready(let entries):
+                if entries.isEmpty {
+                    Text("暂无密钥，点击「添加密钥」登记第一条。")
+                        .font(.subheadline).foregroundStyle(HakoStyle.muted)
+                        .devicePagePanel()
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(entries) { entry in
+                            if entry.id != entries.first?.id { Divider() }
+                            Button {
+                                editing = .edit(entry)
+                            } label: {
+                                HStack(alignment: .center, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(entry.key).font(.subheadline.monospaced())
+                                        if !entry.description.isEmpty {
+                                            Text(entry.description).font(.footnote).foregroundStyle(HakoStyle.muted)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    Text("编辑").font(.subheadline).foregroundStyle(HakoStyle.link)
+                                }
+                                .frame(minHeight: 44)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("编辑 \(entry.key)")
+                            .accessibilityHint(entry.description)
+                        }
+                    }
+                    .devicePagePanel()
+                }
+            }
+        }
+    }
+
+    private func load(_ context: LoadContext) async {
+        guard context.active, context.online else { return }
+        state = .loading
+        do {
+            let entries = try await client.invokeAgent(agent, method: DeviceSecretCommand.list, version: 1, as: [DeviceSecret].self)
+            try Task.checkCancellation()
+            state = .ready(entries)
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { state = .failed(error.localizedDescription) }
+        }
+    }
+}
+
+private struct DeviceSecretEditorView: View {
+    let agent: ConsoleAgent
+    let editor: DeviceSecretEditor
+    let onChanged: () -> Void
+    @ObservedObject private var client = DeviceManagementClient.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var description = ""
+    @State private var value = ""
+    @State private var busy = false
+    @State private var deleting = false
+    @State private var error: String?
+
+    init(agent: ConsoleAgent, editor: DeviceSecretEditor, onChanged: @escaping () -> Void) {
+        self.agent = agent
+        self.editor = editor
+        self.onChanged = onChanged
+        if case .edit(let secret) = editor { _description = State(initialValue: secret.description) }
+    }
+
+    private var online: Bool { client.agents.first(where: { $0.id == agent.id })?.online ?? agent.online }
+    private var inputsEnabled: Bool { online && !busy }
+    private var hasChanges: Bool {
+        switch editor {
+        case .add: return !key.isEmpty || !description.isEmpty || !value.isEmpty
+        case .edit(let secret): return description != secret.description || !value.isEmpty
+        }
+    }
+
+    private var canSave: Bool {
+        guard inputsEnabled, hasChanges else { return false }
+        guard description.utf16.count <= 240, value.utf8.count <= 4096 else { return false }
+        if case .add = editor {
+            return !value.isEmpty && key.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"#, options: .regularExpression) == key.startIndex..<key.endIndex
+        }
+        return true
+    }
+
+    var body: some View {
+        SettingsSheet(title: editor.title, hasChanges: hasChanges, isBusy: busy,
+                      saveEnabled: canSave, onSave: save, saveInProgress: busy,
+                      saveAccessibilityLabel: "保存密钥") {
+            Form {
+                switch editor {
+                case .add:
+                    Section {
+                        HakoFormTextInput(title: "Key", placeholder: "例如 backup.api.token", text: $key, keyboard: .asciiCapable, lineLimit: 1...1)
+                        descriptionField
+                        secretInput("密钥值", text: $value)
+                    } footer: {
+                        Text("Key 须以英文字母或数字开头，可包含 . _ -。")
+                    }
+                    .disabled(!inputsEnabled)
+                case .edit(let secret):
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Key").font(.subheadline).foregroundStyle(.secondary)
+                            Text(secret.key).font(.body.monospaced()).textSelection(.enabled)
+                        }
+                        .hakoFormRow()
+                        descriptionField
+                        secretInput("密钥值", text: $value)
+                    } footer: {
+                        Text("留空时保留原密钥值。")
+                    }
+                    .disabled(!inputsEnabled)
+                    Section {
+                        Button("删除密钥", role: .destructive) { deleting = true }
+                            .buttonStyle(HakoActionButtonStyle(destructive: true))
+                            .disabled(!inputsEnabled)
+                    }
+                }
+                if !online {
+                    Text("设备已离线，请在重新上线后操作。").foregroundStyle(.secondary)
+                }
+                if let error {
+                    Text(error).foregroundStyle(.red).hakoFormRow()
+                }
+            }
+            .background(HakoFormKeyboardDismissal())
+            .confirmationDialog("删除密钥？", isPresented: $deleting, titleVisibility: .visible) {
+                Button("删除", role: .destructive, action: delete)
+                Button("取消", role: .cancel) { }
+            } message: {
+                if case .edit(let secret) = editor { Text("删除后，调用方将无法按 \(secret.key) 读取密钥。") }
+            }
+        }
+    }
+
+    private var descriptionField: some View {
+        HakoFormTextInput(title: "描述", placeholder: "例如用于备份服务", text: $description)
+    }
+
+    private func secretInput(_ title: String, text: Binding<String>) -> some View {
+        HakoConnectionSecretInput(text: text, label: title, wholeRowFocus: true)
+            .hakoFormInputFocusRegion(enabled: inputsEnabled)
+            .listRowInsets(EdgeInsets())
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        switch editor {
+        case .add:
+            perform(DeviceSecretCommand.add, params: ["key": key, "description": description, "value": value])
+        case .edit(let secret):
+            var params = ["key": secret.key, "description": description]
+            if !value.isEmpty { params["value"] = value }
+            perform(DeviceSecretCommand.update, params: params)
+        }
+    }
+
+    private func delete() {
+        guard inputsEnabled, case .edit(let secret) = editor else { return }
+        perform(DeviceSecretCommand.delete, params: ["key": secret.key])
+    }
+
+    private func perform(_ method: String, params: [String: Any]) {
+        busy = true
+        error = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                _ = try await client.invokeAgent(agent, method: method, version: 1, params: params, as: ConsoleJSON.self)
+                value = ""
+                onChanged()
+                dismiss()
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}

@@ -102,44 +102,6 @@ import Foundation
         try await registration.register(destination: .hako, key: "stale", isCurrent: current, send: send)
         precondition(writes == 12, "A stale response suppressed registration in the current context")
 
-        var buildWrites = 0
-        let sendBuild: @MainActor () async throws -> Void = { buildWrites += 1 }
-        try await registration.register(destination: .buildService, key: "stale", isCurrent: current, send: sendBuild)
-        precondition(buildWrites == 1, "Hako's receipt suppressed Build service's subscription")
-        let reopenedShared = HakoPushDeviceRegistration(defaults: defaults, now: { now })
-        try await reopenedShared.register(destination: .buildService, key: "stale", isCurrent: current, send: sendBuild)
-        try await reopenedShared.register(destination: .hako, key: "stale", isCurrent: current, send: send)
-        precondition(buildWrites == 1 && writes == 12, "Shared receipts did not survive restart or overwrote each other")
-        try await registration.register(destination: .buildService, key: "changed-build-token", isCurrent: current, send: sendBuild)
-        precondition(buildWrites == 2, "A changed Build service token was suppressed")
-        now += 24 * 60 * 60
-        try await registration.register(destination: .buildService, key: "changed-build-token", isCurrent: current, send: sendBuild)
-        precondition(buildWrites == 3, "Build service registration did not refresh after 24 hours")
-
-        let parallelStarted = RegistrationGate(), parallelRelease = RegistrationGate()
-        let hako = Task { @MainActor in
-            try await registration.register(destination: .hako, key: "parallel", isCurrent: current) {
-                writes += 1
-                parallelStarted.open()
-                await parallelRelease.wait()
-            }
-        }
-        await parallelStarted.wait()
-        try await registration.register(destination: .buildService, key: "parallel", isCurrent: current, send: sendBuild)
-        precondition(buildWrites == 4, "A slow Hako registration blocked Build service")
-        parallelRelease.open()
-        try await hako.value
-        do {
-            try await registration.register(destination: .buildService, key: "partial-failure", isCurrent: current) {
-                buildWrites += 1
-                throw Failure.unavailable
-            }
-            preconditionFailure("Build service's failure was swallowed")
-        } catch Failure.unavailable { }
-        try await registration.register(destination: .hako, key: "parallel", isCurrent: current, send: send)
-        precondition(writes == 13, "Build service's failure invalidated Hako's successful receipt")
-        try await registration.register(destination: .buildService, key: "partial-failure", isCurrent: current, send: sendBuild)
-        precondition(buildWrites == 6, "Build service's failed registration was cached")
         print("PASS: push registration receipt lifetime, restart persistence, changed tokens/accounts, failures, clock rollback, concurrent calls and stale responses")
     }
 }

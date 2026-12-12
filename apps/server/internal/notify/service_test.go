@@ -140,7 +140,7 @@ func TestGoGatewayRoutesOneChannelAndReplays(t *testing.T) {
 	if len(wechatDelivery) != 1 || wechatDelivery[0].(map[string]any)["code"] != windowCode {
 		t.Fatalf("expected only a WeChat failure: %v", wechatDelivery)
 	}
-	input := `{"channel":"apns",` + message + `}`
+	input := `{"channel":"apns","message":{"aps":{"alert":{"body":"测试通知"},"sound":"default"}}}`
 	first := send(input, "event", 202)
 	id := str(first, "notificationId")
 	list := first["deliveries"].([]any)
@@ -169,7 +169,7 @@ func TestGoGatewayRoutesOneChannelAndReplays(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	send(`{"channel":"apns","message":{"type":"image","image":{"url":"https://example.com/picture.png"}}}`, "", 422)
+	send(`{"channel":"apns","message":{"type":"image","image":{"url":"https://example.com/picture.png"}}}`, "", 400)
 	call("PATCH", "/webhooks/"+hookID, `{"apnsEnabled":false}`, 200)
 	if replay := send(input, "event", 202); str(replay, "notificationId") != id {
 		t.Fatal("replay did not preserve the original notification")

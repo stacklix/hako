@@ -128,7 +128,7 @@ Nami 网页配置复用手机设置页的原生存储和 Android Keystore：`GET
 npm run build:remote
 ```
 
-构建后运行网页交互检查（需要本机 Chrome，也可通过 `CHROME_BIN` 指定路径）：
+构建后运行网页交互检查（通过环境变量 `CHROME_BIN` 指定 Chrome 可执行文件）：
 
 ```bash
 python test/remote_ui_browser_test.py

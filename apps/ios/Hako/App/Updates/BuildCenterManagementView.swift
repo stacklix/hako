@@ -182,7 +182,6 @@ struct BuildCenterConnectionEditor: View {
             }
             if let endpoint { try BuildServiceCredentials.save(serviceToken, for: endpoint) }
             try store.saveConnection(draft)
-            Task { await BuildPushSubscription.shared.syncBuildService() }
             dismiss()
         } catch { errorMessage = error.localizedDescription }
     }

@@ -8,7 +8,7 @@ import Foundation
             precondition(local.contains("HTTP \(status)") && local.contains("内网无需") && local.contains("8005"))
             precondition(!local.contains("外网认证未通过") && !local.contains("Caddy"))
             let remote = WorkshopNetworkConfiguration.handshakeFailureMessage(status: status, local: false)!
-            precondition(remote.contains("外网认证未通过") && remote.contains("Caddy"))
+            precondition(remote.contains("外网认证未通过") && remote.contains("公网路由 Token"))
         }
         for status in [nil, 101, 404, 500] as [Int?] {
             precondition(WorkshopNetworkConfiguration.handshakeFailureMessage(status: status, local: true) == nil)
@@ -102,15 +102,12 @@ import Foundation
             preconditionFailure("A direct connection must reject the wrong computer before sending requests")
         } catch WorkshopNetworkConfiguration.ConnectionError.wrongComputer { }
         defaults.removeObject(forKey: AppNetworkConfigurationStore.storageKey)
-        defaults.set(try JSONEncoder().encode(["Home", "家里 Wi-Fi"]), forKey: "choreUpdateWiFiSSIDs")
-        defaults.set("Retired", forKey: "choreUpdateWiFiSSID")
-        let migrated = AppNetworkConfigurationStore.load(defaults: defaults)
-        precondition(migrated.ssids == ["Home", "家里 Wi-Fi"] && migrated.endpoints.isEmpty)
-        precondition(defaults.object(forKey: "choreUpdateWiFiSSIDs") == nil && defaults.object(forKey: "choreUpdateWiFiSSID") == nil)
-        precondition(AppNetworkConfigurationStore.load(defaults: defaults) == migrated, "Migration must run once without losing the new configuration")
-        defaults.removeObject(forKey: AppNetworkConfigurationStore.storageKey)
-        defaults.set("Single Wi-Fi", forKey: "choreUpdateWiFiSSID")
-        precondition(AppNetworkConfigurationStore.load(defaults: defaults).ssids == ["Single Wi-Fi"])
-        print("PASS: Wi-Fi-only host endpoint resolution, exact SSID matching, local IP/port validation and update Wi-Fi migration")
+        precondition(AppNetworkConfigurationStore.load(defaults: defaults) == LocalNetworkConfiguration())
+        defaults.set(try JSONEncoder().encode(configuration), forKey: AppNetworkConfigurationStore.storageKey)
+        precondition(AppNetworkConfigurationStore.load(defaults: defaults) == configuration)
+        defaults.set(Data("invalid".utf8), forKey: AppNetworkConfigurationStore.storageKey)
+        precondition(AppNetworkConfigurationStore.load(defaults: defaults) == LocalNetworkConfiguration())
+        precondition(defaults.data(forKey: AppNetworkConfigurationStore.storageKey) == Data("invalid".utf8), "Reading invalid settings must not overwrite them")
+        print("PASS: Wi-Fi-only host endpoint resolution, exact SSID matching, local IP/port validation and explicit network configuration")
     }
 }

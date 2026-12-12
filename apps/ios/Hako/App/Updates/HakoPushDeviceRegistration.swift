@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor final class HakoPushDeviceRegistration {
-    enum Destination: String { case hako, buildService }
+    enum Destination: String { case hako }
     private struct Receipt: Codable {
         let key: String
         let registeredAt: Date
@@ -24,7 +24,7 @@ import Foundation
         receipts = defaults.data(forKey: Self.storageKey).flatMap { try? JSONDecoder().decode([String: Receipt].self, from: $0) } ?? [:]
     }
 
-    // Share storage and policy while tracking each service's successful registration.
+    // Persist the successful Sora device registration across app launches.
     func register(destination: Destination, key: String, force: Bool = false, isCurrent: @escaping @MainActor () -> Bool,
                   send: @escaping @MainActor () async throws -> Void) async throws {
         try Task.checkCancellation()

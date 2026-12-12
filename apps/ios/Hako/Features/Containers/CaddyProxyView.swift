@@ -397,7 +397,7 @@ struct CaddyProxyRuleSheet: View {
                     } else {
                         Picker("路径匹配方式", selection: $rule.match.pathMode) { ForEach([CaddyProxyMatch.PathMode.prefix, .exact], id: \.self) { Text($0.title).tag($0) } }.arcaneRowSeparators()
                         if rule.match.pathMode != .any {
-                            HakoFormTextInput(title: "匹配路径", placeholder: "例如 /chore", text: $rule.match.path)
+                            HakoFormTextInput(title: "匹配路径", placeholder: "填写要匹配的请求路径", text: $rule.match.path)
                         }
                     }
                 } header: { Text("匹配条件") } footer: {

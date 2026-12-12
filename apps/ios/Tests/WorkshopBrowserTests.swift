@@ -2,7 +2,7 @@ import Foundation
 
 @main struct WorkshopBrowserTests {
     static func main() {
-        let screenshot = URL(string: "https://nux.luckyqiao.com/chore/images/example.png?size=full#preview")!
+        let screenshot = URL(string: "https://images.example.com/assets/example.png?size=full#preview")!
         let link = WorkshopBrowserLink(url: screenshot)
         precondition(link?.url == screenshot, "Screenshot links must keep their full query and fragment")
         precondition(link?.id == screenshot.absoluteString)

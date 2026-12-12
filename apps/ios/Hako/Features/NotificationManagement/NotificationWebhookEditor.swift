@@ -101,7 +101,6 @@ struct HakoWebhookSecret: Identifiable {
 struct HakoWebhookSecretView: View {
     let secret: HakoWebhookSecret
     @State private var copied = false
-    @Environment(\.dismiss) private var dismiss
     var body: some View {
         SettingsSheet(title: "地址已生成") {
             Form {
@@ -116,9 +115,6 @@ struct HakoWebhookSecretView: View {
                         copied = true
                     }.buttonStyle(HakoActionButtonStyle()).notificationRow()
                 } footer: { Text("完整地址包含访问凭证。复制后可在快捷访问的剪贴板历史中再次复制；关闭后如未保存，需要重置 Token。") }
-                Section {
-                    Button("我已保存地址") { dismiss() }.buttonStyle(HakoActionButtonStyle(primary: false)).notificationRow()
-                }
             }
         }
     }

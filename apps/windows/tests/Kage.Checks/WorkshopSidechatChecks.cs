@@ -21,12 +21,12 @@ internal static class WorkshopSidechatChecks
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, WorkshopProtocol.Json);
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 
-    internal static async Task ReadLiveTasksAsync(string parent, string project)
+    internal static async Task ReadLiveTasksAsync(string parent, string project, string codexHome)
     {
         var directory = Path.Combine(Path.GetTempPath(), "hako-subagent-read-" + Guid.NewGuid().ToString("N"));
         var applicationId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(project).ToUpperInvariant())))[..16].ToLowerInvariant();
         try {
-            await using var service = new CodeWorkshop(directory, Path.GetDirectoryName(Path.GetFullPath(project)), "C:/Users/xliqi/.codex");
+            await using var service = new CodeWorkshop(directory, Path.GetDirectoryName(Path.GetFullPath(project)), Path.GetFullPath(codexHome));
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             JsonElement agents;
             do {

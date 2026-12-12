@@ -274,8 +274,8 @@ func (channel *webhookChannel) UnmarshalJSON(data []byte) error {
 }
 
 type notificationInput struct {
-	Channel webhookChannel `json:"channel"`
-	Message messageInput   `json:"message"`
+	Channel webhookChannel  `json:"channel"`
+	Message json.RawMessage `json:"message"`
 }
 
 func (s *Service) Submit(w http.ResponseWriter, r *http.Request, ip string) {
@@ -308,12 +308,13 @@ func (s *Service) Status(w http.ResponseWriter, r *http.Request) {
 func (s *Service) submit(r *http.Request, hook object, key, ip string, test bool) (object, error) {
 	var input notificationInput
 	var message notification
+	var apns object
 	parseErr := decode(r, &input)
 	if parseErr == nil && input.Channel == "" {
 		parseErr = invalid("请通过 channel 指定一个通知渠道")
 	}
 	if parseErr == nil {
-		message, parseErr = parseMessage(input.Message)
+		message, apns, parseErr = parseWebhookMessage(string(input.Channel), input.Message)
 	}
 	idempotency := ""
 	if !test {
@@ -341,7 +342,7 @@ func (s *Service) submit(r *http.Request, hook object, key, ip string, test bool
 			if err != nil {
 				return err
 			}
-			id, err := s.enqueueWebhook(tx, hook, message, string(input.Channel), idempotency, ip, test, at)
+			id, err := s.enqueueWebhook(tx, hook, message, string(input.Channel), apns, idempotency, ip, test, at)
 			if err != nil {
 				return err
 			}
@@ -360,9 +361,13 @@ func (s *Service) submit(r *http.Request, hook object, key, ip string, test bool
 	s.changed()
 	return data, nil
 }
-func (s *Service) enqueueWebhook(tx *sql.Tx, hook object, message notification, channel, idempotency, ip string, test bool, at int64) (string, error) {
+func (s *Service) enqueueWebhook(tx *sql.Tx, hook object, message notification, channel string, apns object, idempotency, ip string, test bool, at int64) (string, error) {
 	hookID := str(hook, "id")
 	fingerprint := message.fingerprint()
+	if apns != nil {
+		canonical, _ := json.Marshal(apns)
+		fingerprint = sha(canonical)
+	}
 	if idempotency != "" {
 		prior, err := one(tx, `SELECT i.fingerprint,i.notification_id,d.channel FROM idempotency i
 			JOIN notification_deliveries d ON d.notification_id=i.notification_id
@@ -384,10 +389,7 @@ func (s *Service) enqueueWebhook(tx *sql.Tx, hook object, message notification, 
 	notificationID := id("ntf")
 	var payload any
 	if !wechat {
-		if message.kind != "text" {
-			return "", problem(422, "CHANNEL_MESSAGE_UNSUPPORTED", "Apple Push 只支持文本消息")
-		}
-		data, err := apnsPayload(str(hook, "name"), message.text, notificationID)
+		data, err := encodeNativeAPNs(apns, notificationID)
 		if err != nil {
 			return "", err
 		}

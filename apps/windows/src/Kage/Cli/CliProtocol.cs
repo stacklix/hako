@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Kage.Core;
 
-public sealed record AgentCommand(string Command, Dictionary<string, string> Options);
+public sealed record AgentCommand(string Command, Dictionary<string, string> Options, string? SecretInput = null);
 public sealed record CommandReply(int ExitCode, string Text, JsonElement? Data = null, string? ErrorCode = null, string? ErrorMessage = null)
 {
     public static CommandReply Success(object data, string text = "完成。") => new(0, text, JsonSerializer.SerializeToElement(data, CliWire.Json));

@@ -218,7 +218,7 @@ Windows Agent 按需检查当前用户 `~/Code` 的一级子目录，列出其�
 
 ### 构建进度
 
-Hako iOS 在「设置 → 构建进度 → 本地」通过 chore 的只读接口 `/chore/ios/build-status.json` 查看本机 xkode 任务。
+Hako iOS 通过用户配置的构建服务读取通用构建快照；服务地址、部署路径和底层构建工具由环境提供，客户端不假定本机发布工具或固定目录。接口约定见 [构建服务协议](ios/build-service.md)。
 
 ### 客户端显示
 

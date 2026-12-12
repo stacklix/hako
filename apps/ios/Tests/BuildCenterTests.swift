@@ -23,6 +23,12 @@ private final class BuildCenterMockProtocol: URLProtocol {
         precondition(emptyConnection.name.isEmpty && emptyConnection.publicPath == nil && emptyConnection.localURL.isEmpty)
         precondition(emptyConnection.isEmpty && !emptyConnection.isConfigured && emptyConnection.displayName == "构建服务")
         precondition(BuildCenterConfiguration().validationMessage == nil)
+        let native: [AnyHashable: Any] = ["aps": ["alert": ["title": "构建完成", "body": "新版本已发布"]],
+            "type": "build_result", "notificationId": "gateway-generated", "appId": "reader", "appName": "Reader",
+            "bundleId": "me.example.reader", "taskId": String(repeating: "a", count: 32)]
+        let nativeNotice = BuildCenterNotice(native)!
+        precondition(nativeNotice.appID == "reader" && nativeNotice.bundleID == "me.example.reader"
+                     && nativeNotice.taskID == String(repeating: "a", count: 32), "Native APNs custom data must reuse build task routing")
         var primary = HakoPublicConnection(name: "主要入口", address: "https://build.example.com")
         primary = try primary.normalized()
         try HakoRouteTokens.publicConnections.save(primary)

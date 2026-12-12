@@ -18,21 +18,21 @@ import Foundation
         {"name":"old.swift","path":"src/old.swift","directory":false,"link":false,"size":0,"status":" D"}
         """.utf8))
         precondition(file.deleted && file.statusLabel == "删除")
-        let root = #"C:\Users\xliqi\Code\xkode"#
-        let report = ".xkode/cleanup-audit/20261127-cache-causes.json"
-        for address in ["/C:/Users/xliqi/Code/xkode/" + report,
-                        "C:/Users/xliqi/Code/xkode/" + report,
-                        "file:///C:/Users/xliqi/Code/xkode/" + report,
+        let root = #"C:\Projects\Sample"#
+        let report = "reports/audit.json"
+        for address in ["/C:/Projects/Sample/" + report,
+                        "C:/Projects/Sample/" + report,
+                        "file:///C:/Projects/Sample/" + report,
                         report, "./" + report,
-                        "file:///c:/users/xliqi/code/XKODE/" + report] {
+                        "file:///c:/projects/SAMPLE/" + report] {
             let target = WorkshopProjectLink(url: URL(string: address)!, projectPath: root)
-            precondition(target?.path == report && target?.file.name == "20261127-cache-causes.json",
+            precondition(target?.path == report && target?.file.name == "audit.json",
                          "Project report links must read from the execution computer: \(address)")
         }
         precondition(WorkshopProjectLink(url: URL(string: "docs/read%20me.md#L12")!, projectPath: root)?.path == "docs/read me.md")
-        precondition(WorkshopProjectLink(url: URL(string: "/C:/Users/xliqi/Code/xkode/src/main.swift:12:3")!, projectPath: root)?.path == "src/main.swift")
+        precondition(WorkshopProjectLink(url: URL(string: "/C:/Projects/Sample/src/main.swift:12:3")!, projectPath: root)?.path == "src/main.swift")
         precondition(WorkshopProjectLink(url: URL(string: "/home/me/project/docs/report.md")!, projectPath: "/home/me/project")?.path == "docs/report.md")
-        for address in ["../private.json", "/C:/Users/xliqi/Code/xkode-other/report.json", "/C:/Users/xliqi/Magnus/key.properties",
+        for address in ["../private.json", "/C:/Projects/Sample-other/report.json", "/C:/Private/credentials.properties",
                         "file://other-host/private.json", "https://example.com/report.json", "javascript:alert(1)",
                         "data:text/plain,hello", ".git/config", "docs/../../private.json", "%2e%2e/private.json"] {
             precondition(WorkshopProjectLink(url: URL(string: address)!, projectPath: root) == nil,

@@ -46,6 +46,17 @@ func setupFinanceFixture(t *testing.T) (*fixture, AuthClientConfig, string) {
 		t.Fatal(err)
 	}
 	now := time.Now().In(calendarLocation("CN_A"))
+	// Keep claims inside the test session, including runs just after midnight
+	// or in its final minute. Delivery leases still use the wall clock, so keep
+	// this clock within a few minutes of it rather than choosing an old date.
+	first := time.Date(now.Year(), now.Month(), now.Day(), 0, 6, 0, 0, now.Location())
+	last := time.Date(now.Year(), now.Month(), now.Day(), 23, 58, 0, 0, now.Location())
+	if now.Before(first) {
+		now = first
+	} else if now.After(last) {
+		now = last
+	}
+	f.s.finance.now = func() time.Time { return now }
 	year := now.Year()
 	days := 365
 	if time.Date(year, 12, 31, 0, 0, 0, 0, time.UTC).YearDay() == 366 {
@@ -103,7 +114,7 @@ func TestFinanceClaimsAndReceiptsAreAtomicAndIdempotent(t *testing.T) {
 		t.Fatalf("got %d market fetch claims, want 1", len(jobs))
 	}
 	job := jobs[0]
-	result := map[string]any{"claimToken": job.ClaimToken, "status": "completed", "tradeDate": job.TradeDate, "price": "34.8", "previousClose": "40", "source": "tushare", "sourceTime": time.Now().UTC().Format(time.RFC3339)}
+	result := map[string]any{"claimToken": job.ClaimToken, "status": "completed", "tradeDate": job.TradeDate, "price": "34.8", "previousClose": "40", "source": "tushare", "sourceTime": f.s.finance.now().UTC().Format(time.RFC3339)}
 	path := "/api/v1/finance-monitor/worker/checks/" + job.ID + "/result"
 	result["tradeDate"] = "2000-01-01"
 	if w := marketCall(f, c, secret, "POST", path, result); w.Code != 400 {

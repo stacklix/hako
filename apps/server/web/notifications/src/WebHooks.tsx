@@ -2,9 +2,15 @@ import { useState } from 'react';
 import { Check, Code2, ImagePlus, KeyRound, Link2, List, MessageSquare, Pause, Play, Plus, Search, Send, Settings, ShieldCheck, Trash2, Webhook, Zap } from 'lucide-react';
 import { channelLabels, notificationChannels, type Message, type NotificationChannel, type NotificationDelivery, type NotificationResult, type WebHook, type WebHookRequest, type WebHookRouting } from '../shared/types';
 import type { Navigate } from './App';
-import { patch, post, remove } from './api';
+import { api, patch, post, remove } from './api';
 import { Button, CopyButton, Empty, ErrorLine, IconButton, Loading, Modal, Status, fullTime, relative, useResource } from './ui';
 import { WebHookMessages } from './WebHookMessages';
+import type { WebhookSubmission } from '../shared/types';
+import { apnsWebhookBody } from '../shared/payload';
+
+const sampleNotification = (channel: NotificationChannel): WebhookSubmission => channel === 'apns'
+  ? { channel, message: { aps: { alert: { title: '部署通知', body: '部署成功' }, sound: 'default' } } }
+  : { channel, message: { type: 'text', text: '部署成功' } };
 
 interface Props { wechatId: string | null; revision: number; refresh: () => void; notify: (message: string) => void; navigate: Navigate }
 const enabledChannels = (routing: WebHookRouting) => notificationChannels.filter(channel => channel === 'wechat' ? !!routing.botId : routing.apnsEnabled);
@@ -85,7 +91,7 @@ function WebHookForm({ wechatId, onClose, onCreated }: { wechatId: string | null
 }
 function SecretModal({ path, webhook, onClose }: { path: string; webhook: WebHook; onClose: () => void }) {
   const url = `${location.origin}${path}`;
-  const sample = { channel: enabledChannels(webhook)[0], message: { type: 'text', text: '部署成功' } };
+  const sample = sampleNotification(enabledChannels(webhook)[0]);
   return <Modal title="Webhooks 地址已生成" subtitle={webhook.name} onClose={onClose}><div className="secret-content"><div className="secret-success"><Check size={26} /></div><h3>复制地址，即可开始对接</h3><p>完整地址仅在本次展示。关闭后可通过重置 Token 生成新地址。</p><div className="secret-url"><code>{url}</code></div><CopyButton text={url} label="复制完整地址" /><div className="code-header"><span>请求示例</span><CopyButton text={`curl -X POST "${url}" -H "Content-Type: application/json" -d '${JSON.stringify(sample)}'`} /></div><pre className="code-block">{`POST ${path}\nContent-Type: application/json\n\n${JSON.stringify(sample, null, 2)}`}</pre><div className="modal-footer"><Button onClick={onClose}>我已保存地址</Button></div></div></Modal>;
 }
 function WebHookDetails({ webhook, initialTab, wechatId, revision, refresh, notify, onClose, onSecret, navigate }: { webhook: WebHook; initialTab: string; wechatId: string | null; revision: number; refresh: () => void; notify: (message: string) => void; onClose: () => void; onSecret: (path: string) => void; navigate: Navigate }) {
@@ -135,7 +141,7 @@ function NotificationExamples({ webhook }: { webhook: WebHook }) {
   const allowed = enabledChannels(webhook);
   const [tab, setTab] = useState<string>(allowed[0]);
   const examples: { key: string; label: string; body: object }[] = allowed.map(channel => ({
-    key: channel, label: `${channelLabels[channel]}文本`, body: { channel, message: { type: 'text', text: '你的通知内容' } },
+    key: channel, label: channel === 'apns' ? 'Apple Push 原生' : '微信文本', body: sampleNotification(channel),
   }));
   if (webhook.botId) examples.push(
     { key: 'url', label: '图片 URL', body: { channel: 'wechat', message: { type: 'image', image: { url: 'https://example.com/report.png' } } } },
@@ -150,30 +156,37 @@ function NotificationExamples({ webhook }: { webhook: WebHook }) {
 function WebHookTest({ webhook, revision, refresh, notify }: { webhook: WebHook; revision: number; refresh: () => void; notify: (message: string) => void }) {
   const [kind, setKind] = useState<'text' | 'image'>('text'), [source, setSource] = useState<'url' | 'file'>('url');
   const [text, setText] = useState('这是一条来自 iLinker 的测试通知。'), [url, setUrl] = useState(''), [base64, setBase64] = useState(''), [fileName, setFileName] = useState('');
+  const [apnsJSON, setApnsJSON] = useState(JSON.stringify(sampleNotification('apns').message, null, 2));
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [reading, setReading] = useState(false), [testId, setTestId] = useState<string | null>(null);
   const [selection, setSelection] = useState('');
   const allowed = enabledChannels(webhook);
-  const available = kind === 'image' ? allowed.filter(channel => channel === 'wechat') : allowed;
+  const available = allowed;
   const channel = available.find(value => value === selection);
   const test = useResource<NotificationResult>(testId ? `/webhooks/${webhook.id}/notifications/${testId}` : null, revision);
   const messageId = test.data?.deliveries.find(delivery => delivery.channel === 'wechat')?.messageId;
-  const preview = useResource<Message>(kind === 'image' && messageId ? `/messages/${messageId}` : null, revision);
+  const preview = useResource<Message>(channel === 'wechat' && kind === 'image' && messageId ? `/messages/${messageId}` : null, revision);
   return <form onSubmit={async e => {
     e.preventDefault();
     if (!channel) return;
     setBusy(true); setError('');
     try {
-      const message = kind === 'text' ? { type: 'text', text } : { type: 'image', image: source === 'url' ? { url } : { base64 } };
-      const result = await post<NotificationResult>(`/webhooks/${webhook.id}/test`, { channel, message });
+      let body: string;
+      if (channel === 'apns') {
+        body = apnsWebhookBody(apnsJSON);
+      } else {
+        const submission: WebhookSubmission = { channel, message: kind === 'text' ? { type: 'text', text } : { type: 'image', image: source === 'url' ? { url } : { base64 } } };
+        body = JSON.stringify(submission);
+      }
+      const result = await api<NotificationResult>(`/webhooks/${webhook.id}/test`, { method: 'POST', body });
       setTestId(result.notificationId); refresh(); notify('测试通知已创建');
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   }}>
-    <div className="message-kind-tabs test-kind">{(['text', 'image'] as const).map(value => <button key={value} type="button" disabled={value === 'image' && !webhook.botId} className={kind === value ? 'selected' : ''} onClick={() => { setKind(value); setError(''); }}>{value === 'text' ? <MessageSquare size={14} /> : <ImagePlus size={14} />}{value === 'text' ? '文本' : '图片'}</button>)}</div>
+    {channel === 'wechat' && <div className="message-kind-tabs test-kind">{(['text', 'image'] as const).map(value => <button key={value} type="button" className={kind === value ? 'selected' : ''} onClick={() => { setKind(value); setError(''); }}>{value === 'text' ? <MessageSquare size={14} /> : <ImagePlus size={14} />}{value === 'text' ? '文本' : '图片'}</button>)}</div>}
     <label>发送渠道<select required value={channel ?? ''} onChange={e => setSelection(e.target.value)}>
       <option value="" disabled>请选择一个渠道</option>
       {available.map(option => <option key={option} value={option}>{channelLabels[option]}</option>)}
     </select></label>
-    {kind === 'text' ? <label>消息内容<textarea value={text} onChange={e => setText(e.target.value)} rows={5} required maxLength={4000} /></label> : <div className="image-test-fields">
+    {channel === 'apns' ? <label>APNs 原生 Payload<textarea value={apnsJSON} onChange={e => setApnsJSON(e.target.value)} rows={12} required spellCheck={false} /><span className="small quiet">Apple 通知字段放在 aps 中，应用自定义数据放在 aps 外。完整发送内容不超过 4096 字节。</span></label> : channel === 'wechat' && (kind === 'text' ? <label>消息内容<textarea value={text} onChange={e => setText(e.target.value)} rows={5} required maxLength={4000} /></label> : <div className="image-test-fields">
       <label>图片来源<select value={source} onChange={e => { setSource(e.target.value as 'url' | 'file'); setError(''); }}><option value="url">图片链接</option><option value="file">本地图片</option></select></label>
       {source === 'url' ? <label>图片 URL<input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://example.com/report.png" /></label> : <label>选择图片<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" onChange={async e => {
         setBase64(''); setFileName(''); setError(''); const file = e.target.files?.[0]; if (!file) return;
@@ -187,8 +200,8 @@ function WebHookTest({ webhook, revision, refresh, notify }: { webhook: WebHook;
       }} /></label>}
       {source === 'file' && base64 && <div className="image-upload-preview"><img src={base64} alt="待发送图片预览" /><span>{fileName}</span></div>}
       <p className="image-help">单张图片不超过 8 MB。URL 在后台下载，支持的格式为 PNG、JPEG、GIF 和 WebP。</p>
-    </div>}
-    <ErrorLine error={error || test.error} /><div className="test-actions"><span className="quiet small">会真实发送到所选渠道</span><Button type="submit" icon={Send} busy={busy || reading} disabled={!channel || (kind === 'image' && source === 'file' && !base64)}>发送测试</Button></div>
+    </div>)}
+    <ErrorLine error={error || test.error} /><div className="test-actions"><span className="quiet small">会真实发送到所选渠道</span><Button type="submit" icon={Send} busy={busy || reading} disabled={!channel || (channel === 'wechat' && kind === 'image' && source === 'file' && !base64)}>发送测试</Button></div>
     {test.data && <div className="test-result"><Status status={test.data.status} /><code>{test.data.notificationId}</code><DeliveryList deliveries={test.data.deliveries} />
       {preview.data?.imageUrl && <img className="test-result-image" src={preview.data.imageUrl} alt="已提交的测试图片" />}
     </div>}

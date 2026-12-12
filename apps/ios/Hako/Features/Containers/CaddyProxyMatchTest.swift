@@ -19,7 +19,7 @@ struct CaddyProxyMatchTest: View {
         SettingsSheet(title: "测试匹配") {
             Form {
                 Section {
-                    field("请求路径", placeholder: "/chore/a", text: $path)
+                    field("请求路径", placeholder: "填写用于测试的请求路径", text: $path)
                     field("X-App-Id", placeholder: "留空时匹配路径", text: $service)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("X-App-Token").font(.subheadline).foregroundStyle(.secondary)

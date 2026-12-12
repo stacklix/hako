@@ -2,6 +2,9 @@ export type BotStatus = 'pending' | 'logging_in' | 'connecting' | 'online' | 're
 export type MessageStatus = 'received' | 'queued' | 'sending' | 'provider_accepted' | 'failed' | 'unknown' | 'suppressed';
 export const notificationChannels = ['wechat', 'apns'] as const;
 export type NotificationChannel = typeof notificationChannels[number];
+export type WechatWebhookMessage = { type: 'text'; text: string } | { type: 'image'; image: { url: string } | { base64: string } };
+export interface APNsWebhookMessage { aps: Record<string, unknown>; [key: string]: unknown }
+export type WebhookSubmission = { channel: 'wechat'; message: WechatWebhookMessage } | { channel: 'apns'; message: APNsWebhookMessage };
 export const channelLabels: Record<NotificationChannel, string> = { wechat: '微信', apns: 'Apple Push' };
 export type DeliveryStatus = Exclude<MessageStatus, 'received'>;
 export interface NotificationDelivery {

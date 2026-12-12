@@ -90,7 +90,7 @@ enum WorkshopNetworkConfiguration {
         if local {
             return "内网地址返回 HTTP \(status)，拒绝了工坊连接。内网无需 App ID 或 Token，请确认地址指向电脑的工坊服务（默认端口 8005），而不是其他服务或认证网关。"
         }
-        return "工坊外网认证未通过，请核对连接设置显示的 App ID 和 Caddy 路由 Token。"
+        return "工坊外网认证未通过，请核对连接设置显示的 App ID 和公网路由 Token。"
     }
 
     static func connectionFailureMessage(_ error: Error) -> String {

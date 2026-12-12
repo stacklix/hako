@@ -225,7 +225,13 @@ private struct DevicePage: Identifiable {
 private extension DeviceCardOrder {
     static func pages(_ capabilities: [ConsoleAgentCapability], savedOrder: Data) -> [DevicePage] {
         let byName = Dictionary(capabilities.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        return pageNames(capabilities: capabilities.map(\.name), saved: names(from: savedOrder)).compactMap { name in
+        let saved = names(from: savedOrder)
+        var ordered = pageNames(capabilities: capabilities.map(\.name), saved: saved)
+        if !saved.contains(DeviceSecretCommand.list), let index = ordered.firstIndex(of: DeviceSecretCommand.list) {
+            let name = ordered.remove(at: index)
+            ordered.insert(name, at: min(3, ordered.count))
+        }
+        return ordered.compactMap { name in
             byName[name].map { DevicePage(capability: $0) }
         }
     }
@@ -233,7 +239,7 @@ private extension DeviceCardOrder {
 
 private extension ConsoleAgentCapability {
     var hasTelephonyHeading: Bool {
-        version == 1 && [DeviceFilesCommand.list, KageAndroidCommand.list, AndroidDeviceCommand.messages, AndroidDeviceCommand.send,
+        version == 1 && [DeviceFilesCommand.list, DeviceSecretCommand.list, KageAndroidCommand.list, AndroidDeviceCommand.messages, AndroidDeviceCommand.send,
             AndroidDeviceCommand.calls, AndroidDeviceCommand.call].contains(name)
     }
     var pageTitle: String {
@@ -253,6 +259,7 @@ private extension ConsoleAgentCapability {
         case (DeviceServiceCommand.status, 1): "服务监控"
         case (DeviceGitCommand.list, 1): "Git 仓库"
         case (DeviceFilesCommand.list, 1): "文件管理"
+        case (DeviceSecretCommand.list, 1): "密钥管理"
         case (KageAndroidCommand.list, 1): "Android 设备"
         default: name + " · v\(version)"
         }

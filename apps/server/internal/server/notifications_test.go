@@ -58,7 +58,7 @@ func TestNativeNotificationGatewayUsesHakoAuthentication(t *testing.T) {
 	if !strings.HasPrefix(hook.Path, "/webhook/notifications/hk_") {
 		t.Fatal("incorrect webhook path")
 	}
-	payload := map[string]any{"channel": "apns", "message": map[string]string{"type": "text", "text": "部署成功"}}
+	payload := map[string]any{"channel": "apns", "message": map[string]any{"aps": map[string]any{"alert": map[string]string{"body": "部署成功"}}}}
 	code, data, _ := external.request("POST", hook.Path, payload, "", "")
 	if code != 202 || !strings.Contains(string(data), "APNS_DEVICE_UNAVAILABLE") {
 		t.Fatalf("public webhook: %d %s", code, data)
