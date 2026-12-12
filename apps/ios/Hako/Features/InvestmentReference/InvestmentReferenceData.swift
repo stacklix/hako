@@ -1054,8 +1054,9 @@ struct ReferenceHistorySeries: Sendable {
     let comparison: [ReferencePEPoint]
     let percentiles: [ReferencePEPercentilePoint]
     let percentilePrices: [ReferencePEPercentilePricePoint]
-    static let empty = Self(points: [], recent: [], comparison: [], percentiles: [], percentilePrices: [])
-    static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, valuation: ReferenceSnapshot? = nil, percentileValuation: ReferenceSnapshot? = nil, range: ReferenceHistoryRange, now: Date = .now) -> Self {
+    let dividendPrices: [ReferenceDividendPricePoint]
+    static let empty = Self(points: [], recent: [], comparison: [], percentiles: [], percentilePrices: [], dividendPrices: [])
+    static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, valuation: ReferenceSnapshot? = nil, percentileValuation: ReferenceSnapshot? = nil, dividendValuation: ReferenceSnapshot? = nil, range: ReferenceHistoryRange, now: Date = .now) -> Self {
         let points = item.points(in: snapshot, range: range, now: now)
         let comparison = ReferencePEPoint.prepare(prices: points, valuation: valuation, symbol: item.watch?.symbol ?? item.base.params["ts_code"])
         let percentiles = item.watch.map { ReferencePEPercentilePoint.prepare(snapshot: percentileValuation, symbol: $0.symbol, range: range, now: now) } ?? []
@@ -1064,7 +1065,28 @@ struct ReferenceHistorySeries: Sendable {
             guard let sample = samples[point.period], point.value > 0 else { return nil }
             return .init(point: point, sample: sample)
         }
-        return .init(points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison, percentiles: percentiles, percentilePrices: paired)
+        let dividends = ReferenceDividendPricePoint.prepare(prices: points, valuation: dividendValuation, symbol: item.watch?.symbol)
+        return .init(points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison, percentiles: percentiles, percentilePrices: paired, dividendPrices: dividends)
+    }
+}
+
+struct ReferenceDividendPricePoint: Identifiable, Sendable {
+    let point: ReferenceHistoryPoint
+    let yield: Double
+    var id: String { point.period }
+
+    static func prepare(prices: [ReferenceHistoryPoint], valuation: ReferenceSnapshot?, symbol: String?) -> [Self] {
+        guard let symbol else { return [] }
+        var values: [String: Double] = [:]
+        for row in valuation?.rows ?? [] {
+            guard row["ts_code"]?.text == symbol, let period = row["trade_date"]?.text,
+                  let value = row["dv_ttm"]?.number, value.isFinite, value >= 0 else { continue }
+            values[period] = value
+        }
+        return prices.compactMap { price in
+            guard price.value.isFinite, price.value > 0, let value = values[price.period] else { return nil }
+            return .init(point: price, yield: value)
+        }
     }
 }
 
@@ -1172,7 +1194,14 @@ struct ReferenceHistory: Identifiable, Sendable {
     var ranges: [ReferenceHistoryRange] { monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases }
     var isPriceInstrument: Bool { watch != nil || base.endpoint == "index_daily" || base.endpoint == "index_global" }
     var detailRequests: [ReferenceRequest] {
-        (isPriceInstrument ? [watch?.quote ?? base] : []) + [request()] + [peRequest(), percentileRequest()].compactMap { $0 }
+        (isPriceInstrument ? [watch?.quote ?? base] : []) + [request()] + [peRequest(), percentileRequest(), dividendRequest()].compactMap { $0 }
+    }
+    func dividendRequest(now: Date = .now) -> ReferenceRequest? {
+        guard let watch, watch.market == "A" else { return nil }
+        var request = ReferenceCatalog.table("history-dividend-yield-" + watch.quoteID, title + " 股息率 TTM 历史", "daily_basic",
+            fields: "ts_code,trade_date,dv_ttm", params: watch.history(now: now).params)
+        request.incremental = .init(closedDayZone: "Asia/Shanghai", closeHour: 18)
+        return request
     }
     func percentileRequest(now: Date = .now) -> ReferenceRequest? {
         guard let watch, watch.market == "A" else { return nil }

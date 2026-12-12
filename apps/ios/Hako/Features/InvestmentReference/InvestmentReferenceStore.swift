@@ -510,6 +510,7 @@ import Foundation
             + [.gold, .domesticGold, .exchangeRate, .vix, .turnover("marketSH"), .turnover("marketSZ"), .treasury(10), .chinaTreasury(10)]
         if let request = histories.compactMap({ $0.peRequest() }).first(where: { $0.id == id }) { return request.title }
         if let request = histories.compactMap({ $0.percentileRequest() }).first(where: { $0.id == id }) { return request.title }
+        if let request = histories.compactMap({ $0.dividendRequest() }).first(where: { $0.id == id }) { return request.title }
         if let item = histories.first(where: { $0.request().id == id }) {
             if item.base.id == "yields" { return "美国国债历史" }
             if item.base.id == "chinaYields" { return "中国国债历史" }

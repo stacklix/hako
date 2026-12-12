@@ -842,6 +842,35 @@ import FoundationNetworking
         precondition(prepared.comparison.last?.point.value == 120 && prepared.comparison.last?.pe == 12, "Actual values remain available for the selected point")
         let rebased = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, valuation: valuations, range: .year, now: now)
         precondition(rebased.comparison.first?.id == "20250331" && rebased.comparison.first?.indexedPE == 100)
+        let dividendRequest = descriptor.dividendRequest(now: now)!
+        precondition(dividendRequest.endpoint == "daily_basic" && dividendRequest.fields == ["ts_code", "trade_date", "dv_ttm"])
+        precondition(dividendRequest.params == descriptor.request(now: now).params, "Dividend and price history requests use identical date coverage, including the baseline buffer")
+        precondition(dividendRequest.incremental != nil && ReferenceCacheIdentity.isHistory(dividendRequest.id))
+        precondition(dividendRequest.id != peRequest.id && dividendRequest.id != descriptor.percentileRequest(now: now)!.id)
+        precondition(descriptor.detailRequests.contains { $0.id == dividendRequest.id })
+        precondition(ReferenceHistory.stock(usStock).dividendRequest() == nil && ReferenceHistory.index(ReferenceIndex.china[0]).dividendRequest() == nil)
+        for market in ["A-ETF", "HK", "US-ETF"] {
+            let unsupported = ReferenceWatch(id: UUID(), name: "测试", symbol: "510300.SH", market: market, exchange: "SSE")
+            precondition(ReferenceHistory.stock(unsupported).dividendRequest() == nil)
+        }
+        let dividendHistory = snapshot([
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20210331"), "dv_ttm": .number(.infinity)],
+            ["ts_code": .text("000001.SZ"), "trade_date": .text("20230331"), "dv_ttm": .number(99)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20240329"), "dv_ttm": .number(.nan)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20250331"), "dv_ttm": .number(4.5), "pe_ttm": .number(-1)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20250930"), "dv_ttm": .number(0)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20251231"), "dv_ttm": .null],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20260227"), "dv_ttm": .number(-1)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20260330"), "dv_ttm": .number(6)],
+            ["ts_code": .text(stock.symbol), "trade_date": .text("20260331"), "dv_ttm": .number(5)]
+        ])
+        let dividends = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, dividendValuation: dividendHistory, range: .fiveYears, now: now)
+        precondition(dividends.dividendPrices.map(\.id) == ["20250331", "20250930", "20260330"], "Dividend comparisons require valid same-symbol, same-day prices; missing yields are not zero-filled")
+        precondition(dividends.dividendPrices.map(\.yield) == [4.5, 0, 6], "TTM yield is already a percentage; genuine zero yields remain visible independently of PE")
+        precondition(dividends.dividendPrices.last?.point.value == 110)
+        let dividendHalfYear = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, dividendValuation: dividendHistory, range: .halfYear, now: now)
+        precondition(dividendHalfYear.dividendPrices.map(\.id) == ["20250930", "20260330"], "Dividend and price overlays share the selected date interval")
+        print("PASS: A-share TTM dividend yield and price overlay, zero/missing/invalid values, date/symbol alignment and independent incremental history cache")
         print("PASS: A/US stock periods, daily-close comparison, full-history cache identity, incremental updates, aligned half-year through five-year ranges and PE TTM comparison")
     }
 }
