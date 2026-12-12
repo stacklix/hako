@@ -1247,8 +1247,8 @@ import CryptoKit
 
     var messageDelivery: WorkshopMessageDelivery { preferences.messageDelivery ?? .queue }
 
-    func messageDelivery(for choice: WorkshopChoice) -> WorkshopMessageDelivery {
-        preferences.messageDelivery(for: choice)
+    func messageDelivery(for choice: WorkshopChoice, inheriting parent: WorkshopChoice? = nil) -> WorkshopMessageDelivery {
+        preferences.messageDelivery(for: choice, inheriting: parent)
     }
 
     func saveMessageDelivery(_ value: WorkshopMessageDelivery) throws {
@@ -1264,6 +1264,7 @@ import CryptoKit
         guard context == scope else { throw CancellationError() }
         preferences.recordChoice(choice, agentID: agent.id, thread: thread, applicationID: application.id, resolvingNew: resolvingNew)
         try persist(background: background)
+        objectWillChange.send()
     }
 
     func generationDefaults(for agentID: String) -> WorkshopGenerationDefaults {

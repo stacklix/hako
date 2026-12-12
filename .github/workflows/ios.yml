@@ -64,6 +64,8 @@ jobs:
         run: bash scripts/test-swift.sh cerno
       - name: Typecheck Console client without signing
         run: bash scripts/test-swift.sh console
+      - name: Test third-party application permissions
+        run: bash scripts/test-swift.sh applications
       - name: Test application ordering
         run: bash scripts/test-swift.sh application-order
       - name: Test TP-LINK router protocol and transport

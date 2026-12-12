@@ -74,7 +74,7 @@ struct FinanceMonitorCheck: Decodable, Identifiable, Sendable {
     let rules: [FinanceMonitorRule]
     let attempt: Int
     var statusText: String {
-        switch status { case "completed": "已检查"; case "claimed": "检查中"; case "pending": "等待青龙重试"; case "uncertain": "结果未确认"; case "no_data": "暂无当日有效数据"; default: "检查失败" }
+        switch status { case "completed": "已检查"; case "claimed": "检查中"; case "pending": "等待执行端重试"; case "uncertain": "结果未确认"; case "no_data": "暂无当日有效数据"; default: "检查失败" }
     }
     var retryable: Bool { ["failed", "no_data", "uncertain"].contains(status) && expiresAt > Int64(Date().timeIntervalSince1970 * 1000) }
 }
@@ -136,7 +136,6 @@ struct FinanceMonitorSnapshot: Decodable, Sendable {
     var nextCursor: String
     var unreadCount: Int
     let workers: [FinanceMonitorWorker]
-    let applications: [FinanceMonitorApplication]
     let calendarRequests: [FinanceMonitorCalendarRequest]
     let apnsConfigured: Bool
     let deviceRegistered: Bool
@@ -147,12 +146,6 @@ struct FinanceMonitorCalendarRequest: Decodable, Identifiable, Sendable {
     let year: Int
     var id: String { market + String(year) }
     var title: String { (market == "CN_A" ? "A 股" : market == "US" ? "美股" : "港股") + " · " + String(year) }
-}
-struct FinanceMonitorApplication: Decodable, Identifiable, Sendable {
-    let id: String
-    let name: String
-    let enabled: Bool
-    let financeMonitorEnabled: Bool
 }
 enum FinanceMonitorFormatting {
     static func quoteTime(_ value: String, market: String) -> String {
@@ -177,7 +170,7 @@ enum FinanceMonitorFormatting {
         case "previous_close_missing": "缺少有效昨收，仅检查价格规则"
         case "stale_quote": "行情时间过旧，已跳过通知"
         case "slot_expired": "本轮检查已过期，等待下一轮"
-        case "credentials_missing": "青龙缺少行情凭据或接口地址"
+        case "credentials_missing": "执行端缺少行情凭据或接口地址"
         case "bark_rejected": "Bark 未受理本次请求"
         case "bark_unavailable": "Bark 服务暂时不可用"
         case "receipt_unconfirmed": "推送结果未确认，请先核对设备后再手动重试"

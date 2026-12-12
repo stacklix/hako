@@ -10,9 +10,125 @@ import Foundation
         try monthBoundaryDailyGainKeepsUnroundedAnchor()
         try previewInputsCommitSeparatelyFromSnapshotBatches()
         try providerMetadataDoesNotInvalidateConfirmedHistory()
+        try selectiveReplayReusesUnchangedAccounts()
+        try selectiveFXOnlyReaggregatesTotals()
+        try selectiveReplayKeepsPrecisionAfterServerRoundTrip()
+        try partialAccountCheckpointKeepsReusableHistory()
+        try selectiveCleanupBeforeNewLedgerStart()
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2024-02-12")) == day("2024-02-29"))
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2026-12-31")) == day("2026-12-31"))
         print("Investment snapshot batches: account isolation, month checkpoints, retry, revision changes and obsolete rows passed")
+    }
+
+    static func selectiveReplayReusesUnchangedAccounts() throws {
+        let first = day("2026-12-08"), changed = day("2026-12-09"), end = day("2026-12-11")
+        let fund = InvestmentAccount(name: "Affected", currency: .cny, type: .fundWealth)
+        let cash = InvestmentAccount(name: "Reuse", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [fund, cash])
+        let asset = try book.register(.init(name: "Fund", code: "017302.OF", market: "OF", kind: .fund, currency: .cny))
+        try book.post(.init(day: first, kind: .opening, assetID: asset, quantity: 100, price: 1), accountID: fund.id)
+        try book.post(.init(day: first, kind: .deposit, amount: 50), accountID: cash.id)
+        book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true)]
+        book.addQuotes([.init(day: first, price: 1, isDailyClose: true)], assetID: asset)
+        book.dailySnapshots = book.makeDailySnapshots(through: end, rebuild: true)
+        let saved = book.dailySnapshots!
+        book.quotes[asset, default: []].append(.init(day: changed, price: Decimal(string: "1.1754")!, isDailyClose: true))
+        var replayed: Set<UUID> = []
+        let result = try book.makeSelectiveSnapshots(in: changed...end, accountDirtyFrom: [fund.id: changed],
+            now: day("2026-12-12")) { id, dates in
+                replayed.insert(id)
+                precondition(dates.allSatisfy { $0 >= changed })
+            }
+        precondition(replayed == [fund.id] && result.calculatedAccounts == [fund.id])
+        precondition(result.snapshots.accountValues?[cash.id]?[end]?.cash == saved.accountValues?[cash.id]?[end]?.cash)
+        precondition(result.snapshots.values[end]?.value == Decimal(string: "167.54"))
+        var rebuilt = book
+        rebuilt.dailySnapshots = rebuilt.makeDailySnapshots(through: end, rebuild: true)
+        precondition(result.snapshots.values[end]?.gain == rebuilt.dailySnapshots?.values[end]?.gain)
+        // A bad unrelated ledger proves that the reused account was never replayed.
+        book.accounts[1].events.append(.init(day: first, kind: .withdrawal, amount: 500))
+        let reused = try book.makeSelectiveSnapshots(in: changed...end, accountDirtyFrom: [fund.id: changed], now: day("2026-12-12"))
+        precondition(reused.snapshots.values[end]?.value == result.snapshots.values[end]?.value)
+    }
+
+    static func selectiveFXOnlyReaggregatesTotals() throws {
+        let first = day("2026-12-08"), end = day("2026-12-09")
+        let usd = InvestmentAccount(name: "USD cash", currency: .usd, type: .deposits)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [usd])
+        try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: usd.id)
+        book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: end, rebuild: true)
+        book.fx[.usd]?.append(.init(day: end, price: 8, isDailyClose: true))
+        var replayed = false
+        let result = try book.makeSelectiveSnapshots(in: end...end, accountDirtyFrom: [:], now: day("2026-12-12")) { _, _ in replayed = true }
+        precondition(!replayed && result.calculatedAccounts.isEmpty)
+        precondition(result.snapshots.values[end]?.value == 800 && result.snapshots.values[end]?.valueUSD == 100)
+    }
+
+    static func selectiveReplayKeepsPrecisionAfterServerRoundTrip() throws {
+        let first = day("2026-12-08"), end = day("2026-12-09")
+        let a = InvestmentAccount(name: "A", currency: .cny, type: .fundWealth)
+        let b = InvestmentAccount(name: "B", currency: .cny, type: .fundWealth)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [a,b])
+        let x = try book.register(.init(name: "X", code: "017302.OF", market: "OF", kind: .fund, currency: .cny))
+        let y = try book.register(.init(name: "Y", code: "012708.OF", market: "OF", kind: .fund, currency: .cny))
+        for (account,asset) in [(a,x),(b,y)] {
+            try book.post(.init(day: first, kind: .opening, assetID: asset, quantity: 1, price: 1), accountID: account.id)
+            book.addQuotes([.init(day: first, price: Decimal(string: "2.0051")!, isDailyClose: true)], assetID: asset)
+        }
+        book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: end, rebuild: true)
+        let tables = try records.encode(book,revision: 1)
+        precondition(tables["investment_account_daily_snapshots"]!.first?["holdings_native_raw"] == "2.0051")
+        var restored = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, through: "2026-12-09", tables: tables))
+        restored.quotes[x]?.append(.init(day: end,price: Decimal(string: "2.0202")!,isDailyClose: true))
+        let selected = try restored.makeSelectiveSnapshots(in: end...end,accountDirtyFrom: [a.id:end],now: day("2026-12-12"))
+        precondition(selected.calculatedAccounts == [a.id])
+        precondition(selected.snapshots.values[end]?.value == Decimal(string: "4.0253"))
+        var full = restored
+        full.dailySnapshots = full.makeDailySnapshots(through: end,rebuild: true)
+        restored.dailySnapshots = selected.snapshots
+        let batch = InvestmentSnapshotBatch(window: end...end,accountID: nil,completedThrough: end)
+        precondition(records.encodeSnapshotBatch(restored,revision: 2,batch: batch) == records.encodeSnapshotBatch(full,revision: 2,batch: batch),
+            "Reusing exact saved accounts must produce the same totals and daily gain as a full replay")
+        // Old two-decimal rows are upgraded once, never silently treated as exact.
+        var legacy = tables
+        legacy["investment_account_daily_snapshots"] = legacy["investment_account_daily_snapshots"]?.map { $0.filter { !$0.key.hasSuffix("_raw") } }
+        let old = try records.decode(InvestmentClosingPriceFixtures.state(generation: 1,revision: 1,through: "2026-12-09",tables: legacy))
+        let upgrade = try old.makeSelectiveSnapshots(in: end...end,accountDirtyFrom: [:],now: day("2026-12-12"))
+        precondition(upgrade.calculatedAccounts == [a.id,b.id])
+        precondition(upgrade.snapshots.values[end]?.value == Decimal(string: "4.0102"))
+    }
+
+    static func partialAccountCheckpointKeepsReusableHistory() throws {
+        let first = day("2026-12-08"), end = day("2026-12-09")
+        let account = InvestmentAccount(name: "Committed account",currency: .cny,type: .deposits)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        try book.post(.init(day: first,kind: .deposit,amount: 100),accountID: account.id)
+        book.fx[.usd] = [.init(day: first,price: 7,isDailyClose: true)]
+        book.dailySnapshots = book.makeDailySnapshots(through: end,rebuild: true)
+        var state = InvestmentClosingPriceFixtures.state(generation: 2,revision: 1,dirtyFrom: "2026-12-09",through: nil,tables: try records.encode(book,revision: 1))
+        state.accountDirtyFrom = [account.id.uuidString:"2026-12-10"]
+        let resumed = try records.decode(state)
+        precondition(resumed.dailySnapshots?.accountValues?[account.id]?[end]?.cash == 100,
+            "Account batches must survive even when the portfolio checkpoint has not been saved")
+        let selected = try resumed.makeSelectiveSnapshots(in: end...end,accountDirtyFrom: [account.id:day("2026-12-10")],now: day("2026-12-12"))
+        precondition(selected.calculatedAccounts.isEmpty && selected.snapshots.values[end]?.value == 100)
+    }
+
+    static func selectiveCleanupBeforeNewLedgerStart() throws {
+        let old = day("2026-12-08"), end = day("2026-12-09"), future = day("2026-12-11")
+        let account = InvestmentAccount(name: "Changed start",currency: .cny,type: .deposits)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        try book.post(.init(day: future,kind: .deposit,amount: 100),accountID: account.id)
+        // A confirmed input edit has already hidden stale account rows locally;
+        // its pending scope must still select an empty batch to delete them.
+        let selected = try book.makeSelectiveSnapshots(in: old...end,accountDirtyFrom: [account.id:old],now: day("2026-12-12"))
+        precondition(selected.calculatedAccounts == [account.id])
+        var cleaned = book
+        cleaned.dailySnapshots = selected.snapshots
+        let batch = InvestmentSnapshotBatch(window: old...end,accountID: account.id,completedThrough: nil)
+        precondition(records.encodeSnapshotBatch(cleaned,revision: 1,batch: batch).isEmpty)
     }
 
     static func providerMetadataDoesNotInvalidateConfirmedHistory() throws {

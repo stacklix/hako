@@ -66,7 +66,7 @@ extension AssistantToolCall where Presentation == QinglongAgentToolPresentation 
             if let value = args[key] { fields.append(.init(label: label, value: String(describing: value))) }
         }
         if let value = args["view"] as? String {
-            fields.append(.init(label: "读取内容", value: ["file": "文件", "log": "最近日志", "outcome": "最近执行结果"][value] ?? value))
+            fields.append(.init(label: "读取内容", value: ["metadata": "订阅配置", "file": "文件", "log": "最近日志", "outcome": "最近执行结果"][value] ?? value))
         }
         if let value = args["operation"] as? String {
             fields.append(.init(label: "操作", value: QinglongAgentAction.Kind(rawValue: value)?.title ?? value))

@@ -19,19 +19,21 @@ type investmentChange struct {
 }
 type investmentChanges map[string]investmentChange
 type investmentChangeWrite struct {
-	Generation int64             `json:"generation"`
-	Revision   int64             `json:"revision"`
-	DirtyFrom  *string           `json:"dirtyFrom"`
-	Through    *string           `json:"through"`
-	Changes    investmentChanges `json:"changes"`
+	Generation    int64                     `json:"generation"`
+	Revision      int64                     `json:"revision"`
+	DirtyFrom     *string                   `json:"dirtyFrom"`
+	Through       *string                   `json:"through"`
+	Changes       investmentChanges         `json:"changes"`
+	SnapshotBatch *investmentSnapshotCommit `json:"snapshotBatch"`
 }
 type investmentChangeResult struct {
-	Generation     int64             `json:"generation"`
-	Revision       int64             `json:"revision"`
-	DirtyFrom      *string           `json:"dirtyFrom"`
-	Through        *string           `json:"through"`
-	Changes        investmentChanges `json:"changes"`
-	ReloadRequired bool              `json:"reloadRequired"`
+	Generation       int64             `json:"generation"`
+	Revision         int64             `json:"revision"`
+	DirtyFrom        *string           `json:"dirtyFrom"`
+	Through          *string           `json:"through"`
+	Changes          investmentChanges `json:"changes"`
+	ReloadRequired   bool              `json:"reloadRequired"`
+	AccountDirtyFrom map[string]string `json:"accountDirtyFrom"`
 }
 
 func (s *Server) changeInvestment(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +98,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 	// Its metadata still depends on the exact input revision: a late NAV must not
 	// lose an earlier dirty date merely because this request has an empty delta.
 	metadataChanged := !reflect.DeepEqual(result.DirtyFrom, input.DirtyFrom) || !reflect.DeepEqual(result.Through, input.Through)
-	if len(input.Changes) == 0 && metadataChanged && result.Revision != input.Revision {
+	if (len(input.Changes) == 0 && metadataChanged || input.SnapshotBatch != nil) && result.Revision != input.Revision {
 		return result, errInvestmentConflict
 	}
 	// Quotes change independently of ledger generation. This hints a cache reload;
@@ -109,6 +111,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 	}
 	inputs, outputs, matched := false, false, 0
 	var marketImpact investmentMarketImpact
+	var accountImpact investmentAccountImpact
 	for _, table := range investmentTables {
 		change, ok := input.Changes[table.name]
 		if !ok {
@@ -139,7 +142,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 			}
 			seen[key] = true
 			var previous investmentRow
-			if table.shared() {
+			if !table.output {
 				previous, err = table.row(ctx, tx, bookID, row)
 				if err != nil {
 					return result, err
@@ -155,6 +158,9 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 				return result, err
 			}
 			marketImpact.record(table.name, previous, nil)
+			if err = accountImpact.record(ctx, tx, bookID, table.name, previous, nil); err != nil {
+				return result, err
+			}
 			confirmed.Deletes = append(confirmed.Deletes, row)
 		}
 		for _, row := range change.Upserts {
@@ -170,7 +176,7 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 				return result, errInvestmentConflict
 			}
 			var previous investmentRow
-			if table.shared() {
+			if !table.output {
 				previous, err = table.row(ctx, tx, bookID, row)
 				if err != nil {
 					return result, err
@@ -180,6 +186,9 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 				return result, err
 			}
 			marketImpact.record(table.name, previous, row)
+			if err = accountImpact.record(ctx, tx, bookID, table.name, previous, row); err != nil {
+				return result, err
+			}
 			confirmed.Upserts = append(confirmed.Upserts, row)
 		}
 		result.Changes[table.name] = confirmed
@@ -206,7 +215,23 @@ func (s *Server) persistInvestmentChanges(ctx context.Context, owner string, inp
 			return result, err
 		}
 	}
-	if changed || !reflect.DeepEqual(result.DirtyFrom, input.DirtyFrom) || !reflect.DeepEqual(result.Through, input.Through) {
+	if err = accountImpact.persist(ctx, tx, bookID, marketImpact.from != ""); err != nil {
+		return result, err
+	}
+	for _, day := range accountImpact.dates[bookID] {
+		if input.DirtyFrom == nil || day < *input.DirtyFrom {
+			first := day
+			input.DirtyFrom = &first
+		}
+	}
+	if err = acknowledgeInvestmentAccountSnapshots(ctx, tx, bookID, input); err != nil {
+		return result, err
+	}
+	result.AccountDirtyFrom, err = readInvestmentAccountDirty(ctx, tx, bookID)
+	if err != nil {
+		return result, err
+	}
+	if changed || input.SnapshotBatch != nil || !reflect.DeepEqual(result.DirtyFrom, input.DirtyFrom) || !reflect.DeepEqual(result.Through, input.Through) {
 		if changed && inputs {
 			result.Revision++
 		}

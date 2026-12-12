@@ -3,6 +3,7 @@ import Foundation
 @main struct WorkshopSidechatTests {
     static func main() throws {
         conclusionDrafts()
+        try messageDeliveryRules()
         let parent = UUID().uuidString.lowercased()
         let child = UUID().uuidString.lowercased()
         var receipt = WorkshopReceipt(id: UUID().uuidString.lowercased(), agentId: "computer", applicationId: "project",
@@ -24,6 +25,48 @@ import Foundation
         let sessions = try JSONDecoder().decode(List.self, from: data).sessions
         precondition(sessions[0].parentThreadId == parent && sessions[0].id == child)
         print("PASS: sidechat durable request identity, parent inheritance and independent continuation")
+    }
+
+    static func messageDeliveryRules() throws {
+        var preferences = WorkshopPreferences()
+        var parent = WorkshopChoice()
+        var child = WorkshopChoice(model: "sidechat-model")
+        let computer = "computer", application = "project", parentID = "parent", childID = "child"
+        func delivery(_ preferences: WorkshopPreferences) -> WorkshopMessageDelivery {
+            preferences.messageDelivery(
+                for: preferences.choice(agentID: computer, thread: childID, applicationID: application),
+                inheriting: preferences.choice(agentID: computer, thread: parentID, applicationID: application))
+        }
+
+        precondition(delivery(preferences) == .queue)
+        preferences.messageDelivery = .steer
+        let savedChoices: [WorkshopMessageDelivery?] = [nil, .queue, .steer]
+        for savedChoice in savedChoices {
+            child.messageDelivery = savedChoice
+            preferences.recordChoice(child, agentID: computer, thread: childID, applicationID: application)
+            let reopened = try JSONDecoder().decode(WorkshopPreferences.self, from: JSONEncoder().encode(preferences))
+            precondition(delivery(reopened) == .steer,
+                "Both new and reopened sidechats must follow the parent instead of a copied delivery setting")
+        }
+        parent.messageDelivery = .queue
+        preferences.recordChoice(parent, agentID: computer, thread: parentID, applicationID: application)
+        precondition(delivery(preferences) == .queue, "The parent's explicit queue setting overrides global Steer")
+        parent.messageDelivery = .steer
+        preferences.recordChoice(parent, agentID: computer, thread: parentID, applicationID: application)
+        preferences.messageDelivery = .queue
+        precondition(delivery(preferences) == .steer, "Parent changes must take effect without recreating the sidechat")
+        parent.messageDelivery = nil
+        preferences.recordChoice(parent, agentID: computer, thread: parentID, applicationID: application)
+        precondition(delivery(preferences) == .queue, "Returning the parent to global must update the sidechat too")
+        preferences.messageDelivery = .steer
+        precondition(delivery(preferences) == .steer)
+        let sidechat = preferences.choice(agentID: computer, thread: childID, applicationID: application)
+        precondition(sidechat == child && sidechat.model == "sidechat-model",
+            "Resolving delivery must preserve the sidechat's independent generation settings")
+        var unrelated = WorkshopChoice(); unrelated.messageDelivery = .queue
+        preferences.recordChoice(unrelated, agentID: "other-computer", thread: parentID, applicationID: application)
+        precondition(delivery(preferences) == .steer, "Another computer must not change this sidechat's parent policy")
+        print("PASS: new/reopened sidechats follow live parent and global delivery rules while keeping independent settings")
     }
 
     static func conclusionDrafts() {

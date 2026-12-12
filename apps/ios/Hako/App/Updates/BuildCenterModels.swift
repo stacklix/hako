@@ -24,24 +24,48 @@ enum BuildServiceToken {
 
 struct BuildServiceConnection: Codable, Hashable, Sendable {
     var name = ""
-    var publicURL = ""
+    var publicPath: String?
     var localURL = ""
-    var triggerURL: String?
+    var triggerPath: String?
 
-    var isEmpty: Bool { [name, publicURL, localURL, triggerURL ?? ""].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    var isEmpty: Bool { [name, publicPath ?? "", localURL, triggerPath ?? ""].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
     var isConfigured: Bool { !isEmpty && validationMessage == nil }
     var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "构建服务" : name }
 
     var validationMessage: String? {
-        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写服务显示名称。" }
-        if Self.webURL(publicURL) == nil { return "公网服务地址须为不含凭据、参数或片段的 HTTPS 地址。" }
-        if !localURL.isEmpty && Self.webURL(localURL, allowHTTP: true) == nil { return "局域网服务地址须为有效的 HTTP 或 HTTPS 地址。" }
-        if let triggerURL, !triggerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           Self.webURL(triggerURL, allowHTTP: true) == nil { return "构建触发地址须为不含凭据、参数或片段的 HTTP 或 HTTPS 完整地址。" }
+        if let message = recordValidationMessage { return message }
+        if servicePath.isEmpty { return "请填写公网服务路径。" }
         return nil
     }
 
-    var buildTriggerURL: URL? { Self.webURL(triggerURL ?? "", allowHTTP: true) }
+    var recordValidationMessage: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写服务显示名称。" }
+        if !servicePath.isEmpty && !Self.validPublicPath(servicePath) { return "公网服务路径须以单个 / 开头，不包含域名、参数、片段或相对目录。" }
+        if !localURL.isEmpty && Self.webURL(localURL, allowHTTP: true) == nil { return "局域网服务地址须为有效的 HTTP 或 HTTPS 地址。" }
+        if let triggerPath, !triggerPath.isEmpty,
+           !Self.validPublicPath(triggerPath) { return "构建触发路径须以单个 / 开头，不包含域名、参数、片段或相对目录。" }
+        return nil
+    }
+
+    var buildTriggerURL: URL? { Self.publicURL(path: triggerPath ?? "", directory: false) }
+
+    var servicePath: String { publicPath ?? "" }
+    var publicBaseURL: URL? { Self.publicURL(path: servicePath, directory: true) }
+
+    private static func publicURL(path: String, directory: Bool) -> URL? {
+        guard validPublicPath(path), let selected = try? HakoRouteTokens.publicURL() else { return nil }
+        return selected.appendingPathComponent(String(path.dropFirst()), isDirectory: directory)
+    }
+
+    static func validPublicPath(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), !path.hasPrefix("//"),
+              !path.contains(where: { $0.isWhitespace || $0.isNewline }),
+              !path.contains("\\"), !path.contains("%"),
+              let parts = URLComponents(string: path), parts.scheme == nil, parts.host == nil,
+              parts.query == nil, parts.fragment == nil,
+              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else { return false }
+        return true
+    }
 
     static func webURL(_ text: String, allowHTTP: Bool = false) -> URL? {
         guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let host = parts.host, !host.isEmpty,
@@ -51,9 +75,9 @@ struct BuildServiceConnection: Codable, Hashable, Sendable {
         return parts.url
     }
 
-    func appURL(_ identifier: String, local: Bool = false) -> URL? {
-        guard BuildCenterApplication.matches(identifier, "[a-z0-9]+(?:-[a-z0-9]+)*"),
-              let base = Self.webURL(local ? localURL : publicURL, allowHTTP: local) else { return nil }
+    func appURL(_ identifier: String, local: Bool = false, publicBase: URL? = nil) -> URL? {
+        guard isConfigured, BuildCenterApplication.matches(identifier, "[a-z0-9]+(?:-[a-z0-9]+)*"),
+              let base = local ? Self.webURL(localURL, allowHTTP: true) : (publicBase ?? publicBaseURL) else { return nil }
         return base.appendingPathComponent(identifier, isDirectory: true)
     }
 }
@@ -119,7 +143,7 @@ struct BuildCenterConfiguration: Codable, Hashable, Sendable {
     var connection = BuildServiceConnection()
     var applications: [BuildCenterApplication] = []
     var validationMessage: String? {
-        if !connection.isEmpty, let message = connection.validationMessage { return message }
+        if !connection.isEmpty, let message = connection.recordValidationMessage { return message }
         if applications.contains(where: { $0.isBuiltin || UUID(uuidString: $0.id) == nil }) { return "Hako 为内置应用，无需添加或编辑。" }
         if Set(applications.map(\.id)).count != applications.count { return "应用标识重复。" }
         let bundles = applications.map(\.bundleID) + [BuildCenterApplication.hako.bundleID]

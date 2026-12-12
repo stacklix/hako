@@ -66,12 +66,21 @@ struct WorkshopConversationSettings: View {
                     }.workshopSettingsRow()
                 }
                 Section {
-                    Picker("任务中发送新消息", selection: $selection.messageDelivery) {
-                        Text("跟随全局（\(store.messageDelivery.title)）").tag(Optional<WorkshopMessageDelivery>.none)
-                        ForEach(WorkshopMessageDelivery.allCases) { mode in Text(mode.title).tag(Optional(mode)) }
-                    }.pickerStyle(.menu).workshopSettingsRow()
+                    if conversation.parentThreadId != nil {
+                        LabeledContent("任务中发送新消息", value: "跟随主会话（\(conversation.messageDelivery.title)）")
+                            .workshopSettingsRow()
+                    } else {
+                        Picker("任务中发送新消息", selection: $selection.messageDelivery) {
+                            Text("跟随全局（\(store.messageDelivery.title)）").tag(Optional<WorkshopMessageDelivery>.none)
+                            ForEach(WorkshopMessageDelivery.allCases) { mode in Text(mode.title).tag(Optional(mode)) }
+                        }.pickerStyle(.menu).workshopSettingsRow()
+                    }
                 } header: { Text("消息发送") } footer: {
-                    Text(store.messageDelivery(for: selection).detail + "从下一条新消息开始生效，已发送的消息保持原有方式。")
+                    if conversation.parentThreadId != nil {
+                        Text(conversation.messageDelivery.detail + "侧聊与主会话共用当前发送规则，可在主会话设置中修改。已发送的消息保持原有方式。")
+                    } else {
+                        Text(store.messageDelivery(for: selection).detail + "从下一条新消息开始生效，已发送的消息保持原有方式。")
+                    }
                 }.disabled(!conversation.canConfigure || saving)
                 Section {
                     Picker("模型", selection: modelSelection) {

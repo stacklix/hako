@@ -50,7 +50,7 @@ func investmentRoundedDecimal(value string, fourPlaces bool) string {
 func normalizeInvestmentNumbers(row investmentRow) {
 	for column, value := range row {
 		// Preserve traded units exactly; currency rounding changes the trade itself.
-		if column != "quantity" && strings.Contains(investmentNumberFields, " "+column+" ") {
+		if column != "quantity" && !strings.HasSuffix(column, "_raw") && strings.Contains(investmentNumberFields, " "+column+" ") {
 			row[column] = investmentRoundedDecimal(value, column == "rate" || column == "unit_price" || column == "price")
 		}
 	}

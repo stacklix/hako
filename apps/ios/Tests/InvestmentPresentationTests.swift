@@ -12,6 +12,7 @@ private final class ReadCounter: @unchecked Sendable {
 
 @main struct InvestmentPresentationTests {
     static func main() async throws {
+        try serverResponseFailuresExplainRecovery()
         snapshotLogsDescribeChangesWithoutAmounts()
         sharedMarketRemovalDoesNotDeletePublicRecords()
         try insuranceGainBasisOnlyChangesOverviewGain()
@@ -103,7 +104,7 @@ private final class ReadCounter: @unchecked Sendable {
         precondition(confirmed.tables["investment_accounts"] == state.tables["investment_accounts"],
                      "A delta response must preserve all unaffected tables and records")
         let encodedResponse = try JSONSerialization.data(withJSONObject: ["generation": 2, "revision": 3,
-            "dirtyFrom": NSNull(), "through": NSNull(), "changes": [:], "reloadRequired": true])
+            "dirtyFrom": NSNull(), "through": NSNull(), "changes": [:], "reloadRequired": true, "accountDirtyFrom": [:]])
         let reloadResponse = try JSONDecoder().decode(InvestmentDeltaResponse.self, from: encodedResponse)
         precondition(reloadResponse.reloadRequired,
                      "Independent market updates must trigger a cache reload after the ledger is confirmed")
@@ -121,6 +122,38 @@ private final class ReadCounter: @unchecked Sendable {
                      "The prepared account must reflect the confirmed write before the editor is dismissed")
         print(String(format: "Presentation: 1,206 events, 10 repeated renders %.3fs; one background preparation %.3fs", repeated, preparation))
         print("Presentation/cache/write: valuation parity, holdings order, one cache read, scope isolation, invalidation and prepared save data passed")
+    }
+
+    static func serverResponseFailuresExplainRecovery() throws {
+        let base: [String: Any] = ["generation": 1, "revision": 2, "tables": [:]]
+        func failure(_ value: Any, delta: Bool = false) throws -> InvestmentServerResponseError {
+            let data = try JSONSerialization.data(withJSONObject: value)
+            do {
+                if delta { _ = try InvestmentServerPayload.decode(InvestmentDeltaResponse.self, from: data) }
+                else { _ = try InvestmentServerPayload.decode(InvestmentServerState.self, from: data) }
+                preconditionFailure("Invalid server payload must not be accepted as an empty ledger")
+            } catch let error as InvestmentServerResponseError { return error }
+        }
+        let oldServer = try failure(base)
+        precondition(oldServer.localizedDescription.contains("升级并重启 Hako 服务端"))
+        precondition(oldServer.localizedDescription.contains("重启") && oldServer.localizedDescription.contains("重试"))
+        precondition(oldServer.diagnosticDescription.contains("accountDirtyFrom"))
+        precondition((oldServer as NSError).userInfo[NSUnderlyingErrorKey] != nil)
+        let oldDelta = try failure(["generation": 1, "revision": 2, "changes": [:], "reloadRequired": false], delta: true)
+        precondition(oldDelta.localizedDescription == oldServer.localizedDescription)
+        var nullScope = base; nullScope["accountDirtyFrom"] = NSNull()
+        let nullError = try failure(nullScope)
+        precondition(nullError.localizedDescription.contains("数据不完整"))
+        var wrongType = base; wrongType["accountDirtyFrom"] = "invalid"
+        let malformed = try failure(wrongType)
+        precondition(malformed.localizedDescription.contains("格式异常") && !malformed.localizedDescription.contains("升级"))
+        var missingLedger = base; missingLedger["accountDirtyFrom"] = [:]; missingLedger.removeValue(forKey: "tables")
+        let incomplete = try failure(missingLedger)
+        precondition(incomplete.localizedDescription.contains("数据不完整"))
+        var valid = base; valid["accountDirtyFrom"] = [:]
+        let decoded = try InvestmentServerPayload.decode(InvestmentServerState.self, from: JSONSerialization.data(withJSONObject: valid))
+        precondition(decoded.generation == 1 && decoded.accountDirtyFrom.isEmpty)
+        print("Investment response errors: explicit server upgrade action, null/missing fields, malformed types, delta responses and original diagnostics passed")
     }
 
     static func confirmedClosesWaitForSnapshot() throws {

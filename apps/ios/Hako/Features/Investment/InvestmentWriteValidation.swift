@@ -17,7 +17,7 @@ enum InvestmentWriteValidation {
         "market_daily_fx": .init(keys: "rate_date base_currency quote_currency", fields: "rate source available_at_utc is_final revision", required: "rate", output: false),
         "investment_manual_prices": .init(keys: "asset_id valuation_date", fields: "value source is_final", required: "value", output: false),
         "investment_daily_snapshots": .init(keys: "snapshot_date", fields: "total_cny total_usd cumulative_gain_cny daily_gain_cny status missing_inputs computed_revision", required: "status computed_revision", output: true),
-        "investment_account_daily_snapshots": .init(keys: "account_id snapshot_date", fields: "cash_native holdings_native gain_native status", required: "status", output: true),
+        "investment_account_daily_snapshots": .init(keys: "account_id snapshot_date", fields: "cash_native holdings_native gain_native cash_native_raw holdings_native_raw gain_native_raw status", required: "status", output: true),
         "investment_balance_accounts": .init(keys: "id", fields: "name category currency sort_order", required: "name category currency", output: false),
         "investment_balance_records": .init(keys: "id", fields: "balance_account_id recorded_at amount", required: "balance_account_id recorded_at amount", output: false)
     ]
@@ -37,7 +37,7 @@ enum InvestmentWriteValidation {
         ("investment_account_daily_snapshots", "account_id", "investment_accounts", "id"),
         ("investment_balance_records", "balance_account_id", "investment_balance_accounts", "id")
     ]
-    static let numbers = Set(" amount quantity unit_price fee settled_amount annual_rate margin_delta price rate value contract_multiplier total_cny total_usd cumulative_gain_cny daily_gain_cny cash_native holdings_native gain_native ".split(separator: " ").map(String.init))
+    static let numbers = Set(" amount quantity unit_price fee settled_amount annual_rate margin_delta price rate value contract_multiplier total_cny total_usd cumulative_gain_cny daily_gain_cny cash_native holdings_native gain_native cash_native_raw holdings_native_raw gain_native_raw ".split(separator: " ").map(String.init))
     static let integers = Set(" sequence sort_order enabled schedule_day is_final version revision computed_revision ".split(separator: " ").map(String.init))
     private static let formatter = InvestmentBook.snapshotDateFormatter()
     private static func date(_ value: String) -> Date? {

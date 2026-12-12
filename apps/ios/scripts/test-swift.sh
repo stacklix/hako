@@ -21,6 +21,7 @@ groups=(
   stock-trade
   cerno
   console
+  applications
   application-order
   router
   cloud-recovery
@@ -112,7 +113,7 @@ run_group() {
       "$test_output/hako-terminal-clipboard-tests"
       ;;
     build-center)
-      build_center_sources=(Hako/Shared/Infrastructure/HakoError.swift Hako/App/Updates/AppUpdateRelease.swift Hako/App/Updates/BuildCenterModels.swift Hako/App/Updates/LocalBuildStatus.swift Hako/App/Updates/BuildStatus.swift Hako/App/Updates/BuildCenterClient.swift)
+      build_center_sources=(Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/Infrastructure/Tokens/HakoPublicConnections.swift Hako/App/Updates/AppUpdateRelease.swift Hako/App/Updates/BuildCenterModels.swift Hako/App/Updates/LocalBuildStatus.swift Hako/App/Updates/BuildStatus.swift Hako/App/Updates/BuildCenterClient.swift)
       swiftc "${build_center_sources[@]}" Tests/Fixtures/BuildCenterTransportFixture.swift Tests/BuildCenterTests.swift -o "$test_output/hako-build-center-tests"
       "$test_output/hako-build-center-tests"
       ios_sdk="${HAKO_IOS_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
@@ -388,10 +389,12 @@ run_group() {
       "$test_output/hako-web-login-tests"
       swiftc Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/Notifications/HakoNotification.swift Tests/NotificationTests.swift -o "$test_output/hako-notification-tests"
       "$test_output/hako-notification-tests"
-      swiftc Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/ServerManagement/ConsoleApplicationProtocol.swift Tests/ConsoleApplicationTests.swift -o "$test_output/hako-application-tests"
-      "$test_output/hako-application-tests"
       swiftc Hako/Shared/Infrastructure/SecureStorage.swift -target arm64-apple-macos14.0 Hako/Shared/Infrastructure/HakoError.swift Hako/Shared/HakoServer/ConsoleSecurity.swift Tests/ConsoleIdentityTests.swift -o "$test_output/hako-identity-tests"
       "$test_output/hako-identity-tests"
+      ;;
+    applications)
+      swiftc Hako/Shared/HakoServer/ConsoleWebLoginProtocol.swift Hako/Shared/HakoServer/ConsoleLoginPromptProtocol.swift Hako/Features/ServerManagement/ConsoleApplicationProtocol.swift Tests/ConsoleApplicationTests.swift -o "$test_output/hako-application-tests"
+      "$test_output/hako-application-tests"
       ;;
     application-order)
       # Test application ordering
@@ -673,6 +676,7 @@ run_group() {
       if [[ -n "${HAKO_IOS_SDK:-}" ]]; then
         qinglong_typecheck_flags=(-target arm64-apple-ios27.0 -sdk "$HAKO_IOS_SDK" -Xfrontend -enable-cross-import-overlays)
         if [[ "${#route_storage_sources[@]}" -eq 0 ]]; then qinglong_typecheck_sources=(Hako/Shared/Infrastructure/SecureStorage.swift); fi
+        qinglong_typecheck_sources+=(ShareShared/HakoShareInbox.swift ShareShared/HakoShareDelivery.swift ShareShared/HakoShareKeychain.swift Hako/App/Sharing/HakoShareBridge.swift Tests/Fixtures/HakoShareBridgeHostContracts.swift)
         if [[ -n "${HAKO_SWIFT_RESOURCES:-}" ]]; then qinglong_typecheck_flags+=(-resource-dir "$HAKO_SWIFT_RESOURCES"); fi
       fi
       swiftc ShareShared/HakoHTTPUserAgent.swift ${qinglong_typecheck_sources[@]+"${qinglong_typecheck_sources[@]}"} "${route_sources[@]}" ${route_storage_sources[@]+"${route_storage_sources[@]}"} Hako/Shared/FRP/FRPHTTPAccess.swift Hako/Shared/Infrastructure/AssistantToolCall.swift Hako/Shared/Infrastructure/AssistantStream.swift Hako/Shared/Infrastructure/AssistantComposerDraft.swift Hako/Shared/Infrastructure/AssistantConversationFiles.swift Hako/Shared/Infrastructure/MarketAPIUsage.swift Hako/Shared/Infrastructure/HTTPTransport.swift Hako/Shared/Infrastructure/Logging/HakoLog.swift Hako/Shared/Infrastructure/LanguageModel.swift Hako/Shared/Infrastructure/LanguageModelStreaming.swift Hako/Shared/Infrastructure/LanguageModelPresets.swift Hako/Shared/Infrastructure/LanguageModelAPIErrors.swift Hako/Shared/UI/AssistantMarkdown.swift Hako/Shared/UI/AssistantHTML.swift Hako/Shared/UI/AssistantPhotoImporter.swift Hako/Features/Qinglong/QinglongAgentToolCall.swift "${qinglong_typecheck_flags[@]}" Hako/Shared/Infrastructure/AssistantConversationHistory.swift Hako/Shared/Infrastructure/AssistantHistoryMessage.swift -typecheck Hako/Features/Qinglong/QinglongProtocol.swift Hako/Features/Qinglong/QinglongRefresh.swift Hako/Features/Qinglong/QinglongClient.swift Hako/Shared/Network/LocalNetworkService.swift Hako/Features/Qinglong/QinglongStore.swift Hako/Features/Qinglong/QinglongAgentTools.swift Hako/Features/Qinglong/QinglongAgentProposal.swift Hako/Features/Qinglong/QinglongAgentConversation.swift Hako/Features/Qinglong/QinglongAgentSession.swift Tests/Fixtures/HakoFRPServiceStub.swift

@@ -61,7 +61,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
 
     public CodeWorkshop(string storage, string? root = null, string? codexHome = null,
         Func<CancellationToken, Task<CodexAppServer>>? startServer = null, Func<string, CodexWriterState>? readWriter = null,
-        int workerLimit = WorkshopWorkers.DefaultLimit, TimeSpan? workerIdleTimeout = null, int workerWarmCount = 0, bool resumeAfterUpdate = false)
+        int? workerLimit = null, TimeSpan? workerIdleTimeout = null, int workerWarmCount = 0, bool resumeAfterUpdate = false)
     {
         this.startServer = startServer ?? (token => CodexAppServer.StartAsync(token));
         this.storage = Path.GetFullPath(storage);

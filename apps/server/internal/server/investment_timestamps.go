@@ -14,7 +14,7 @@ const investmentAuditColumnDefinitions = "db_created_at TEXT,db_updated_at TEXT"
 func investmentAuditTables() []investmentTable {
 	tables := append([]investmentTable{}, investmentTables...)
 	return append(tables,
-		investmentTable{name: "investment_books", keys: "owner_id", fields: "id name timezone generation revision snapshot_dirty_from snapshot_through"},
+		investmentTable{name: "investment_books", keys: "owner_id", fields: "id name timezone generation revision snapshot_dirty_from snapshot_through snapshot_account_dirty_from"},
 		investmentTable{name: "market_trading_calendars", keys: "market year", fields: "trading_days session_overrides source updated_at updated_by revision"})
 }
 

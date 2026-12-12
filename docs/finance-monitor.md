@@ -18,7 +18,7 @@
 
 执行 `python3 hako_finance_monitor.py`。脚本只使用标准库，Python 需为 3.10 或更新版本，并有系统时区数据库；缺失时安装 `tzdata`。
 
-直接复用投资记账行情同步的 `HAKO_URL`、`HAKO_CLIENT_ID`、`HAKO_CLIENT_SECRET`。Hako 请求头为 `X-Hako-Client` 与 `Authorization: Bearer …`。在金融数据“设置 → 青龙监控 → 允许执行监控的应用”中，单独开启对应的青龙应用；行情写入权限不会自动获得这项权限。停用应用、关闭权限或轮换 Secret 会阻止后续调用。
+直接复用投资记账行情同步的 `HAKO_URL`、`HAKO_CLIENT_ID`、`HAKO_CLIENT_SECRET`。Hako 请求头为 `X-Hako-Client` 与 `Authorization: Bearer …`。在主应用“第三方应用 → 应用配置 → 金融数据权限”中，开启对应应用的“执行金融监控”；行情写入权限不会自动获得这项权限。权限按通用第三方应用能力管理，执行端可以是青龙任务或其他实现；金融客户端只管理监控规则、检查与通知状态，不识别具体执行程序，也不单独维护应用授权。停用应用、关闭权限或轮换 Secret 会阻止后续调用。
 
 额外环境配置：
 

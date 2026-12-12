@@ -389,6 +389,10 @@ import Combine
               outbox.states[receipt.id]?.manualRetryReason != nil else { return false }
         return threadWritable && !isArchived && !restoringCache && uncertain && !busy && !synchronizing && operation?.active != true
     }
+    var messageDelivery: WorkshopMessageDelivery {
+        let parent = parentThreadId.map { store.choice(agent: agent, thread: $0, application: application) }
+        return store.messageDelivery(for: choice, inheriting: parent)
+    }
     var generation: WorkshopGenerationSettings { .displayed(history: historyGeneration, operation: operation) }
     var modelLabel: String {
         let id = generation.model ?? choice.model
@@ -995,10 +999,10 @@ import Combine
     }
 
     // A return from a sidechat is a separate, durable send; keep the editor's draft intact.
-    func sendSidechatConclusion(_ text: String, steer: Bool) async -> Bool {
+    func sendSidechatConclusion(_ text: String, delivery: WorkshopMessageDelivery? = nil) async -> Bool {
         guard canSendPrompt else { return false }
         let previous = Set(entries.map(\.id))
-        await sendInput(prompt: text, delivery: steer ? .steer : .queue)
+        await sendInput(prompt: text, delivery: delivery)
         guard entries.contains(where: { $0.role == "user" && !previous.contains($0.id) }) else { return false }
         // Once a receipt exists, any retry belongs to the main conversation's existing controls.
         return true
@@ -1029,7 +1033,7 @@ import Combine
             let queued = WorkshopQueuedSend(id: UUID().uuidString.lowercased(), operationId: operationId,
                 message: message, imageIds: attachments.map(\.id), reasoningEffort: choice.reasoningEffort,
                 collaborationMode: choice.collaborationMode ?? .default,
-                automaticSteer: resume || (delivery ?? store.messageDelivery(for: choice)) == .steer
+                automaticSteer: resume || (delivery ?? messageDelivery) == .steer
                     ? WorkshopQueuedSteer(requestId: UUID().uuidString.lowercased()) : nil)
             do { try store.saveQueuedSend(queued) }
             catch { self.error = "无法保存排队消息，请重试。"; return }

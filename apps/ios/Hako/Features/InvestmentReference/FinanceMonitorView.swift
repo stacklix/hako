@@ -281,7 +281,7 @@ struct FinanceMonitorChecksView: View {
                         LabeledContent("计划检查", value: FinanceMonitorFormatting.time(check.scheduledAt)).hakoFormRow()
                         LabeledContent("执行次数", value: String(check.attempt)).hakoFormRow()
                         if !check.error.isEmpty { Text(FinanceMonitorFormatting.error(check.error)).font(.caption).foregroundStyle(.secondary).hakoFormRow() }
-                        if check.retryable { Button("请求青龙重新检查") { retry = check }.hakoFormRow() }
+                        if check.retryable { Button("请求重新检查") { retry = check }.hakoFormRow() }
                     }
                 }
                 if monitor.checks.isEmpty { Section { Text("暂无检查记录").foregroundStyle(.secondary).hakoFormRow() } }
@@ -291,7 +291,7 @@ struct FinanceMonitorChecksView: View {
         .task { await monitor.refresh(force: true) }
         .confirmationDialog("重新检查这只股票？", isPresented: Binding(get: { retry != nil }, set: { if !$0 { retry = nil } }), titleVisibility: .visible) {
             Button("重新检查") { if let retry { Task { do { try await monitor.retry(check: retry) } catch { self.error = error.localizedDescription } } }; retry = nil }
-        } message: { Text("青龙会按该次冻结的阈值重新检查：" + (retry?.rules.map(\.summary).joined(separator: "、") ?? "") + "。仅能在该五分钟轮次结束前重查；已完成的检查不能重复执行。") }
+        } message: { Text("执行端会按该次冻结的阈值重新检查：" + (retry?.rules.map(\.summary).joined(separator: "、") ?? "") + "。仅能在该五分钟轮次结束前重查；已完成的检查不能重复执行。") }
     }
 }
 
@@ -300,31 +300,15 @@ struct FinanceMonitorManagementView: View {
     @State private var editor: FinanceMonitorEditor?
     @State private var checks = false
     @State private var registrationError: String?
-    @State private var permissionSaving = false
     var body: some View {
-        SettingsSheet(title: "青龙监控") {
+        SettingsSheet(title: "监控管理") {
             Form {
-                Section {
-                    ForEach(monitor.snapshot?.applications ?? []) { application in
-                        Toggle(application.name, isOn: Binding(get: { application.financeMonitorEnabled }, set: { enabled in
-                            permissionSaving = true
-                            Task {
-                                defer { permissionSaving = false }
-                                do { try await monitor.setPermission(application, enabled: enabled) }
-                                catch { registrationError = error.localizedDescription }
-                            }
-                        })).disabled(permissionSaving || !application.enabled).hakoFormRow()
-                    }
-                    if monitor.snapshot?.applications.isEmpty == true { Text("先在 Hako 服务中登记青龙应用").foregroundStyle(.secondary).hakoFormRow() }
-                } header: { Text("允许执行监控的应用") } footer: {
-                    Text("开启投资记账行情同步所用的青龙应用，即可复用原 Client ID 和 Secret。此权限只允许领取检查、上报结果和处理 Bark 任务。")
-                }
                 Section("执行状态") {
                     LabeledContent("检查方式", value: "同一股票复用一次报价").hakoFormRow()
                     LabeledContent("执行时间", value: "交易时段每 5 分钟").hakoFormRow()
                     LabeledContent("告警去重", value: "同一阈值每天一次").hakoFormRow()
                     if let worker = monitor.snapshot?.workers.first { LabeledContent("最近连接", value: FinanceMonitorFormatting.time(worker.lastSeen)).hakoFormRow() }
-                    else { Text("青龙尚未连接金融监控接口").foregroundStyle(.secondary).hakoFormRow() }
+                    else { Text("执行端尚未连接金融监控接口").foregroundStyle(.secondary).hakoFormRow() }
                     Button("查看检查记录") { checks = true }.hakoFormRow()
                     ForEach(monitor.snapshot?.calendarRequests ?? []) { calendar in
                         Text(calendar.title + "缺少已确认交易日历，补齐后才能检查。")
@@ -342,8 +326,8 @@ struct FinanceMonitorManagementView: View {
                             }
                         }.hakoFormRow()
                     }
-                    LabeledContent("Bark", value: "极其重要时由青龙发送").hakoFormRow()
-                    Text("青龙复用投资记账行情同步的 Client ID 和 Secret，需在本页单独允许该应用执行监控。行情接口地址与 Bark 凭据在青龙环境变量中配置。")
+                    LabeledContent("Bark", value: "极其重要时由执行端发送").hakoFormRow()
+                    Text("执行权限统一在主应用的「第三方应用」中配置。行情和推送凭据由执行端管理，客户端无需配置。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                 }
                 Section("全部监控") {

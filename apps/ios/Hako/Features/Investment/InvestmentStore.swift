@@ -150,7 +150,7 @@ final class InvestmentStore: ObservableObject {
             let data = try await authentication.send(Self.bookPath, method: "GET", body: nil, logSource: .hako)
             try Task.checkCancellation()
             guard context == authentication.requestContext else { throw CancellationError() }
-            let state = try await Task.detached { try JSONDecoder().decode(InvestmentServerState.self, from: data) }.value
+            let state = try await Task.detached { try InvestmentServerPayload.decode(InvestmentServerState.self, from: data) }.value
             HakoExecutionDiagnostics.record("服务端账本状态", detail: "版本 \(state.revision)，代次 \(state.generation)；快照截止 \(state.through ?? "无")；待重算起点 \(state.dirtyFrom ?? "无")。总快照 \(state.tables["investment_daily_snapshots"]?.count ?? 0) 条，账户快照 \(state.tables["investment_account_daily_snapshots"]?.count ?? 0) 条。")
             if let dirty = state.dirtyFrom.flatMap(records.day.date(from:)), dirty < InvestmentBook.day(),
                serverState?.revision != state.revision || serverState?.dirtyFrom != state.dirtyFrom {
@@ -182,7 +182,8 @@ final class InvestmentStore: ObservableObject {
         } catch let error as ServerHTTPError where error.status == 404 {
             loadError = "当前 Hako 服务端版本还未提供投资账本接口。"
         } catch {
-            HakoExecutionDiagnostics.record("读取投资账本失败", state: .failed, detail: HakoExecutionDiagnostics.failure(error))
+            let decodingDetail = (error as? InvestmentServerResponseError).map { "\n解析详情：" + $0.diagnosticDescription } ?? ""
+            HakoExecutionDiagnostics.record("读取投资账本失败", state: .failed, detail: HakoExecutionDiagnostics.failure(error) + decodingDetail)
             if loaded { quoteStatus = error.localizedDescription }
             else { loadError = error.localizedDescription }
         }
@@ -464,7 +465,7 @@ final class InvestmentStore: ObservableObject {
         }
         guard context == authentication.requestContext else { throw CancellationError() }
         let changes = prepared.changes, through = prepared.through
-        guard !changes.isEmpty || dirtyFrom != state.dirtyFrom || through != state.through else {
+        guard !changes.isEmpty || dirtyFrom != state.dirtyFrom || through != state.through || snapshotBatch != nil else {
             HakoExecutionDiagnostics.record("保存投资账本", detail: "账本无变化，无须提交服务器。")
             return
         }
@@ -474,6 +475,11 @@ final class InvestmentStore: ObservableObject {
                                       "changes": try JSONSerialization.jsonObject(with: encodedDelta)]
             body["dirtyFrom"] = dirtyFrom.map { $0 as Any } ?? NSNull()
             body["through"] = through.map { $0 as Any } ?? NSNull()
+            if let batch = snapshotBatch {
+                body["snapshotBatch"] = ["accountID": batch.accountID.map { $0.uuidString as Any } ?? NSNull(),
+                    "from": records.day.string(from: batch.window.lowerBound),
+                    "through": records.day.string(from: batch.window.upperBound)]
+            }
             return body
         }
         let submissionID = UUID().uuidString
@@ -494,7 +500,7 @@ final class InvestmentStore: ObservableObject {
             guard context == authentication.requestContext else { throw CancellationError() }
             let previousState = state
             let response = try HakoExecutionDiagnostics.measure("解析服务器同步结果") {
-                try JSONDecoder().decode(InvestmentDeltaResponse.self, from: data)
+                try InvestmentServerPayload.decode(InvestmentDeltaResponse.self, from: data)
             }
             let confirmation = "提交 ID：" + submissionID
                 + "\n输入版本：\(previousState.revision) → \(response.revision)；代次：\(previousState.generation) → \(response.generation)。"
@@ -537,6 +543,7 @@ final class InvestmentStore: ObservableObject {
             state.revision = confirmed.revision
             state.dirtyFrom = confirmed.dirtyFrom
             state.through = confirmed.through
+            state.accountDirtyFrom = confirmed.accountDirtyFrom
             state.tables.merge(confirmed.tables) { _, incoming in incoming }
             let confirmedState = state
             let decoded = try await HakoExecutionDiagnostics.measure("解码已确认账本") {
@@ -601,7 +608,7 @@ final class InvestmentStore: ObservableObject {
         let context = authentication.requestContext
         let data = try await authentication.send(Self.bookPath, method: "GET", body: nil, logSource: .hako)
         guard context == authentication.requestContext else { throw CancellationError() }
-        let state = try JSONDecoder().decode(InvestmentServerState.self, from: data)
+        let state = try InvestmentServerPayload.decode(InvestmentServerState.self, from: data)
         let source = try records.decode(state)
         let worker = Task.detached(priority: .utility) { source.inspectData() }
         var report = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
@@ -664,9 +671,28 @@ final class InvestmentStore: ObservableObject {
             defer { updateProgress.end(progressItem) }
             let calculationEnd = min(end, last)
             var source = book
-            source.invalidateDailySnapshots(from: source.snapshotCalculationStart(forMonthStarting: cursor))
             let version = bookVersion
-            source = try await calculatedSnapshots(source, through: calculationEnd, rebuild: false)
+            let scope = Dictionary(state.accountDirtyFrom.compactMap { id, day -> (UUID, Date)? in
+                guard let id = UUID(uuidString: id), let date = records.day.date(from: day) else { return nil }
+                return (id, date)
+            }, uniquingKeysWith: min)
+            let selected: InvestmentSelectiveSnapshots
+            if cursor <= calculationEnd {
+                let calculationWindow = cursor...calculationEnd
+                selected = try await HakoExecutionDiagnostics.measure("重算受影响账户并汇总总账", success: {
+                    "回放 \($0.calculatedAccounts.count) 个账户，其中 \($0.calibratedAccounts.count) 个账户首次校准旧快照精度；其他账户复用已保存的精确快照。"
+                }) {
+                    let input = source
+                    return try await Task.detached(priority: .utility) {
+                        try input.makeSelectiveSnapshots(in: calculationWindow, accountDirtyFrom: scope, rebuild: rebuild)
+                    }.value
+                }
+            } else {
+                selected = .init(snapshots: source.dailySnapshots ?? .init(through: calculationEnd,
+                    values: [:], hasUSD: true, accountValues: [:]),
+                    calculatedAccounts: Set(source.snapshotBatchAccountIDs(in: window, state: state)))
+            }
+            source.dailySnapshots = selected.snapshots
             guard ledgerRevision == resetVersion else { throw CancellationError() }
             guard version == bookVersion else {
                 throw InvestmentError.invalid("快照计算期间账本已更新，已保存的月份会保留，请重试。")
@@ -674,14 +700,19 @@ final class InvestmentStore: ObservableObject {
             let label = records.day.string(from: cursor) + " 至 " + records.day.string(from: last)
             let checkpoint = state.through.flatMap(records.day.date(from:)).map { min($0, InvestmentBook.addDays(-1, to: cursor)) }
             let pending = records.day.string(from: cursor)
-            for id in source.snapshotBatchAccountIDs(in: window, state: state) {
+            var accountIDs = source.snapshotBatchAccountIDs(in: window, state: state).filter {
+                selected.calculatedAccounts.contains($0) || source.account($0)?.earliest == nil
+            }
+            for id in selected.calculatedAccounts.sorted(by: { $0.uuidString < $1.uuidString }) where !accountIDs.contains(id) { accountIDs.append(id) }
+            for id in accountIDs {
                 try Task.checkCancellation()
                 guard ledgerRevision == resetVersion,
                       serverState?.revision == inputRevision, serverState?.generation == expectedGeneration else {
                     throw InvestmentError.invalid("账户快照提交前账本或行情已更新，剩余批次需重新计算。")
                 }
                 let name = source.account(id)?.name ?? "已删除账户"
-                let batch = InvestmentSnapshotBatch(window: window, accountID: id, completedThrough: checkpoint)
+                let accountWindow = min(cursor, source.snapshotCalculationStart(forMonthStarting: cursor))...last
+                let batch = InvestmentSnapshotBatch(window: accountWindow, accountID: id, completedThrough: checkpoint)
                 try await HakoExecutionDiagnostics.measure("保存账户月批 · " + name, success: { _ in label + "；本账户当月快照已确认。" }) {
                     try await write(source, dirtyFrom: pending, includeInputs: false, includeSnapshots: true, snapshotBatch: batch)
                 }
@@ -1241,7 +1272,7 @@ final class InvestmentStore: ObservableObject {
         if !fromServer { return try await diskCache.snapshot(scope: scope) }
         let data = try await authentication.send(Self.bookPath, method: "GET", body: nil, logSource: .hako)
         guard context == authentication.requestContext else { throw CancellationError() }
-        return try JSONDecoder().decode(InvestmentServerState.self, from: data)
+        return try InvestmentServerPayload.decode(InvestmentServerState.self, from: data)
     }
 
     func localCacheBytes() async throws -> Int64 { try await diskCache.byteCount(scope: dataCacheScope) }

@@ -291,15 +291,18 @@ struct WorkshopSidechatParentStatus: View {
 
 struct WorkshopSidechatReturnView: View {
     @ObservedObject var parent: WorkshopConversation
+    @ObservedObject private var store: WorkshopStore
     @State var text: String
     let onSubmitted: () -> Void
     private let initialText: String
-    @State private var queue = false
+    @State private var delivery: WorkshopMessageDelivery?
     @State private var sending = false
     @State private var error: String?
+    @FocusState private var instructionFocused: Bool
 
     init(parent: WorkshopConversation, text: String, onSubmitted: @escaping () -> Void) {
         self.parent = parent
+        self.store = parent.store
         let instruction = WorkshopSidechatConclusion.draft(from: text)
         _text = State(initialValue: instruction)
         initialText = instruction
@@ -307,17 +310,20 @@ struct WorkshopSidechatReturnView: View {
     }
 
     var body: some View {
-        SettingsSheet(title: "发回主会话", hasChanges: text != initialText, isBusy: sending) {
+        SettingsSheet(title: "发回主会话", hasChanges: text != initialText || delivery != nil, isBusy: sending) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if parent.operation?.active == true {
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle("排队发送", isOn: $queue)
-                                .tint(.green)
-                                .padding(.horizontal, 18).padding(.vertical, 12)
-                                .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 20))
-                                .disabled(sending)
-                            Text(queue ? "当前轮次结束后再执行。" : "立即引导，补充到正在执行的任务中。")
+                            Picker("发送方式", selection: $delivery) {
+                                Text("跟随主会话（\(parent.messageDelivery.title)）").tag(Optional<WorkshopMessageDelivery>.none)
+                                ForEach(WorkshopMessageDelivery.allCases) { mode in Text(mode.title).tag(Optional(mode)) }
+                            }
+                            .pickerStyle(.menu)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 20))
+                            .disabled(sending)
+                            Text((delivery ?? parent.messageDelivery).detail)
                                 .font(.footnote).foregroundStyle(HakoStyle.muted)
                                 .padding(.horizontal, 18)
                         }
@@ -330,7 +336,7 @@ struct WorkshopSidechatReturnView: View {
                         sending = true
                         error = nil
                         Task {
-                            let submitted = await parent.sendSidechatConclusion(text, steer: !queue)
+                            let submitted = await parent.sendSidechatConclusion(text, delivery: delivery)
                             sending = false
                             if submitted { onSubmitted() }
                             else { error = parent.error ?? "主会话暂时无法发送，请检查连接或任务状态后重试。" }
@@ -343,6 +349,7 @@ struct WorkshopSidechatReturnView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                             .padding(.horizontal, 18)
                         TextField("", text: $text, axis: .vertical)
+                            .focused($instructionFocused)
                             .font(.subheadline).lineSpacing(5)
                             .lineLimit(6...)
                             .fixedSize(horizontal: false, vertical: true)
@@ -353,6 +360,10 @@ struct WorkshopSidechatReturnView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 22))
                     }
+                    .contentShape(Rectangle())
+                    .hakoFormInputFocusRegion(enabled: !sending)
+                    .simultaneousGesture(TapGesture().onEnded { if !sending { instructionFocused = true } })
+                    .onChange(of: sending) { _, value in if value { instructionFocused = false } }
                 }
                 .padding(20)
             }

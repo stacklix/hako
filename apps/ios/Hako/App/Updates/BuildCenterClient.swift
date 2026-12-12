@@ -19,6 +19,7 @@ struct BuildCenterGitHubState: Identifiable, Sendable {
 
 struct BuildCenterSourceState: Sendable {
     var release: AppUpdateRelease?
+    var releaseBaseURL: URL?
     var local: ServiceBuildSnapshot?
     var githubBuilds: [BuildCenterGitHubState]?
     var runs: [BuildStatusClient.Run]? {
@@ -61,10 +62,10 @@ struct BuildCenterClient {
     var waitForStatusRefresh: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
 
     func submit(_ application: BuildCenterApplication, summary: String, requestID: UUID,
-                connection: BuildServiceConnection, serviceToken: String = "") async throws -> BuildServiceSubmission {
+                connection: BuildServiceConnection, serviceToken: String = "", endpoint selectedEndpoint: URL? = nil) async throws -> BuildServiceSubmission {
         guard application.serviceEnabled, connection.isConfigured,
-              let endpoint = connection.buildTriggerURL else {
-            throw BuildServiceSubmissionFailure(message: "请先在构建服务中配置构建触发地址。")
+              let endpoint = selectedEndpoint ?? connection.buildTriggerURL else {
+            throw BuildServiceSubmissionFailure(message: "请先选择公网入口并在构建服务中填写构建触发路径。")
         }
         let summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !summary.isEmpty, summary.utf16.count <= 300 else {
@@ -121,11 +122,12 @@ struct BuildCenterClient {
             throw HakoError(message: "通知中的应用身份与已配置应用不一致。")
         }
         let startedAt = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970))
+        let publicBase = connection.publicBaseURL
         var initialUpdate: Date?
         for attempt in 0..<3 {
             try Task.checkCancellation()
             let snapshot: ServiceBuildSnapshot
-            do { snapshot = try await local(app, connection: connection, preferLocal: preferLocal) }
+            do { snapshot = try await local(app, connection: connection, preferLocal: preferLocal, publicBase: publicBase) }
             catch {
                 try Task.checkCancellation()
                 if error is CancellationError { throw error }
@@ -155,10 +157,14 @@ struct BuildCenterClient {
     }
 
     func local(_ app: BuildCenterApplication, connection: BuildServiceConnection, preferLocal: Bool) async throws -> ServiceBuildSnapshot {
+        try await local(app, connection: connection, preferLocal: preferLocal, publicBase: connection.publicBaseURL)
+    }
+
+    private func local(_ app: BuildCenterApplication, connection: BuildServiceConnection, preferLocal: Bool, publicBase: URL?) async throws -> ServiceBuildSnapshot {
         guard connection.isConfigured else { throw HakoError(message: "请先配置构建服务。") }
         var candidates: [URL] = []
         if preferLocal, let url = connection.appURL(app.serviceAppID, local: true)?.appendingPathComponent("build-status.json") { candidates.append(url) }
-        if let url = connection.appURL(app.serviceAppID)?.appendingPathComponent("build-status.json") { candidates.append(url) }
+        if let publicBase, let url = connection.appURL(app.serviceAppID, publicBase: publicBase)?.appendingPathComponent("build-status.json") { candidates.append(url) }
         for (index, url) in candidates.enumerated() {
             do {
                 let snapshot: ServiceBuildSnapshot = try await json(url, timeout: index == 0 && candidates.count > 1 ? 3 : 12)
@@ -169,7 +175,7 @@ struct BuildCenterClient {
                 if index == candidates.count - 1 { throw error }
             }
         }
-        throw HakoError(message: "请配置构建服务地址。")
+        throw HakoPublicConnectionError.missing
     }
 
     func github(_ app: BuildCenterApplication, workflow: String? = nil) throws -> BuildStatusClient {
@@ -190,20 +196,30 @@ struct BuildCenterClient {
                connection: BuildServiceConnection, preferLocal: Bool) async -> BuildCenterSourceState {
         if source == .service && !connection.isConfigured {
             var state = BuildCenterSourceState()
-            state.buildError = "请先在应用与来源中配置构建服务。"
+            state.buildError = connection.isEmpty ? "请先在应用与来源中配置构建服务。" : connection.validationMessage
             return state
         }
-        async let builds = fetchBuilds(app, source: source, previous: previous, connection: connection, preferLocal: preferLocal)
-        async let publication = fetchRelease(app, source: source, previous: previous, connection: connection)
+        let publicBase = connection.publicBaseURL
+        if source == .service && publicBase == nil && (!preferLocal || connection.appURL(app.serviceAppID, local: true) == nil) {
+            var state = BuildCenterSourceState()
+            state.buildError = HakoPublicConnectionError.missing.localizedDescription
+            state.releaseError = state.buildError
+            return state
+        }
+        let releaseBase = source == .service ? publicBase.flatMap { connection.appURL(app.serviceAppID, publicBase: $0) } : app.releaseURL(source, connection: connection)
+        async let builds = fetchBuilds(app, source: source, previous: previous, connection: connection, preferLocal: preferLocal, publicBase: publicBase)
+        async let publication = fetchRelease(releaseBase, previous: previous)
         var state = await builds
         let published = await publication
         state.release = published.release; state.releaseError = published.releaseError
+        state.releaseBaseURL = published.releaseBaseURL
+        if source == .service && publicBase == nil { state.releaseError = HakoPublicConnectionError.missing.localizedDescription }
         state.releaseCheckedAt = published.releaseCheckedAt; state.checkedAt = .now
         return state
     }
 
     private func fetchBuilds(_ app: BuildCenterApplication, source: BuildCenterSource,
-                             previous: BuildCenterSourceState, connection: BuildServiceConnection, preferLocal: Bool) async -> BuildCenterSourceState {
+                             previous: BuildCenterSourceState, connection: BuildServiceConnection, preferLocal: Bool, publicBase: URL?) async -> BuildCenterSourceState {
         var state = previous
         do {
             if source == .service {
@@ -211,7 +227,7 @@ struct BuildCenterClient {
                 // Give that refresh a bounded chance to finish before the normal polling interval.
                 for attempt in 0..<3 {
                     try Task.checkCancellation()
-                    let snapshot = try await local(app, connection: connection, preferLocal: preferLocal)
+                    let snapshot = try await local(app, connection: connection, preferLocal: preferLocal, publicBase: publicBase)
                     state.local = snapshot
                     if !snapshot.isStale || attempt == 2 { break }
                     try await waitForStatusRefresh()
@@ -262,10 +278,13 @@ struct BuildCenterClient {
         return state
     }
 
-    private func fetchRelease(_ app: BuildCenterApplication, source: BuildCenterSource,
-                              previous: BuildCenterSourceState, connection: BuildServiceConnection) async -> BuildCenterSourceState {
+    private func fetchRelease(_ url: URL?, previous: BuildCenterSourceState) async -> BuildCenterSourceState {
         var state = previous
-        guard let url = app.releaseURL(source, connection: connection) else {
+        if previous.releaseBaseURL != url {
+            state.release = nil; state.releaseCheckedAt = nil
+        }
+        state.releaseBaseURL = url
+        guard let url else {
             state.release = nil; state.releaseError = nil; state.releaseCheckedAt = nil
             return state
         }

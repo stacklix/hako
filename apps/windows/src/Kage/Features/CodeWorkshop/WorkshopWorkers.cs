@@ -9,17 +9,16 @@ using System.Threading.Tasks;
 
 namespace Kage.Platform;
 
-// Each retained process owns exactly one thread. Reservations also count toward
-// the limit while starting or closing, so concurrent starts cannot oversubscribe.
+// Each retained process owns exactly one thread. Independent sessions have no
+// global limit; a supplied capacity is used by isolated bounded-pool checks.
 internal sealed class WorkshopWorkers : IAsyncDisposable
 {
-    internal const int DefaultLimit = 4;
     internal const int DefaultWarmCount = 2;
     internal static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(10);
     private readonly object gate = new();
     private readonly List<Entry> entries = new();
     private readonly Func<CancellationToken, Task<CodexAppServer>> start;
-    private readonly int limit;
+    private readonly int? limit;
     private readonly TimeSpan idleTimeout;
     private readonly Func<long> clock;
     private readonly CancellationTokenSource stopping = new();
@@ -34,6 +33,7 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
     {
         internal CodexAppServer? Server;
         internal string? ThreadId;
+        internal string? RequestedThreadId;
         internal string Configuration = "";
         internal JsonElement Settings;
         internal bool Busy = true;
@@ -50,23 +50,23 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
         internal bool Retain { get; set; }
         internal void Bind(string threadId, JsonElement settings)
         {
-            lock (owner.gate) { entry.ThreadId = threadId; entry.Settings = settings; owner.Pulse(); }
+            lock (owner.gate) { entry.ThreadId = threadId; entry.RequestedThreadId = null; entry.Settings = settings; owner.Pulse(); }
         }
         public ValueTask DisposeAsync() => new(owner.ReturnAsync(entry, Retain));
     }
 
     internal WorkshopWorkers(Func<CancellationToken, Task<CodexAppServer>> start,
-        int limit = DefaultLimit, TimeSpan? idleTimeout = null, Func<long>? clock = null, TimeSpan? sweepInterval = null,
+        int? limit = null, TimeSpan? idleTimeout = null, Func<long>? clock = null, TimeSpan? sweepInterval = null,
         int warmCount = 0, Action<string, long, string>? log = null)
     {
-        if (limit < 1) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (limit is < 1) throw new ArgumentOutOfRangeException(nameof(limit));
         if (warmCount < 0) throw new ArgumentOutOfRangeException(nameof(warmCount));
         this.start = start;
         this.limit = limit;
         this.idleTimeout = idleTimeout ?? DefaultIdleTimeout;
         if (this.idleTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(idleTimeout));
         this.clock = clock ?? (() => Environment.TickCount64);
-        this.warmCount = Math.Min(warmCount, limit);
+        this.warmCount = limit is { } capacity ? Math.Min(warmCount, capacity) : warmCount;
         this.log = log;
         reaper = Task.Run(() => ReapAsync(sweepInterval ?? TimeSpan.FromSeconds(30)));
         warmer = this.warmCount == 0 ? Task.CompletedTask : Task.Run(WarmAsync);
@@ -107,7 +107,7 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
                 ObjectDisposedException.ThrowIf(disposed, this);
                 // Never assign another process to a thread while its previous
                 // writer is in use or is still shutting down.
-                var owned = threadId is null ? null : entries.FirstOrDefault(entry => entry.ThreadId == threadId);
+                var owned = threadId is null ? null : entries.FirstOrDefault(entry => entry.ThreadId == threadId || entry.RequestedThreadId == threadId);
                 if (owned is { Busy: false } && owned.Configuration == configuration && Reusable(owned))
                 {
                     owned.Busy = true;
@@ -119,6 +119,7 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
                     if (warm is not null)
                     {
                         warm.Busy = true;
+                        warm.RequestedThreadId = threadId;
                         warm.Configuration = configuration;
                         Pulse();
                         return new(this, warm, false, true);
@@ -127,12 +128,14 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
                 retiringOwner = owned is { Busy: false };
                 selected = owned is { Busy: false } ? owned : owned is not null ? null :
                     entries.Where(entry => !entry.Busy).OrderBy(entry => entry.ReleasedAt).FirstOrDefault();
-                if (owned is null && entries.Count < limit)
+                // Reuse idle capacity before creating another process. Busy
+                // unrelated sessions never make an unbounded caller wait.
+                if (owned is null && (limit is { } capacity ? entries.Count < capacity : selected is null))
                 {
                     selected = new();
                     entries.Add(selected);
                 }
-                if (selected is not null) selected.Busy = true;
+                if (selected is not null) { selected.Busy = true; selected.RequestedThreadId = threadId; }
                 wait = changed.Task;
             }
             if (selected is null) { await wait.WaitAsync(token); continue; }
@@ -196,7 +199,7 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
                     // Never evict a retained session just to fill the reserve.
                     entry = entries.FirstOrDefault(value => !value.Busy && value.ThreadId is null && !Reusable(value));
                     if (entry is not null) { entry.Busy = true; retire = true; }
-                    else if (entries.Count < limit && entries.Count(value => value.ThreadId is null) < warmCount)
+                    else if ((limit is null || entries.Count < limit.Value) && entries.Count(value => value.ThreadId is null) < warmCount)
                     { entry = new(); entries.Add(entry); }
                     wait = changed.Task;
                 }
@@ -229,6 +232,7 @@ internal sealed class WorkshopWorkers : IAsyncDisposable
             if (retain && !disposed && !entry.Invalidated && entry.ThreadId is not null && entry.Server?.IsConnected == true)
             {
                 entry.ReleasedAt = clock();
+                entry.RequestedThreadId = null;
                 entry.Busy = false;
                 Pulse();
                 return;

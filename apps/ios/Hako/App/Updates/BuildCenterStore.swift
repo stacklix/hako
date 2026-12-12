@@ -25,6 +25,8 @@ import Foundation
     @Published private(set) var configurationError: String?
     private let defaults: UserDefaults
     private var observation: AnyCancellable?
+    private var publicObservation: AnyCancellable?
+    private var publicRevision = UUID()
     var applications: [BuildCenterApplication] { [.hako] + configuration.applications }
 
     init(defaults: UserDefaults = .standard) {
@@ -32,6 +34,16 @@ import Foundation
         reload()
         observation = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.reload() }
+        publicObservation = NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave)
+            .receive(on: RunLoop.main).sink { [weak self] _ in
+                guard let self else { return }
+                self.publicRevision = UUID()
+                self.states = self.states.filter { $0.key.source != .service }
+                Task {
+                    await self.refresh()
+                    await BuildPushSubscription.shared.syncBuildService()
+                }
+            }
     }
 
     private func reload() {
@@ -96,10 +108,10 @@ import Foundation
         }
         defer { submitting.remove(app.bundleID) }
         let connection = configuration.connection
-        guard let endpoint = connection.buildTriggerURL else { throw BuildServiceSubmissionFailure(message: "请先配置构建触发地址。") }
+        guard let endpoint = connection.buildTriggerURL else { throw BuildServiceSubmissionFailure(message: "请先选择公网入口并填写构建触发路径。") }
         let token = try BuildServiceCredentials.read(for: endpoint)
-        let result = try await BuildCenterClient().submit(app, summary: summary, requestID: requestID, connection: connection, serviceToken: token)
-        if configuration.connection == connection {
+        let result = try await BuildCenterClient().submit(app, summary: summary, requestID: requestID, connection: connection, serviceToken: token, endpoint: endpoint)
+        if configuration.connection == connection && connection.buildTriggerURL == endpoint {
             var current = state(app, .service)
             let previous = current.local
             let active = ["queued", "running", "stalled"].contains(result.task.state)
@@ -114,8 +126,12 @@ import Foundation
 
     func refresh(extra: BuildCenterApplication? = nil) async {
         guard !refreshing else { return }
+        let revision = publicRevision
         refreshing = true
-        defer { refreshing = false }
+        defer {
+            refreshing = false
+            if revision != publicRevision { Task { await self.refresh(extra: extra) } }
+        }
         let config = configuration
         let apps = applications + (extra.map { item in applications.contains(where: { $0.id == item.id }) ? [] : [item] } ?? [])
         let preferLocal = AppNetworkService.shared.isLocal
@@ -135,6 +151,7 @@ import Foundation
             }
             for await (app, source, fetched) in group {
                 guard !Task.isCancelled, configuration == config else { group.cancelAll(); return }
+                if source == .service && revision != publicRevision { continue }
                 guard applications.contains(app) || extra == app else { continue }
                 var state = fetched
                 let current = self.state(app, source)

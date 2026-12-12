@@ -3,6 +3,44 @@ import Foundation
 typealias InvestmentServerRow = [String: String]
 typealias InvestmentServerTables = [String: [InvestmentServerRow]]
 
+enum InvestmentServerPayload {
+    static func decode<Value: Decodable>(_ type: Value.Type, from data: Data) throws -> Value {
+        do { return try JSONDecoder().decode(type, from: data) }
+        catch let error as DecodingError { throw InvestmentServerResponseError(underlying: error) }
+    }
+}
+
+struct InvestmentServerResponseError: LocalizedError, CustomNSError {
+    let underlying: DecodingError
+
+    private var missingAccountScope: Bool {
+        switch underlying {
+        case .keyNotFound(let key, let context):
+            return key.stringValue == "accountDirtyFrom" && context.codingPath.isEmpty
+        default: return false
+        }
+    }
+
+    var errorDescription: String? {
+        if missingAccountScope {
+            return "服务端尚未提供新版投资账本数据。请先升级并重启 Hako 服务端，然后重试。"
+        }
+        switch underlying {
+        case .keyNotFound, .valueNotFound:
+            return "服务端返回的投资账本数据不完整。请重试；若仍失败，请检查服务端版本和运行日志。"
+        default:
+            return "服务端返回的投资账本数据格式异常，暂时无法读取。请重试；若仍失败，请检查服务端运行日志。"
+        }
+    }
+
+    var diagnosticDescription: String { String(describing: underlying) }
+    static var errorDomain: String { "Hako.Investment.Response" }
+    var errorCode: Int { missingAccountScope ? 1 : 2 }
+    var errorUserInfo: [String: Any] {
+        [NSLocalizedDescriptionKey: errorDescription ?? "投资账本读取失败。", NSUnderlyingErrorKey: underlying]
+    }
+}
+
 struct InvestmentServerState: Codable {
 	var calendars: [InvestmentTradingCalendar]? = nil
     var generation: Int64
@@ -10,6 +48,7 @@ struct InvestmentServerState: Codable {
     var dirtyFrom: String?
     var through: String?
     var tables: InvestmentServerTables
+    var accountDirtyFrom: [String: String] = [:]
 }
 
 // Only one account (or the portfolio total) for one calendar month is committed
@@ -326,6 +365,7 @@ struct InvestmentServerRecords {
                            "cash_native": string(value.cash)!, "status": value.holdings == nil ? "partial" : "complete"]
                 row["holdings_native"] = string(value.holdings)
                 row["gain_native"] = string(value.gain)
+                encodeExactAccount(value, into: &row)
                 return row
             }
         }
@@ -372,6 +412,7 @@ struct InvestmentServerRecords {
                            "cash_native": string(value.cash)!, "status": value.holdings == nil ? "partial" : "complete"]
                 row["holdings_native"] = string(value.holdings)
                 row["gain_native"] = string(value.gain)
+                encodeExactAccount(value, into: &row)
                 result["investment_account_daily_snapshots", default: []].append(row)
             }
         }
@@ -465,7 +506,9 @@ struct InvestmentServerRecords {
         book.tradingCalendars = state.calendars ?? []
         book.usesServerSnapshots = true
         book.dailySnapshots = nil
-        if let through = state.through.flatMap(day.date(from:)) {
+        let hasAccountRows = !(state.tables["investment_account_daily_snapshots"] ?? []).isEmpty
+        let cutoff = state.through.flatMap(day.date(from:)) ?? (hasAccountRows ? book.earliest.map { InvestmentBook.addDays(-1, to: $0) } : nil)
+        if let through = cutoff {
             var values: [Date: InvestmentValuation] = [:]
             var accountValues: [UUID: [Date: InvestmentAccountDay]] = [:]
             for row in (state.tables["investment_daily_snapshots"] ?? []) {
@@ -474,16 +517,33 @@ struct InvestmentServerRecords {
                 values[try date(row, "snapshot_date")] = InvestmentValuation(value: total, gain: gain, valueUSD: decimal(row["total_usd"]))
             }
             for row in (state.tables["investment_account_daily_snapshots"] ?? []) {
-                guard let cash = decimal(row["cash_native"]), try date(row, "snapshot_date") <= through else { continue }
+                guard let cash = decimal(row["cash_native_raw"] ?? row["cash_native"]) else { continue }
                 let id = try uuid(row, "account_id")
                 accountValues[id, default: [:]][try date(row, "snapshot_date")] = InvestmentAccountDay(
-                    cash: cash, holdings: row["status"] == "complete" ? decimal(row["holdings_native"]) : nil,
-                    gain: row["status"] == "complete" ? decimal(row["gain_native"]) : nil)
+                    cash: cash, holdings: row["status"] == "complete" ? decimal(row["holdings_native_raw"] ?? row["holdings_native"]) : nil,
+                    gain: row["status"] == "complete" ? decimal(row["gain_native_raw"] ?? row["gain_native"]) : nil,
+                    exact: row["cash_native_raw"] != nil)
             }
             book.dailySnapshots = InvestmentDailySnapshots(through: through, values: values, hasUSD: true, accountValues: accountValues)
         }
-        if let dirty = state.dirtyFrom.flatMap(day.date(from:)) { book.invalidateDailySnapshots(from: dirty) }
+        if let dirty = state.dirtyFrom.flatMap(day.date(from:)), var snapshots = book.dailySnapshots {
+            snapshots.through = min(snapshots.through, InvestmentBook.addDays(-1, to: dirty))
+            snapshots.values = snapshots.values.filter { $0.key < dirty }
+            for (id, first) in state.accountDirtyFrom {
+                guard let id = UUID(uuidString: id), let first = day.date(from: first) else { continue }
+                let retained = snapshots.accountValues?[id]?.filter { $0.key < first }
+                snapshots.accountValues?[id] = retained
+            }
+            book.dailySnapshots = snapshots
+        }
         return book
+    }
+
+    private func encodeExactAccount(_ value: InvestmentAccountDay, into row: inout InvestmentServerRow) {
+        guard value.exact == true else { return }
+        row["cash_native_raw"] = NSDecimalNumber(decimal: value.cash).stringValue
+        row["holdings_native_raw"] = value.holdings.map { NSDecimalNumber(decimal: $0).stringValue }
+        row["gain_native_raw"] = value.gain.map { NSDecimalNumber(decimal: $0).stringValue }
     }
 
     private func mapped<T>(_ map: [T: String], _ row: InvestmentServerRow, _ field: String) throws -> T {

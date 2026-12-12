@@ -202,7 +202,7 @@ struct HomeView: View {
                 HakoApplications.remoteNotifications.open(.investmentReference, id: buildPush.financeEventID)
                 buildPush.financeRequested = false
             }
-            .task(id: scenePhase == .active ? buildCenter.configuration.connection.publicURL : nil) {
+            .task(id: scenePhase == .active ? buildCenter.configuration.connection.publicBaseURL : nil) {
                 guard scenePhase == .active else { return }
                 await BuildPushSubscription.shared.syncBuildService()
             }

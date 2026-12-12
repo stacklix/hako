@@ -1,5 +1,8 @@
 import SwiftUI
 
+// The shared address display is typechecked with its production dependencies in hako-route-tokens.
+struct HakoPublicConnectionFields: View { var body: some View { EmptyView() } }
+
 enum SecretAccessibility { case afterFirstUnlock }
 enum SecureStorage {
     struct Storage {

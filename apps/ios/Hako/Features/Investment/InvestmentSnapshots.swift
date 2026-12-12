@@ -64,6 +64,13 @@ struct InvestmentAccountDay: Codable {
     let cash: Decimal
     let holdings: Decimal?
     let gain: Decimal?
+    var exact: Bool? = true
+}
+
+struct InvestmentSelectiveSnapshots {
+    let snapshots: InvestmentDailySnapshots
+    let calculatedAccounts: Set<UUID>
+    var calibratedAccounts: Set<UUID> = []
 }
 
 struct InvestmentSnapshotQuoteRequests {
@@ -137,6 +144,80 @@ struct InvestmentDailySnapshotReport {
 }
 
 extension InvestmentBook {
+    /// Replay only invalidated or absent account rows. Portfolio totals consume
+    /// these results together with the untouched accounts' saved native values.
+    func makeSelectiveSnapshots(in window: ClosedRange<Date>, accountDirtyFrom: [UUID: Date],
+                                rebuild: Bool = false, now: Date = .now,
+                                didReplay: ((UUID, [Date]) -> Void)? = nil) throws -> InvestmentSelectiveSnapshots {
+        let today = Self.day(now)
+        let anchor = min(window.upperBound, max(earliest ?? window.lowerBound, Self.addDays(-1, to: window.lowerBound)))
+        let dates = Self.days(in: anchor...window.upperBound)
+        var histories = dailySnapshots?.accountValues ?? [:]
+        let accountIDs = Set(accounts.map(\.id))
+        histories = histories.filter { accountIDs.contains($0.key) }
+        var calculated = Set((dailySnapshots?.accountValues ?? [:]).keys).subtracting(accountIDs)
+        var calibrated: Set<UUID> = []
+        let closing = closingValuationBook(on: today)
+        let readyForClosing = window.contains(today) ? closingSnapshotAccountIDs(now: now) : []
+        for account in accounts {
+            try Task.checkCancellation()
+            guard let first = account.earliest else {
+                if histories[account.id]?.isEmpty == false || accountDirtyFrom[account.id] != nil { calculated.insert(account.id) }
+                histories.removeValue(forKey: account.id)
+                continue
+            }
+            if let saved = histories[account.id], saved.keys.contains(where: { $0 < first }) {
+                histories[account.id] = saved.filter { $0.key >= first }
+                calculated.insert(account.id)
+            }
+            let dirty = accountDirtyFrom[account.id]
+            let pending = dates.filter { date in
+                guard date >= first else { return false }
+                return rebuild || dirty.map { date >= $0 } == true || histories[account.id]?[date]?.exact != true
+                    || date == today && readyForClosing.contains(account.id)
+            }
+            guard !pending.isEmpty else {
+                if dirty.map({ $0 <= window.upperBound }) == true { calculated.insert(account.id) }
+                continue
+            }
+            if pending.contains(where: { histories[account.id]?[$0].map { $0.exact != true } == true }) { calibrated.insert(account.id) }
+            calculated.insert(account.id)
+            didReplay?(account.id, pending)
+            for date in pending { histories[account.id]?.removeValue(forKey: date) }
+            var scoped = closing
+            scoped.accounts = [account]
+            scoped.visitDailyLedgers(on: pending) { date, ledgers in
+                guard let ledger = ledgers.first else { return }
+                let ready = date < today || scoped.canCloseSnapshot(ledger, on: date, now: now)
+                let value = ready ? scoped.value(ledger, on: date, requiresDailyPrices: true) : nil
+                histories[account.id, default: [:]][date] = .init(
+                    cash: ledger.cash, holdings: value.map { $0.value - ledger.cash }, gain: value?.gain)
+            }
+        }
+        try Task.checkCancellation()
+        var totals = dailySnapshots?.values ?? [:]
+        for date in dates {
+            totals[date] = aggregateAccountSnapshots(on: date, histories: histories)
+        }
+        let snapshots = InvestmentDailySnapshots(through: window.upperBound, values: totals,
+            hasUSD: true, accountValues: histories)
+        return .init(snapshots: snapshots, calculatedAccounts: calculated, calibratedAccounts: calibrated)
+    }
+
+    private func aggregateAccountSnapshots(on day: Date, histories: [UUID: [Date: InvestmentAccountDay]]) -> InvestmentValuation? {
+        var total = InvestmentValuation(value: 0, gain: 0)
+        for account in accounts where account.earliest.map({ $0 <= day }) == true {
+            guard let saved = histories[account.id]?[day], let holdings = saved.holdings, let gain = saved.gain else { return nil }
+            let value = saved.cash + holdings
+            if value == 0, gain == 0 { continue }
+            guard let rate = rateToCNY(account.currency, on: day, requiresDailyPrice: true) else { return nil }
+            total.value += value * rate
+            total.gain += gain * rate
+        }
+        total.valueUSD = total.value == 0 ? 0 : rateToCNY(.usd, on: day, requiresDailyPrice: true).map { total.value / $0 }
+        return total
+    }
+
     /// Recheck actual observations even when an older query covered this range.
     func missingClosingSessions(for asset: InvestmentAsset, in window: ClosedRange<Date>,
                                 observations: [InvestmentQuote]) -> [ClosedRange<Date>] {
@@ -257,19 +338,24 @@ extension InvestmentBook {
     /// The publication window can open without changing any stored quote or
     /// revision. Revisit only accounts that can now complete their pending row.
     func needsClosingSnapshotUpdate(now: Date) -> Bool {
+        !closingSnapshotAccountIDs(now: now).isEmpty
+    }
+
+    func closingSnapshotAccountIDs(now: Date) -> Set<UUID> {
         let today = Self.day(now)
         let pending = accounts.filter { account in
             guard account.earliest.map({ $0 <= today }) == true else { return false }
             let saved = dailySnapshots?.accountValues?[account.id]?[today]
             return saved?.holdings == nil || saved?.gain == nil
         }
-        guard !pending.isEmpty else { return false }
+        guard !pending.isEmpty else { return [] }
         let closing = closingValuationBook(on: today)
-        return pending.contains { account in
+        return Set(pending.compactMap { account in
             guard let ledger = try? closing.ledger(account, through: today),
-                  closing.canCloseSnapshot(ledger, on: today, now: now) else { return false }
-            return closing.value(ledger, on: today, requiresDailyPrices: true) != nil
-        }
+                  closing.canCloseSnapshot(ledger, on: today, now: now),
+                  closing.value(ledger, on: today, requiresDailyPrices: true) != nil else { return nil }
+            return account.id
+        })
     }
 
     private func canCloseSnapshot(_ ledger: InvestmentLedger, on day: Date, now: Date) -> Bool {

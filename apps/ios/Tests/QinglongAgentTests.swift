@@ -50,6 +50,8 @@ struct QinglongAgentTests {
         try subscriptionPayloadsRespectFileAndRepositoryModes()
         try await singleFileSubscriptionWritesOnlyAfterConfirmation()
         try metadataHidesSecrets()
+        try redactionPreservesPathsAndPublicIdentifiers()
+        try subscriptionDetailsProvideSafeConfigurationAndReadingGuidance()
         try conversationsAreIsolatedAndRetainCommitMarker()
         try confirmedCardsRetainReplyAndDetails()
         try cardTransitionsNeverReplayOperations()
@@ -69,7 +71,7 @@ struct QinglongAgentTests {
         try await editedDraftWritesOnlyAfterConfirmation()
         try assertAssistantFileRoundTrip(QinglongAgentConversationFile(url: URL(fileURLWithPath: "Tests/Fixtures/qinglong-assistant.plist")))
         toolFollowUpsRequireTheSameTarget()
-        print("Qinglong assistant tests passed (24 groups)")
+        print("Qinglong assistant tests passed (26 groups)")
     }
 
     static func readsStreamedRequestBodies() throws {
@@ -283,10 +285,80 @@ struct QinglongAgentTests {
         precondition(!text.contains("secret") && !text.contains("private hook") && text.contains("COOKIE"))
         var connection = QinglongConnection()
         connection.clientID = "client-abc"; connection.clientSecret = "secret/with\"quote"
-        connection.headers = [.init(name: "X-Test", value: "header-secret")]
+        connection.headers = [.init(name: "X-App-Token", value: "header-secret")]
         let result = try QinglongAgentTools.redact(QinglongAgentTools.json(["content": "client-abc secret/with\"quote header-secret"]), connection: connection)
         let parsed = try JSONSerialization.jsonObject(with: Data(result.utf8)) as! [String: String]
-        precondition(!parsed["content"]!.contains("secret") && !parsed["content"]!.contains("client-abc"))
+        precondition(!parsed["content"]!.contains("secret") && parsed["content"]!.contains("client-abc"))
+    }
+
+    static func redactionPreservesPathsAndPublicIdentifiers() throws {
+        var connection = QinglongConnection()
+        connection.clientID = "hako"; connection.clientSecret = "fixture/secret\"value"
+        connection.headers = [.init(name: "X-App-Id", value: "hako"), .init(name: "X-Environment", value: "prod"),
+                              .init(name: "X-App-Token", value: "fixture-public-token"),
+                              .init(name: "Authorization", value: "Bearer fixture-bearer-token")]
+        connection.localHeaders = [.init(name: "X-Api-Key", value: "fixture-local-key")]
+        let path = "stacklix_hako_master/integrations/hako/hako_finance_monitor.py"
+        let command = "task " + path
+        let result = try QinglongAgentTools.redact(QinglongAgentTools.json([
+            "path": path, "command": command, "name": "hako", "id": "scripts:" + path,
+            "directory": "integrations/hako", "otherPath": "scripts/prod/token_monitor.py",
+            "content": "fixture/secret\"value fixture-public-token fixture-bearer-token fixture-local-key"
+        ]), connection: connection)
+        let parsed = try JSONSerialization.jsonObject(with: Data(result.utf8)) as! [String: String]
+        precondition(parsed["path"] == path && parsed["command"] == command && parsed["id"] == "scripts:" + path)
+        precondition(parsed["name"] == "hako" && parsed["directory"] == "integrations/hako")
+        precondition(parsed["otherPath"] == "scripts/prod/token_monitor.py")
+        for secret in [connection.clientSecret, "fixture-public-token", "fixture-bearer-token", "fixture-local-key"] {
+            precondition(!parsed["content"]!.contains(secret))
+            let plain = try QinglongAgentTools.redact("echo " + secret, connection: connection)
+            precondition(!plain.contains(secret), "Known secrets must also be hidden in plain text")
+        }
+        let secretPath = try QinglongAgentTools.redact(QinglongAgentTools.json(["path": "scripts/fixture-public-token/task.py"]), connection: connection)
+        precondition(!secretPath.contains("fixture-public-token"), "Paths must not bypass protection for actual secrets")
+    }
+
+    static func subscriptionDetailsProvideSafeConfigurationAndReadingGuidance() throws {
+        let publicRepo = try item(#"{"id":1,"name":"投资记账更新","type":"public-repo","url":"https://example.test/tasks.git","branch":"master","whitelist":"market.py","blacklist":"test","schedule_type":"interval","interval_schedule":{"type":"hours","value":2},"autoAddCron":1,"pull_option":{"password":"private-password"},"sub_before":"private hook","proxy":"private proxy"}"#, resource: .subscriptions)
+        let result = try QinglongAgentTools.subscriptionMetadata(publicRepo)
+        precondition(result["url"] as? String == "https://example.test/tasks.git")
+        precondition(result["whitelist"] as? String == "market.py" && result["branch"] as? String == "master")
+        precondition((result["interval_schedule"] as? [String: Any])?["value"] as? Int == 2 && result["autoAddCron"] as? Int == 1)
+        let text = try QinglongAgentTools.json(result)
+        precondition(!text.contains("private") && !text.contains("pull_option") && !text.contains("sub_before"))
+        let publicRow = QinglongAgentTools.row(publicRepo)
+        precondition(publicRow["url"] == nil, "List reads must continue to omit URLs")
+        for (type, url, visible) in [
+            ("file", "https://example.test/market.py", true),
+            ("private-repo", "https://example.test/private.git", false),
+            ("public-repo", "https://user:secret@example.test/r", false),
+            ("public-repo", "https://example.test/r?token=secret", false),
+            ("file", "https://example.test/r#secret", false),
+            ("public-repo", "", false)
+        ] {
+            let entry = QinglongItem(resource: .subscriptions, raw: .fields(["id": "1", "type": type, "url": url]))
+            let detail = try QinglongAgentTools.subscriptionMetadata(entry)
+            precondition((detail["url"] != nil) == visible && (detail["urlUnavailableReason"] == nil) == visible)
+            let safeText = try QinglongAgentTools.json(detail)
+            precondition(!safeText.contains("secret"))
+        }
+        for resource in QinglongResource.allCases {
+            for view in ["metadata", "file", "log", "outcome", "unknown"] {
+                let allowed = resource == .subscriptions ? ["metadata", "log"] : resource == .tasks ? ["log", "outcome"]
+                    : [.scripts, .configs, .logs].contains(resource) ? ["file"] : []
+                if allowed.contains(view) {
+                    let actual = try QinglongAgentTools.readView(["view": view], resource: resource)
+                    precondition(actual == view)
+                } else {
+                    do {
+                        _ = try QinglongAgentTools.readView(["view": view], resource: resource)
+                        preconditionFailure("Unsupported resource/view combination must fail")
+                    } catch { precondition(error.localizedDescription.contains("view=metadata")) }
+                }
+            }
+        }
+        let call = QinglongAgentToolCall(call: .init(id: "read-config", name: "read_resource", arguments: ["resource": "subscriptions", "id": publicRepo.id, "view": "metadata"]), panelName: "面板")
+        precondition(call.inputs.contains { $0.label == "读取内容" && $0.value == "订阅配置" })
     }
 
     static func subscriptionPayloadsRespectFileAndRepositoryModes() throws {

@@ -1182,8 +1182,8 @@ struct WorkshopPreferences: Codable, Equatable, Sendable {
     var defaultGenerations: [String: WorkshopGenerationDefaults]? = nil
     var messageDelivery: WorkshopMessageDelivery? = nil
 
-    func messageDelivery(for choice: WorkshopChoice) -> WorkshopMessageDelivery {
-        choice.messageDelivery ?? messageDelivery ?? .queue
+    func messageDelivery(for choice: WorkshopChoice, inheriting parent: WorkshopChoice? = nil) -> WorkshopMessageDelivery {
+        (parent ?? choice).messageDelivery ?? messageDelivery ?? .queue
     }
 
     func choice(agentID: String, thread: String?, applicationID: String) -> WorkshopChoice {

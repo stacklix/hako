@@ -359,7 +359,7 @@ struct InvestmentRecordChange: Codable {
 
 extension InvestmentServerState {
     var snapshotLogSummary: String {
-        "输入版本：\(revision)；代次：\(generation)；快照截止：\(through ?? "无")；待重算起点：\(dirtyFrom ?? "无")。"
+        "输入版本：\(revision)；代次：\(generation)；快照截止：\(through ?? "无")；待重算起点：\(dirtyFrom ?? "无")；待重算账户：\(accountDirtyFrom.count) 个。"
     }
 }
 
@@ -370,6 +370,7 @@ struct InvestmentDeltaResponse: Decodable {
     let through: String?
     let changes: [String: InvestmentRecordChange]
     var reloadRequired = false
+    var accountDirtyFrom: [String: String] = [:]
 
     func applying(to original: InvestmentServerState) throws -> InvestmentServerState {
         var state = original
@@ -388,6 +389,7 @@ struct InvestmentDeltaResponse: Decodable {
         }
         state.generation = generation; state.revision = revision
         state.dirtyFrom = dirtyFrom; state.through = through
+        state.accountDirtyFrom = accountDirtyFrom
         return state
     }
 }

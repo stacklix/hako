@@ -52,10 +52,11 @@ struct ConsoleApplicationEditorView: View {
                         }
                     }
                 }
-                Section("行情权限") {
+                Section("金融数据权限") {
                     Toggle("更新交易日历", isOn: $draft.calendarWriteEnabled)
                     Toggle("写入行情与汇率", isOn: $draft.marketWriteEnabled)
-                    Text("行情和交易日历读取开放；写入使用应用 AK/SK，并分别校验权限。不授予账户、流水或手动估值的访问权限。")
+                    Toggle("执行金融监控", isOn: $draft.financeMonitorEnabled)
+                    Text("各项权限独立控制。执行金融监控允许领取检查、上报结果和处理通知投递任务，不限定执行程序。行情和交易日历读取开放；授权不包含账户、流水或手动估值的访问权限。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if draft.oidcEnabled {

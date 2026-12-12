@@ -40,11 +40,11 @@ import Foundation
     func rules(for watch: ReferenceWatch) -> [FinanceMonitorRule] { rules.filter { $0.instrument.matches(watch) } }
     func check(for watch: ReferenceWatch) -> FinanceMonitorCheck? { checks.first { $0.instrument.matches(watch) } }
 
-    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, namespace: String = "finance-monitor") async throws -> Data {
+    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> Data {
         let expected = authentication.requestContext
         guard authentication.authenticated else { throw HakoError(message: "请先登录 Hako 服务器，再管理监控和金融通知。") }
         do {
-            let data = try await authentication.send("/api/v1/" + namespace + "/" + path, method: method, body: body, logSource: .investmentReference)
+            let data = try await authentication.send("/api/v1/finance-monitor/" + path, method: method, body: body, logSource: .investmentReference)
             guard expected == authentication.requestContext else { throw CancellationError() }
             return data
         } catch {
@@ -135,10 +135,6 @@ import Foundation
     }
     func retry(delivery: FinanceMonitorDelivery) async throws {
         _ = try await request("deliveries/" + delivery.id + "/retry", method: "POST", body: [:]); await refreshAfterWrite()
-    }
-    func setPermission(_ application: FinanceMonitorApplication, enabled: Bool) async throws {
-        _ = try await request(application.id, method: "PATCH", body: ["financeMonitorEnabled": enabled], namespace: "applications")
-        await refreshAfterWrite()
     }
     private func refreshAfterWrite() async {
         let current = generation

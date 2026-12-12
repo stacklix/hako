@@ -116,7 +116,7 @@ struct BuildCenterApplicationView: View {
         .sheet(isPresented: $configuringBuildService, onDismiss: {
             if store.configuration.connection.buildTriggerURL != nil { submittingBuild = true }
         }) { BuildCenterConnectionEditor() }
-        .alert("尚未配置构建触发地址", isPresented: $needsBuildService) {
+        .alert("尚未配置构建触发路径或公网入口", isPresented: $needsBuildService) {
             Button("去配置") { configuringBuildService = true }
             Button("取消", role: .cancel) { }
         } message: { Text("请先在构建服务中配置，所有应用共用。") }
@@ -193,7 +193,7 @@ struct BuildCenterApplicationView: View {
                     Button { install(release) } label: { Label("安装此版本", systemImage: "arrow.down.circle") }
                         .buttonStyle(HakoActionButtonStyle(backgroundColor: application.isBuiltin && BuildCenterInstalled.updateAvailable(release) ? .green : nil))
                         .disabled(release.manifestName == nil)
-                    if let url = application.releaseURL(source, connection: store.configuration.connection) {
+                    if let url = state.releaseBaseURL {
                         Link(destination: url) { Label("下载页", systemImage: "arrow.up.right.square") }
                             .buttonStyle(HakoActionButtonStyle(primary: false))
                     }
@@ -201,7 +201,7 @@ struct BuildCenterApplicationView: View {
             } else {
                 Text(state.checkedAt == nil ? "正在读取发布版本…" : "暂无发布版本")
                     .font(.subheadline).foregroundStyle(.secondary)
-                if let url = application.releaseURL(source, connection: store.configuration.connection) {
+                if let url = state.releaseBaseURL {
                     Link("打开下载页", destination: url).font(.subheadline)
                 }
             }
@@ -322,7 +322,7 @@ struct BuildCenterApplicationView: View {
     private func sectionTitle(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4) }
     private func emptyBuilds(_ text: String) -> some View { Text(text).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(16).buildCenterCard() }
     private func install(_ release: AppUpdateRelease) {
-        guard let name = release.manifestName, let base = application.releaseURL(source, connection: store.configuration.connection) else { return }
+        guard let name = release.manifestName, let base = state.releaseBaseURL else { return }
         var manifest = URLComponents(url: base.appendingPathComponent(name), resolvingAgainstBaseURL: false)!
         manifest.queryItems = [URLQueryItem(name: "t", value: UUID().uuidString)]
         var installation = URLComponents()

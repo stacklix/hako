@@ -28,6 +28,9 @@ import Foundation
         precondition(FinanceMonitorInstrument(etf).assetType == "etf")
         let hk = ReferenceWatch(id: UUID(), name: "腾讯控股", symbol: "00700.HK", market: "HK", exchange: "HK_CONNECT")
         precondition(FinanceMonitorInstrument(hk).exchange == "HK" && FinanceMonitorInstrument(hk).currency == "HKD")
+        let state = Data(#"{"protocolVersion":2,"rules":[],"checks":[],"notifications":[],"nextCursor":"","unreadCount":0,"workers":[],"calendarRequests":[],"apnsConfigured":false,"deviceRegistered":false,"serverTime":1}"#.utf8)
+        let snapshot = try JSONDecoder().decode(FinanceMonitorSnapshot.self, from: state)
+        precondition(snapshot.workers.isEmpty && snapshot.rules.isEmpty, "Financial monitoring must not depend on third-party application registration data")
         print("Finance monitor model checks passed")
     }
 }

@@ -103,11 +103,13 @@ struct BuildCenterConnectionEditor: View {
     @State private var serviceToken = ""
     @State private var savedToken = ""
     @State private var credentialError: String?
+    @State private var credentialEndpoint: URL?
 
     init() {
         let connection = BuildCenterStore.shared.configuration.connection
         original = connection; _draft = State(initialValue: connection)
         if let endpoint = connection.buildTriggerURL {
+            _credentialEndpoint = State(initialValue: endpoint)
             do {
                 let token = try BuildServiceCredentials.read(for: endpoint)
                 _serviceToken = State(initialValue: token); _savedToken = State(initialValue: token)
@@ -120,23 +122,25 @@ struct BuildCenterConnectionEditor: View {
             Form {
                 Section("服务连接") {
                     HakoFormTextInput(title: "显示名称", placeholder: "填写便于识别的服务名称", text: $draft.name)
-                    HakoFormTextInput(title: "公网服务地址", placeholder: "https://build.example.com/ios/", text: $draft.publicURL, keyboard: .URL)
+                    HakoPublicConnectionFields()
+                    HakoFormTextInput(title: "公网服务路径", placeholder: "填写服务实际部署路径", text: Binding(
+                        get: { draft.publicPath ?? "" }, set: { draft.publicPath = $0.isEmpty ? nil : $0 }), keyboard: .URL)
                     HakoFormTextInput(title: "局域网服务地址（可选）", placeholder: "填写局域网内的 HTTP 或 HTTPS 地址", text: $draft.localURL, keyboard: .URL)
                 }
                 Section {
-                    Text("可信局域网内优先使用局域网地址。公网地址用于远程查询和系统安装。")
+                    Text("公网地址跟随主应用「公网连接管理」的当前选择，用于远程查询、下载和系统安装。这里只配置服务路径。可信局域网内优先使用局域网地址。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
-                    HakoFormTextInput(title: "构建触发地址", placeholder: "填写完整的构建接口地址", text: Binding(
-                        get: { draft.triggerURL ?? "" }, set: { draft.triggerURL = $0.isEmpty ? nil : $0 }), keyboard: .URL)
+                    HakoFormTextInput(title: "构建触发路径", placeholder: "填写实际的构建接口路径", text: Binding(
+                        get: { draft.triggerPath ?? "" }, set: { draft.triggerPath = $0.isEmpty ? nil : $0 }), keyboard: .URL)
                     HakoFormTextInput(title: "构建服务 Token", placeholder: "填写构建服务提供的 Token", text: $serviceToken, secure: true)
                         .disabled(draft.buildTriggerURL == nil)
                     if let message = BuildServiceToken.validationMessage(serviceToken) {
                         Text(message).font(.footnote).foregroundStyle(.red).buildCenterFullRow()
                     }
                 } header: { Text("发起构建") } footer: {
-                    Text("所有应用共用此地址，提交时自动携带当前应用的 Bundle ID 和变更摘要。Token 安全保存，仅发送到此触发地址，由构建服务校验。触发地址留空时仍可查询历史。")
+                    Text("触发路径拼接在当前所选公网入口之后，不自动补齐。所有应用共用，提交时携带应用的 Bundle ID 和变更摘要。Token 按完整触发地址安全保存；切换公网入口或路径后重新读取对应 Token。路径留空时仍可查询历史。")
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Button { testConnection() } label: {
@@ -160,18 +164,30 @@ struct BuildCenterConnectionEditor: View {
             .background { HakoFormKeyboardDismissal().allowsHitTesting(false) }
         }
         .onChange(of: draft) { _, _ in testTask?.cancel(); checking = false; feedback = nil; errorMessage = nil }
-        .onChange(of: draft.buildTriggerURL) { _, endpoint in loadCredentials(endpoint) }
+        .onReceive(NotificationCenter.default.publisher(for: HakoPublicConnectionVault.didSave)) { _ in
+            testTask?.cancel(); checking = false; feedback = nil
+            if draft.buildTriggerURL != credentialEndpoint { loadCredentials(draft.buildTriggerURL) }
+        }
+        .onChange(of: draft.buildTriggerURL) { _, endpoint in
+            if endpoint != credentialEndpoint { loadCredentials(endpoint) }
+        }
         .onDisappear { testTask?.cancel() }
     }
     private func save() {
         do {
-            if let endpoint = draft.buildTriggerURL { try BuildServiceCredentials.save(serviceToken, for: endpoint) }
+            let endpoint = draft.buildTriggerURL
+            guard endpoint == credentialEndpoint else {
+                loadCredentials(endpoint)
+                throw HakoError(message: "公网入口或触发路径已切换，请核对当前地址的 Token 后保存。")
+            }
+            if let endpoint { try BuildServiceCredentials.save(serviceToken, for: endpoint) }
             try store.saveConnection(draft)
             Task { await BuildPushSubscription.shared.syncBuildService() }
             dismiss()
         } catch { errorMessage = error.localizedDescription }
     }
     private func loadCredentials(_ endpoint: URL?) {
+        credentialEndpoint = endpoint
         do {
             serviceToken = try endpoint.map { try BuildServiceCredentials.read(for: $0) } ?? ""
             savedToken = serviceToken; credentialError = nil

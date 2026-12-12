@@ -20,19 +20,40 @@ private final class BuildCenterMockProtocol: URLProtocol {
 @main struct BuildCenterTests {
     static func main() async throws {
         let emptyConnection = BuildServiceConnection()
-        precondition(emptyConnection.name.isEmpty && emptyConnection.publicURL.isEmpty && emptyConnection.localURL.isEmpty)
+        precondition(emptyConnection.name.isEmpty && emptyConnection.publicPath == nil && emptyConnection.localURL.isEmpty)
         precondition(emptyConnection.isEmpty && !emptyConnection.isConfigured && emptyConnection.displayName == "构建服务")
         precondition(BuildCenterConfiguration().validationMessage == nil)
-        var connection = BuildServiceConnection(name: "测试服务", publicURL: "https://build.example.com/ios/", localURL: "http://build.local/ios/")
+        var primary = HakoPublicConnection(name: "主要入口", address: "https://build.example.com")
+        primary = try primary.normalized()
+        try HakoRouteTokens.publicConnections.save(primary)
+        var connection = BuildServiceConnection(name: "测试服务", publicPath: "/ios/", localURL: "http://build.local/ios/")
         precondition(connection.validationMessage == nil)
         precondition(connection.appURL("reader")!.absoluteString == "https://build.example.com/ios/reader/")
         precondition(connection.appURL("../private") == nil)
-        for url in ["http://example.com", "https://user:secret@example.com", "https://example.com/?key=secret", "https://example.com/#x", "file:///tmp"] {
-            connection.publicURL = url; precondition(connection.validationMessage != nil)
+        for path in ["http://example.com", "//example.com/ios", "/ios?key=secret", "/ios#x", "/../ios/", "/%2e%2e/ios/", "/ios\\private", "ios/"] {
+            connection.publicPath = path; precondition(connection.validationMessage != nil)
         }
-        connection.publicURL = "https://build.example.com/ios/"
-        var normalized = connection; normalized.publicURL = " HTTPS://BUILD.EXAMPLE.COM:443/ios/\n"
-        precondition(normalized.isConfigured && normalized.appURL("reader")!.host == "build.example.com")
+        connection.publicPath = "/ios/"
+        let secondary = try HakoPublicConnection(name: "备用入口", address: "https://secondary.example.com:9443/gateway/").normalized()
+        try HakoRouteTokens.publicConnections.save(secondary)
+        try HakoRouteTokens.publicConnections.select(secondary.id)
+        precondition(connection.appURL("reader")!.absoluteString == "https://secondary.example.com:9443/gateway/ios/reader/")
+        precondition(connection.appURL("reader", local: true)!.absoluteString == "http://build.local/ios/reader/")
+        var noPath = connection; noPath.publicPath = nil
+        precondition(noPath.servicePath.isEmpty && noPath.publicBaseURL == nil && noPath.appURL("hako") == nil)
+        precondition(!noPath.isConfigured && noPath.validationMessage == "请填写公网服务路径。")
+        precondition(BuildCenterConfiguration(connection: noPath).validationMessage == nil,
+                     "An incomplete path must remain editable without losing the other saved settings")
+        noPath.publicPath = ""
+        precondition(noPath.publicBaseURL == nil && noPath.appURL("hako") == nil)
+        precondition(emptyConnection.appURL("hako") == nil, "Unconfigured services must not subscribe or make requests")
+        let encodedConnection = String(decoding: try JSONEncoder().encode(connection), as: UTF8.self)
+        precondition(!encodedConnection.contains("publicURL") && !encodedConnection.contains("build.example.com"))
+        let savedConnection = try JSONDecoder().decode(BuildServiceConnection.self, from: Data(#"{"name":"现有服务","publicURL":"https://unused.example.com/old/","triggerURL":"https://unused.example.com/build","localURL":""}"#.utf8))
+        precondition(savedConnection.publicBaseURL == nil && savedConnection.appURL("hako") == nil,
+                     "Neither a removed service domain nor a missing service path may supply an address")
+        precondition(savedConnection.triggerPath == nil && savedConnection.buildTriggerURL == nil)
+        try HakoRouteTokens.publicConnections.select(primary.id)
         var app = BuildCenterApplication(); app.name = "Reader"; app.bundleID = "me.example.reader"; app.serviceAppID = "reader"
         precondition(app.validationMessage == nil && app.sources == [.service])
         precondition(app.iconData == nil)
@@ -46,7 +67,7 @@ private final class BuildCenterMockProtocol: URLProtocol {
         iconApp.iconData = Data(repeating: 0, count: BuildCenterApplication.maximumIconBytes + 1)
         precondition(iconApp.validationMessage != nil)
         precondition(BuildCenterConfiguration(connection: emptyConnection, applications: [app]).validationMessage == nil)
-        precondition(BuildCenterConfiguration(connection: .init(name: "未完成", publicURL: "", localURL: "")).validationMessage != nil)
+        precondition(BuildCenterConfiguration(connection: .init(name: "未完成", publicPath: "https://example.com", localURL: "")).validationMessage != nil)
         var config = BuildCenterConfiguration(connection: connection, applications: [app])
         precondition(config.validationMessage == nil && config.applications.count == 1)
         precondition(BuildCenterApplication.hako.id == BuildCenterApplication.hako.id)
@@ -67,15 +88,27 @@ private final class BuildCenterMockProtocol: URLProtocol {
         let sessionConfig = URLSessionConfiguration.ephemeral; sessionConfig.protocolClasses = [BuildCenterMockProtocol.self]
         let client = BuildCenterClient(session: URLSession(configuration: sessionConfig), token: "fixture-token",
                                        waitForNotificationRefresh: {}, waitForStatusRefresh: {})
-        precondition(connection.triggerURL == nil && connection.buildTriggerURL == nil)
+        BuildCenterMockProtocol.handler = { _ in preconditionFailure("An empty service path must not make a request") }
+        let missingPath = await client.fetch(app, source: .service, previous: .init(), connection: noPath, preferLocal: false)
+        precondition(missingPath.release == nil && missingPath.local == nil && missingPath.buildError == "请填写公网服务路径。")
+        precondition(connection.triggerPath == nil && connection.buildTriggerURL == nil)
         var submitConnection = connection
-        submitConnection.triggerURL = "https://build.example.com/custom/start"
+        submitConnection.triggerPath = "/custom/start"
         precondition(submitConnection.isConfigured && submitConnection.buildTriggerURL?.path == "/custom/start")
+        try HakoRouteTokens.publicConnections.save(secondary)
+        try HakoRouteTokens.publicConnections.select(secondary.id)
+        precondition(submitConnection.buildTriggerURL?.absoluteString == "https://secondary.example.com:9443/gateway/custom/start")
+        try HakoRouteTokens.publicConnections.select(primary.id)
+        let selectedTrigger = submitConnection.buildTriggerURL!
         let submittedConfiguration = try JSONDecoder().decode(BuildServiceConnection.self, from: JSONEncoder().encode(submitConnection))
         precondition(submittedConfiguration == submitConnection)
-        for address in ["file:///tmp/run", "https://user:secret@example.com/start", "https://example.com/start?token=secret", "invalid"] {
-            var bad = connection; bad.triggerURL = address; precondition(bad.validationMessage != nil)
+        let encodedSubmission = String(decoding: try JSONEncoder().encode(submitConnection), as: UTF8.self)
+        precondition(!encodedSubmission.contains("triggerURL"))
+        for path in ["file:///tmp/run", "https://example.com/start", "//example.com/start", "/start?token=secret", "/start#x", "/../start", "invalid"] {
+            var bad = connection; bad.triggerPath = path; precondition(bad.validationMessage != nil && bad.buildTriggerURL == nil)
         }
+        var emptyTrigger = connection; emptyTrigger.triggerPath = ""
+        precondition(emptyTrigger.buildTriggerURL == nil)
         func requestBody(_ request: URLRequest) throws -> [String: String] {
             var data = request.httpBody ?? Data()
             if let stream = request.httpBodyStream, data.isEmpty {
@@ -95,7 +128,7 @@ private final class BuildCenterMockProtocol: URLProtocol {
         BuildCenterMockProtocol.handler = { request in
             submitRequests += 1
             precondition(request.timeoutInterval == 15, "Acceptance must not wait for source preparation")
-            precondition(request.httpMethod == "POST" && request.url?.absoluteString == submitConnection.triggerURL)
+            precondition(request.httpMethod == "POST" && request.url == selectedTrigger)
             precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
             precondition(request.value(forHTTPHeaderField: "Authorization") == nil, "GitHub credentials leaked to build service")
             precondition(request.value(forHTTPHeaderField: "Idempotency-Key") == submitID.uuidString.lowercased())
@@ -107,9 +140,21 @@ private final class BuildCenterMockProtocol: URLProtocol {
         }
         let submitted = try await client.submit(app, summary: " 改进构建界面\n", requestID: submitID, connection: submitConnection)
         precondition(submitted.bundleId == app.bundleID && submitted.task.state == "queued")
+        let selectedHandler = BuildCenterMockProtocol.handler
+        try HakoRouteTokens.publicConnections.select(secondary.id)
+        BuildCenterMockProtocol.handler = { request in
+            precondition(request.url == selectedTrigger && request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-endpoint-token",
+                         "A submission must keep the endpoint for which its Token was read")
+            var checked = request; checked.setValue(nil, forHTTPHeaderField: "Authorization")
+            return try selectedHandler(checked)
+        }
+        _ = try await client.submit(app, summary: "改进构建界面", requestID: submitID, connection: submitConnection,
+                                    serviceToken: "fixture-endpoint-token", endpoint: selectedTrigger)
+        try HakoRouteTokens.publicConnections.select(primary.id)
+        BuildCenterMockProtocol.handler = selectedHandler
         var secondApp = app; secondApp.bundleID = "me.example.other"
         let secondSubmission = try await client.submit(secondApp, summary: "改进构建界面", requestID: submitID, connection: submitConnection)
-        precondition(secondSubmission.bundleId == secondApp.bundleID && submitRequests == 2)
+        precondition(secondSubmission.bundleId == secondApp.bundleID && submitRequests == 3)
         let submissionWithCredential = BuildCenterMockProtocol.handler
         BuildCenterMockProtocol.handler = { request in
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-build-service-token")
@@ -190,6 +235,45 @@ private final class BuildCenterMockProtocol: URLProtocol {
             return (200, json(#"{"version":"1.0.2","build":"12","builtAt":"2026-12-04T05:00:00Z","manifest":"manifest-0123456789abcdef.plist"}"#))
         }
         let first = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
+        precondition(first.releaseBaseURL?.absoluteString == "https://build.example.com/ios/reader/")
+        let publicationHandler = BuildCenterMockProtocol.handler
+        var capturedHosts: [String] = []
+        let capturedRequestsLock = NSLock()
+        BuildCenterMockProtocol.handler = { request in
+            capturedRequestsLock.lock(); defer { capturedRequestsLock.unlock() }
+            capturedHosts.append(request.url!.host!)
+            try HakoRouteTokens.publicConnections.select(secondary.id)
+            return try publicationHandler(request)
+        }
+        let captured = await client.fetch(app, source: .service, previous: first, connection: connection, preferLocal: false)
+        precondition(capturedHosts.count >= 2 && capturedHosts.allSatisfy { $0 == "build.example.com" },
+                     "One refresh must keep the selected address even if selection changes while requests are in flight: \(capturedHosts)")
+        precondition(captured.releaseBaseURL == first.releaseBaseURL)
+        BuildCenterMockProtocol.handler = { request in
+            precondition(request.url!.host == "secondary.example.com")
+            if request.url!.lastPathComponent == "latest.json" { return (500, Data()) }
+            return try publicationHandler(request)
+        }
+        let switched = await client.fetch(app, source: .service, previous: first, connection: connection, preferLocal: false)
+        precondition(switched.release == nil && switched.releaseCheckedAt == nil && switched.releaseError != nil,
+                     "A new entry must not display the old entry's cached release")
+        precondition(switched.releaseBaseURL?.absoluteString == "https://secondary.example.com:9443/gateway/ios/reader/")
+        try HakoRouteTokens.publicConnections.remove(primary.id)
+        try HakoRouteTokens.publicConnections.remove(secondary.id)
+        BuildCenterMockProtocol.handler = { _ in preconditionFailure("Missing public selection must not use a saved service domain") }
+        let missingEntry = await client.fetch(app, source: .service, previous: first, connection: connection, preferLocal: false)
+        precondition(missingEntry.release == nil && missingEntry.releaseBaseURL == nil && missingEntry.buildError != nil)
+        precondition(submitConnection.buildTriggerURL == nil)
+        do { _ = try await client.submit(app, summary: "摘要", requestID: submitID, connection: submitConnection); preconditionFailure("Submitted without a public entry") }
+        catch is BuildServiceSubmissionFailure {}
+        BuildCenterMockProtocol.handler = { request in
+            precondition(request.url!.host == "build.local", "LAN reads must not depend on a public entry")
+            return try publicationHandler(request)
+        }
+        let localOnly = await client.fetch(app, source: .service, previous: first, connection: connection, preferLocal: true)
+        precondition(localOnly.local != nil && localOnly.buildError == nil && localOnly.release == nil && localOnly.releaseError != nil)
+        try HakoRouteTokens.publicConnections.save(primary)
+        BuildCenterMockProtocol.handler = publicationHandler
         let finishedSnapshot = snapshot.replacingOccurrences(of: "\"state\":\"failed\"", with: "\"state\":\"succeeded\",\"finishedAt\":\"2026-12-04T05:08:00Z\"")
         let completionDecoder = JSONDecoder(); completionDecoder.dateDecodingStrategy = .iso8601
         let finishedTask = try completionDecoder.decode(ServiceBuildSnapshot.self, from: json(finishedSnapshot)).history[0]

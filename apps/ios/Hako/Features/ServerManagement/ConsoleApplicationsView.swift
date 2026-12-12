@@ -39,7 +39,7 @@ struct ConsoleApplicationsView: View {
                         ContentUnavailableView {
                             Label("还没有第三方应用", systemImage: "square.stack.3d.up")
                         } description: {
-                            Text("登记应用，让它通过扫码、原生授权或 OIDC 使用 Hako 登录。")
+                            Text("登记应用，统一配置登录方式与金融数据权限。")
                         } actions: {
                             Button("登记应用") { editor = ApplicationEditorRoute(application: nil) }
                                 .disabled(client.busy)
@@ -152,10 +152,11 @@ private struct ConsoleApplicationDetailView: View {
                     LabeledContent("原生授权", value: application.nativeEnabled ? "已开启" : "未开启")
                     LabeledContent("OIDC 登录", value: application.usesOIDC ? "已开启" : "未开启")
                 }
-                Section("行情权限") {
-                    LabeledContent("行情与日历读取", value: "开放")
-                    LabeledContent("更新交易日历", value: application.calendarWriteEnabled ? "已开启" : "未开启")
-                    LabeledContent("写入行情与汇率", value: application.marketWriteEnabled ? "已开启" : "未开启")
+                Section("金融数据权限") {
+                    LabeledContent("行情与日历读取", value: "开放").hakoFormRow()
+                    LabeledContent("更新交易日历", value: application.calendarWriteEnabled ? "已开启" : "未开启").hakoFormRow()
+                    LabeledContent("写入行情与汇率", value: application.marketWriteEnabled ? "已开启" : "未开启").hakoFormRow()
+                    LabeledContent("执行金融监控", value: application.financeMonitorEnabled ? "已开启" : "未开启").hakoFormRow()
                 }
                 if let oidc = application.oidc, oidc.enabled {
                     Section("OIDC 接入信息") {
@@ -196,7 +197,7 @@ private struct ConsoleApplicationDetailView: View {
                 if let application {
                     Button { edit(application) } label: { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel("编辑应用配置")
-                        .accessibilityHint("配置登录方式、行情权限及 OIDC 接入")
+                        .accessibilityHint("配置登录方式、金融数据权限及 OIDC 接入")
                         .disabled(client.busy)
                 }
             }

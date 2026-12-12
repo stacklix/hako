@@ -40,7 +40,7 @@ var investmentTables = []investmentTable{
 	{"market_daily_fx", "rate_date base_currency quote_currency", "rate source available_at_utc is_final revision", false},
 	{"investment_manual_prices", "asset_id valuation_date", "value source is_final", false},
 	{"investment_daily_snapshots", "snapshot_date", "total_cny total_usd cumulative_gain_cny daily_gain_cny status missing_inputs computed_revision", true},
-	{"investment_account_daily_snapshots", "account_id snapshot_date", "cash_native holdings_native gain_native status", true},
+	{"investment_account_daily_snapshots", "account_id snapshot_date", "cash_native holdings_native gain_native cash_native_raw holdings_native_raw gain_native_raw status", true},
 	{"investment_balance_accounts", "id", "name category currency sort_order", false},
 	{"investment_balance_records", "id", "balance_account_id recorded_at amount", false},
 }
@@ -50,7 +50,7 @@ var (
 	errInvestmentInvalid   = errors.New("invalid_investment_data")
 	investmentDay          = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	investmentDecimal      = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
-	investmentNumberFields = " amount quantity unit_price fee settled_amount annual_rate margin_delta price rate value contract_multiplier total_cny total_usd cumulative_gain_cny daily_gain_cny cash_native holdings_native gain_native "
+	investmentNumberFields = " amount quantity unit_price fee settled_amount annual_rate margin_delta price rate value contract_multiplier total_cny total_usd cumulative_gain_cny daily_gain_cny cash_native holdings_native gain_native cash_native_raw holdings_native_raw gain_native_raw "
 )
 
 const investmentIntegerFields = " sequence sort_order enabled schedule_day is_final version revision computed_revision "
@@ -73,12 +73,13 @@ var investmentRequired = map[string]string{
 }
 
 type investmentState struct {
-	Calendars  []tradingCalendar `json:"calendars"`
-	Generation int64             `json:"generation"`
-	Revision   int64             `json:"revision"`
-	DirtyFrom  *string           `json:"dirtyFrom"`
-	Through    *string           `json:"through"`
-	Tables     investmentRows    `json:"tables"`
+	Calendars        []tradingCalendar `json:"calendars"`
+	Generation       int64             `json:"generation"`
+	Revision         int64             `json:"revision"`
+	DirtyFrom        *string           `json:"dirtyFrom"`
+	Through          *string           `json:"through"`
+	Tables           investmentRows    `json:"tables"`
+	AccountDirtyFrom map[string]string `json:"accountDirtyFrom"`
 }
 
 type investmentWrite struct {
@@ -140,11 +141,15 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")
 	if err == nil {
+		err = migrateInvestmentAccountSnapshots(db)
+	}
+	if err == nil {
 		err = dbschema.InitializeVersion(db, investmentSchemaVersion, func(tx *sql.Tx) error {
 			if _, err := tx.Exec(`CREATE TABLE investment_books (
 				owner_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '我的投资',
 				timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai', generation INTEGER NOT NULL DEFAULT 0,
 				revision INTEGER NOT NULL DEFAULT 0, snapshot_dirty_from TEXT, snapshot_through TEXT,
+				snapshot_account_dirty_from TEXT NOT NULL DEFAULT '{}',
 				` + investmentAuditColumnDefinitions + `)`); err != nil {
 				return err
 			}
@@ -241,7 +246,7 @@ func (s *Server) readInvestmentBook(w http.ResponseWriter, r *http.Request, owne
 }
 
 func readInvestmentState(ctx context.Context, tx *sql.Tx, owner string, tables []string) (investmentState, error) {
-	state := investmentState{Tables: investmentRows{}}
+	state := investmentState{Tables: investmentRows{}, AccountDirtyFrom: map[string]string{}}
 	calendars, calendarErr := readTradingCalendars(ctx, tx)
 	if calendarErr != nil {
 		return state, calendarErr
@@ -265,6 +270,10 @@ func readInvestmentState(ctx context.Context, tx *sql.Tx, owner string, tables [
 		}
 		return state, nil
 	}
+	if err != nil {
+		return state, err
+	}
+	state.AccountDirtyFrom, err = readInvestmentAccountDirty(ctx, tx, bookID)
 	if err != nil {
 		return state, err
 	}
@@ -370,6 +379,7 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 	inputsChanged := false
 	outputsChanged := false
 	var marketImpact investmentMarketImpact
+	var accountImpact investmentAccountImpact
 	for _, table := range investmentTables {
 		rows, supplied := write.Tables[table.name]
 		if !supplied {
@@ -386,7 +396,7 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 			}
 		}
 		previous := map[string]investmentRow{}
-		if table.name == "market_daily_prices" || table.name == "market_daily_fx" {
+		if !table.output {
 			old, readErr := table.read(ctx, tx, bookID)
 			if readErr != nil {
 				return state, readErr
@@ -405,6 +415,24 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 			}
 			for _, row := range state.Tables[table.name] {
 				marketImpact.record(table.name, previous[investmentRowKey(row, strings.Fields(table.keys))], row)
+			}
+		}
+		if !table.output {
+			current, readErr := table.read(ctx, tx, bookID)
+			if readErr != nil {
+				return state, readErr
+			}
+			for _, row := range current {
+				key := investmentRowKey(row, strings.Fields(table.keys))
+				if err = accountImpact.record(ctx, tx, bookID, table.name, previous[key], row); err != nil {
+					return state, err
+				}
+				delete(previous, key)
+			}
+			for _, row := range previous {
+				if err = accountImpact.record(ctx, tx, bookID, table.name, row, nil); err != nil {
+					return state, err
+				}
 			}
 		}
 	}
@@ -426,6 +454,19 @@ func (s *Server) persistInvestment(ctx context.Context, owner string, write inve
 		if err := invalidateSharedFX(ctx, tx, bookID, sharedFXFrom); err != nil {
 			return state, err
 		}
+	}
+	if err = accountImpact.persist(ctx, tx, bookID, marketImpact.from != ""); err != nil {
+		return state, err
+	}
+	for _, day := range accountImpact.dates[bookID] {
+		if state.DirtyFrom == nil || day < *state.DirtyFrom {
+			first := day
+			state.DirtyFrom = &first
+		}
+	}
+	state.AccountDirtyFrom, err = readInvestmentAccountDirty(ctx, tx, bookID)
+	if err != nil {
+		return state, err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE investment_books SET generation=?,revision=?,snapshot_dirty_from=?,snapshot_through=? WHERE owner_id=?",
 		state.Generation, state.Revision, state.DirtyFrom, state.Through, owner); err != nil {

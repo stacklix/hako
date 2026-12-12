@@ -53,7 +53,7 @@ func investmentArchive(ctx context.Context, db *sql.DB, owner string) ([]byte, e
 	if err := writeInvestmentSchema(archive, schema); err != nil {
 		return nil, err
 	}
-	bookColumns := strings.Fields("owner_id id name timezone generation revision snapshot_dirty_from snapshot_through " + investmentAuditColumns)
+	bookColumns := strings.Fields("owner_id id name timezone generation revision snapshot_dirty_from snapshot_through snapshot_account_dirty_from " + investmentAuditColumns)
 	if err := writeInvestmentCSV(ctx, tx, archive, "investment_books", bookColumns, "owner_id", owner, "owner_id"); err != nil {
 		return nil, err
 	}

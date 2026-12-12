@@ -267,10 +267,60 @@ internal static class WorkshopWorkerChecks
                 await Wait(service, id, "completed");
                 Check(Directory.GetFiles(directory, "*.rpc").SelectMany(File.ReadAllLines).Contains("thread/resume " + thread), "Reclaimed thread was not restored");
             }
+            await CheckUnboundedAsync(Start);
             await CheckPrewarmingAsync(Start, directory);
         }
         finally { Directory.Delete(directory, true); }
-        Console.WriteLine("PASS: retained session processes, direct consecutive turns/queue handoff, idle writer ownership, expiry, LRU eviction, hard cap, cancellation, approval protection, crash replacement, archive and shutdown");
+        Console.WriteLine("PASS: unbounded default sessions, same-thread reservations, retained processes, queue handoff, idle expiry, bounded fixtures, cancellation, crash replacement and shutdown");
+    }
+
+    private static async Task CheckUnboundedAsync(Func<CancellationToken, Task<CodexAppServer>> start)
+    {
+        var leases = new System.Collections.Generic.List<WorkshopWorkers.Lease>();
+        var pids = new System.Collections.Generic.HashSet<int>();
+        var starts = 0;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using (var pool = new WorkshopWorkers(token =>
+        {
+            Interlocked.Increment(ref starts);
+            return start(token);
+        }))
+        {
+            try
+            {
+                for (var index = 0; index < 8; index++)
+                {
+                    var lease = await pool.AcquireAsync("unbounded-" + index, "auto", timeout.Token);
+                    leases.Add(lease);
+                    pids.Add(await Pid(lease.Server));
+                    if (index > 0) lease.Bind("unbounded-" + index, Json(new { }));
+                }
+                Check(pids.Count == 8 && pids.All(Alive), "Default pool blocked independent sessions at a fixed process count");
+                // The first lease has not bound its native thread yet. Its
+                // reservation must still prevent a second writer from starting.
+                using var cancel = new CancellationTokenSource();
+                var sameThread = pool.AcquireAsync("unbounded-0", "auto", cancel.Token);
+                Check(!sameThread.IsCompleted && starts == 8, "A thread awaiting initialization acquired a duplicate worker");
+                cancel.Cancel();
+                try { await sameThread; throw new Exception("Cancelled same-thread wait was accepted"); }
+                catch (OperationCanceledException) { }
+                var firstPid = await Pid(leases[0].Server);
+                leases[0].Bind("unbounded-0", Json(new { }));
+                leases[0].Retain = true;
+                await leases[0].DisposeAsync();
+                leases.RemoveAt(0);
+                var reused = await pool.AcquireAsync("unbounded-0", "auto", timeout.Token);
+                Check(reused.Reused && await Pid(reused.Server) == firstPid, "Unbounded sessions lost same-thread reuse");
+                reused.Retain = true;
+                await reused.DisposeAsync();
+                var replacement = await pool.AcquireAsync("another-thread", "auto", timeout.Token);
+                leases.Add(replacement);
+                pids.Add(await Pid(replacement.Server));
+                Check(!Alive(firstPid), "A new session did not recycle available idle capacity");
+            }
+            finally { foreach (var lease in leases) await lease.DisposeAsync(); }
+        }
+        Check(pids.All(pid => !Alive(pid)), "Unbounded pool shutdown left worker processes running");
     }
 
     private static async Task CheckPrewarmingAsync(Func<CancellationToken, Task<CodexAppServer>> start, string directory)
@@ -288,8 +338,8 @@ internal static class WorkshopWorkerChecks
             while (pool.WarmReadyCount != count) await Task.Delay(10, timeout.Token);
         }
         long now = 0;
-        await using (var pool = new WorkshopWorkers(Start, 4, TimeSpan.FromMilliseconds(100), () => now,
-            TimeSpan.FromHours(1), warmCount: 2))
+        await using (var pool = new WorkshopWorkers(Start, idleTimeout: TimeSpan.FromMilliseconds(100), clock: () => now,
+            sweepInterval: TimeSpan.FromHours(1), warmCount: 2))
         {
             await Ready(pool, 2);
             var initial = servers.Keys.ToHashSet();
@@ -308,8 +358,8 @@ internal static class WorkshopWorkerChecks
             await Ready(pool, 2);
             var third = await pool.AcquireAsync(null, "full", default);
             third.Bind("warm-third", Json(new { }));
-            await Task.Delay(100);
-            Check(pool.WarmReadyCount == 1 && servers.Count == 4, "Refill exceeded the total process limit");
+            await Ready(pool, 2);
+            Check(servers.Count == 5, "Independent sessions prevented the default pool from replenishing its warm reserve");
             third.Retain = true; await third.DisposeAsync();
             first.Retain = true; await first.DisposeAsync();
             second.Retain = true; await second.DisposeAsync();
@@ -383,7 +433,7 @@ internal static class WorkshopWorkerChecks
             Check(entries.Any(line => line.Contains("worker/warm")) && !entries.Any(line => line.Contains("worker/start")),
                 "Code Workshop did not use the initialized reserve for a real new round");
         }
-        Console.WriteLine("PASS: two initialized resident spares, immediate claim, refill, shared hard limit, retained-session priority, no model input, spare crash replacement, startup failure and shutdown during warmup");
+        Console.WriteLine("PASS: two initialized resident spares, immediate claim, unbounded refill, retained-session priority, no model input, spare crash replacement, startup failure and shutdown during warmup");
     }
 
     internal static async Task FixtureAsync()

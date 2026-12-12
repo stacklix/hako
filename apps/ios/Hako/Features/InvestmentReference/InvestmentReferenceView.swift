@@ -377,7 +377,7 @@ struct ReferenceSettingsView: View {
         SettingsSheet(title: "金融数据设置") {
             Form {
                 Section("价格监控") {
-                    Button { monitors = true } label: { Label("青龙监控与全部价位", systemImage: "checklist") }.hakoFormRow()
+                    Button { monitors = true } label: { Label("监控与全部价位", systemImage: "checklist") }.hakoFormRow()
                 }
                 Section("本地数据") {
                     Button { caches = true } label: {
@@ -1086,7 +1086,7 @@ struct ReferenceStockDetail: View {
         .confirmationDialog("将\(item.name)移出自选？", isPresented: $removing, titleVisibility: .visible) {
             Button("移出自选", role: .destructive) { do { try store.remove(item.id); dismiss() } catch { self.error = error.localizedDescription } }
         } message: {
-            if !monitor.rules(for: item).isEmpty { Text("已设置的价格监控仍会继续，可在金融数据设置的青龙监控中管理。") }
+            if !monitor.rules(for: item).isEmpty { Text("已设置的价格监控仍会继续，可在金融数据设置的监控管理中管理。") }
         }
     }
     private func detailRow(_ title: String, id: String, key: String) -> some View {

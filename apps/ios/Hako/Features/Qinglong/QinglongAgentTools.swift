@@ -3,12 +3,12 @@ import CoreFoundation
 
 // Model tools expose a bounded set of panel operations, never arbitrary HTTP requests.
 enum QinglongAgentTools {
-    static let list = LanguageModelTool(name: "list_resources", description: "读取当前面板的资源。返回真实 ID、状态和分页信息；变量值及订阅凭据不返回。任务空闲不代表执行成功。",
+    static let list = LanguageModelTool(name: "list_resources", description: "读取当前面板的资源。返回真实 ID、状态和分页信息；变量值及订阅凭据不返回。订阅列表省略 url，读取订阅配置应使用 read_resource 的 metadata 视图。任务空闲不代表执行成功。",
         properties: ["resource": resourceSchema, "query": ["type": "string"],
                      "offset": ["type": "integer", "minimum": 0], "limit": ["type": "integer", "minimum": 1, "maximum": 50]], required: ["resource"])
-    static let detail = LanguageModelTool(name: "read_resource", description: "按列表返回的 ID 读取文件、任务/订阅最近日志或任务最近执行结果。文件和日志可能含敏感数据，仅按用户需要读取。支持分页，日志从末尾读取。",
+    static let detail = LanguageModelTool(name: "read_resource", description: "按列表返回的完整 ID 读取资源。subscriptions 支持 metadata（订阅配置，含可安全读取的公开仓库/单文件 url、分支、过滤与调度设置）和 log；crons 支持 log、outcome；scripts/configs/logs 仅支持 file。订阅不能使用 file 或 outcome。示例：{\"resource\":\"subscriptions\",\"id\":\"subscriptions:1\",\"view\":\"metadata\"}。列表省略 url 不代表面板没有地址，应先读 metadata；凭据地址被隐藏时遵循返回说明。文件和日志可能含敏感数据，仅按需读取。file/log 支持 offset 分页，日志从末尾读取。",
         properties: ["resource": resourceSchema, "id": ["type": "string"],
-                     "view": ["type": "string", "enum": ["file", "log", "outcome"]],
+                     "view": ["type": "string", "enum": ["metadata", "file", "log", "outcome"]],
                      "offset": ["type": "integer", "minimum": 0]], required: ["resource", "id", "view"])
     static let propose = LanguageModelTool(name: "propose_change", description: "生成一项待用户点击确认的变更，不执行。create/update 支持任务、环境变量、公开仓库/单文件订阅和脚本；配置文件仅 update。run/stop 支持任务和订阅；enable/disable/delete 支持任务、订阅和环境变量。文件更新须先读取原内容。订阅 fields.type 使用 public-repo（仓库）或 file（单文件）；file 的 url 必须为文件下载直链，GitHub 使用 Raw 地址。每次只预览一项。",
         properties: ["resource": resourceSchema,
@@ -37,14 +37,75 @@ enum QinglongAgentTools {
     }
     static func invalid() -> QinglongFailure { QinglongFailure(message: "工具参数无效，请重新查询并明确操作目标。") }
 
+    static func readView(_ args: [String: Any], resource: QinglongResource) throws -> String {
+        let views: [String]
+        switch resource {
+        case .subscriptions: views = ["metadata", "log"]
+        case .tasks: views = ["log", "outcome"]
+        case .scripts, .configs, .logs: views = ["file"]
+        case .envs, .dependencies: views = []
+        }
+        guard let view = args["view"] as? String, views.contains(view) else {
+            let guidance = views.isEmpty ? "请使用 list_resources 查询。" : "read_resource 的 view 仅支持：\(views.joined(separator: "、"))。"
+            throw QinglongFailure(message: "\(resource.title)不支持此次读取方式。\(guidance)订阅配置使用 resource=subscriptions、列表返回的完整 id、view=metadata；不要把参数错误当作面板缺少地址。")
+        }
+        return view
+    }
+
+    static func subscriptionMetadata(_ item: QinglongItem) throws -> [String: Any] {
+        guard item.resource == .subscriptions else { throw invalid() }
+        var result = row(item)
+        for key in ["whitelist", "blacklist", "dependences", "extensions", "interval_schedule", "autoAddCron", "autoDelCron"] {
+            if let value = item.raw.object[key] { result[key] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: [.fragmentsAllowed]) }
+        }
+        let address = item.raw["url"].text
+        let type = item.raw["type"].text
+        if [QinglongSubscription.repository, QinglongSubscription.file].contains(type),
+           let url = URLComponents(string: address), ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+           url.host?.isEmpty == false, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil {
+            result["url"] = address
+        } else {
+            result["urlUnavailableReason"] = address.isEmpty ? "面板未返回订阅地址。"
+                : "订阅为私有类型或地址含认证信息、查询参数等敏感内容，未向模型提供 url。不要用隐藏值创建订阅；请用户提供不含凭据的公开地址。"
+        }
+        return result
+    }
+
     static func redact(_ result: String, connection: QinglongConnection) throws -> String {
         var safe = result
-        for secret in [connection.clientID, connection.clientSecret] + connection.headers.map(\.value) where !secret.isEmpty {
+        // Client IDs and routing/display headers are identifiers, not secrets. Their
+        // values can also be legitimate directory names, commands and resource IDs.
+        let headers = (connection.headers + (connection.localHeaders ?? [])).filter {
+            credentialHeader($0.name) || ["bearer ", "basic "].contains(where: $0.value.lowercased().hasPrefix)
+        }
+        var secrets = Set([connection.clientSecret] + headers.map(\.value))
+        for header in headers {
+            let value = header.value
+            if ["bearer ", "basic "].contains(where: { value.lowercased().hasPrefix($0) }),
+               let token = value.split(whereSeparator: \.isWhitespace).last { secrets.insert(String(token)) }
+            if header.name.lowercased().contains("cookie") {
+                for entry in value.split(separator: ";") {
+                    let pair = entry.split(separator: "=", maxSplits: 1)
+                    if pair.count == 2 && !["path", "domain", "expires", "max-age", "samesite"].contains(pair[0].trimmingCharacters(in: .whitespaces).lowercased()) {
+                        secrets.insert(pair[1].trimmingCharacters(in: .whitespaces))
+                    }
+                }
+            }
+        }
+        for secret in secrets.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
             let escaped = try json([secret])
             let encoded = String(escaped.dropFirst(2).dropLast(2))
             safe = safe.replacingOccurrences(of: encoded, with: "[已隐藏连接凭据]")
+            safe = safe.replacingOccurrences(of: secret, with: "[已隐藏连接凭据]")
         }
         return safe
+    }
+
+    private static func credentialHeader(_ name: String) -> Bool {
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        return ["key", "auth", "authentication", "session", "sessionid"].contains(key)
+            || key.hasSuffix("key")
+            || ["token", "secret", "password", "passwd", "authorization", "cookie", "credential", "signature"].contains { key.contains($0) }
     }
 
     static func row(_ item: QinglongItem) -> [String: Any] {
@@ -108,9 +169,9 @@ struct QinglongAgentAction: Codable {
                   fields.values.allSatisfy({ $0.utf8.count <= 128_000 }) else { throw QinglongAgentTools.invalid() }
             if let enabled = fields["enabled"], !["true", "false"].contains(enabled) { throw QinglongAgentTools.invalid() }
         case .run, .stop:
-            guard [.tasks, .subscriptions].contains(resource), fields.isEmpty else { throw QinglongAgentTools.invalid() }
-        case .enable, .disable, .delete:
             guard [.tasks, .subscriptions, .envs].contains(resource), fields.isEmpty else { throw QinglongAgentTools.invalid() }
+        case .enable, .disable, .delete:
+            guard [.tasks, .subscriptions].contains(resource), fields.isEmpty else { throw QinglongAgentTools.invalid() }
         }
     }
 

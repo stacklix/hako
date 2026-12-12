@@ -39,7 +39,7 @@ internal static class WorkshopConcurrencyChecks
         }
         try
         {
-            await using var service = new CodeWorkshop(storage, code, directory, HoldStartup, workerLimit: 5);
+            await using var service = new CodeWorkshop(storage, code, directory, HoldStartup);
             JsonElement lastRequest = default;
             for (var index = 0; index < 4; index++)
             {
@@ -65,6 +65,6 @@ internal static class WorkshopConcurrencyChecks
             }
         }
         finally { Directory.Delete(directory, true); }
-        Console.WriteLine("PASS: independent sessions and paused-message resumption exceed three active workers without duplicate retries");
+        Console.WriteLine("PASS: default independent sessions and paused-message resumption exceed four active workers without duplicate retries or same-session conflicts");
     }
 }
