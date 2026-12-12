@@ -596,19 +596,24 @@ struct ReferenceHistoryDetail: View {
 }
 
 private enum ReferenceHistoryChartTab: String {
-    case pe = "价格与 PE"
-    case percentile = "价格与 PE 百分位"
-    case dividend = "价格与股息率"
+    case pe = "PE"
+    case percentile = "PE百分位"
+    case dividend = "股息率"
 }
 
 struct ReferenceHistoryContent: View {
     @ObservedObject var store: InvestmentReferenceStore
     let item: ReferenceHistory
-    @State private var range = ReferenceHistoryRange.year
+    @State private var range: ReferenceHistoryRange
+    @State private var showsRanges = false
     @State private var selectedDate: Date?
     @State private var series = ReferenceHistorySeries.empty
     @State private var preparing = false
     @State private var chartTab = ReferenceHistoryChartTab.pe
+    init(store: InvestmentReferenceStore, item: ReferenceHistory) {
+        self.store = store; self.item = item
+        _range = State(initialValue: item.isPriceInstrument ? .yearToDate : .year)
+    }
     private var query: ReferenceRequest { item.request() }
     private var points: [ReferenceHistoryPoint] { series.points }
     private var showsPEComparison: Bool { !series.comparison.isEmpty }
@@ -623,35 +628,43 @@ struct ReferenceHistoryContent: View {
         let scope: String
         let id: String
         let fetchedAt: Date?
+        let quoteAt: Date?
         let valuationAt: Date?
         let percentileAt: Date?
         let dividendAt: Date?
+        let paymentsAt: Date?
         let range: ReferenceHistoryRange
+        let yearStart: Date
     }
     private var preparationKey: PreparationKey {
         .init(scope: store.scopeKey, id: item.id, fetchedAt: store.snapshots[query.id]?.fetchedAt,
+              quoteAt: store.snapshots[item.watch?.quoteID ?? item.base.id]?.fetchedAt,
               valuationAt: item.peRequest().flatMap { store.snapshots[$0.id]?.fetchedAt },
               percentileAt: item.percentileRequest().flatMap { store.snapshots[$0.id]?.fetchedAt },
-              dividendAt: item.dividendRequest().flatMap { store.snapshots[$0.id]?.fetchedAt }, range: range)
+              dividendAt: item.dividendRequest().flatMap { store.snapshots[$0.id]?.fetchedAt },
+              paymentsAt: item.dividendPaymentsRequest.flatMap { store.snapshots[$0.id]?.fetchedAt }, range: range,
+              yearStart: ReferenceHistoryRange.yearToDate.start(endingAt: .now, marketTimeZone: item.base.dailyMarket?.zone))
     }
     private var focused: ReferenceHistoryPoint? {
         guard let selectedDate else { return latestPoint }
         return selectionPoints.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
     }
     private var latestPoint: ReferenceHistoryPoint? {
-        if let stock = item.watch { return stock.latestPoint(quote: store.snapshots[stock.quoteID], history: points) }
-        return points.last
+        series.latest
     }
 
     var body: some View {
         Group {
                 Section("历史走势 · " + item.unit) {
-                    Picker("时间范围", selection: $range) {
-                        ForEach(item.ranges) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).hakoFormRow()
+                    HStack {
+                        Text("时间范围").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                        InvestmentTrendMenu(title: "选择时间范围", options: item.ranges, selection: $range, isExpanded: $showsRanges) { $0.rawValue }
+                    }.hakoFormRow().zIndex(showsRanges ? 40 : 0)
                     if item.percentileRequest() != nil { chartTabs.hakoFormRow() }
                     if let point = focused {
-                        historyReadout(point).hakoFormRow()
+                        if item.isPriceInstrument { returnReadout(point).hakoFormRow() }
+                        else { historyReadout(point).hakoFormRow() }
                     }
                     if chartTab == .pe, let point = comparisonFocus {
                         LabeledContent("PE TTM · " + ReferenceFormatting.date(point.point.period), value: ReferenceFormatting.number(point.pe) + " 倍")
@@ -678,8 +691,9 @@ struct ReferenceHistoryContent: View {
                 }
                 .task(id: store.scopeKey) { await load() }
                 .task(id: preparationKey) { await prepareSeries() }
-                .onChange(of: range) { _, _ in selectedDate = nil }
-                .onChange(of: chartTab) { _, _ in selectedDate = nil }
+                .onChange(of: range) { _, _ in selectedDate = nil; showsRanges = false }
+                .onChange(of: chartTab) { _, _ in selectedDate = nil; showsRanges = false }
+                .onChange(of: selectedDate) { _, _ in showsRanges = false }
                 .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in Task { await load(force: true) } }
                 if item.watch == nil, !points.isEmpty {
                     Section("历史数值 · " + item.unit) {
@@ -694,6 +708,25 @@ struct ReferenceHistoryContent: View {
     }
     private func load(force: Bool = false) async {
         await store.refresh(item.detailRequests, force: force)
+    }
+    private func returnReadout(_ point: ReferenceHistoryPoint) -> some View {
+        let change = selectedDate == nil ? series.rangeReturn : latestPoint.flatMap { ReferenceHistoryComparison.percentage(latest: $0.value, selected: point.value) }
+        let start = selectedDate == nil ? series.returnBaseline : point
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(ReferenceFormatting.number(change, signed: true) + (change == nil ? "" : "%"))
+                .font(.title2.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.red : Color.green)
+            Text(selectedDate == nil ? range.rawValue + "涨跌幅" : "选中至最新")
+                .font(.caption).foregroundStyle(.secondary)
+            if let start, let latest = latestPoint {
+                Text(ReferenceFormatting.date(start.period) + " 至 " + ReferenceFormatting.date(latest.period))
+                    .font(.caption).foregroundStyle(.secondary)
+                if selectedDate != nil {
+                    Text(ReferenceFormatting.number(point.value, digits: item.digits) + " → " + ReferenceFormatting.number(latest.value, digits: item.digits) + " " + item.unit)
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
     }
     private func historyReadout(_ point: ReferenceHistoryPoint) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -727,11 +760,13 @@ struct ReferenceHistoryContent: View {
     private func prepareSeries() async {
         preparing = true
         let key = preparationKey, item = item, range = range, snapshot = store.snapshots[query.id]
+        let quote = item.isPriceInstrument ? store.snapshots[item.watch?.quoteID ?? item.base.id] : nil
         let valuation = item.peRequest().flatMap { store.snapshots[$0.id] }
         let percentileValuation = item.percentileRequest().flatMap { store.snapshots[$0.id] }
         let dividendValuation = item.dividendRequest().flatMap { store.snapshots[$0.id] }
+        let payments = item.dividendPaymentsRequest.flatMap { store.snapshots[$0.id] }
         let result = await Task.detached(priority: .userInitiated) {
-            ReferenceHistorySeries.prepare(item, snapshot: snapshot, valuation: valuation, percentileValuation: percentileValuation, dividendValuation: dividendValuation, range: range)
+            ReferenceHistorySeries.prepare(item, snapshot: snapshot, quote: quote, valuation: valuation, percentileValuation: percentileValuation, dividendValuation: dividendValuation, payments: payments, range: range)
         }.value
         guard !Task.isCancelled, key == preparationKey else { return }
         series = result; preparing = false
@@ -746,6 +781,10 @@ struct ReferenceHistoryContent: View {
                 Text(series.dividendPrices.isEmpty ? "股息率历史暂时无法获取" : "股息率更新失败，显示已缓存数据")
                     .font(.caption).foregroundStyle(.orange).hakoFormRow()
                 Button("重新获取股息率历史") { Task { await store.refresh([request], force: true) } }.hakoFormRow()
+            }
+            if let request = item.dividendPaymentsRequest, store.errors[request.id] != nil {
+                Text("派息记录暂时无法获取").font(.caption).foregroundStyle(.orange).hakoFormRow()
+                Button("重新获取派息记录") { Task { await store.refresh([request], force: true) } }.hakoFormRow()
             }
         } else if chartTab == .percentile {
             percentileStatus
@@ -783,6 +822,10 @@ struct ReferenceHistoryContent: View {
             LabeledContent("股息率 TTM · " + ReferenceFormatting.date(focus.id), value: ReferenceFormatting.number(focus.yield) + "%")
                 .font(.subheadline).monospacedDigit().hakoFormRow()
         }
+        if selectedDate != nil, let payment = series.dividendPayments.first(where: { $0.period == focused?.period }) {
+            LabeledContent("派息 · " + ReferenceFormatting.date(payment.period), value: "每股税前 " + ReferenceFormatting.number(payment.perShare, digits: 4) + " " + item.unit)
+                .font(.caption).monospacedDigit().hakoFormRow()
+        }
         if series.dividendPrices.isEmpty {
             if preparing || item.dividendRequest().map({ store.loading.contains($0.id) }) == true {
                 ProgressView("正在准备股息率历史").hakoFormRow()
@@ -814,11 +857,21 @@ struct ReferenceHistoryContent: View {
                         PointMark(x: .value("日期", value.point.date), y: .value("轴位置", value.yield / yieldUpper * 100)).foregroundStyle(.teal)
                     }
                 }
+                ForEach(series.dividendPayments) { payment in
+                    RuleMark(x: .value("派息日", payment.date))
+                        .foregroundStyle(.orange.opacity(0.55)).lineStyle(.init(lineWidth: 0.8, dash: [3, 3]))
+                        .annotation(position: .top) { Text("息").font(.caption2).foregroundStyle(.orange) }
+                        .accessibilityLabel(ReferenceFormatting.date(payment.period) + "派息，每股税前" + ReferenceFormatting.number(payment.perShare, digits: 4) + item.unit)
+                    if let point = payment.point {
+                        PointMark(x: .value("派息日", payment.date), y: .value("轴位置", (point.value - lower) / (upper - lower) * 100))
+                            .symbol(.diamond).symbolSize(48).foregroundStyle(by: .value("指标", "派息"))
+                    }
+                }
                 if selectedDate != nil, let point = focused {
                     RuleMark(x: .value("选中日期", point.date)).foregroundStyle(.secondary)
                 }
             }
-            .chartForegroundStyleScale(["价格": Color.blue, "股息率 TTM": Color.teal])
+            .chartForegroundStyleScale(["价格": Color.blue, "股息率 TTM": Color.teal, "派息": Color.orange])
             .chartYScale(domain: 0...100)
             .chartYAxis {
                 AxisMarks(position: .leading, values: [0.0, 25.0, 50.0, 75.0, 100.0]) { value in

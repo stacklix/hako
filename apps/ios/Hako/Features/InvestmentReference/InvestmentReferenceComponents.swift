@@ -4,7 +4,7 @@ struct ReferenceReturnPeriods: View {
     var values: [ReferenceIndexReturn]?
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(values ?? ReferenceIndexReturn.periods.map { .init(months: $0.0, label: $0.1, value: nil) }) { period in
+            ForEach(values ?? ReferenceIndexReturn.periods.map { .init(range: $0, value: nil) }) { period in
                 VStack(spacing: 4) {
                     Text(period.label).font(.caption2).foregroundStyle(.secondary)
                     Text(ReferenceFormatting.number(period.value, signed: true) + (period.value == nil ? "" : "%"))

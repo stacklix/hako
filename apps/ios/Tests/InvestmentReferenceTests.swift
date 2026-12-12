@@ -73,9 +73,9 @@ import FoundationNetworking
         let returnQuote = indexSnapshot([("20260331", 1200)])
         let returnHistory = indexSnapshot([("20210331", 400), ("20230331", 600), ("20260302", 50), ("20260228", 0), ("20240329", 600), ("20251231", 1500), ("20260227", 1000), ("20250930", 1200), ("20250331", 800)])
         let returns = ReferenceIndexReturn.calculate(index: returnIndex, quote: returnQuote, history: returnHistory, now: returnNow)
-        precondition(returns.map(\.months) == [1, 3, 6, 12, 36, 60])
-        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, 100, 200]) { precondition(abs(actual - expected) < 1e-8) }
-        precondition(returns.compactMap(\.value).count == 6, "Calendar month ends clamp correctly, weekends use prior closes, and future prices cannot become baselines")
+        precondition(returns.map(\.range) == [.month, .quarter, .halfYear, .year, .yearToDate])
+        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, -20]) { precondition(abs(actual - expected) < 1e-8) }
+        precondition(returns.compactMap(\.value).count == 5, "Calendar month ends clamp correctly, weekends use prior closes, and future prices cannot become baselines")
         let shortHistory = indexSnapshot([("20260227", 1000)])
         precondition(ReferenceIndexReturn.calculate(index: returnIndex, quote: returnQuote, history: shortHistory, now: returnNow).last?.value == nil)
         let gapHistory = indexSnapshot([("20260201", 1000)])
@@ -346,6 +346,7 @@ import FoundationNetworking
         precondition(abs(previewRise - 34.52) < 0.005 && abs(previewDecline + 14.32) < 0.005, "Compare latest against the selected point, matching the approved prototype")
         try stockTrends()
         pePercentiles()
+        yearToDateReturns()
         try dailyPublication()
         try await commodityPublication(config: config, origin: origin)
         try await macroDaily()
@@ -699,6 +700,39 @@ import FoundationNetworking
         print("PASS: exchange-calendar daily publication, weekend/holiday retention, delayed releases, fresh-boundary bypass, restart archive reuse, US DST and missing-calendar safety")
     }
 
+    private static func yearToDateReturns() {
+        let now = ISO8601DateFormatter().date(from: "2026-04-01T00:00:00Z")!
+        let stock = ReferenceWatch(id: UUID(), name: "测试", symbol: "600036.SH", market: "A", exchange: "SSE")
+        func snapshot(_ rows: [(String, Double)]) -> ReferenceSnapshot {
+            .init(rows: rows.map { ["ts_code": .text(stock.symbol), "trade_date": .text($0.0), "close": .number($0.1)] }, fetchedAt: now, source: "fixture", dateField: "trade_date")
+        }
+        let history = snapshot([("20251230", 95), ("20251231", 100), ("20260102", 110), ("20260331", 120)])
+        let descriptor = ReferenceHistory.stock(stock)
+        let prepared = ReferenceHistorySeries.prepare(descriptor, snapshot: history, range: .yearToDate, now: now)
+        precondition(prepared.returnBaseline?.period == "20251231" && prepared.rangeReturn == 20)
+        precondition(prepared.points.map(\.period) == ["20260102", "20260331"], "YTD chart excludes the previous-year baseline while retaining it for return calculation")
+        let summary = ReferenceIndexReturn.calculate(stock: stock, quote: snapshot([("20260331", 120)]), history: history, now: now)
+        precondition(summary.last?.range == .yearToDate && summary.last?.value == prepared.rangeReturn)
+        let freshQuote = ReferenceHistorySeries.prepare(descriptor, snapshot: history, quote: snapshot([("20260401", 130)]), range: .yearToDate, now: now)
+        precondition(freshQuote.latest?.period == "20260401" && freshQuote.rangeReturn == 30, "Readout uses the latest valid daily close even while the history update is pending")
+        let priorClose = snapshot([("20251231", 100)])
+        let yearClosed = ReferenceHistorySeries.prepare(descriptor, snapshot: priorClose, range: .yearToDate, now: ISO8601DateFormatter().date(from: "2026-01-01T00:00:00Z")!)
+        precondition(yearClosed.points.isEmpty && yearClosed.rangeReturn == 0, "No new-year trade yet retains the previous close with a zero YTD return")
+        let missing = ReferenceHistorySeries.prepare(descriptor, snapshot: snapshot([("20260102", 110), ("20260331", 120)]), range: .yearToDate, now: now)
+        precondition(missing.returnBaseline == nil && missing.rangeReturn == nil, "Missing previous-year close cannot become a fabricated first-January baseline")
+        let january = ISO8601DateFormatter().date(from: "2027-01-01T01:00:00Z")!
+        let shanghai = ReferenceTradingMarket.china.zone, newYork = ReferenceTradingMarket.usa.zone
+        let chinaStart = ReferenceHistoryRange.yearToDate.start(endingAt: january, now: january, marketTimeZone: shanghai)
+        let usStart = ReferenceHistoryRange.yearToDate.start(endingAt: january, now: january, marketTimeZone: newYork)
+        precondition(ReferenceFormatting.day(chinaStart) == "20270101" && ReferenceFormatting.day(usStart) == "20260101", "Current year follows each market's local clock")
+        let before = ISO8601DateFormatter().date(from: "2026-12-31T15:59:00Z")!
+        let after = ISO8601DateFormatter().date(from: "2026-12-31T16:01:00Z")!
+        precondition(ReferenceIndexReturn.cacheVersion(quote: nil, history: priorClose, marketTimeZone: shanghai, now: before) != ReferenceIndexReturn.cacheVersion(quote: nil, history: priorClose, marketTimeZone: shanghai, now: after))
+        precondition(ReferenceIndexReturn.cacheVersion(quote: nil, history: priorClose, marketTimeZone: newYork, now: before) == ReferenceIndexReturn.cacheVersion(quote: nil, history: priorClose, marketTimeZone: newYork, now: after))
+        precondition(!ReferenceHistory.gold.ranges.contains(.yearToDate) && !ReferenceHistory.domestic[0].ranges.contains(.yearToDate))
+        print("PASS: five summary periods, YTD previous-year close, chart/readout alignment, missing baselines, fresh quotes, market-local year rollover and cache invalidation")
+    }
+
     private static func pePercentiles() {
         let now = ISO8601DateFormatter().date(from: "2026-04-01T00:00:00Z")!
         let stock = ReferenceWatch(id: UUID(), name: "测试股票", symbol: "600036.SH", market: "A", exchange: "SSE")
@@ -790,11 +824,11 @@ import FoundationNetworking
         ])
         let live = quote("2026-03-31 09:31:00", 120)
         let returns = ReferenceIndexReturn.calculate(stock: stock, quote: live, history: prices, now: now)
-        precondition(returns.map(\.months) == [1, 3, 6, 12, 36, 60])
-        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, 100, 200]) {
+        precondition(returns.map(\.range) == [.month, .quarter, .halfYear, .year, .yearToDate])
+        for (actual, expected) in zip(returns.compactMap(\.value), [20.0, -20, 0, 50, -20]) {
             precondition(abs(actual - expected) < 1e-8)
         }
-        precondition(returns.compactMap(\.value).count == 6, "Stock periods use the latest daily close, calendar months and the preceding available trading day")
+        precondition(returns.compactMap(\.value).count == 5, "Stock periods use the latest daily close, calendar months and the preceding available trading day")
         let descriptor = ReferenceHistory.stock(stock)
         let points = descriptor.points(in: prices, now: now)
         precondition(points.last?.value == 110 && points.count == 8, "Other symbols must not enter a stock history")
@@ -817,7 +851,8 @@ import FoundationNetworking
         let usQuote = snapshot([["symbol": .text("NVDA"), "datetime": .text("2026-03-31"), "close": .number(120)]], dateField: "datetime")
         let usPoints = ReferenceHistory.stock(usStock).points(in: usRows, now: now)
         precondition(usStock.latestPoint(quote: usQuote, history: usPoints, now: now)?.value == 120)
-        precondition(descriptor.ranges.map(\.months) == ReferenceIndexReturn.periods.map { $0.0 })
+        precondition(descriptor.ranges == [.yearToDate, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears])
+        precondition(ReferenceIndexReturn.periods == [.month, .quarter, .halfYear, .year, .yearToDate])
         precondition(descriptor.ranges == ReferenceHistory.index(ReferenceIndex.china[0]).ranges)
         precondition(ReferenceHistoryRange.halfYear.months == 6 && ReferenceHistoryRange.fiveYears.months == 60)
         let cutoff = descriptor.points(in: prices, range: .halfYear, now: now)
@@ -870,6 +905,31 @@ import FoundationNetworking
         precondition(dividends.dividendPrices.last?.point.value == 110)
         let dividendHalfYear = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, dividendValuation: dividendHistory, range: .halfYear, now: now)
         precondition(dividendHalfYear.dividendPrices.map(\.id) == ["20250930", "20260330"], "Dividend and price overlays share the selected date interval")
+        let paymentsRequest = descriptor.dividendPaymentsRequest!
+        precondition(paymentsRequest.endpoint == "dividend" && paymentsRequest.params["div_proc"] == "实施" && paymentsRequest.params["limit"] == "2000")
+        precondition(paymentsRequest.statusPolicy == .collection && paymentsRequest.dateField == "end_date")
+        precondition(descriptor.detailRequests.contains { $0.id == paymentsRequest.id })
+        func payment(_ day: String, _ amount: Double, report: String = "20241231", announcement: String = "20250301", process: String = "实施", symbol: String? = nil) -> ReferenceRow {
+            ["ts_code": .text(symbol ?? stock.symbol), "end_date": .text(report), "ann_date": .text(announcement),
+             "pay_date": .text(day), "ex_date": .text("20250328"), "cash_div_tax": .number(amount), "div_proc": .text(process)]
+        }
+        let payments = snapshot([
+            payment("20250331", 1), payment("20250331", 1.5, announcement: "20250302"),
+            payment("20250331", 0.5, report: "20240630"),
+            payment("20250929", 0.8, report: "20250630"),
+            payment("20250930", 9, process: "预案"),
+            payment("20250930", 9, symbol: "000001.SZ"),
+            payment("20260330", 1, announcement: "20260402"),
+            payment("20260402", 1), payment("20250230", 1),
+            payment("20250930", 0), payment("20250930", -1), payment("20250930", .infinity)
+        ])
+        let paid = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, dividendValuation: dividendHistory, payments: payments, range: .fiveYears, now: now)
+        precondition(paid.dividendPayments.map(\.period) == ["20250331", "20250929"], "Use actual pay_date, not ex_date, and only implemented, already-paid, same-symbol cash distributions")
+        precondition(paid.dividendPayments.first?.perShare == 2 && paid.dividendPayments.first?.point?.period == "20250331", "Deduplicate revised reports and aggregate distinct distributions on the same date")
+        precondition(paid.dividendPayments.last?.point == nil, "Missing same-day quotes retain the payment date marker without inventing a price")
+        let paidHalfYear = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, dividendValuation: dividendHistory, payments: payments, range: .halfYear, now: now)
+        precondition(paidHalfYear.dividendPayments.isEmpty, "Payment annotations follow the active chart date interval")
+        print("PASS: actual dividend payment dates, completed cash distributions, revised-report deduplication, date-range alignment and missing-price markers")
         print("PASS: A-share TTM dividend yield and price overlay, zero/missing/invalid values, date/symbol alignment and independent incremental history cache")
         print("PASS: A/US stock periods, daily-close comparison, full-history cache identity, incremental updates, aligned half-year through five-year ranges and PE TTM comparison")
     }

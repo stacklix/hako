@@ -772,11 +772,14 @@ struct ReferenceIndex: Identifiable, Sendable {
 }
 
 struct ReferenceIndexReturn: Identifiable, Sendable {
-    let months: Int
-    let label: String
+    let range: ReferenceHistoryRange
     let value: Double?
-    var id: Int { months }
-    static var periods: [(Int, String)] { ReferenceHistoryRange.allCases.map { ($0.months, $0.rawValue) } }
+    var id: ReferenceHistoryRange { range }
+    var label: String { range.rawValue }
+    static let periods: [ReferenceHistoryRange] = [.month, .quarter, .halfYear, .year, .yearToDate]
+    static func cacheVersion(quote: ReferenceSnapshot?, history: ReferenceSnapshot?, marketTimeZone: TimeZone?, now: Date = .now) -> [Date?] {
+        [quote?.fetchedAt, history?.fetchedAt, ReferenceHistoryRange.yearToDate.start(endingAt: now, now: now, marketTimeZone: marketTimeZone)]
+    }
 
     static func calculate(index: ReferenceIndex, quote: ReferenceSnapshot?, history: ReferenceSnapshot?, now: Date = .now) -> [Self] {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
@@ -784,32 +787,25 @@ struct ReferenceIndexReturn: Identifiable, Sendable {
               let raw = row["trade_date"]?.text, raw.count == 8,
               let date = formatter.date(from: raw), formatter.string(from: date) == raw,
               raw <= ReferenceFormatting.day(now), let close = row["close"]?.number, close > 0 else {
-            return periods.map { Self(months: $0.0, label: $0.1, value: nil) }
+            return periods.map { Self(range: $0, value: nil) }
         }
         let rows = (history?.rows ?? []).filter {
             $0["ts_code"]?.text == index.id && $0["trade_date"]?.text != nil && ($0["close"]?.number ?? 0) > 0
         }
         let snapshot = ReferenceSnapshot(rows: rows, fetchedAt: history?.fetchedAt ?? now, source: "", dateField: "trade_date")
-        return calculate(latest: .init(period: raw, date: date, value: close), history: ReferenceHistory.index(index).points(in: snapshot, now: now, baselineBufferDays: 14))
+        return calculate(latest: .init(period: raw, date: date, value: close), history: ReferenceHistory.index(index).points(in: snapshot, now: now, baselineBufferDays: 14), now: now, marketTimeZone: index.request.dailyMarket?.zone)
     }
 
     static func calculate(stock: ReferenceWatch, quote: ReferenceSnapshot?, history: ReferenceSnapshot?, now: Date = .now) -> [Self] {
         let points = ReferenceHistory.stock(stock).points(in: history, now: now, baselineBufferDays: 14)
-        return calculate(latest: stock.latestPoint(quote: quote, history: points, now: now), history: points)
+        return calculate(latest: stock.latestPoint(quote: quote, history: points, now: now), history: points, now: now, marketTimeZone: stock.history.dailyMarket?.zone)
     }
 
-    private static func calculate(latest: ReferenceHistoryPoint?, history: [ReferenceHistoryPoint]) -> [Self] {
-        guard let latest else { return periods.map { .init(months: $0.0, label: $0.1, value: nil) } }
-        let rows = history.sorted { $0.date > $1.date }
-        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"
-        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
-        return periods.map { months, label in
-            let target = calendar.date(byAdding: .month, value: -months, to: latest.date)!
-            // Weekends and holidays use the prior close; a large history gap stays missing.
-            let oldest = calendar.date(byAdding: .day, value: -14, to: target)!
-            let baseline = rows.first { $0.date <= target && $0.date >= oldest }?.value
-            let value = baseline.flatMap { ReferenceHistoryComparison.percentage(latest: latest.value, selected: $0) }
-            return Self(months: months, label: label, value: value.flatMap { $0.isFinite ? $0 : nil })
+    private static func calculate(latest: ReferenceHistoryPoint?, history: [ReferenceHistoryPoint], now: Date, marketTimeZone: TimeZone?) -> [Self] {
+        return periods.map { range in
+            let baseline = latest.flatMap { ReferenceHistoryComparison.baseline(latest: $0, history: history, range: range, now: now, marketTimeZone: marketTimeZone) }
+            let value = baseline.flatMap { baseline in latest.flatMap { ReferenceHistoryComparison.percentage(latest: $0.value, selected: baseline.value) } }
+            return Self(range: range, value: value)
         }
     }
 }
@@ -1028,9 +1024,20 @@ struct ReferenceLoan {
 }
 
 enum ReferenceHistoryRange: String, CaseIterable, Identifiable, Sendable {
-    case month = "1月", quarter = "3月", halfYear = "半年", year = "1年", threeYears = "3年", fiveYears = "5年"
+    case month = "1月", quarter = "3月", halfYear = "半年", year = "1年", threeYears = "3年", fiveYears = "5年", yearToDate = "今年"
     var id: Self { self }
-    var months: Int { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60 } }
+    var months: Int? { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60; case .yearToDate: nil } }
+    func start(endingAt latest: Date, now: Date = .now, marketTimeZone: TimeZone? = nil, monthly: Bool = false) -> Date {
+        // Market date keys are represented at Beijing midnight throughout the
+        // archive. Only the current-year lookup uses the exchange's clock.
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        if self == .yearToDate {
+            var marketCalendar = calendar
+            if let marketTimeZone { marketCalendar.timeZone = marketTimeZone }
+            return calendar.date(from: DateComponents(year: marketCalendar.component(.year, from: now), month: 1, day: 1))!
+        }
+        return calendar.date(byAdding: .month, value: monthly ? 1 - months! : -months!, to: latest)!
+    }
 }
 
 struct ReferenceHistoryPoint: Identifiable, Equatable, Sendable {
@@ -1041,6 +1048,17 @@ struct ReferenceHistoryPoint: Identifiable, Equatable, Sendable {
 }
 
 enum ReferenceHistoryComparison {
+    static func baseline(latest: ReferenceHistoryPoint, history: [ReferenceHistoryPoint], range: ReferenceHistoryRange, now: Date = .now, marketTimeZone: TimeZone? = nil) -> ReferenceHistoryPoint? {
+        let target = range.start(endingAt: latest.date, now: now, marketTimeZone: marketTimeZone)
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let oldest = calendar.date(byAdding: .day, value: -14, to: target)!
+        // YTD starts at the previous year's final available close, not the
+        // first closing price in January. Large gaps stay missing.
+        return history.filter { point in
+            point.value.isFinite && point.value > 0 && point.date >= oldest && point.date <= latest.date &&
+                (range == .yearToDate ? point.date < target : point.date <= target)
+        }.max { $0.date < $1.date }
+    }
     static func percentage(latest: Double, selected: Double) -> Double? {
         guard latest.isFinite, selected.isFinite, selected != 0 else { return nil }
         let result = (latest - selected) / abs(selected) * 100
@@ -1049,15 +1067,23 @@ enum ReferenceHistoryComparison {
 }
 
 struct ReferenceHistorySeries: Sendable {
+    let latest: ReferenceHistoryPoint?
+    let returnBaseline: ReferenceHistoryPoint?
     let points: [ReferenceHistoryPoint]
     let recent: [ReferenceHistoryPoint]
     let comparison: [ReferencePEPoint]
     let percentiles: [ReferencePEPercentilePoint]
     let percentilePrices: [ReferencePEPercentilePricePoint]
     let dividendPrices: [ReferenceDividendPricePoint]
-    static let empty = Self(points: [], recent: [], comparison: [], percentiles: [], percentilePrices: [], dividendPrices: [])
-    static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, valuation: ReferenceSnapshot? = nil, percentileValuation: ReferenceSnapshot? = nil, dividendValuation: ReferenceSnapshot? = nil, range: ReferenceHistoryRange, now: Date = .now) -> Self {
+    let dividendPayments: [ReferenceDividendPayment]
+    var rangeReturn: Double? { latest.flatMap { latest in returnBaseline.flatMap { ReferenceHistoryComparison.percentage(latest: latest.value, selected: $0.value) } } }
+    static let empty = Self(latest: nil, returnBaseline: nil, points: [], recent: [], comparison: [], percentiles: [], percentilePrices: [], dividendPrices: [], dividendPayments: [])
+    static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, quote: ReferenceSnapshot? = nil, valuation: ReferenceSnapshot? = nil, percentileValuation: ReferenceSnapshot? = nil, dividendValuation: ReferenceSnapshot? = nil, payments: ReferenceSnapshot? = nil, range: ReferenceHistoryRange, now: Date = .now) -> Self {
         let points = item.points(in: snapshot, range: range, now: now)
+        let all = item.isPriceInstrument ? item.points(in: snapshot, now: now, baselineBufferDays: 14) : points
+        let quotePoint = item.isPriceInstrument ? item.points(in: quote, now: now).last : nil
+        let latest = item.watch?.latestPoint(quote: quote, history: all, now: now) ?? [all.last, quotePoint].compactMap { $0 }.max { $0.date < $1.date }
+        let baseline = item.isPriceInstrument ? latest.flatMap { ReferenceHistoryComparison.baseline(latest: $0, history: all, range: range, now: now, marketTimeZone: item.base.dailyMarket?.zone) } : nil
         let comparison = ReferencePEPoint.prepare(prices: points, valuation: valuation, symbol: item.watch?.symbol ?? item.base.params["ts_code"])
         let percentiles = item.watch.map { ReferencePEPercentilePoint.prepare(snapshot: percentileValuation, symbol: $0.symbol, range: range, now: now) } ?? []
         let samples = Dictionary(uniqueKeysWithValues: percentiles.map { ($0.period, $0) })
@@ -1066,7 +1092,39 @@ struct ReferenceHistorySeries: Sendable {
             return .init(point: point, sample: sample)
         }
         let dividends = ReferenceDividendPricePoint.prepare(prices: points, valuation: dividendValuation, symbol: item.watch?.symbol)
-        return .init(points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison, percentiles: percentiles, percentilePrices: paired, dividendPrices: dividends)
+        let paid = ReferenceDividendPayment.prepare(snapshot: payments, prices: dividends.map(\.point), symbol: item.watch?.symbol, now: now)
+        return .init(latest: latest, returnBaseline: baseline, points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison, percentiles: percentiles, percentilePrices: paired, dividendPrices: dividends, dividendPayments: paid)
+    }
+}
+
+struct ReferenceDividendPayment: Identifiable, Sendable {
+    let period: String
+    let date: Date
+    let perShare: Double
+    let point: ReferenceHistoryPoint?
+    var id: String { period }
+    static func prepare(snapshot: ReferenceSnapshot?, prices: [ReferenceHistoryPoint], symbol: String?, now: Date = .now) -> [Self] {
+        guard let symbol, let first = prices.first, let last = prices.last else { return [] }
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyyMMdd"; formatter.isLenient = false
+        let today = formatter.string(from: now)
+        var records: [String: ReferenceRow] = [:]
+        for row in snapshot?.rows ?? [] {
+            guard row["ts_code"]?.text == symbol, row["div_proc"]?.text == "实施",
+                  let period = row["pay_date"]?.text, let date = formatter.date(from: period), formatter.string(from: date) == period,
+                  period <= today, date >= first.date, date <= last.date,
+                  let amount = row["cash_div_tax"]?.number, amount.isFinite, amount > 0,
+                  let report = row["end_date"]?.text, (row["ann_date"]?.text ?? "") <= today else { continue }
+            let key = report + "|" + period
+            if let prior = records[key], (prior["ann_date"]?.text ?? "") > (row["ann_date"]?.text ?? "") { continue }
+            records[key] = row
+        }
+        var totals: [String: Double] = [:]
+        for row in records.values { totals[row["pay_date"]!.text!, default: 0] += row["cash_div_tax"]!.number! }
+        return totals.keys.sorted().compactMap { period in
+            guard let amount = totals[period], amount.isFinite else { return nil }
+            return .init(period: period, date: formatter.date(from: period)!, perShare: amount, point: prices.first { $0.period == period })
+        }
     }
 }
 
@@ -1119,7 +1177,7 @@ struct ReferencePEPercentilePoint: Identifiable, Sendable {
         let observations = values.keys.sorted().map { (period: $0, date: formatter.date(from: $0)!, pe: values[$0]!) }
         guard let latest = observations.last else { return [] }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
-        let displayStart = calendar.date(byAdding: .month, value: -range.months, to: latest.date)!
+        let displayStart = range.start(endingAt: latest.date, now: now)
         let levels = Array(Set(observations.map(\.pe))).sorted()
         let ranks = Dictionary(uniqueKeysWithValues: levels.enumerated().map { ($0.element, $0.offset + 1) })
         var counts = Array(repeating: 0, count: levels.count + 1)
@@ -1191,10 +1249,21 @@ struct ReferenceHistory: Identifiable, Sendable {
     var digits = 2
     var watch: ReferenceWatch?
     var id: String { base.id + "-" + field }
-    var ranges: [ReferenceHistoryRange] { monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases }
+    var ranges: [ReferenceHistoryRange] {
+        if isPriceInstrument { return [.yearToDate, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears] }
+        return monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases.filter { $0 != .yearToDate }
+    }
     var isPriceInstrument: Bool { watch != nil || base.endpoint == "index_daily" || base.endpoint == "index_global" }
     var detailRequests: [ReferenceRequest] {
-        (isPriceInstrument ? [watch?.quote ?? base] : []) + [request()] + [peRequest(), percentileRequest(), dividendRequest()].compactMap { $0 }
+        (isPriceInstrument ? [watch?.quote ?? base] : []) + [request()] + [peRequest(), percentileRequest(), dividendRequest(), dividendPaymentsRequest].compactMap { $0 }
+    }
+    var dividendPaymentsRequest: ReferenceRequest? {
+        guard let watch, watch.market == "A" else { return nil }
+        // Corporate-action records may be revised after announcement. Refresh
+        // this small collection daily; do not treat it as append-only candles.
+        return ReferenceCatalog.table("dividend-payments-" + watch.quoteID, title + "已实施派息记录", "dividend",
+            fields: "ts_code,end_date,ann_date,div_proc,pay_date,cash_div_tax",
+            params: ["ts_code": watch.symbol, "div_proc": "实施", "limit": "2000"], date: "end_date", lifetime: 86400, statusPolicy: .collection)
     }
     func dividendRequest(now: Date = .now) -> ReferenceRequest? {
         guard let watch, watch.market == "A" else { return nil }
@@ -1292,7 +1361,7 @@ struct ReferenceHistory: Identifiable, Sendable {
         }.sorted { $0.date < $1.date }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
         guard let latest = all.last else { return [] }
-        let rangeStart = calendar.date(byAdding: .month, value: monthly ? 1 - range.months : -range.months, to: latest.date)!
+        let rangeStart = range.start(endingAt: latest.date, now: now, marketTimeZone: base.dailyMarket?.zone, monthly: monthly)
         let start = calendar.date(byAdding: .day, value: -baselineBufferDays, to: rangeStart)!
         return all.filter { $0.date >= start }
     }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum InvestmentBalanceStyle {
-    static let accent = HakoStyle.adaptive(0x514298, 0xc5b7ff)
-    static let summary = HakoStyle.adaptive(0xf0eef8, 0x2b2936)
+    static let accent = HakoChartMenuStyle.tint
+    static let summary = HakoChartMenuStyle.selection
     static let asset = HakoStyle.adaptive(0x307c69, 0x82cbb8)
     static let debt = HakoStyle.adaptive(0x737689, 0xa5a8bb)
     static let equity = HakoStyle.adaptive(0x4765ae, 0x9eafff)

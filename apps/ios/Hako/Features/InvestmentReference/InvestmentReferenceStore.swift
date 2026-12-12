@@ -322,7 +322,7 @@ import Foundation
         let current = generation
         let inputs = entries.compactMap { index -> (ReferenceIndex, ReferenceSnapshot?, ReferenceSnapshot?, [Date?])? in
             let quote = snapshots[index.id], history = snapshots["history-" + index.id]
-            let version = [quote?.fetchedAt, history?.fetchedAt]
+            let version = ReferenceIndexReturn.cacheVersion(quote: quote, history: history, marketTimeZone: index.request.dailyMarket?.zone)
             guard indexReturnVersions[index.id] != version else { return nil }
             return (index, quote, history, version)
         }
@@ -335,7 +335,8 @@ import Foundation
         guard current == generation, scope == scopeKey, !Task.isCancelled else { return }
         var updated = indexReturns
         for (id, version, values) in calculated {
-            guard [snapshots[id]?.fetchedAt, snapshots["history-" + id]?.fetchedAt] == version else { continue }
+            let marketTimeZone = entries.first { $0.id == id }?.request.dailyMarket?.zone
+            guard ReferenceIndexReturn.cacheVersion(quote: snapshots[id], history: snapshots["history-" + id], marketTimeZone: marketTimeZone) == version else { continue }
             indexReturnVersions[id] = version; updated[id] = values
         }
         indexReturns = updated
@@ -345,7 +346,7 @@ import Foundation
         let current = generation
         let inputs = watch.compactMap { stock -> (ReferenceWatch, ReferenceSnapshot?, ReferenceSnapshot?, [Date?])? in
             let quote = snapshots[stock.quoteID], history = snapshots[stock.history.id]
-            let version = [quote?.fetchedAt, history?.fetchedAt]
+            let version = ReferenceIndexReturn.cacheVersion(quote: quote, history: history, marketTimeZone: stock.history.dailyMarket?.zone)
             guard stockReturnVersions[stock.quoteID] != version else { return nil }
             return (stock, quote, history, version)
         }
@@ -358,8 +359,8 @@ import Foundation
         guard current == generation, scope == scopeKey, !Task.isCancelled else { return }
         var updated = stockReturns
         for (id, historyID, version, values) in calculated {
-            guard watch.contains(where: { $0.quoteID == id }),
-                  [snapshots[id]?.fetchedAt, snapshots[historyID]?.fetchedAt] == version else { continue }
+            guard let stock = watch.first(where: { $0.quoteID == id }),
+                  ReferenceIndexReturn.cacheVersion(quote: snapshots[id], history: snapshots[historyID], marketTimeZone: stock.history.dailyMarket?.zone) == version else { continue }
             stockReturnVersions[id] = version; updated[id] = values
         }
         stockReturns = updated
@@ -511,6 +512,7 @@ import Foundation
         if let request = histories.compactMap({ $0.peRequest() }).first(where: { $0.id == id }) { return request.title }
         if let request = histories.compactMap({ $0.percentileRequest() }).first(where: { $0.id == id }) { return request.title }
         if let request = histories.compactMap({ $0.dividendRequest() }).first(where: { $0.id == id }) { return request.title }
+        if let request = histories.compactMap({ $0.dividendPaymentsRequest }).first(where: { $0.id == id }) { return request.title }
         if let item = histories.first(where: { $0.request().id == id }) {
             if item.base.id == "yields" { return "美国国债历史" }
             if item.base.id == "chinaYields" { return "中国国债历史" }
