@@ -15,7 +15,7 @@ import (
 )
 
 func TestInvestmentDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testing.T) {
-	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14} {
+	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14} {
 		t.Run(fmt.Sprintf("schema_%d", version), func(t *testing.T) {
 			testInvestmentDatabaseRejectsSchema(t, version)
 		})
@@ -75,8 +75,8 @@ func TestInvestmentCurrentSchemaReopensWithoutChangingLedger(t *testing.T) {
 			db.Close()
 		}
 	})
-	if _, err := db.Exec(`INSERT INTO investment_books(owner_id,id,generation,revision,snapshot_through)
-		VALUES('owner','book',7,3,'2026-11-15');
+	if _, err := db.Exec(`INSERT INTO investment_books(owner_id,id,generation,revision,snapshot_through,snapshot_account_dirty_from)
+		VALUES('owner','book',7,3,'2026-11-15','{"account":"2026-11-15"}');
 		INSERT INTO investment_accounts(book_id,id,name,account_type,currency,sort_order,archived_at)
 		VALUES('book','account','基金理财','fund_wealth','CNY',0,'2026-11-16T00:00:00Z');
 		INSERT INTO market_instruments(id,asset_type,symbol,exchange,name,quote_currency,price_type)
@@ -96,7 +96,9 @@ func TestInvestmentCurrentSchemaReopensWithoutChangingLedger(t *testing.T) {
 		INSERT INTO investment_plan_runs(book_id,plan_id,scheduled_date,status,event_id)
 		VALUES('book','plan','2026-11-01','executed','event');
 		INSERT INTO investment_daily_snapshots(book_id,snapshot_date,total_cny,status,computed_revision)
-		VALUES('book','2026-11-15','100.123456789012345678','complete',3);`); err != nil {
+		VALUES('book','2026-11-15','100.123456789012345678','complete',3);
+		INSERT INTO investment_account_daily_snapshots(book_id,account_id,snapshot_date,cash_native,holdings_native,gain_native,cash_native_raw,holdings_native_raw,gain_native_raw,status)
+		VALUES('book','account','2026-11-15','0','100.12','0.12','0','100.123456789012345678','0.123456789012345678','complete');`); err != nil {
 		t.Fatal(err)
 	}
 	schema, err := dbschema.Inspect(context.Background(), db)
@@ -137,9 +139,9 @@ func TestInvestmentCurrentSchemaReopensWithoutChangingLedger(t *testing.T) {
 		t.Fatalf("reopening changed the schema or ledger: %v", err)
 	}
 	var generation, revision int
-	var through string
-	if err := db.QueryRow("SELECT generation,revision,snapshot_through FROM investment_books WHERE id='book'").Scan(&generation, &revision, &through); err != nil || generation != 7 || revision != 3 || through != "2026-11-15" {
-		t.Fatalf("book metadata changed: %d/%d/%s (%v)", generation, revision, through, err)
+	var through, pending string
+	if err := db.QueryRow("SELECT generation,revision,snapshot_through,snapshot_account_dirty_from FROM investment_books WHERE id='book'").Scan(&generation, &revision, &through, &pending); err != nil || generation != 7 || revision != 3 || through != "2026-11-15" || pending != `{"account":"2026-11-15"}` {
+		t.Fatalf("book metadata changed: %d/%d/%s/%s (%v)", generation, revision, through, pending, err)
 	}
 	for _, retired := range []string{"fund", "wealth", "unknown"} {
 		if _, err := db.Exec("UPDATE investment_accounts SET account_type=? WHERE id='account'", retired); err == nil {

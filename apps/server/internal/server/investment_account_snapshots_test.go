@@ -2,11 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -65,104 +61,6 @@ func TestInvestmentAccountSnapshotScopeAndCheckpoints(t *testing.T) {
 	fx, err := f.s.persistInvestmentChanges(ctx, "owner", investmentChangeWrite{Generation: complete.Generation, Revision: complete.Revision, Through: &day, Changes: investmentChanges{"market_daily_fx": {Upserts: []investmentRow{{"rate_date": day, "base_currency": "USD", "quote_currency": "CNY", "rate": "7.1", "is_final": "1"}}}}})
 	if err != nil || fx.DirtyFrom == nil || len(fx.AccountDirtyFrom) != 0 {
 		t.Fatal("ordinary FX must not invalidate native accounts", fx, err)
-	}
-}
-
-func TestInvestmentAccountSnapshotMigrationPreservesExistingRows(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.sqlite")
-	db, err := openInvestmentDB(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if db != nil {
-			db.Close()
-		}
-	}()
-	if _, err = db.Exec(`INSERT INTO investment_books(owner_id,id,generation,revision,snapshot_dirty_from,snapshot_through) VALUES('owner','book',4,7,'2026-12-09','2026-12-11');
-        INSERT INTO investment_accounts(book_id,id,name,account_type,currency,sort_order) VALUES('book','account','Fund','fund_wealth','CNY',0);
-        INSERT INTO investment_account_daily_snapshots(book_id,account_id,snapshot_date,cash_native,holdings_native,gain_native,status)
-        VALUES('book','account','2026-12-09','0','123.45','23.45','complete');
-        DROP TRIGGER investment_books_audit_insert; DROP TRIGGER investment_books_audit_update;
-        DROP TRIGGER investment_account_daily_snapshots_audit_insert; DROP TRIGGER investment_account_daily_snapshots_audit_update;
-        ALTER TABLE investment_books DROP COLUMN snapshot_account_dirty_from;
-        ALTER TABLE investment_account_daily_snapshots DROP COLUMN cash_native_raw;
-        ALTER TABLE investment_account_daily_snapshots DROP COLUMN holdings_native_raw;
-        ALTER TABLE investment_account_daily_snapshots DROP COLUMN gain_native_raw;
-        PRAGMA user_version=12;`); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range investmentAuditTables() {
-		if table.name != "investment_books" && table.name != "investment_account_daily_snapshots" {
-			continue
-		}
-		for _, field := range []string{"snapshot_account_dirty_from", "cash_native_raw", "holdings_native_raw", "gain_native_raw"} {
-			table.fields = strings.ReplaceAll(table.fields, " "+field, "")
-		}
-		if _, err = db.Exec(investmentAuditTriggers(table)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var before string
-	if err = db.QueryRow("SELECT db_updated_at FROM investment_books").Scan(&before); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	db = nil
-	for i := 0; i < 2; i++ {
-		db, err = openInvestmentDB(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var version, generation, revision int
-		var encoded, updated, holdings string
-		var raw sql.NullString
-		if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 13 {
-			t.Fatal(version, err)
-		}
-		if err = db.QueryRow("SELECT generation,revision,snapshot_account_dirty_from,db_updated_at FROM investment_books").Scan(&generation, &revision, &encoded, &updated); err != nil {
-			t.Fatal(err)
-		}
-		pending := map[string]string{}
-		if json.Unmarshal([]byte(encoded), &pending) != nil || pending["account"] != "2026-12-09" || generation != 4 || revision != 7 || updated != before {
-			t.Fatal("migration changed source or audit metadata", encoded, generation, revision, updated)
-		}
-		if err = db.QueryRow("SELECT holdings_native,holdings_native_raw FROM investment_account_daily_snapshots").Scan(&holdings, &raw); err != nil || holdings != "123.45" || raw.Valid {
-			t.Fatal("migration invented precision or changed snapshot", holdings, raw, err)
-		}
-		db.Close()
-		db = nil
-	}
-}
-
-func TestInvestmentAccountSnapshotMigrationRollsBack(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.sqlite")
-	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(path), "investment.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err = db.Exec("CREATE TABLE investment_books(id TEXT); INSERT INTO investment_books VALUES('keep'); PRAGMA user_version=12"); err != nil {
-		t.Fatal(err)
-	}
-	opened, err := openInvestmentDB(path)
-	if opened != nil {
-		opened.Close()
-		t.Fatal("invalid schema 12 opened")
-	}
-	if err == nil {
-		t.Fatal("invalid migration succeeded")
-	}
-	var version, columns int
-	var value string
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
-		t.Fatal(version, err)
-	}
-	if err = db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('investment_books') WHERE name='snapshot_account_dirty_from'").Scan(&columns); err != nil || columns != 0 {
-		t.Fatal("partial migration was not rolled back", columns, err)
-	}
-	if err = db.QueryRow("SELECT id FROM investment_books").Scan(&value); err != nil || value != "keep" {
-		t.Fatal(value, err)
 	}
 }
 

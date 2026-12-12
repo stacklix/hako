@@ -7,25 +7,35 @@ final class InvestmentDataManagementModel: ObservableObject {
     @Published var state: InvestmentServerState? {
         didSet { inventory = Dictionary(uniqueKeysWithValues: InvestmentDataCategory.allCases.map { ($0, state.map($0.rows(in:)) ?? []) }) }
     }
-    @Published var diskBytes: Int64 = 0
+    @Published var diskBytes: Int64?
     private var inventory: [InvestmentDataCategory: [InvestmentCachedRow]] = [:]
     @Published var error: String?
     @Published var busy = false
     private var request = UUID()
     init(store: InvestmentStore) { self.store = store }
+    var dataUnavailable: Bool { !busy && state == nil && error != nil }
+    var canDeleteLocalData: Bool { !server && !busy && ((diskBytes ?? 0) > 0 || state != nil || error != nil) }
+    var diskSize: String { diskBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "暂不可用" }
     func read() async {
         let token = UUID(); request = token
         let scope = store.dataCacheScope, server = server
-        busy = true; error = nil; state = nil
+        busy = true; error = nil; state = nil; diskBytes = nil
         defer { if request == token { busy = false } }
         do {
+            if !server {
+                let bytes = try await store.localCacheBytes()
+                guard request == token, scope == store.dataCacheScope, !Task.isCancelled else { return }
+                diskBytes = bytes
+            }
             let value = try await store.managedData(fromServer: server)
-            let bytes = server ? 0 : (try await store.localCacheBytes())
             guard request == token, scope == store.dataCacheScope, !Task.isCancelled else { return }
             state = value
-            diskBytes = bytes
         } catch is CancellationError {} catch {
-            if request == token { self.error = error.localizedDescription }
+            if request == token, scope == store.dataCacheScope, server == self.server {
+                self.error = !server && error is DecodingError
+                    ? "本机缓存格式不兼容或内容损坏，无法读取。可删除全部本机缓存后重试，服务端数据和交易记录会保留。"
+                    : error.localizedDescription
+            }
         }
     }
     func rows(_ category: InvestmentDataCategory) -> [InvestmentCachedRow] { inventory[category] ?? [] }
@@ -37,8 +47,8 @@ final class InvestmentDataManagementModel: ObservableObject {
         defer { if request == token { busy = false } }
         do {
             try await store.deleteLocalData(category: category, rows: rows)
-            let value = try await store.managedData(fromServer: false)
             let bytes = try await store.localCacheBytes()
+            let value = category == nil ? nil : try await store.managedData(fromServer: false)
             guard request == token, !server, scope == store.dataCacheScope else { return }
             state = value
             diskBytes = bytes
@@ -70,9 +80,9 @@ struct InvestmentDataManagement: View {
                 let rows = categories.flatMap(model.rows)
                 VStack(alignment: .leading, spacing: 7) {
                     Text(model.server ? "服务端已保存" : "本机磁盘缓存").font(.subheadline).foregroundStyle(.secondary)
-                    Text(model.server ? InvestmentDataManagementModel.size(rows) : ByteCountFormatter.string(fromByteCount: model.diskBytes, countStyle: .file))
+                    Text(model.server ? InvestmentDataManagementModel.size(rows) : model.diskSize)
                         .font(.largeTitle.weight(.semibold))
-                    Text("\(rows.count) 条记录").font(.caption).foregroundStyle(.secondary)
+                    Text(model.dataUnavailable ? "记录数暂不可用" : "\(rows.count) 条记录").font(.caption).foregroundStyle(.secondary)
                     if !model.server {
                         Divider()
                         Text("本机磁盘 → 服务端 → 行情 API").font(.caption)
@@ -95,13 +105,13 @@ struct InvestmentDataManagement: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(category.title)
-                                        Text("\(model.rows(category).count) 条记录").font(.caption).foregroundStyle(.secondary)
+                                        Text(model.dataUnavailable ? "无法读取" : "\(model.rows(category).count) 条记录").font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Text(InvestmentDataManagementModel.size(model.rows(category)))
+                                    Text(model.dataUnavailable ? "—" : InvestmentDataManagementModel.size(model.rows(category)))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                            }.investmentListRow()
+                            }.disabled(model.dataUnavailable).investmentListRow()
                         }
                     }
                 }
@@ -109,7 +119,7 @@ struct InvestmentDataManagement: View {
             if !model.server {
                 Section {
                     HakoDeleteButton(title: "删除全部本机缓存") { deleting = true }
-                        .disabled(model.busy || model.state == nil)
+                        .disabled(!model.canDeleteLocalData)
                         .listRowBackground(Color.clear)
                 } footer: { Text("服务端数据及交易记录保留。后续读取时自动补取本机缺失的数据。") }
             }

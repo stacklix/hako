@@ -10,45 +10,6 @@ import (
 )
 
 // Account invalidations survive process restarts and partial monthly commits.
-// Native account values retain full precision so reused rows aggregate exactly.
-func migrateInvestmentAccountSnapshots(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version int
-	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version != 12 {
-		return nil
-	}
-	if _, err = tx.Exec(`ALTER TABLE investment_books ADD COLUMN snapshot_account_dirty_from TEXT NOT NULL DEFAULT '{}';
-        ALTER TABLE investment_account_daily_snapshots ADD COLUMN cash_native_raw TEXT;
-        ALTER TABLE investment_account_daily_snapshots ADD COLUMN holdings_native_raw TEXT;
-        ALTER TABLE investment_account_daily_snapshots ADD COLUMN gain_native_raw TEXT;
-        UPDATE investment_books SET snapshot_account_dirty_from=COALESCE((SELECT json_group_object(id,investment_books.snapshot_dirty_from)
-            FROM investment_accounts WHERE book_id=investment_books.id),'{}') WHERE snapshot_dirty_from IS NOT NULL;`); err != nil {
-		return err
-	}
-	for _, table := range investmentAuditTables() {
-		if table.name != "investment_books" && table.name != "investment_account_daily_snapshots" {
-			continue
-		}
-		if _, err = tx.Exec("DROP TRIGGER " + table.name + "_audit_insert; DROP TRIGGER " + table.name + "_audit_update"); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(investmentAuditTriggers(table)); err != nil {
-			return err
-		}
-	}
-	if _, err = tx.Exec("PRAGMA user_version=13"); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func readInvestmentAccountDirty(ctx context.Context, tx *sql.Tx, book string) (map[string]string, error) {
 	result := map[string]string{}
 	var encoded string

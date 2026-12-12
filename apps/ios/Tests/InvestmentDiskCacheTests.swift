@@ -13,6 +13,7 @@ private final class MarketReadCounter: @unchecked Sendable {
 
 @main struct InvestmentDiskCacheTests {
     static func main() async throws {
+        try await unreadableCachesCanBeMeasuredAndDeleted()
         try await recentMarketQuotesExpireAfterFiveMinutes()
         try await publishedFundNAVRetriesAfterDelay()
         try await provisionalFXRefreshesDespiteCoverage()
@@ -100,6 +101,38 @@ private final class MarketReadCounter: @unchecked Sendable {
         do { _ = try await cache.load(scope: "../outside"); preconditionFailure("Unsafe scope accepted") }
         catch is CocoaError {}
         print("Investment disk cache: persistence, precision, scope isolation, range coverage, eviction and server fallback passed")
+    }
+
+    static func unreadableCachesCanBeMeasuredAndDeleted() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let cache = InvestmentDiskCache(directory: directory)
+        let serverState = InvestmentServerState(generation: 12, revision: 8, tables: [:])
+        try await cache.save(serverState, scope: "other-account")
+        let unreadable = [
+            Data(#"{"state":{"generation":1,"revision":1,"tables":{}},"incomplete":false,"histories":[]}"#.utf8),
+            Data("not JSON".utf8), Data()
+        ]
+        for data in unreadable {
+            let file = directory.appendingPathComponent("unreadable.json")
+            try data.write(to: file)
+            let bytes = try await cache.byteCount(scope: "unreadable")
+            precondition(bytes == Int64(data.count), "Disk size must remain readable when cache contents cannot decode")
+            do {
+                _ = try await cache.snapshot(scope: "unreadable")
+                preconditionFailure("Unreadable cache unexpectedly decoded")
+            } catch is DecodingError {}
+            try await cache.remove(scope: "unreadable")
+            precondition(!FileManager.default.fileExists(atPath: file.path), "Deleting all cache must not require decoding its contents")
+            let remaining = try await cache.byteCount(scope: "unreadable")
+            let state = try await cache.load(scope: "other-account")
+            precondition(remaining == 0 && state?.generation == serverState.generation,
+                         "Cache recovery must remain isolated to the selected account")
+            try await cache.save(serverState, scope: "unreadable")
+            let refreshed = try await cache.load(scope: "unreadable")
+            precondition(refreshed?.revision == serverState.revision, "Current server data must be readable after clearing the old cache")
+        }
     }
 
 
