@@ -49,9 +49,9 @@ public sealed class AgentDispatcher : IAgentDispatcher
         .. AndroidManager.ActionCommands.Select(name => new AgentCapability(name, 1)),
         .. UserFiles.ActionCommands.Select(name => new AgentCapability(name, 1)),
         new("query.git.repositories", 1), new("query.git.repository", 1), new("query.git.operation", 1), new("query.git.remote", 1),
+        new(SecretCommands.Connection, 1),
         .. AndroidManager.QueryCommands.Where(name => name != AndroidManager.ListCommand).Select(name => new AgentCapability(name, 1)),
         .. UserFiles.QueryCommands.Select(name => new AgentCapability(name, 1)),
-        .. SecretCommands.Capabilities
     ];
     public IReadOnlyList<AgentCapability> Capabilities => queries.Concat(actions).Concat(onDemandQueries)
         .Select(entry => new AgentCapability(entry.Key, entry.Value.Version)).ToArray();

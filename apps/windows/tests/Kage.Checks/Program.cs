@@ -289,6 +289,7 @@ internal static class Program
                 new AgentCapability("action.files.write.chunk", 1), new AgentCapability("action.files.write.commit", 1),
                 new AgentCapability("query.git.repositories", 1), new AgentCapability("query.git.repository", 1),
                 new AgentCapability("query.git.operation", 1), new AgentCapability("query.git.remote", 1),
+                new AgentCapability("query.secrets.connection", 1),
                 new AgentCapability("query.android.device", 1), new AgentCapability("query.android.operations", 1),
                 new AgentCapability("query.android.operation", 1), new AgentCapability("query.android.logs", 1),
                 new AgentCapability("query.android.artifact", 1),

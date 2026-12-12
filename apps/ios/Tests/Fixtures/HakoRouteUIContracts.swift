@@ -30,10 +30,6 @@ struct SettingsSheet<Content: View>: View {
          @ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View { content }
 }
-struct HakoActionButtonStyle: ButtonStyle {
-    var primary = true; var destructive = false; var outlined = false
-    func makeBody(configuration: Configuration) -> some View { configuration.label }
-}
 extension View {
     func arcaneRowSeparators() -> some View { self }
     func hakoReorderRow(showsSeparator: Bool) -> some View { self }
