@@ -864,6 +864,8 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
     var note = ""
     var target = ""
     var marketGroup: String { market == "A-ETF" ? "A" : market == "US-ETF" ? "US" : market }
+    var displayName: String { marketGroup == "US" ? symbol : name }
+    var displaySubtitle: String { marketGroup == "US" ? "" : symbol }
     var isETF: Bool { market == "A-ETF" || market == "US-ETF" }
     var usesTushare: Bool { marketGroup != "US" }
     var currency: String { marketGroup == "A" ? "CNY" : marketGroup == "HK" ? "HKD" : "USD" }
@@ -1370,7 +1372,7 @@ struct ReferenceHistory: Identifiable, Sendable {
         .init(title: index.name, unit: "点", base: index.request, field: "close", positiveOnly: true, zone: index.market == "A" ? "北京交易日" : "美东交易日")
     }
     static func stock(_ stock: ReferenceWatch) -> Self {
-        .init(title: stock.name, unit: stock.currency, base: stock.history, field: "close", positiveOnly: true,
+        .init(title: stock.displayName, unit: stock.currency, base: stock.history, field: "close", positiveOnly: true,
               zone: stock.marketGroup == "A" ? "北京交易日" : stock.marketGroup == "HK" ? "香港交易日" : "美东交易日", watch: stock)
     }
     static let domestic: [Self] = [

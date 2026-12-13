@@ -329,7 +329,7 @@ struct InvestmentReferenceView: View {
                 Button { selected = item } label: {
                     ReferenceCard {
                         HStack {
-                            ReferenceTitle(item.name, subtitle: item.symbol + " · " + item.currency)
+                            ReferenceTitle(item.displayName, subtitle: item.displaySubtitle)
                             Spacer()
                             VStack(alignment: .trailing, spacing: 4) {
                                 Text(ReferenceFormatting.number(store.value(item.quoteID, "close"))).font(.title3.weight(.semibold)).monospacedDigit()
@@ -1045,16 +1045,16 @@ struct ReferenceStockDetail: View {
     @State private var removing = false
     @State private var monitorSheet: FinanceMonitorStockSheet?
     var body: some View {
-        SettingsSheet(title: item.name, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
+        SettingsSheet(title: item.displayName, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
             Form {
-                Section(item.symbol + " · " + item.currency) {
+                Section {
                     Text(ReferenceFormatting.number(store.value(item.quoteID, "close"))).font(.largeTitle.weight(.semibold)).monospacedDigit().hakoFormRow()
                     ReferenceReturnPeriods(values: store.stockReturns[item.quoteID]).hakoFormRow()
                     Text(store.status(item.quoteID, timeZone: item.quoteZone)).font(.caption).foregroundStyle(.secondary).hakoFormRow()
                     if let percent = store.value(item.quoteID, item.usesTushare ? "pct_chg" : "percent_change") {
                         LabeledContent("涨跌幅", value: ReferenceFormatting.number(percent, signed: true) + "%").hakoFormRow()
                     }
-                }
+                } header: { if !item.displaySubtitle.isEmpty { Text(item.displaySubtitle) } }
                 ReferenceHistoryContent(store: store, item: .stock(item))
                 if item.market == "A" {
                     Section("估值与业绩") {
@@ -1086,7 +1086,7 @@ struct ReferenceStockDetail: View {
             case .event(let event): FinanceMonitorEventView(monitor: monitor, event: event)
             }
         }
-        .confirmationDialog("将\(item.name)移出自选？", isPresented: $removing, titleVisibility: .visible) {
+        .confirmationDialog("将\(item.displayName)移出自选？", isPresented: $removing, titleVisibility: .visible) {
             Button("移出自选", role: .destructive) { do { try store.remove(item.id); dismiss() } catch { self.error = error.localizedDescription } }
         } message: {
             if !monitor.rules(for: item).isEmpty { Text("已设置的价格监控仍会继续，可在金融数据设置的监控管理中管理。") }
