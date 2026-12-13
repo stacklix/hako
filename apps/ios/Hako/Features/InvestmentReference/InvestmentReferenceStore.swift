@@ -508,7 +508,7 @@ import Foundation
         if id.hasPrefix(checkPrefix) { return cacheTitle(String(id.dropFirst(checkPrefix.count))) + " · 每日获取记录" }
         if let market = ReferenceTradingMarket.allCases.first(where: { $0.calendarID == id }) { return market.title }
         let histories = (ReferenceIndex.china + ReferenceIndex.usa).map(ReferenceHistory.index) + watch.map(ReferenceHistory.stock) + ReferenceHistory.domestic
-            + [.gold, .domesticGold, .exchangeRate, .vix, .turnover("marketSH"), .turnover("marketSZ"), .treasury(10), .chinaTreasury(10)]
+            + [.gold, .domesticGold, .exchangeRate, .vix, .marginBalance, .turnover("marketSH"), .turnover("marketSZ"), .treasury(10), .chinaTreasury(10)]
         if let request = histories.compactMap({ $0.peRequest() }).first(where: { $0.id == id }) { return request.title }
         if let request = histories.compactMap({ $0.percentileRequest() }).first(where: { $0.id == id }) { return request.title }
         if let request = histories.compactMap({ $0.dividendRequest() }).first(where: { $0.id == id }) { return request.title }
@@ -527,8 +527,6 @@ import Foundation
     func status(_ id: String, timeZone: String? = nil, showsSource: Bool = false) -> String {
         guard let data = snapshots[id] else { return errors[id] ?? (loading.contains(id) ? "正在获取…" : "暂无数据") }
         let raw = ReferenceFormatting.date(data.dataDate) + (timeZone.map { " · " + $0 } ?? "")
-        let age = Date.now.timeIntervalSince(data.fetchedAt)
-        let isHistory = ReferenceCacheIdentity.isHistory(id)
-        return (showsSource ? data.source + " · " : "") + raw + (errors[id] != nil ? " · 更新失败，显示缓存" : !isHistory && age > 86400 ? " · 缓存超过1天" : "")
+        return (showsSource ? data.source + " · " : "") + raw + (errors[id] != nil ? " · 更新失败，显示缓存" : "")
     }
 }

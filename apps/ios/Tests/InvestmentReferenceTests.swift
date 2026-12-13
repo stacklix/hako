@@ -349,6 +349,7 @@ import FoundationNetworking
         yearToDateReturns()
         try dailyPublication()
         try await commodityPublication(config: config, origin: origin)
+        try await marginHistory(config: config, origin: origin)
         try await macroDaily()
         try await assetSupport(config: config, origin: origin)
         print("PASS: reference API auth, schema, M2/social financing units, published monthly loans, LPR/CPI dates, FX, cache and calendar events")
@@ -356,6 +357,95 @@ import FoundationNetworking
         print("PASS: VIX bounded history pagination and turnover chart units")
         print("PASS: latest-only status, latest-day industry batch, collection retention, status expiry/pruning and permanent-history isolation")
         print("PASS: history comparison direction, rise/fall/flat, negative baseline, zero and non-finite guards, approved prototype values")
+    }
+
+    private static func marginHistory(config: ReferenceConfiguration, origin: URL) async throws {
+        func instant(_ value: String) -> Date { ISO8601DateFormatter().date(from: value)! }
+        let now = instant("2026-12-15T02:00:00Z"), item = ReferenceHistory.marginBalance
+        let query = item.request(now: now), market = ReferenceTradingMarket.china
+        precondition(query.id == "history-margin" && query.id != item.base.id && query.incremental != nil)
+        precondition(query.endpoint == "margin" && query.params["exchange_id"] == "SSE" && query.params["start_date"] == "20100101")
+        precondition(query.params["limit"] == "4000" && item.defaultRange == .all && item.ranges.first == .all)
+        precondition(!ReferenceHistory.gold.ranges.contains(.all) && !ReferenceHistory.index(ReferenceIndex.china[0]).ranges.contains(.all))
+        let calendar = ReferenceSnapshot(rows: (10...17).map { day in
+            ["cal_date": .text("202612\(day)"), "is_open": .number(day == 12 || day == 13 ? 0 : 1)]
+        }, fetchedAt: now, source: market.calendarRequest(now: now).source, dateField: "cal_date")
+        let full = try market.request(query, cached: nil, calendar: calendar, now: now)!
+        precondition(full.params["start_date"] == "20100101" && full.params["end_date"] == "20261214")
+        let provider = ReferenceProvider(configuration: config) { request, key in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let params = body["params"] as! [String: String]
+            precondition(key == "fixture" && body["api_name"] as? String == "margin")
+            precondition(params["exchange_id"] == "SSE" && params["limit"] == "4000")
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0); f.dateFormat = "yyyyMMdd"
+            let start = f.date(from: params["start_date"]!)!, end = f.date(from: params["end_date"]!)!
+            precondition(start <= end && end.timeIntervalSince(start) <= 3999 * 86400, "Bound each page below the endpoint's cap")
+            var day = max(start, f.date(from: "20100331")!), rows: [[Any]] = []
+            var utc = Calendar(identifier: .gregorian); utc.timeZone = f.timeZone
+            while day <= end {
+                let weekday = utc.component(.weekday, from: day)
+                if weekday != 1 && weekday != 7 { rows.append([f.string(from: day), "SSE", 100000000, 0, 100000000]) }
+                day = day.addingTimeInterval(86400)
+            }
+            let data = try JSONSerialization.data(withJSONObject: ["code": 0, "data": ["fields": ["trade_date", "exchange_id", "rzye", "rqye", "rzrqye"], "items": rows]])
+            return (data, HTTPURLResponse(url: origin, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let downloaded = try await provider.fetch(full, key: "fixture", now: now)
+        let archive = try query.incremental!.merge(downloaded, cached: nil, query: full, now: now)
+        precondition(archive.rows.count > 4000 && archive.rows.first?["trade_date"]?.text == "20100331" && archive.dataDate == "20261214", "All pages survive beyond one response's row cap")
+        let points = item.points(in: archive, range: .all, now: now)
+        precondition(points.count == archive.rows.count && points.first?.period == "20100331" && points.allSatisfy { $0.value == 1 }, "Preserve the source's actual start; convert 元 to 亿元 without filling missing dates")
+        precondition(item.points(in: archive, range: .fiveYears, now: now).count < points.count)
+        let before = instant("2026-12-16T01:04:59Z"), after = instant("2026-12-16T01:05:00Z")
+        let beforeRequest = try market.request(query, cached: archive, calendar: calendar, force: true, now: before)
+        precondition(beforeRequest == nil, "Retain published margin data until the following morning, including forced refresh")
+        let delta = try market.request(query, cached: archive, calendar: calendar, now: after)!
+        precondition(delta.params["start_date"] == "20261215" && delta.params["end_date"] == "20261215")
+        let incoming = try await provider.fetch(delta, key: "fixture", now: after)
+        let updated = try query.incremental!.merge(incoming, cached: archive, query: delta, now: after)
+        precondition(updated.rows.count == archive.rows.count + 1 && updated.rows.first == archive.rows.first && updated.dataDate == "20261215")
+        let sameDay = try market.request(query, cached: updated, calendar: calendar, now: after.addingTimeInterval(3600))
+        precondition(sameDay == nil, "One completed publication does not repeatedly download years of data")
+        let fridayBefore = try market.publishedDay(in: calendar, now: instant("2026-12-12T01:04:59Z"), publication: query.publicationTime)
+        let fridayAfter = try market.publishedDay(in: calendar, now: instant("2026-12-12T01:05:00Z"), publication: query.publicationTime)
+        precondition(fridayBefore.period == "20261210" && fridayAfter.period == "20261211", "Shanghai Friday margin data publishes Saturday morning")
+        let empty = ReferenceSnapshot(rows: [], fetchedAt: after, source: query.source, dateField: query.dateField)
+        let unchanged = try query.incremental!.merge(empty, cached: archive, query: delta, now: after)
+        precondition(unchanged.rows == archive.rows, "An empty response must preserve the complete archive")
+        let mixed = ReferenceSnapshot(rows: [
+            ["trade_date": .text("20261214"), "exchange_id": .text("SSE"), "rzrqye": .number(0)],
+            ["trade_date": .text("20261211"), "exchange_id": .text("SSE"), "rzrqye": .null],
+            ["trade_date": .text("20261210"), "exchange_id": .text("SZSE"), "rzrqye": .number(1e8)]
+        ], fetchedAt: now, source: query.source, dateField: query.dateField)
+        precondition(item.points(in: mixed, range: .all, now: now).map(\.value) == [0], "Keep valid zero balances, exclude missing values and other exchanges")
+        for invalid: [Any] in [["20261215", "SZSE", 1, 0, 1], ["20261215", "SSE", 1, 0, -1], ["20261215", "SSE", 1, 0, NSNull()], ["20261216", "SSE", 1, 0, 1]] {
+            let data = try JSONSerialization.data(withJSONObject: ["code": 0, "data": ["fields": ["trade_date", "exchange_id", "rzye", "rqye", "rzrqye"], "items": [invalid]]])
+            let invalidProvider = ReferenceProvider(configuration: config) { _, _ in
+                return (data, HTTPURLResponse(url: origin, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            do {
+                _ = try await invalidProvider.fetch(delta, key: "fixture", now: after)
+                preconditionFailure("Wrong exchange, negative balance and out-of-range dates cannot enter the archive")
+            } catch ReferenceFailure.malformed { }
+        }
+        let failedLaterPage = ReferenceProvider(configuration: config) { request, _ in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let params = body["params"] as! [String: String]
+            if params["start_date"]! > "20200101" { throw ReferenceFailure.http(503) }
+            let data = Data(#"{"code":0,"data":{"fields":["trade_date","exchange_id","rzye","rqye","rzrqye"],"items":[["20100331","SSE",null,null,100000000]]}}"#.utf8)
+            return (data, HTTPURLResponse(url: origin, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        do {
+            _ = try await failedLaterPage.fetch(full, key: "fixture", now: now)
+            preconditionFailure("A later-page failure must not return a partial archive as complete")
+        } catch ReferenceFailure.http(503) { }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("reference-margin-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let disk = ReferenceDiskCache(), file = temp.appendingPathComponent("history.json")
+        try await disk.save([query.id: updated], to: file)
+        let restored = try await disk.load(file)
+        precondition(restored[query.id]?.rows == updated.rows, "Complete margin history survives disk reload independently of disposable status")
+        print("PASS: margin full-history pagination, units, permanent archive, incremental updates and next-morning publication")
     }
 
     private static func macroDaily() async throws {

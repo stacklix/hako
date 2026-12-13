@@ -71,6 +71,9 @@ struct ReferenceRequest: Sendable {
     // Keep one disposable macro status across the daily refresh boundary;
     // historical observations remain in the separate permanent archive.
     var statusRetention: TimeInterval { macroIndicator == nil ? lifetime : 2 * 86400 }
+    var publicationTime: (dayOffset: Int, hour: Int, minute: Int)? {
+        vendor == .tushare && endpoint == "margin" ? (1, 9, 5) : nil
+    }
     var source: String { switch vendor { case .tushare: "Tushare Pro"; case .twelve: "Twelve Data"; case .chinaBond: "财政部中国国债收益率曲线"; case .usBondCalendar: "SIFMA 美国债市日历"; case .continuousCalendar: "Twelve Data 连续日线日历" } }
     var dailyMarket: ReferenceTradingMarket? {
         if vendor == .tushare {
@@ -158,7 +161,7 @@ enum ReferenceTradingMarket: String, CaseIterable, Sendable {
             fields: "cal_date,is_open", params: params, date: "cal_date", lifetime: 86400, statusPolicy: .collection)
     }
 
-    func publishedDay(in snapshot: ReferenceSnapshot?, now: Date = .now) throws -> (period: String, release: Date) {
+    func publishedDay(in snapshot: ReferenceSnapshot?, now: Date = .now, publication: (dayOffset: Int, hour: Int, minute: Int)? = nil) throws -> (period: String, release: Date) {
         guard let snapshot, snapshot.isUsable(for: calendarRequest(now: now)) else {
             throw ReferenceFailure.invalid(title + "暂不可用，继续显示已有数据。")
         }
@@ -169,13 +172,15 @@ enum ReferenceTradingMarket: String, CaseIterable, Sendable {
                   days.updateValue(open == 1, forKey: day) == nil else { throw ReferenceFailure.malformed(title) }
         }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
+        let offset = publication?.dayOffset ?? publicationDayOffset
+        let hour = publication?.hour ?? publicationHour, minute = publication?.minute ?? publicationMinute
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = zone; formatter.dateFormat = "yyyyMMdd"
         func release(_ date: Date) -> Date {
-            let day = calendar.date(byAdding: .day, value: publicationDayOffset, to: date)!
-            return calendar.date(bySettingHour: publicationHour, minute: publicationMinute, second: 0, of: day)!
+            let day = calendar.date(byAdding: .day, value: offset, to: date)!
+            return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
         }
-        var date = calendar.date(byAdding: .day, value: -publicationDayOffset, to: calendar.startOfDay(for: now))!
+        var date = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: now))!
         if now < release(date) { date = calendar.date(byAdding: .day, value: -1, to: date)! }
         for _ in 0..<370 {
             let period = formatter.string(from: date)
@@ -189,7 +194,7 @@ enum ReferenceTradingMarket: String, CaseIterable, Sendable {
     }
 
     func request(_ query: ReferenceRequest, cached: ReferenceSnapshot?, calendar: ReferenceSnapshot?, force: Bool = false, now: Date = .now) throws -> ReferenceRequest? {
-        let target = try publishedDay(in: calendar, now: now)
+        let target = try publishedDay(in: calendar, now: now, publication: query.publicationTime)
         if let cached, cached.isUsable(for: query) {
             let latest = cached.dataDate?.replacingOccurrences(of: "-", with: "") ?? ""
             if latest > target.period || (latest == target.period && cached.fetchedAt >= target.release) { return nil }
@@ -604,8 +609,8 @@ struct ReferenceProvider: Sendable {
             return try ReferencePublicationCalendar.usTreasury(html, query: query, now: now)
         }
         if query.vendor == .chinaBond { return try await fetchChinaYields(query, now: now) }
-        if query.vendor == .tushare, query.endpoint == "vix_index", query.incremental != nil {
-            return try await fetchVIXHistory(query, key: key, now: now)
+        if query.vendor == .tushare, ["vix_index", "margin"].contains(query.endpoint), query.incremental != nil {
+            return try await fetchBoundedHistory(query, key: key, now: now)
         }
         guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ReferenceFailure.missingKey(query.source) }
         var request: URLRequest
@@ -696,21 +701,29 @@ struct ReferenceProvider: Sendable {
         }
     }
 
-    private func fetchVIXHistory(_ query: ReferenceRequest, key: String, now: Date) async throws -> ReferenceSnapshot {
+    private func fetchBoundedHistory(_ query: ReferenceRequest, key: String, now: Date) async throws -> ReferenceSnapshot {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0); f.dateFormat = "yyyyMMdd"; f.isLenient = false
         guard let firstRaw = query.params["start_date"], let lastRaw = query.params["end_date"],
               let first = f.date(from: firstRaw), let last = f.date(from: lastRaw), first <= last,
               f.string(from: first) == firstRaw, f.string(from: last) == lastRaw else { throw ReferenceFailure.malformed(query.endpoint) }
         var cursor = first, rows: [String: ReferenceRow] = [:]
-        // This endpoint caps each response at 300 rows; 300 calendar days cannot exceed it.
+        let margin = query.endpoint == "margin", pageSize = margin ? 4000 : 300
+        if margin, !["SSE", "SZSE", "BSE"].contains(query.params["exchange_id"] ?? "") { throw ReferenceFailure.malformed(query.endpoint) }
+        // Each source has at most one row per date for the requested series.
+        // A bounded calendar interval cannot exceed its endpoint's row cap.
         while cursor <= last {
             try Task.checkCancellation()
-            let end = min(cursor.addingTimeInterval(299 * 86400), last)
+            let end = min(cursor.addingTimeInterval(Double(pageSize - 1) * 86400), last)
             var page = query; page.incremental = nil
             page.params["start_date"] = f.string(from: cursor); page.params["end_date"] = f.string(from: end)
-            page.params["limit"] = "300"
+            page.params["limit"] = String(pageSize)
             let response = try await fetch(page, key: key, now: now)
+            guard response.rows.count <= pageSize else { throw ReferenceFailure.malformed(query.endpoint) }
             for row in response.rows {
+                if margin {
+                    guard row["exchange_id"]?.text == query.params["exchange_id"],
+                          let balance = row["rzrqye"]?.number, balance >= 0 else { throw ReferenceFailure.malformed(query.endpoint) }
+                }
                 guard let raw = row[query.dateField]?.text, let date = f.date(from: raw), f.string(from: date) == raw,
                       date >= cursor, date <= end, rows[raw] == nil else { throw ReferenceFailure.malformed(query.endpoint) }
                 rows[raw] = row
@@ -1026,13 +1039,14 @@ struct ReferenceLoan {
 }
 
 enum ReferenceHistoryRange: String, CaseIterable, Identifiable, Sendable {
-    case month = "1月", quarter = "3月", halfYear = "半年", year = "1年", threeYears = "3年", fiveYears = "5年", yearToDate = "今年"
+    case month = "1月", quarter = "3月", halfYear = "半年", year = "1年", threeYears = "3年", fiveYears = "5年", yearToDate = "今年", all = "历史以来"
     var id: Self { self }
-    var months: Int? { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60; case .yearToDate: nil } }
+    var months: Int? { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60; case .yearToDate, .all: nil } }
     func start(endingAt latest: Date, now: Date = .now, marketTimeZone: TimeZone? = nil, monthly: Bool = false) -> Date {
         // Market date keys are represented at Beijing midnight throughout the
         // archive. Only the current-year lookup uses the exchange's clock.
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        if self == .all { return .distantPast }
         if self == .yearToDate {
             var marketCalendar = calendar
             if let marketTimeZone { marketCalendar.timeZone = marketTimeZone }
@@ -1251,9 +1265,12 @@ struct ReferenceHistory: Identifiable, Sendable {
     var digits = 2
     var watch: ReferenceWatch?
     var id: String { base.id + "-" + field }
+    var supportsAllHistory: Bool { base.vendor == .tushare && base.endpoint == "margin" }
+    var defaultRange: ReferenceHistoryRange { supportsAllHistory ? .all : isPriceInstrument ? .yearToDate : .year }
     var ranges: [ReferenceHistoryRange] {
+        if supportsAllHistory { return [.all, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears] }
         if isPriceInstrument { return [.yearToDate, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears] }
-        return monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases.filter { $0 != .yearToDate }
+        return monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases.filter { $0 != .yearToDate && $0 != .all }
     }
     var isPriceInstrument: Bool { watch != nil || base.endpoint == "index_daily" || base.endpoint == "index_global" }
     var detailRequests: [ReferenceRequest] {
@@ -1306,7 +1323,7 @@ struct ReferenceHistory: Identifiable, Sendable {
         if let watch { return watch.history(now: now) }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let fiveYears = calendar.date(byAdding: .year, value: -5, to: now)!
-        let start = ["index_daily", "index_global"].contains(base.endpoint) ? calendar.date(byAdding: .day, value: -14, to: fiveYears)! : fiveYears
+        let start = supportsAllHistory ? calendar.date(from: DateComponents(year: 2010, month: 1, day: 1))! : ["index_daily", "index_global"].contains(base.endpoint) ? calendar.date(byAdding: .day, value: -14, to: fiveYears)! : fiveYears
         let isMacro = Self.domestic.contains { $0.base.id == base.id }
         let market = base.vendor == .twelve ? (base.id == "gold" ? ReferenceTradingMarket.spotGold : ReferenceTradingMarket.foreignExchange) : base.dailyMarket
         let cache = ReferenceHistoryCache(closedDayZone: isMacro ? nil : market?.zone.identifier ?? (base.id == "yields" || zone == "美东交易日" ? "America/New_York" : "Asia/Shanghai"),
@@ -1325,7 +1342,7 @@ struct ReferenceHistory: Identifiable, Sendable {
                          dateField: "datetime", kind: .series, lifetime: 1800, incremental: cache)
         }
         var params = base.params
-        params["limit"] = base.id == "newLoans" ? "100" : "2000"
+        params["limit"] = supportsAllHistory ? "4000" : base.id == "newLoans" ? "100" : "2000"
         if base.dateField == "month" {
             params["start_m"] = ReferenceFormatting.day(start, format: "yyyyMM")
             params["end_m"] = ReferenceFormatting.day(now, format: "yyyyMM")
@@ -1350,6 +1367,7 @@ struct ReferenceHistory: Identifiable, Sendable {
         } else {
             for row in snapshot?.rows ?? [] {
                 if let watch, watch.usesTushare, row["ts_code"]?.text != watch.symbol { continue }
+                if let exchange = base.params["exchange_id"], row["exchange_id"]?.text != exchange { continue }
                 let dateField = base.vendor == .twelve ? "datetime" : base.dateField
                 guard let raw = row[dateField]?.text, let value = row[field]?.number else { continue }
                 let period = base.vendor == .twelve ? raw.replacingOccurrences(of: "-", with: "") : raw
@@ -1392,6 +1410,7 @@ struct ReferenceHistory: Identifiable, Sendable {
     static let gold = Self(title: "国际现货黄金", unit: "美元/金衡盎司", base: ReferenceCatalog.gold, field: "close", positiveOnly: true, zone: "日线收盘价")
     static let domesticGold = Self(title: "上海黄金 Au99.99", unit: "元/克", base: ReferenceCatalog.domesticGold, field: "close", positiveOnly: true, zone: "北京交易日 · 收盘价")
     static let vix = Self(title: "VIX 波动率", unit: "点", base: ReferenceCatalog.vix, field: "close", positiveOnly: true, zone: "美东交易日")
+    static let marginBalance = Self(title: "沪市融资融券余额", unit: "亿元", base: ReferenceCatalog.market.first { $0.id == "margin" }!, field: "rzrqye", multiplier: 1e-8, zone: "北京交易日")
     static func turnover(_ id: String) -> Self {
         let base = ReferenceCatalog.market.first { $0.id == id }!
         return .init(title: id == "marketSH" ? "沪市成交额" : "深市成交额", unit: "亿元", base: base, field: "amount", positiveOnly: true, zone: "北京交易日")

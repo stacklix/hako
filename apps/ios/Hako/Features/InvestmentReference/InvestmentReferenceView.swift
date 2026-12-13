@@ -254,15 +254,14 @@ struct InvestmentReferenceView: View {
         HStack(alignment: .top) { Text(title).font(.subheadline); Spacer(minLength: 12); Text(value).font(.subheadline).monospacedDigit().multilineTextAlignment(.trailing) }
     }
 
-    private func turnoverRow(_ id: String) -> some View {
-        let target = ReferenceHistory.turnover(id)
+    private func transactionHistoryRow(_ target: ReferenceHistory) -> some View {
         return Button { history = target } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    dataRow(target.title, value: ReferenceFormatting.number(store.value(id, "amount")) + " 亿元")
+                    dataRow(target.title, value: ReferenceFormatting.number(store.value(target.base.id, target.field).map { $0 * target.multiplier }) + " " + target.unit)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }
-                source(id)
+                source(target.base.id)
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("查看" + target.title + "历史走势")
     }
@@ -274,12 +273,11 @@ struct InvestmentReferenceView: View {
             if market == "A" {
                 heading("交易数据")
                 ReferenceCard {
-                    turnoverRow("marketSH")
+                    transactionHistoryRow(.turnover("marketSH"))
                     Divider().padding(.vertical, 8)
-                    turnoverRow("marketSZ")
+                    transactionHistoryRow(.turnover("marketSZ"))
                     Divider().padding(.vertical, 8)
-                    dataRow("沪市融资融券余额", value: ReferenceFormatting.number(store.value("margin", "rzrqye").map { $0 / 1e8 }) + " 亿元")
-                    source("margin")
+                    transactionHistoryRow(.marginBalance)
                 }
                 ReferenceCard {
                     Text("A 股已公布日线涨跌分布").font(.subheadline.weight(.semibold))
@@ -613,7 +611,7 @@ struct ReferenceHistoryContent: View {
     @State private var chartTab = ReferenceHistoryChartTab.pe
     init(store: InvestmentReferenceStore, item: ReferenceHistory) {
         self.store = store; self.item = item
-        _range = State(initialValue: item.isPriceInstrument ? .yearToDate : .year)
+        _range = State(initialValue: item.defaultRange)
     }
     private var query: ReferenceRequest { item.request() }
     private var points: [ReferenceHistoryPoint] { series.points }
