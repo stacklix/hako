@@ -42,13 +42,15 @@ struct CaddyProxyConfiguration: Codable, Equatable {
     var globalOptions: String?
     var effectiveTrustedProxyServers: [CaddyTrustedProxyServer] { trustedProxyServers ?? [] }
 
-    // Editing policy: paths route directly; application rules own route credentials.
     // Keep the parsed server snapshot intact so preview can show the exact change.
-    func withoutPathAuthentication() -> Self {
+    func applyingRuleDefaults() -> Self {
         var result = self
         for site in result.sites.indices {
-            for rule in result.sites[site].rules.indices where result.sites[site].rules[rule].kind == .path {
-                result.sites[site].rules[rule].requiresToken = false
+            for rule in result.sites[site].rules.indices {
+                result.sites[site].rules[rule].removeMatchHeaders = true
+                if result.sites[site].rules[rule].kind == .path {
+                    result.sites[site].rules[rule].requiresToken = false
+                }
             }
         }
         return result
@@ -184,6 +186,7 @@ struct CaddyProxyRule: Codable, Equatable, Identifiable {
     var match = CaddyProxyMatch()
     var upstream = CaddyProxyUpstream()
     var stripPrefix = false
+    // The saved file's behavior is retained for validation and preview.
     var removeMatchHeaders = true
     // Local draft acknowledgement only; Caddyfile remains the runtime source.
     var routeTokenConfirmed: Bool?

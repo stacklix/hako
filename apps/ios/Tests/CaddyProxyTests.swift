@@ -47,7 +47,7 @@ import Foundation
         var disabledProtectedPath = api; disabledProtectedPath.id = "disabled-path"; disabledProtectedPath.enabled = false
         disabledProtectedPath.match.path = "/disabled"
         protectedPaths.sites[0].rules.append(disabledProtectedPath)
-        let publicPaths = protectedPaths.withoutPathAuthentication()
+        let publicPaths = protectedPaths.applyingRuleDefaults()
         precondition(publicPaths.sites.flatMap(\.rules).filter { $0.kind == .path }.allSatisfy { !$0.requiresToken && $0.token.isEmpty && $0.authorizes(headers: [:]) })
         precondition(publicPaths.sites[0].rules[1] == console, "Application authentication and tokens stay unchanged")
         precondition(publicPaths.sites[0].rules[0].stripPrefix == api.stripPrefix)
@@ -60,7 +60,7 @@ import Foundation
         let appliedPublicPaths = try CaddyProxyDocument(source: publicPathPreview).configuration
         precondition(appliedPublicPaths.sites[0].rules.filter { $0.kind == .path }.allSatisfy { !$0.requiresToken })
         precondition(appliedPublicPaths.sites[0].rules.first { $0.kind == .service }?.token == console.token)
-        precondition(publicPaths.withoutPathAuthentication() == publicPaths)
+        precondition(publicPaths.applyingRuleDefaults() == publicPaths)
 
         var service = CaddyProxyRule.new(.service)
         service.id = "service"; service.name = "Qinglong"; service.service = "qinglong"; service.token = "fixture-token"
@@ -282,6 +282,20 @@ import Foundation
             precondition(result.replacingOccurrences(of: "\r\n", with: "\n") == text.replacingOccurrences(of: "\r\n", with: "\n"), "HTTP/HTTPS, IPv6, root/exact/prefix, disabled-only, mixed removal and empty tables must round trip")
             precondition(parsed.configuration.sites[0].rules.filter { !$0.enabled }.count == rules.filter { !$0.enabled }.count)
         }
+        let mixed = CaddyProxyConfiguration(sites: [.init(id: "mixed", name: "Mixed", listen: ":18084", rules: [api, secure])])
+        let mixedDocument = try CaddyProxyDocument(source: empty.generated(mixed))
+        precondition(mixedDocument.configuration.sites[0].rules.contains { !$0.removeMatchHeaders })
+        let normalized = mixedDocument.configuration.applyingRuleDefaults()
+        let normalizedSource = try mixedDocument.preview(normalized, scope: .full)
+        precondition(!normalizedSource.contains("@strip_headers") && !normalizedSource.contains("{remove}"))
+        let route = try CaddyMapParser.tree(normalizedSource).last!.children!.first { $0.words == ["route"] }!.children!
+        let removal = route.firstIndex { $0.words == ["request_header", "-X-App-Id"] }!
+        precondition(route[removal + 1].words == ["request_header", "-X-App-Token"])
+        precondition(route[..<removal].contains { $0.words.starts(with: ["respond", "@denied"]) })
+        precondition(route[..<removal].contains { $0.words.starts(with: ["log_append", "<X-App-Id"]) })
+        precondition(route[(removal + 2)...].filter { $0.words.first == "reverse_proxy" }.count == 2)
+        let rereadNormalized = try CaddyProxyDocument(source: normalizedSource)
+        precondition(rereadNormalized.configuration.sites[0].rules.allSatisfy(\.removeMatchHeaders))
         let sorted = config.sites[0].rules.reversed()
         config.sites[0].rules = Array(sorted)
         config.sites[0].rules[config.sites[0].rules.firstIndex { $0.id == "console" }!].enabled = true

@@ -27,7 +27,7 @@ struct UserAgentSettingsView: View {
                     }
                     if rules.isEmpty, initial != nil { Text("尚未配置域名规则").foregroundStyle(.secondary).hakoFormRow() }
                 } header: { Text("域名规则") } footer: {
-                    Text("按完整域名匹配，忽略大小写和端口，不包含其他子域名。子应用单独设置的 User-Agent 优先，其次使用域名规则；未配置时使用原有默认值。内置浏览器按主页面域名匹配，页面资源共用该 UA。保存后对新请求立即生效。左滑可删除规则。")
+                    Text("子应用单独设置的 User-Agent 优先，其次是精确域名和范围最窄的通配规则。域名匹配忽略大小写和端口。无匹配时使用默认值。内置浏览器的页面和资源共用主页面域名的规则。保存后对新请求立即生效。左滑可删除规则。")
                 }
             }.scrollContentBackground(.hidden).background(HakoStyle.background)
                 .task {
@@ -71,7 +71,7 @@ private struct DomainUserAgentEditor: View {
         }) {
             Form {
                 Section {
-                    HakoFormTextInput(title: "域名", placeholder: "api.example.com", text: $domain, keyboard: .URL, lineLimit: 1...3)
+                    HakoFormTextInput(title: "域名", placeholder: "api.example.com 或 *.example.com", text: $domain, keyboard: .URL, lineLimit: 1...3)
                     HakoFormTextInput(title: "User-Agent", placeholder: "例如 Hako/{app_version} (iOS)", text: $userAgent, keyboard: .asciiCapable, lineLimit: 1...6)
                     if ready {
                         VStack(alignment: .leading, spacing: 6) {
@@ -79,7 +79,7 @@ private struct DomainUserAgentEditor: View {
                             Text(HakoHTTPUserAgent.expanded(userAgent.trimmingCharacters(in: .whitespaces))).textSelection(.enabled)
                         }.hakoFormRow()
                     }
-                } footer: { Text("域名只填写主机名，不包含协议、端口、路径或通配符。User-Agent 支持 {app_version} 变量，发送时替换为当前 App 版本，升级后自动更新。") }
+                } footer: { Text("在域名前加 *. 可匹配各级子域名。根域名单独配置。User-Agent 中的 {app_version} 会在发送时替换为当前 App 版本。") }
                 if !domain.isEmpty || !userAgent.isEmpty, case .failure(let error) = validated {
                     Text(error.localizedDescription).font(.footnote).foregroundStyle(.red).hakoFormRow()
                 }

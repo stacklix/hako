@@ -137,6 +137,9 @@ import Foundation
         let simple = "app.example.com {\n reverse_proxy 127.0.0.1:9000\n}\n"
         let simplePlan = try CaddyFileImporter.plan(source: simple)
         precondition(simplePlan.configuration.sites[0].rules[0].match.pathMode == .any)
+        precondition(simplePlan.notices.contains { $0.contains("转发请求会移除 X-App-Id 和 X-App-Token") })
+        let simpleProposed = try simplePlan.proposed
+        precondition(simpleProposed.contains("request_header -X-App-Id") && simpleProposed.contains("request_header -X-App-Token"))
         let appID = """
         app-id.example.com {
             @app {

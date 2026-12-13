@@ -88,8 +88,11 @@ private final class VLogsStorage: SecretStorage {
         let grouped = store.overviewQuery(window: window, group: group)
         precondition(grouped.sources == ["edge"] && grouped.range == .hour && grouped.fixedWindow == window)
         precondition(grouped.domain == group.value && grouped.keyword.isEmpty)
-        let failed = store.overviewQuery(window: window, status: "5xx")
-        precondition(failed.status == "5xx" && failed.fixedWindow == window && failed.domain == nil)
+        for (status, range) in [("4xx", "status:range[400,500)"), ("5xx", "status:range[500,600)")] {
+            let failed = store.overviewQuery(window: window, status: status)
+            precondition(failed.status == status && failed.sources == ["edge"] && failed.fixedWindow == window && failed.domain == nil)
+            precondition(failed.expression.contains(range))
+        }
         let stream = VLogsStream(id: "stream\"id", labels: "", source: "edge", count: 12)
         precondition(store.overviewQuery(window: window, stream: stream).streamID == stream.id)
         let field = store.overviewQuery(window: window, field: "request.method", value: "GET")
@@ -253,8 +256,14 @@ private final class VLogsStorage: SecretStorage {
         q.sources = nil; precondition(q.sourceExpression == "*")
         q.sources = []; precondition(q.sourceExpression != "*")
         q.status = "5xx"; precondition(q.expression.contains("status:range[500,600)"))
-        let summary = VLogsSummary(statuses: [.init(value: "200", count: 3), .init(value: "101", count: 2), .init(value: "500", count: 1), .init(value: "401", count: 4), .init(value: "", count: 1)])
-        precondition(summary.total == 11 && summary.success == 3 && summary.upgraded == 2 && summary.errors == 1 && summary.unauthorized == 4)
+        q.status = "4xx"; precondition(q.expression.contains("status:range[400,500)"))
+        q.status = "401"; precondition(q.expression.contains("status:=\"401\""))
+        let summary = VLogsSummary(statuses: [
+            .init(value: "101", count: 2), .init(value: "200", count: 3), .init(value: "399", count: 1),
+            .init(value: "400", count: 1), .init(value: "401", count: 4), .init(value: "404", count: 2),
+            .init(value: "499", count: 1), .init(value: "500", count: 1), .init(value: "", count: 1)
+        ])
+        precondition(summary.total == 16 && summary.success == 3 && summary.upgraded == 2 && summary.errors == 1 && summary.clientErrors == 8)
         precondition(VLogsFormat.date("2026-11-30T12:00:00.123456789Z") != nil)
         precondition(VLogsFormat.date("2026-11-30T12:00:00Z") != nil)
         var c = connection(); c.internet.address = "https://user:pass@logs.test"; requireFailure { _ = try c.normalized() }

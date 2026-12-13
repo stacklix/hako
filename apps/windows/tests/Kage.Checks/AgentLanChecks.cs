@@ -161,8 +161,14 @@ internal static class AgentLanChecks
         }
         await ExpectRejected(cipher);
         await using (var guardian = new GuardianDispatcher(directory))
-            await ExpectError(() => guardian.InvokeAsync(SecretCommands.Get, 1,
-                JsonSerializer.SerializeToElement(new { key = entry }), token), "secret_direct_required");
+        {
+            if (guardian.Capabilities.Count(item => item == new AgentCapability(SecretCommands.Connection, 1)) != 1 ||
+                !guardian.Capabilities.Contains(new AgentCapability(SecretCommands.List, 1)))
+                throw new Exception("The guardian must advertise secret discovery and the device management page.");
+            foreach (var method in new[] { SecretCommands.List, SecretCommands.Get, SecretCommands.Add })
+                await ExpectError(() => guardian.InvokeAsync(method, 1, JsonSerializer.SerializeToElement(new { }), token),
+                    "secret_direct_required");
+        }
 
         await ExpectError(() => store.AddAsync(entry, description, fixture, token), "secret_exists");
         await ExpectError(() => new SecretCommands(store).InvokeAsync("action.secrets.configure", 1,

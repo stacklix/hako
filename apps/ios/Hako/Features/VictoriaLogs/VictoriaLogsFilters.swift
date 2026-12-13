@@ -2,6 +2,12 @@ import Foundation
 
 enum VLogsStatusCode {
     static let classes = ["1xx", "2xx", "3xx", "4xx", "5xx"]
+
+    static func rangeExpression(for value: String) -> String? {
+        guard classes.contains(value), let first = value.first?.wholeNumberValue else { return nil }
+        return "status:range[\(first * 100),\((first + 1) * 100))"
+    }
+
     static func exact(_ input: String) throws -> String {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.utf8.count == 3, value.utf8.allSatisfy({ (48...57).contains($0) }),
@@ -86,9 +92,7 @@ struct VLogsFilterValue: Codable, Hashable, Sendable {
                     if value.hasPrefix("service:") { return "(" + grouping.filter(kind: .service, value: String(value.dropFirst(8))) + ")" }
                     throw VLogsFailure(message: "服务或域名筛选无效。")
                 }
-                if key == .statuses, VLogsStatusCode.classes.contains(value), let first = value.first?.wholeNumberValue {
-                    return "status:range[\(first * 100),\((first + 1) * 100))"
-                }
+                if key == .statuses, let range = VLogsStatusCode.rangeExpression(for: value) { return range }
                 return key == .streams ? VLogsQuery.streamExpression(value) : field + ":=" + quote(value)
             }
             return "(" + clauses.joined(separator: " OR ") + ")"

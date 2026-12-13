@@ -91,7 +91,7 @@ struct MihomoRuleManagementView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if !workspace.changes.isEmpty {
-                    Button("查看变更并应用") {
+                    Button("查看变更") {
                         Task { await workspace.preview(store); if workspace.previewReady { review = true } }
                     }.buttonStyle(HakoActionButtonStyle()).disabled(!workspace.canApply)
                         .padding(20).background(MihomoStyle.background)

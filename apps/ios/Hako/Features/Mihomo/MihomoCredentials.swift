@@ -4,7 +4,6 @@ struct MihomoConfiguration: Codable, Equatable {
     var connections: [MihomoConnection] = []
     var selectedID: String?
     var favorites: [String: Set<String>] = [:]
-    var appearance = "system"
 }
 
 enum MihomoCredentials {

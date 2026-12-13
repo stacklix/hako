@@ -49,7 +49,8 @@ private actor UserAgentProxy: FRPHTTPAccess {
             let saved = try HakoHTTPUserAgent.load(defaults: isolated)
             precondition(saved.first?.userAgent == "Domain/1.0 (iOS)")
         }
-        for domain in ["https://example.invalid", "example.invalid:443", "*.example.invalid", "example.invalid/path", "bad..invalid"] {
+        for domain in ["https://example.invalid", "example.invalid:443", "example.invalid/path", "bad..invalid",
+                       "*", "*.", "*example.invalid", "api.*.invalid", "*.*.invalid", "*.example.invalid:443"] {
             do { _ = try HakoHTTPUserAgent.normalizedDomain(domain); preconditionFailure("Invalid domain accepted") } catch { }
         }
         do {
@@ -57,6 +58,7 @@ private actor UserAgentProxy: FRPHTTPAccess {
             preconditionFailure("Duplicate domain accepted")
         } catch { }
         let template = "Hako/{app_version} (iOS)"
+        try wildcardMatching(defaults: isolated, template: template)
         try HakoHTTPUserAgent.save([.init(domain: "example.invalid", userAgent: template)], defaults: isolated)
         let savedTemplate = try HakoHTTPUserAgent.load(defaults: isolated)
         precondition(savedTemplate.first?.userAgent == template)
@@ -78,23 +80,60 @@ private actor UserAgentProxy: FRPHTTPAccess {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let proxy = UserAgentProxy(), route = FRPHTTPRoute(access: proxy, id: proxy.id)
-        for value in ["Domain-A/1.0", template] {
+        var subdomainRequest = request
+        subdomainRequest.url = URL(string: "https://api.example.invalid/test")
+        for (domain, value, routedRequest) in [
+            ("example.invalid", "Domain-A/1.0", request),
+            ("example.invalid", template, request),
+            ("*.example.invalid", template, subdomainRequest),
+        ] {
             let expected = HakoHTTPUserAgent.expanded(value)
-            try HakoHTTPUserAgent.save([.init(domain: "example.invalid", userAgent: value)])
-            let (data, _) = try await HTTPTransport.data(for: request, using: session, logBody: false, marketUsage: nil, marketGate: nil)
+            try HakoHTTPUserAgent.save([.init(domain: domain, userAgent: value)])
+            let (data, _) = try await HTTPTransport.data(for: routedRequest, using: session, logBody: false, marketUsage: nil, marketGate: nil)
             precondition(String(decoding: data, as: UTF8.self) == expected)
-            let (proxied, _) = try await route.data(for: request, secrets: [])
+            let (proxied, _) = try await route.data(for: routedRequest, secrets: [])
             precondition(String(decoding: proxied, as: UTF8.self) == expected)
-            let (uploaded, _) = try await HTTPTransport.routedData(for: request) { prepared in
+            let (uploaded, _) = try await HTTPTransport.routedData(for: routedRequest) { prepared in
                 precondition(prepared.httpBody == Data("body".utf8))
                 return (Data((prepared.value(forHTTPHeaderField: "User-Agent") ?? "absent").utf8), HTTPURLResponse(url: prepared.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }
             precondition(String(decoding: uploaded, as: UTF8.self) == expected)
-            let (explicit, _) = try await HTTPTransport.data(for: child, using: session, logBody: false, marketUsage: nil, marketGate: nil)
+            var childRequest = child
+            childRequest.url = routedRequest.url
+            let (explicit, _) = try await HTTPTransport.data(for: childRequest, using: session, logBody: false, marketUsage: nil, marketGate: nil)
             precondition(String(decoding: explicit, as: UTF8.self) == "Mozilla/5.0")
         }
         try HakoHTTPUserAgent.save([])
         precondition(HakoHTTPUserAgent.applying(to: request).value(forHTTPHeaderField: "User-Agent") == nil)
-        print("HTTP User-Agent: domain validation, exact host/port matching, child precedence, defaults, live changes and direct/proxy/upload dispatch passed")
+        print("HTTP User-Agent: exact and wildcard matching, precedence, defaults, live changes and direct/proxy/upload dispatch passed")
+    }
+
+    static func wildcardMatching(defaults: UserDefaults, template: String) throws {
+        let rules: [HakoHTTPUserAgent.Rule] = [
+            .init(domain: " *.EXAMPLE.Invalid ", userAgent: template),
+            .init(domain: "*.dev.example.invalid", userAgent: "Dev/1.0"),
+            .init(domain: "api.dev.example.invalid", userAgent: "API/1.0"),
+        ]
+        try HakoHTTPUserAgent.save(rules, defaults: defaults)
+        let saved = try HakoHTTPUserAgent.load(defaults: defaults)
+        precondition(saved.contains(.init(domain: "*.example.invalid", userAgent: template)))
+        do {
+            try HakoHTTPUserAgent.save(rules + [.init(domain: "*.example.invalid", userAgent: "Duplicate")], defaults: defaults)
+            preconditionFailure("Duplicate wildcard accepted")
+        } catch HakoHTTPUserAgent.InvalidValue.duplicate { }
+
+        let cases: [(authority: String, expected: String?)] = [
+            ("CDN.example.invalid:8443", "Hako/1.2.3 (iOS)"),
+            ("dev.example.invalid", "Hako/1.2.3 (iOS)"),
+            ("cdn.deep.dev.example.invalid", "Dev/1.0"),
+            ("api.dev.example.invalid", "API/1.0"),
+            ("example.invalid", nil),
+            ("otherexample.invalid", nil),
+            ("api.example.invalid.attacker.test", nil),
+        ]
+        for (authority, expected) in cases {
+            let url = URL(string: "https://" + authority)!
+            precondition(HakoHTTPUserAgent.value(for: url, defaults: defaults, appVersion: "1.2.3") == expected)
+        }
     }
 }

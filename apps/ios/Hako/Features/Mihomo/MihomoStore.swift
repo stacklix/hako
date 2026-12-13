@@ -167,11 +167,6 @@ import Combine
         next.favorites[id] = values
         do { try persist(next, reset: false) } catch { operationError = error.localizedDescription }
     }
-    func appearance(_ value: String) {
-        guard ["system", "light", "dark"].contains(value) else { return }
-        var next = configuration; next.appearance = value
-        do { try persist(next, reset: false) } catch { operationError = error.localizedDescription }
-    }
     func refresh(_ tab: MihomoTab) async {
         guard !busy, connection != nil, !Task.isCancelled else { return }
         let generation = revision, token = refreshState.begin(); loading = true

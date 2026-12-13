@@ -27,7 +27,8 @@ struct MihomoConfigurationView: View {
         .sheet(isPresented: $managingGroups) { MihomoGroupManagementView(store: store, workspace: workspace) }
         .sheet(isPresented: $managingListeners) { MihomoListenerManagementView(store: store, workspace: workspace) }
         .sheet(isPresented: $managingRules) { MihomoRuleManagementView(store: store, workspace: workspace, initialIndex: editingRuleIndex, initialRule: editingRuleRaw) }
-        .confirmationDialog("丢弃分组和规则草稿？", isPresented: $discardingDraft, titleVisibility: .visible) {
+        .alert("丢弃分组和规则草稿？", isPresented: $discardingDraft) {
+            Button("取消", role: .cancel) {}
             Button("丢弃草稿", role: .destructive) {
                 do { try workspace.discard() } catch { workspace.error = error.localizedDescription }
             }
@@ -142,14 +143,9 @@ struct MihomoConfigurationView: View {
                 MihomoMenuRow(title: "DNS 查询", detail: "查询远端内核") { openPage(.dns) }; Divider()
                 MihomoMenuRow(title: "缓存管理", detail: "DNS / Fake-IP") { openPage(.cache) }
             }.mihomoCard()
-            Text("内核与外观").font(.headline)
-            VStack(spacing: 12) {
-                MihomoMenuRow(title: "内核管理", detail: store.data["kernel"]?["status"].text ?? "尚未读取") { openPage(.kernel) }; Divider()
-                MihomoMenuField(title: "显示模式", value: ["system": "跟随系统", "light": "浅色", "dark": "深色"][store.configuration.appearance] ?? "跟随系统",
-                    selection: Binding(get: { store.configuration.appearance }, set: store.appearance)) {
-                    Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
-                }
-            }.mihomoCard()
+            Text("内核").font(.headline)
+            MihomoMenuRow(title: "内核管理", detail: store.data["kernel"]?["status"].text ?? "尚未读取") { openPage(.kernel) }
+                .mihomoCard()
         }
     }
 }

@@ -77,13 +77,12 @@ struct QinglongMenuRow: View {
     func save(_ value: RouterBindingDraft, replacing: RouterBinding?) async throws { }
     static func testConnection(_ value: RouterConnection) async throws -> String? { nil }
 }
-struct MihomoConfiguration { var connections: [MihomoConnection] = []; var appearance = "system" }
+struct MihomoConfiguration { var connections: [MihomoConnection] = [] }
 @MainActor final class MihomoStore: ObservableObject {
     var configuration = MihomoConfiguration()
     var connection: MihomoConnection?; var configurationError: String?; var busy = false
     func select(_ id: String) throws { }
     func remove(_ id: String) throws { }
-    func appearance(_ value: String) { }
     func load() { }
     func save(_ value: MihomoConnection) throws { }
     static func client(_ value: MihomoConnection) throws -> MihomoClient { fatalError() }

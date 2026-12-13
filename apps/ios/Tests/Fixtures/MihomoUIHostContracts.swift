@@ -6,7 +6,6 @@ import Combine
 @MainActor final class MihomoStore: ObservableObject {
     var connection: MihomoConnection?
     var data: [String: MihomoJSON] = [:]
-    var configuration = Configuration()
     var busy = false
     var operationError: String?
     var message: String?
@@ -22,8 +21,6 @@ import Combine
     func deviceName(_ ip: String) -> String { ip }
     func loadDevicePreferences() { }
     func saveDeviceAlias(_ name: String, ip: String, connectionID: String) throws { }
-    struct Configuration { var appearance = "system" }
-    func appearance(_ value: String) { }
     func refresh(_ tab: MihomoTab) async { }
     func perform(_ action: MihomoAction, tab: MihomoTab) async -> Bool { false }
     func withGroupAccess<T>(_ action: (MihomoOperation) async throws -> T) async throws -> T { fatalError("Type check only") }

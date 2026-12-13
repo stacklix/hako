@@ -295,7 +295,7 @@ private final class MihomoTestStorage: SecretStorage {
         let scoped = MihomoProfile(raw: .object(["id": .string("layer"), "type": .string("merge"), "baseProfileId": .string("other")]))
         precondition(!scoped.participates(in: "base"))
         let store = MihomoTestStorage()
-        let config = MihomoConfiguration(connections: [connection()], selectedID: connection().id, favorites: ["x": ["node"]], appearance: "dark")
+        let config = MihomoConfiguration(connections: [connection()], selectedID: connection().id, favorites: ["x": ["node"]])
         try MihomoCredentials.save(config, storage: store)
         let restored = try MihomoCredentials.load(storage: store); precondition(restored == config && store.locked)
         let before = store.value; store.fail = true
@@ -339,8 +339,9 @@ private final class MihomoTestStorage: SecretStorage {
     }
     static func legacyHeaderReset() async throws {
         let connection = Self.connection()
-        let original = MihomoConfiguration(connections: [connection], selectedID: connection.id, favorites: [connection.id: ["saved node"]], appearance: "dark")
+        let original = MihomoConfiguration(connections: [connection], selectedID: connection.id, favorites: [connection.id: ["saved node"]])
         var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as! [String: Any]
+        old["appearance"] = "dark"
         var row = (old["connections"] as! [[String: Any]])[0]
         for scope in ["internet", "local"] {
             var endpoint = row[scope] as! [String: Any]
@@ -358,7 +359,7 @@ private final class MihomoTestStorage: SecretStorage {
         precondition(restored.internet.core == connection.internet.core && restored.internet.control == connection.internet.control)
         precondition(restored.local.core == connection.local.core && restored.local.control == connection.local.control)
         precondition(restored.publicEnabled == connection.publicEnabled && restored.localUsesProxy == connection.localUsesProxy && restored.allowHTTP == connection.allowHTTP)
-        precondition(loaded.selectedID == original.selectedID && loaded.favorites == original.favorites && loaded.appearance == original.appearance)
+        precondition(loaded.selectedID == original.selectedID && loaded.favorites == original.favorites)
         for local in [false, true] {
             let operation = try await MihomoClient(connection: restored, isLocal: { local }).operation()
             for api in MihomoOperation.API.allCases {

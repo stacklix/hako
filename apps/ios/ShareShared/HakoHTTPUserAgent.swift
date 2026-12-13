@@ -23,7 +23,7 @@ enum HakoHTTPUserAgent {
         case domain, characters, length, duplicate, empty
         var errorDescription: String? {
             switch self {
-            case .domain: "请填写完整域名，不包含协议、端口、路径或通配符。"
+            case .domain: "请输入完整域名，或在域名前加 *. 匹配子域名。请省略协议、端口和路径。"
             case .characters: "User-Agent 只能包含可打印的英文字符、数字、空格和符号，不能包含换行。"
             case .length: "User-Agent 不能超过 2048 个字符。"
             case .duplicate: "此域名已配置 User-Agent，请编辑原有规则。"
@@ -33,8 +33,9 @@ enum HakoHTTPUserAgent {
     }
     static func normalizedDomain(_ value: String) throws -> String {
         let domain = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
-        guard !domain.isEmpty, domain.utf8.count <= 253, labels.allSatisfy({ label in
+        let hostname = domain.hasPrefix("*.") ? domain.dropFirst(2) : domain[...]
+        let labels = hostname.split(separator: ".", omittingEmptySubsequences: false)
+        guard !hostname.isEmpty, hostname.utf8.count <= 253, labels.allSatisfy({ label in
             !label.isEmpty && label.utf8.count <= 63 && label.first != "-" && label.last != "-"
                 && label.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
         }) else { throw InvalidValue.domain }
@@ -66,7 +67,11 @@ enum HakoHTTPUserAgent {
     }
     static func value(for url: URL?, defaults: UserDefaults = defaults, appVersion: String = appVersion) -> String? {
         guard let host = url?.host?.lowercased(), let rules = try? load(defaults: defaults) else { return nil }
-        return rules.first { $0.domain == host }.map { expanded($0.userAgent, appVersion: appVersion) }
+        let exact = rules.first { $0.domain == host }
+        let match = exact ?? rules.lazy
+            .filter { $0.domain.hasPrefix("*.") && host.count >= $0.domain.count && host.hasSuffix($0.domain.dropFirst()) }
+            .max { $0.domain.count < $1.domain.count }
+        return match.map { expanded($0.userAgent, appVersion: appVersion) }
     }
     static func applying(to request: URLRequest, defaults: UserDefaults = defaults, appVersion: String = appVersion) -> URLRequest {
         // An explicit child request header has higher priority than host domain rules.

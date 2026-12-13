@@ -12,7 +12,7 @@ internal sealed class GuardianDispatcher(string profile, RegisteredServices? reg
 {
     private readonly RegisteredServices services = registeredServices ?? new RegisteredServices();
     private readonly AgentVersions versions = agentVersions ?? new AgentVersions(profile);
-    public IReadOnlyList<AgentCapability> Capabilities => [.. AgentDispatcher.MainCapabilities,
+    public IReadOnlyList<AgentCapability> Capabilities => [.. AgentDispatcher.MainCapabilities, .. SecretCommands.DirectCapabilities,
         new(RegisteredServices.Command, 1), new(RegisteredServices.StartCommand, 1), new(RegisteredServices.StopCommand, 1), new(AgentVersions.Command, 1)];
 
     public async Task<object?> InvokeAsync(string method, int version, JsonElement parameters, CancellationToken token)

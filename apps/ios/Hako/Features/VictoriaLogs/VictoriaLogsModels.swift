@@ -151,7 +151,7 @@ struct VLogsQuery: Codable, Equatable, Hashable, Sendable {
         if let domain { terms.append(displayGrouping.filter(kind: .domain, value: domain)) }
         if let service { terms.append(displayGrouping.filter(kind: .service, value: service)) }
         if let level { terms.append("level:=" + Self.quote(level)) }
-        if let status { terms.append(status == "5xx" ? "status:range[500,600)" : "status:=" + Self.quote(status)) }
+        if let status { terms.append(VLogsStatusCode.rangeExpression(for: status) ?? "status:=" + Self.quote(status)) }
         let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !keyword.isEmpty {
             let pattern = Self.quote("(?i)" + NSRegularExpression.escapedPattern(for: keyword))
@@ -255,7 +255,7 @@ struct VLogsSummary: Equatable, Sendable {
     var success: Int64 { count { (200..<300).contains(Int($0) ?? -1) } }
     var upgraded: Int64 { count { $0 == "101" } }
     var errors: Int64 { count { (500..<600).contains(Int($0) ?? -1) } }
-    var unauthorized: Int64 { count { $0 == "401" } }
+    var clientErrors: Int64 { count { (400..<500).contains(Int($0) ?? -1) } }
 }
 
 struct VLogsRecord: Identifiable, Equatable, Sendable {

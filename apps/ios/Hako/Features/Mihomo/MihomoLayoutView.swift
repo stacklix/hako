@@ -59,7 +59,6 @@ struct MihomoView: View {
                     .accessibilityLabel("Mihomo 连接设置")
             }
         }
-        .preferredColorScheme(store.configuration.appearance == "light" ? .light : store.configuration.appearance == "dark" ? .dark : nil)
         .onAppear { visible = true; store.load() }.onDisappear { visible = false }
         .onChange(of: section) { _, value in
             if value == .lines { nodeGroup = store.fallbackGroup ?? ""; lineSection = .groups }

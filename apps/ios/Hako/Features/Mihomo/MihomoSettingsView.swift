@@ -29,16 +29,6 @@ struct MihomoSettingsView: View {
                     }
                     Button("添加实例", systemImage: "plus") { editing = MihomoConnection() }
                 }.disabled(store.busy)
-                Section("外观") {
-                    Picker("显示模式", selection: Binding(get: { store.configuration.appearance }, set: store.appearance)) {
-                        Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark")
-                    }
-                }
-                Section("访问与权限") {
-                    Text("Clash API 管理策略、节点、连接、DNS、规则与日志。Control API 管理完整配置、订阅和内核进程；需分别配置 Bearer 凭据。")
-                    Text("可信 Wi-Fi 由主应用判断；离开内网优先使用已开启的公网，仅公网停用时可使用 FRP / SOCKS5 代理。一个操作固定链路，失败不自动换地址。")
-                    Text("配额取自订阅上次更新返回的信息。服务端更新周期以分钟保存，由服务端执行；启用后当前订阅可能自动合成、校验并应用。")
-                }.font(.footnote).foregroundStyle(.secondary)
                 if let error = error ?? store.configurationError {
                     Section { MihomoNotice(text: error, error: true); Button("重新读取配置") { store.load() } }
                 }

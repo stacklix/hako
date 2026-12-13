@@ -14,7 +14,7 @@ struct VLogsOverviewView: View {
                 metricsPanel(metrics)
                 HStack(spacing: 12) {
                     errorButton("服务端错误", count: summary.errors, status: "5xx")
-                    errorButton("未授权请求", count: summary.unauthorized, status: "401")
+                    errorButton("客户端错误", count: summary.clientErrors, status: "4xx")
                 }
                 HakoUnderlineTabs(title: "日志统计明细", options: VLogsOverviewInventory.allCases, selection: $inventory, label: \.rawValue)
                 inventoryPanel(summary: summary)

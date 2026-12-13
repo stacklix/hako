@@ -60,8 +60,14 @@ enum CaddyFileImporter {
         }
         guard !sites.isEmpty else { throw CaddyProxyError((retained.first.map { $0 + "\n" } ?? "") + "没有可完整导入的反向代理站点。支持单个 reverse_proxy、route 中的有序 handle，以及字面路径和 Header 条件；文件未修改。") }
         let imported = CaddyProxyConfiguration(sites: sites, trustedProxyServers: trustedProxyServers, globalOptions: globalOptions)
-        let config = try imported.withoutPathAuthentication().validated()
-        if config != imported { notices.append("路径规则无需 Token；导入并应用后将移除原路径 Token 条件。") }
+        let config = try imported.applyingRuleDefaults().validated()
+        let rules = sites.flatMap(\.rules)
+        if rules.contains(where: { $0.kind == .path && $0.requiresToken }) {
+            notices.append("路径规则无需 Token；导入并应用后将移除原路径 Token 条件。")
+        }
+        if rules.contains(where: { !$0.removeMatchHeaders }) {
+            notices.append("导入并应用后，转发请求会移除 X-App-Id 和 X-App-Token。")
+        }
         let bytes = Array(input.utf8)
         var remainder: [UInt8] = [], offset = 0
         for range in removals.sorted(by: { $0.lowerBound < $1.lowerBound }) {

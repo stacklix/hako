@@ -6,6 +6,11 @@ private struct DeviceSecret: Decodable, Identifiable {
     var id: String { key }
 }
 
+private struct DeviceSecretValue: Decodable {
+    let key: String
+    let value: String
+}
+
 private enum DeviceSecretEditor: Identifiable {
     case add
     case edit(DeviceSecret)
@@ -72,13 +77,14 @@ struct DeviceSecretsView: View {
 
     private var addButton: some View {
         Button { editing = .add } label: {
-            Label("添加密钥", systemImage: "plus")
+            Text("添加密钥")
+                .font(.subheadline)
+                .foregroundStyle(canAdd ? HakoStyle.link : HakoStyle.muted)
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderedProminent)
-        .tint(HakoStyle.text)
-        .foregroundStyle(HakoStyle.card)
+        .buttonStyle(.plain)
         .disabled(!canAdd)
     }
 
@@ -154,12 +160,17 @@ private struct DeviceSecretEditorView: View {
     let onChanged: () -> Void
     @ObservedObject private var client = DeviceManagementClient.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var key = ""
     @State private var description = ""
     @State private var value = ""
     @State private var busy = false
     @State private var deleting = false
     @State private var error: String?
+    @State private var revealRequest: UUID?
+    @State private var savedValue: String?
+    @State private var revealingDraft = false
+    @State private var revealError: String?
 
     init(agent: ConsoleAgent, editor: DeviceSecretEditor, onChanged: @escaping () -> Void) {
         self.agent = agent
@@ -196,7 +207,7 @@ private struct DeviceSecretEditorView: View {
                     Section {
                         HakoFormTextInput(title: "Key", placeholder: "例如 backup.api.token", text: $key, keyboard: .asciiCapable, lineLimit: 1...1)
                         descriptionField
-                        secretInput("密钥值", text: $value)
+                        secretInput(text: $value)
                     } footer: {
                         Text("Key 须以英文字母或数字开头，可包含 . _ -。")
                     }
@@ -209,15 +220,21 @@ private struct DeviceSecretEditorView: View {
                         }
                         .hakoFormRow()
                         descriptionField
-                        secretInput("密钥值", text: $value)
+                        secretInput(text: editableSecret, visibility: secretVisibility, maskedPlaceholder: "••••••••")
+                        if let revealError {
+                            Text(revealError).font(.footnote).foregroundStyle(.red).hakoFormRow()
+                        }
                     } footer: {
-                        Text("留空时保留原密钥值。")
+                        Text("输入新值可替换已保存的密钥。")
                     }
                     .disabled(!inputsEnabled)
                     Section {
                         Button("删除密钥", role: .destructive) { deleting = true }
                             .buttonStyle(HakoActionButtonStyle(destructive: true))
                             .disabled(!inputsEnabled)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                     }
                 }
                 if !online {
@@ -235,14 +252,86 @@ private struct DeviceSecretEditorView: View {
                 if case .edit(let secret) = editor { Text("删除后，调用方将无法按 \(secret.key) 读取密钥。") }
             }
         }
+        .task(id: revealRequest) {
+            if let request = revealRequest, case .edit(let secret) = editor {
+                await revealSavedValue(for: secret.key, request: request)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { hideSavedValue() }
+        }
+        .onChange(of: online) { _, online in
+            if !online { hideSavedValue() }
+        }
+        .onChange(of: client.requestContext) { _, _ in hideSavedValue() }
+        .onDisappear(perform: hideSavedValue)
+    }
+
+    private var editableSecret: Binding<String> {
+        Binding {
+            savedValue ?? value
+        } set: { edited in
+            revealingDraft = !edited.isEmpty && (revealingDraft || savedValue != nil)
+            value = edited
+            savedValue = nil
+            revealRequest = nil
+            revealError = nil
+        }
+    }
+
+    private var secretVisibility: Binding<Bool> {
+        Binding {
+            savedValue != nil || revealingDraft
+        } set: { visible in
+            guard visible else {
+                hideSavedValue()
+                return
+            }
+            guard inputsEnabled, scenePhase == .active, revealRequest == nil else { return }
+            revealError = nil
+            if value.isEmpty {
+                revealRequest = UUID()
+            } else {
+                revealingDraft = true
+            }
+        }
+    }
+
+    private func revealSavedValue(for key: String, request: UUID) async {
+        defer { if revealRequest == request { revealRequest = nil } }
+        guard !Task.isCancelled, revealRequest == request, inputsEnabled, scenePhase == .active else { return }
+        do {
+            let reply = try await client.invokeAgent(agent, method: DeviceSecretCommand.get, version: 1,
+                                                    params: ["key": key], as: DeviceSecretValue.self)
+            try Task.checkCancellation()
+            guard revealRequest == request, scenePhase == .active, online else { return }
+            guard reply.key == key else {
+                revealError = "设备返回了其他密钥，请重试。"
+                return
+            }
+            savedValue = reply.value
+        } catch is CancellationError {
+        } catch {
+            if revealRequest == request, !Task.isCancelled { revealError = error.localizedDescription }
+        }
+    }
+
+    private func hideSavedValue() {
+        revealRequest = nil
+        savedValue = nil
+        revealingDraft = false
+        revealError = nil
     }
 
     private var descriptionField: some View {
         HakoFormTextInput(title: "描述", placeholder: "例如用于备份服务", text: $description)
     }
 
-    private func secretInput(_ title: String, text: Binding<String>) -> some View {
-        HakoConnectionSecretInput(text: text, label: title, wholeRowFocus: true)
+    private func secretInput(text: Binding<String>, visibility: Binding<Bool>? = nil,
+                             maskedPlaceholder: String? = nil) -> some View {
+        HakoConnectionSecretInput(text: text, label: "密钥值", wholeRowFocus: true,
+                                  visibility: visibility, isRevealing: visibility != nil && revealRequest != nil,
+                                  maskedPlaceholder: maskedPlaceholder)
             .hakoFormInputFocusRegion(enabled: inputsEnabled)
             .listRowInsets(EdgeInsets())
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -267,6 +356,7 @@ private struct DeviceSecretEditorView: View {
     }
 
     private func perform(_ method: String, params: [String: Any]) {
+        hideSavedValue()
         busy = true
         error = nil
         Task { @MainActor in

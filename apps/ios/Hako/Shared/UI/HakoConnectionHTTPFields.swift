@@ -101,10 +101,15 @@ struct HakoConnectionSecretInput: View {
     let label: String
     var wholeRowFocus = false
     var copySource: String? = nil
+    var visibility: Binding<Bool>? = nil
+    var isRevealing = false
+    var maskedPlaceholder: String? = nil
     @State private var revealed = false
     @State private var focused = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.scenePhase) private var phase
+
+    private var reveal: Binding<Bool> { visibility ?? $revealed }
 
     var body: some View {
         Group {
@@ -128,8 +133,13 @@ struct HakoConnectionSecretInput: View {
                 }
             }
         }
-        .onChange(of: phase) { _, value in if value != .active { revealed = false } }
-        .onDisappear { revealed = false; focused = false }
+        .onChange(of: phase) { _, value in
+            if value != .active { reveal.wrappedValue = false }
+        }
+        .onDisappear {
+            reveal.wrappedValue = false
+            focused = false
+        }
     }
 
     private var actions: some View {
@@ -142,19 +152,37 @@ struct HakoConnectionSecretInput: View {
     }
 
     private var editor: some View {
-        HakoSecureTextEditor(text: $text, isSecure: !revealed, label: label, usesSecureInputTraits: false,
+        HakoSecureTextEditor(text: $text, isSecure: !reveal.wrappedValue, label: label, usesSecureInputTraits: false,
                              isFocused: wholeRowFocus ? $focused : nil)
             .frame(minHeight: 44).privacySensitive()
+            .overlay(alignment: .topLeading) {
+                if let maskedPlaceholder, text.isEmpty, !reveal.wrappedValue {
+                    Text(verbatim: maskedPlaceholder)
+                        .font(.body.monospaced())
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 
     private var revealButton: some View {
-        Button { revealed.toggle() } label: {
-            Image(systemName: revealed ? "eye.slash" : "eye")
-                .foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+        let isVisible = reveal.wrappedValue
+        return Button { reveal.wrappedValue.toggle() } label: {
+            Group {
+                if isRevealing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: isVisible ? "eye.slash" : "eye").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((revealed ? "隐藏 " : "显示 ") + label)
-        .accessibilityValue(revealed ? "已显示" : "已隐藏")
+        .disabled(isRevealing)
+        .accessibilityLabel((isVisible ? "隐藏 " : "显示 ") + label)
+        .accessibilityValue(isRevealing ? "正在读取" : (isVisible ? "已显示" : "已隐藏"))
     }
 }
 

@@ -423,12 +423,11 @@ struct CaddyProxyRuleSheet: View {
                     HakoFormTextInput(title: "IP 或主机名", placeholder: "例如 127.0.0.1", text: $rule.upstream.host)
                     HakoFormTextInput(title: "端口", placeholder: "例如 8080", text: $port, keyboard: .numberPad)
                 }
-                Section("转发处理") {
-                    if rule.kind == .path && rule.match.pathMode != .any && rule.match.path != "/" {
+                if rule.kind == .path && rule.match.pathMode != .any && rule.match.path != "/" {
+                    Section("转发处理") {
                         Picker("转发路径", selection: $rule.stripPrefix) { Text("保留完整路径").tag(false); Text("移除匹配前缀").tag(true) }.arcaneRowSeparators()
                         Text(pathExample).font(.caption.monospaced()).foregroundStyle(.secondary).arcaneRowSeparators()
                     }
-                    Toggle("转发前移除 X-App-Id / X-App-Token", isOn: $rule.removeMatchHeaders).arcaneRowSeparators()
                 }
                 if let error { Section { Text(error).foregroundStyle(.orange) } }
                 Section { Button("删除规则", role: .destructive) { deleting = true }.arcaneRowSeparators() }

@@ -8,28 +8,53 @@ struct MihomoFileDiffLine: Identifiable, Equatable, Sendable {
     var prefix: String { kind == .removed ? "− " : kind == .added ? "+ " : "  " }
 }
 
-/// One text document rather than one SwiftUI view for every configuration line.
 struct MihomoComparisonText: Sendable {
-    struct Highlight: Sendable {
-        let range: NSRange
-        let kind: MihomoFileDiffLine.Kind
-    }
     let id = UUID()
-    let text: String
-    let highlights: [Highlight]
-    let maximumLineLength: Int
-    init(text: String, highlights: [Highlight] = []) {
-        self.text = text; self.highlights = highlights
-        maximumLineLength = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.utf16.count }.max() ?? 0
+    private let contents: String
+
+    init(text: String) {
+        contents = Self.escape(text)
     }
+
     init(lines: [MihomoFileDiffLine]) {
-        var parts: [String] = [], ranges: [Highlight] = [], offset = 0
-        for line in lines {
-            let text = line.prefix + line.text, length = text.utf16.count
-            if line.kind != .unchanged { ranges.append(.init(range: NSRange(location: offset, length: length), kind: line.kind)) }
-            parts.append(text); offset += length + 1
-        }
-        self.init(text: parts.joined(separator: "\n"), highlights: ranges)
+        contents = lines.map { line in
+            let text = line.prefix + Self.escape(line.text)
+            switch line.kind {
+            case .unchanged: return text
+            case .removed: return "<span class=\"removed\">\(text)</span>"
+            case .added: return "<span class=\"added\">\(text)</span>"
+            }
+        }.joined(separator: "\n")
+    }
+
+    func html(fontSize: Double) -> String {
+        """
+        <!doctype html>
+        <html lang="zh-CN">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+          <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+          <title>配置内容</title>
+          <style>
+            html { color-scheme: light dark; -webkit-text-size-adjust: none; }
+            body { margin: 0; background: transparent; }
+            pre { margin: 0; padding: 8px 4px; width: max-content; white-space: pre;
+                  font: \(fontSize)px/1.3 ui-monospace, Menlo, monospace; }
+            code { font: inherit; }
+            .removed { color: light-dark(#af2020, #ff9e9e); background: rgba(230, 45, 45, .10); }
+            .added { color: light-dark(#18663a, #87e7a9); background: rgba(41, 166, 78, .12); }
+          </style>
+        </head>
+        <body><pre><code>\(contents)</code></pre></body>
+        </html>
+        """
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 }
 enum MihomoFileDifference {

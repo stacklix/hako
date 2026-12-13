@@ -5,6 +5,7 @@ import Darwin
 enum DeviceSecretCommand {
     static let connection = "query.secrets.connection"
     static let list = "query.secrets.list"
+    static let get = "query.secrets.get"
     static let add = "action.secrets.add"
     static let update = "action.secrets.update"
     static let delete = "action.secrets.delete"
