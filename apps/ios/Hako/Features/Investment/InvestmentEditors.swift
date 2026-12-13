@@ -1405,7 +1405,7 @@ struct InvestmentQuoteEditor: View {
             if let quote = store.book.quote(asset.id) {
                 LabeledContent(insurance ? "最近手动现金价值" : "最新报价",
                                value: InvestmentText.number(quote.price) + " " + unit)
-                LabeledContent("日期与来源", value: InvestmentText.quoteDetail(quote))
+                LabeledContent("报价日期", value: InvestmentText.quoteDetail(quote))
             }
 
             if editorDraft == nil && (hasPublicQuote || asset.usesTushareEquityData || asset.usesEastmoneyMarketData || (store.configured && !asset.kind.isManual)) {

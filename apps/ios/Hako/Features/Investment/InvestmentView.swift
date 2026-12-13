@@ -461,7 +461,7 @@ enum InvestmentText {
         return date.formatted(format)
     }
     static func quoteDetail(_ quote: InvestmentQuote) -> String {
-        [date(quote.day), quote.source].compactMap { $0 }.joined(separator: " · ")
+        date(quote.day)
     }
 }
 
