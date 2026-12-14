@@ -7,26 +7,35 @@
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
-  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true">‹</button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><button id="nav-agents" class="nav-group-toggle" type="button" aria-controls="agents-subnav" aria-expanded="false"><span>设备管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
+  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><button id="nav-agents" class="nav-group-toggle" type="button" aria-controls="agents-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8"/></svg><span>设备管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="agents-subnav" class="admin-subnav" role="group" aria-label="设备管理二级菜单" hidden><a id="nav-agents-overview" href="/consilium/agents/overview">总览</a><a id="nav-agents-terminal" href="/consilium/agents/terminal">终端</a></div>
-    <a id="nav-applications" href="/consilium/applications">应用管理 <span>Apps</span></a>
-    <button id="nav-notifications" class="nav-group-toggle" type="button" aria-controls="notification-subnav" aria-expanded="false"><span>通知网关</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
+    <a id="nav-applications" href="/consilium/applications"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>三方应用管理</a>
+    <button id="nav-notifications" class="nav-group-toggle" type="button" aria-controls="notification-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20q2 3 4 0"/></svg><span>通知网关</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="notification-subnav" class="admin-subnav" role="group" aria-label="通知网关二级菜单" hidden>
       <a id="nav-notifications-overview" href="/consilium/notifications/overview">工作台</a>
       <a id="nav-notifications-channels" href="/consilium/notifications/channels">通知渠道</a>
       <a id="nav-notifications-messages" href="/consilium/notifications/messages">消息中心</a>
       <a id="nav-notifications-webhooks" href="/consilium/notifications/webhooks">Webhooks</a>
     </div>
-    <a id="nav-workshop" href="/consilium/workshop">代码工坊 <span>Code</span></a>
-    <button id="nav-investment" class="nav-group-toggle" type="button" aria-controls="investment-subnav" aria-expanded="false"><span>投资记账</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
+    <a id="nav-workshop" href="/consilium/workshop"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>代码工坊</a>
+    <button id="nav-investment" class="nav-group-toggle" type="button" aria-controls="investment-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v17h18M8 15V9m5 6V5m5 10v-4"/></svg><span>投资记账</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="investment-subnav" class="admin-subnav" role="group" aria-label="投资记账二级菜单" hidden>
       <a id="nav-investment-overview" href="/consilium/investment/overview">总览</a>
       <a id="nav-investment-accounts" href="/consilium/investment/accounts">账户</a>
       <a id="nav-investment-watchlist" href="/consilium/investment/watchlist">关注</a>
       <a id="nav-investment-balance-sheet" href="/consilium/investment/balance-sheet">资产负债</a>
-    </div><button id="nav-system" class="nav-group-toggle" type="button" aria-controls="system-subnav" aria-expanded="false"><span>系统管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><p class="aside-footer">让设备与应用彼此连接。<br>Sora Server</p><div id="account-bar" hidden><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
+    </div><button id="nav-system" class="nav-group-toggle" type="button" aria-controls="system-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M14 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span>系统管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><div id="account-bar" hidden><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2Z"/></svg><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
   <main>
-    <header class="dashboard-header"><div class="dashboard-title"><button id="nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><div><p class="eyebrow">SORA SERVER</p><h1 id="page-title" tabindex="-1">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div></div></header>
+    <header class="dashboard-header"><div class="dashboard-title"><button id="nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><div><h1 id="page-title" tabindex="-1">管理控制台</h1><p id="page-description" class="muted">管理 Sora 服务与设备。</p></div></div>
+      <div class="registry-actions" id="agent-actions" hidden>
+        <button type="button" id="refresh"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-14-3m-2 7a8 8 0 0 0 14 3"/></svg>刷新</button>
+        <button type="button" class="primary" id="open-agent"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>登记设备</button>
+      </div>
+      <div class="registry-actions" id="application-actions" hidden>
+        <button id="applications-refresh" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-14-3m-2 7a8 8 0 0 0 14 3"/></svg>刷新</button>
+        <button id="application-create" class="primary" type="button"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>创建应用</button>
+      </div>
+    </header>
     <div id="notice" role="status" aria-live="polite" hidden></div>
     <div id="session-check">
       <p id="session-status" class="muted" role="status">正在检查管理会话…</p>
@@ -81,7 +90,20 @@
           </section>
           <div id="workshop-editor" class="workshop-editor" data-plan-expanded="false">
           <section class="workshop-conversation" aria-label="编程会话">
-            <div class="workshop-conversation-head"><div><p id="workshop-project-name" class="eyebrow">CODE WORKSHOP</p><div class="workshop-title-row"><h2 id="workshop-title">从一个项目开始</h2><details id="workshop-context" class="workshop-context" hidden><summary id="workshop-context-toggle" aria-label="上下文暂无统计" aria-controls="workshop-context-tip" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" class="workshop-context-track"/><circle id="workshop-context-ring" cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg></summary><div id="workshop-context-tip" class="workshop-context-tip" role="region" aria-label="当前上下文详情"><strong>当前上下文</strong><p id="workshop-context-used">尚未收到上下文统计</p><progress id="workshop-context-progress" max="1" value="0" aria-label="已用上下文比例" hidden></progress><p id="workshop-context-remaining"></p><small id="workshop-context-updated"></small><small id="workshop-context-error" class="form-error" role="status" hidden></small></div></details></div><p id="workshop-state" class="muted" role="status">选择在线电脑和项目，打开会话或开始新的任务。</p></div><div class="workshop-head-actions"><button id="workshop-worktree-open" type="button" class="quiet workshop-worktree-button" aria-haspopup="dialog" hidden>工作区</button><button id="workshop-commands-open" type="button" class="quiet" hidden disabled>快捷命令</button><details id="workshop-more-menu" class="workshop-more-menu"><summary id="workshop-more-toggle" aria-label="更多会话操作" title="更多会话操作">⋯</summary><div class="workshop-more-options"><button id="workshop-settings-open" type="button">会话设置</button><button id="workshop-compact" type="button" disabled>压缩上下文</button><button id="workshop-archive" type="button" hidden>归档</button></div></details></div></div>
+            <div class="workshop-conversation-head">
+              <div>
+                <p id="workshop-project-name" class="eyebrow">CODE WORKSHOP</p>
+                <h2 id="workshop-title">从一个项目开始</h2>
+                <p id="workshop-state" class="muted" role="status">选择在线电脑和项目，打开会话或开始新的任务。</p>
+              </div>
+              <div class="workshop-head-actions">
+                <span id="workshop-current-model" hidden></span>
+                <details id="workshop-context" class="workshop-context" hidden><summary id="workshop-context-toggle" aria-label="上下文暂无统计" aria-controls="workshop-context-tip" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" class="workshop-context-track"/><circle id="workshop-context-ring" cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg></summary><div id="workshop-context-tip" class="workshop-context-tip" role="region" aria-label="当前上下文详情"><strong>当前上下文</strong><p id="workshop-context-used">尚未收到上下文统计</p><progress id="workshop-context-progress" max="1" value="0" aria-label="已用上下文比例" hidden></progress><p id="workshop-context-remaining"></p><small id="workshop-context-updated"></small><small id="workshop-context-error" class="form-error" role="status" hidden></small></div></details>
+                <button id="workshop-worktree-open" type="button" class="quiet workshop-worktree-button" aria-haspopup="dialog" hidden>工作区</button>
+                <button id="workshop-commands-open" type="button" class="quiet" hidden disabled>快捷命令</button>
+                <details id="workshop-more-menu" class="workshop-more-menu"><summary id="workshop-more-toggle" aria-label="更多会话操作" title="更多会话操作">⋯</summary><div class="workshop-more-options"><button id="workshop-settings-open" type="button">会话设置</button><button id="workshop-compact" type="button" disabled>压缩上下文</button><button id="workshop-archive" type="button" hidden>归档</button></div></details>
+              </div>
+            </div>
             <div id="workshop-error" class="form-error" role="alert" hidden></div>
             <div id="workshop-transcript" class="workshop-transcript" tabindex="0" aria-label="会话消息"><button id="workshop-history-more" type="button" class="quiet" hidden>加载更早消息</button><div class="workshop-welcome"><span aria-hidden="true">⌘</span><h3>想做点什么？</h3><p>项目与会话就在左侧。<br>在这里提问、修改代码，或继续未完成的工作。</p></div></div>
             <div id="workshop-approvals"></div>
@@ -162,16 +184,28 @@
           </div>
         </section>
       </section>
-      <div id="agents-page" hidden>
-      <div class="stats"><div class="card"><p>在线设备</p><strong id="online-count">—</strong><span class="muted">长连接已建立</span></div><div class="card"><p>设备代理</p><strong id="agent-count">—</strong><span class="muted">已登记设备</span></div></div>
-      <div class="refresh-row"><span id="updated" class="muted">正在加载…</span><button id="refresh" class="quiet">刷新状态 ↻</button></div>
-      <section id="agents" class="card"><div class="section-heading"><div><p class="eyebrow">AGENTS</p><h2>设备代理</h2></div><button class="primary" id="open-agent">＋ 登记 Agent</button></div><p class="muted">选择 Agent 声明的能力，填写 JSON 参数后发起请求。</p><div id="agent-list" class="device-list"></div></section>
-      <p class="page-footer">Agent 公钥修改即时生效。状态每 10 秒刷新，能力仅在手动调用时执行。</p>
-      </div>
-      <section id="applications-page" class="card" hidden>
-        <div class="section-heading"><div><p class="eyebrow">APPLICATIONS</p><h2>应用管理</h2></div><div class="device-actions"><button id="applications-refresh" class="quiet" type="button">刷新</button><button id="application-create" class="primary" type="button">＋ 创建应用</button></div></div>
-        <p class="muted">先创建应用，再将应用 ID 和 SK 配置到对应应用。SK 仅在创建或轮换时显示一次。</p>
-        <div id="application-list" class="device-list"></div>
+      <section id="agents-page" hidden>
+        <div class="registry-toolbar" id="agent-filters">
+          <div class="registry-tabs" role="group" aria-label="设备状态">
+            <label><input type="radio" name="agent-status" id="agent-all" checked>全部设备<span id="agent-count">—</span></label>
+            <label><input type="radio" name="agent-status" id="agent-active">在线<span id="agent-active-count">—</span></label>
+            <label><input type="radio" name="agent-status" id="agent-inactive">离线<span id="agent-inactive-count">—</span></label>
+          </div>
+          <label class="registry-search"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5"/></svg>搜索<input type="search" id="agent-search" placeholder="设备名称或 ID"></label>
+        </div>
+        <div id="agent-list" class="registry-grid"></div>
+        <p class="registry-update">每 10 秒自动刷新 · <span id="updated">正在加载…</span></p>
+      </section>
+      <section id="applications-page" hidden>
+        <div class="registry-toolbar" id="application-filters">
+          <div class="registry-tabs" role="group" aria-label="应用状态">
+            <label><input type="radio" name="application-status" id="application-all" checked>全部应用<span id="application-count">—</span></label>
+            <label><input type="radio" name="application-status" id="application-active">已启用<span id="application-active-count">—</span></label>
+            <label><input type="radio" name="application-status" id="application-inactive">已停用<span id="application-inactive-count">—</span></label>
+          </div>
+          <label class="registry-search"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5"/></svg>搜索<input type="search" id="application-search" placeholder="应用名称、ID 或地址"></label>
+        </div>
+        <div id="application-list" class="registry-grid"></div>
       </section>
       <section id="system-page" hidden>
         <div class="data-layout">
@@ -201,7 +235,36 @@
 <dialog id="register-dialog"><form id="register-form"><div class="section-heading"><h2 id="register-title">登记设备</h2><button type="button" id="close-register" class="quiet" aria-label="关闭">✕</button></div><label>设备名称<input name="name" required maxlength="100" placeholder="例如：我的设备"></label><label>公钥 PEM<textarea name="publicKeyPem" rows="7" required placeholder="-----BEGIN PUBLIC KEY-----"></textarea></label><label class="file-label">或从公钥文件读取<input id="public-key-file" type="file" accept=".pem,.pub,.txt"></label><p id="key-hint" class="muted"></p><div id="register-error" class="form-error" role="alert" hidden></div><button type="submit" class="primary">登记公钥</button></form></dialog>
 <dialog id="key-dialog"><div class="section-heading"><h2>设备公钥</h2><button id="close-key" class="quiet" aria-label="关闭">✕</button></div><p id="key-name"></p><pre id="key-pem"></pre><button id="download-key" class="primary">下载公钥 PEM</button></dialog>
 <dialog id="request-dialog"><form id="request-form"><div class="section-heading"><h2>调用设备能力</h2><button type="button" id="close-request" class="quiet" aria-label="关闭">✕</button></div><p id="request-agent"></p><label>能力<select id="request-method" required></select></label><label>参数（JSON 对象）<textarea id="request-params" rows="5" required spellcheck="false">{}</textarea></label><p class="muted">填写该能力需要的 JSON 参数，无参数时使用 {}。请求超时后，请先确认结果再决定是否重试。</p><div id="request-error" class="form-error" role="alert" hidden></div><button id="execute-request" type="submit" class="primary">执行</button><pre id="request-result" aria-live="polite"></pre></form></dialog>
-<dialog id="application-dialog"><form id="application-form"><div class="section-heading"><h2 id="application-dialog-title">创建应用</h2><button type="button" id="application-close" class="quiet" aria-label="关闭">✕</button></div><label>应用名称<input id="application-name" required maxlength="80" placeholder="例如：通知服务"></label><label>应用地址<input id="application-origin" type="url" required placeholder="http://192.168.0.2:8001 或 https://notify.example.com"></label><p class="muted">扫码确认时会向手机展示此名称与地址，支持 HTTPS，以及局域网 IP、localhost、.local 主机的 HTTP 地址（可带端口）。</p><label><input type="checkbox" id="application-qr">开启扫码登录</label><label><input type="checkbox" id="application-native">开启原生授权</label><label><input type="checkbox" id="application-oidc">开启 OIDC 登录</label><p class="muted">三种登录方式独立控制，默认关闭。保存修改会撤销该应用已有的待授权请求和 Hako 授权。</p><label><input type="checkbox" id="application-calendar-write">更新交易日历</label><label><input type="checkbox" id="application-market-write">写入行情与汇率</label><label><input type="checkbox" id="application-finance-monitor">执行金融监控</label><p class="muted">行情和交易日历读取开放；各项权限独立控制，默认关闭。金融监控允许应用领取检查、上报结果和处理通知投递任务，不限定执行程序；不授予账户、流水或手动估值权限。</p><div id="application-oidc-options" hidden><label>OIDC 精确回调地址（每行一个）<textarea id="application-redirects" rows="3" placeholder="https://app.example.com/callback"></textarea></label><label><input type="checkbox" id="application-profile" checked>允许 profile（账号名称）</label><label><input type="checkbox" id="application-pkce" checked>要求 PKCE S256</label><label>OIDC 客户端认证<select id="application-auth"><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></select></label></div><p id="application-error" class="form-error" role="alert" hidden></p><button id="application-submit" type="submit" class="primary">创建应用并生成 SK</button></form></dialog>
+<dialog id="application-dialog">
+  <form id="application-form">
+    <div class="section-heading"><h2 id="application-dialog-title">创建应用</h2><button type="button" id="application-close" class="quiet" aria-label="关闭">✕</button></div>
+    <label>应用名称<input id="application-name" required maxlength="80" placeholder="例如：通知服务"></label>
+    <label>应用地址<input id="application-origin" type="url" required placeholder="填写应用根地址"></label>
+    <p class="muted">扫码确认时会显示应用名称和地址。支持 HTTPS 或局域网 HTTP，可带端口。</p>
+    <fieldset>
+      <legend>登录方式</legend>
+      <label><input type="checkbox" id="application-qr">扫码登录</label>
+      <label><input type="checkbox" id="application-native">原生授权</label>
+      <label><input type="checkbox" id="application-oidc">OIDC 登录</label>
+    </fieldset>
+    <div id="application-oidc-options" hidden>
+      <label>OIDC 精确回调地址（每行一个）<textarea id="application-redirects" rows="3"></textarea></label>
+      <label><input type="checkbox" id="application-profile" checked>允许 profile（账号名称）</label>
+      <label><input type="checkbox" id="application-pkce" checked>要求 PKCE S256</label>
+      <label>OIDC 客户端认证<select id="application-auth"><option value="client_secret_basic">client_secret_basic</option><option value="client_secret_post">client_secret_post</option></select></label>
+    </div>
+    <fieldset>
+      <legend>数据权限</legend>
+      <label><input type="checkbox" id="application-calendar-write">更新交易日历</label>
+      <label><input type="checkbox" id="application-market-write">写入行情与汇率</label>
+      <label><input type="checkbox" id="application-finance-monitor">执行金融监控</label>
+    </fieldset>
+    <p class="muted">行情和交易日历可直接读取。金融监控允许应用领取检查、上报结果和处理通知投递任务，不限定执行程序，不授予账户、流水或手动估值权限。</p>
+    <p class="muted" id="application-revoke-warning" hidden>保存修改会撤销该应用已有的待授权请求和 Hako 授权。</p>
+    <p id="application-error" class="form-error" role="alert" hidden></p>
+    <button id="application-submit" type="submit" class="primary">创建应用并生成 SK</button>
+  </form>
+</dialog>
 <dialog id="application-secret-dialog"><div class="section-heading"><h2>应用凭证</h2><button type="button" id="application-secret-close" class="quiet" aria-label="关闭">✕</button></div><p id="application-secret-title"></p><p class="muted">SK 仅显示这一次。请保存到对应应用的部署环境中；关闭后无法再次查看，可轮换生成新 SK。不要提交到仓库或发送到聊天。</p><label>应用配置（包含 SK）<textarea id="application-configuration" readonly rows="5" spellcheck="false"></textarea></label><button type="button" id="application-secret-copy" class="primary">复制配置</button></dialog>
 <dialog id="workshop-worktree-dialog" aria-labelledby="workshop-worktree-heading">
   <div class="section-heading"><h2 id="workshop-worktree-heading">Worktree</h2><div class="workshop-worktree-actions"><button id="workshop-worktree-refresh" type="button" class="quiet" aria-label="刷新 worktree">↻</button><button id="workshop-worktree-close" type="button" class="quiet" aria-label="关闭 worktree">✕</button></div></div>

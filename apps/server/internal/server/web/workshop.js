@@ -343,6 +343,26 @@
     $(target).replaceChildren(...items.map(item => { const option = node('option', item.name); option.value = item.id; return option; }));
     $(target).value = items.some(item => item.id === value) ? value : fallback;
   }
+  const effortLabels = new Map([
+    ['none', 'None'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'],
+    ['high', 'High'], ['xhigh', 'Extra High'], ['max', 'Max'], ['ultra', 'Ultra']
+  ]);
+  function drawCurrentModel(view) {
+    const label = $('workshop-current-model');
+    label.hidden = !view;
+    if (!view) return;
+    const generation = running(view.operationInfo?.state) ? view.operationInfo : view.historyGeneration;
+    const id = generation?.model || view.model || models.find(item => item.isDefault)?.id;
+    const name = models.find(item => item.id === id)?.name || id || 'Codex 默认';
+    const selectedModel = models.find(item => item.id === (view.model || id));
+    const speed = !view.tier || view.tier === 'default' ? 'Standard'
+      : selectedModel?.serviceTiers?.find(item => item.id === view.tier)?.name || view.tier;
+    const effort = generation?.reasoningEffort || view.effort;
+    const reasoning = effortLabels.get(effort) || effort || 'Reasoning pending';
+    const text = [name, speed, reasoning].join(' · ');
+    if (label.textContent !== text) label.textContent = text;
+    label.title = `模型 ${id || name} · 速度 ${speed} · 推理强度 ${reasoning}`;
+  }
   function drawModelOptions() {
     const modelId = selected?.model || models.find(item => item.isDefault)?.id || '';
     const available = [{id:'',name:'Codex 默认'}, ...models];
@@ -351,6 +371,7 @@
     drawModelDetails();
   }
   function drawModelDetails() {
+    drawCurrentModel(selected);
     const model = models.find(item => item.id === $('workshop-model').value), effort = selected?.effort || '', tier = selected?.tier || '';
     const efforts = [{id:'',name:'默认'}, ...(model?.reasoningEfforts || []).map(item => ({id:item.id,name:item.id}))];
     const tiers = [{id:'',name:'默认'}, ...(model?.serviceTiers || [])];
@@ -487,6 +508,7 @@
       const result = await call(view.computer, 'history.read', params);
       const loaded = view.historyLoaded;
       mergeHistoryPage(view, result.entries, more);
+      if (!more) view.historyGeneration = {model:result.model, reasoningEffort:result.reasoningEffort};
       updateContextUsage(view,result.contextUsage);
       view.access = result.access;
       if (more || !loaded) view.historyCursor = result.nextCursor;
@@ -1202,6 +1224,7 @@
   function drawControls(view) {
     selectSidechat(view);
     drawWorktree(view);
+    drawCurrentModel(view);
     drawContextUsage(view);
     $('workshop-state').textContent = view ? (!online() ? '执行电脑已离线，任务结果需重新连接后核对。' : stateName(view.state)) : '选择在线电脑和项目，打开会话或开始新的任务。';
     $('workshop-archive').hidden = !view?.thread;
@@ -1400,6 +1423,7 @@
       }
       if (pending.method === 'turn.start') {
         view.history = snapshotEntries(view);
+        view.historyGeneration = null;
         view.operation = result.id; view.operationInfo = result; view.cursor = 0; view.live.clear(); view.state = result.state; view.historyLoaded = true;
         if (result.threadId) {
           bindConversationThread(view,result.threadId);
@@ -2246,7 +2270,12 @@
     drawControls(selected); drawSidechat();
   });
   for (const [id, field, event] of [['effort','effort','change'], ['tier','tier','change'], ['permission','permission','change'], ['session-name','name','input'], ['system-prompt','prompt','input']]) {
-    $('workshop-' + id).addEventListener(event, () => { if (selected) { selected[field] = $('workshop-' + id).value; persistSettings(selected); } });
+    $('workshop-' + id).addEventListener(event, () => {
+      if (!selected) return;
+      selected[field] = $('workshop-' + id).value;
+      persistSettings(selected);
+      if (field === 'tier' || field === 'effort') drawCurrentModel(selected);
+    });
   }
   $('workshop-message').addEventListener('input', saveDraft);
   $('workshop-plan-mode').addEventListener('change', () => {

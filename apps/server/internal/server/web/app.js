@@ -96,9 +96,9 @@ const notificationPages = {overview:'工作台', channels:'通知渠道', messag
 const investmentPages = {overview:'总览', accounts:'账户', watchlist:'关注', 'balance-sheet':'资产负债'};
 const adminPages = {
   '/consilium/workshop': {id: 'workshop', title: '代码工坊', description: '连接执行电脑，在项目中继续你的编程会话。'},
-  '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '管理设备、查看在线状态与调用设备能力。'},
+  '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '查看连接状态，打开终端或调用设备能力。'},
   '/consilium/agents/terminal': {id: 'agents', view: 'terminal', title: '设备管理 · 终端', description: '选择设备，通过 Agent 通道连接 SSH；切换页面后会话继续保持。'},
-  '/consilium/applications': {id: 'applications', title: '应用管理', description: '创建应用、管理 SK 与扫码登录授权。'},
+  '/consilium/applications': {id: 'applications', title: '应用管理', description: '管理第三方应用的登录方式、数据权限和密钥。'},
   '/consilium/system': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'},
   '/consilium/system/data': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'}
 };
@@ -138,6 +138,8 @@ function showPage() {
   const agents = currentPage === 'agents';
   const terminal = agents && adminPage.view === 'terminal';
   $('agents-page').hidden = !agents || terminal;
+  $('agent-actions').hidden = !agents || terminal;
+  $('application-actions').hidden = currentPage !== 'applications';
   $('terminal-page').hidden = !terminal;
   document.body.classList.toggle('is-terminal-management', terminal);
   window.hakoTerminal?.setVisible(terminal);
@@ -244,6 +246,9 @@ function loggedIn(yes) {
     window.hakoWorkshop?.reset();
     window.hakoTerminal?.reset();
     agentListing = null;
+    $('agent-list').replaceChildren();
+    $('agent-search').value = '';
+    $('agent-all').checked = true;
     requestAgentId = null;
     $('request-dialog').close();
     $('register-dialog').close();
@@ -284,34 +289,92 @@ function showCommands(agent) {
   $('request-params').value = '{}'; $('request-result').textContent = ''; $('request-error').hidden = true;
   $('request-dialog').showModal();
 }
+function agentCard(agent) {
+  const card = node('article', undefined, 'registry-card');
+  const heading = node('div', undefined, 'registry-heading');
+  const identity = node('div');
+  identity.append(node('h2', agent.name), node('code', agent.id));
+  heading.append(node('span', undefined, 'device-icon'), identity,
+    node('span', agent.online ? '在线' : '离线', agent.online ? 'status active' : 'status'));
+
+  const facts = node('dl', undefined, 'registry-facts');
+  const hasCapabilities = Array.isArray(agent.capabilities);
+  facts.append(
+    node('dt', '最近活动'), node('dd', date(agent.lastSeen), 'agent-last-seen'),
+    node('dt', '设备能力'), node('dd', hasCapabilities ? agent.capabilities.length + ' 项' : '尚未获取'),
+    node('dt', '投资数据查询'), node('dd', agent.dataQueryEnabled ? '已开启 · 只读' : '未开启')
+  );
+
+  const actions = node('div', undefined, 'card-actions');
+  const terminal = action('终端', () => window.hakoTerminal.open(agent), 'terminal-action');
+  terminal.disabled = !agent.online;
+  const invoke = action('调用能力', () => showCommands(agent));
+  invoke.disabled = !agent.online || !hasCapabilities || !agent.capabilities.length;
+  actions.append(terminal, invoke);
+
+  const details = node('details', undefined, 'registry-details');
+  const fingerprint = node('div', undefined, 'key-fingerprint');
+  fingerprint.append('公钥指纹', node('code', agent.keyId));
+  const management = node('div', undefined, 'card-actions');
+  const dataPermission = action(agent.dataQueryEnabled ? '关闭数据查询' : '开启数据查询', async () => {
+    if (!agent.dataQueryEnabled && !await window.hakoDialogs.confirm(`允许「${agent.name}」通过 CLI 读取线上全部投资账本数据和表结构？仅允许只读查询，不包含认证、通知等其他数据库。`, {title:'开启数据查询',confirmLabel:'开启'})) return;
+    await api('agents/' + encodeURIComponent(agent.id) + '/data-query', 'PATCH', {enabled: !agent.dataQueryEnabled});
+    await refresh();
+    notice('数据查询权限已更新，下一次查询立即生效。', true);
+  });
+  management.append(action('查看公钥', () => showKey(agent.name, agent.publicKeyPem, agent.id + '.public.pem')), dataPermission,
+    action('移除设备', async () => {
+      if (!await window.hakoDialogs.confirm(`移除「${agent.name}」？当前连接将立即断开。`, {title:'移除设备',confirmLabel:'移除',danger:true})) return;
+      await api('agents/' + encodeURIComponent(agent.id), 'DELETE');
+      await refresh();
+      notice('Agent 已移除。', true);
+    }, 'danger'));
+  details.append(node('summary', '设备管理'), fingerprint, management);
+  card.append(heading, facts, actions, details);
+  return card;
+}
 function drawAgents() {
-  $('agent-list').replaceChildren();
-  if (!agentListing.agents.length) { empty('agent-list','还没有设备代理，登记 Agent 导出的公钥即可开始。'); return; }
-  for (const agent of agentListing.agents) {
-    const row = node('div',undefined,'device'), info = node('div'), title = node('div',agent.name,'device-title');
-    title.append(node('span',agent.online ? '在线' : '离线','badge' + (agent.online ? ' online' : '')));
-    info.append(title,node('p',`${agent.id} · 最近活动 ${date(agent.lastSeen)}`,'device-meta'),node('p','公钥指纹 ' + agent.keyId,'device-meta'));
-    info.append(node('p', Array.isArray(agent.capabilities) ? `已声明 ${agent.capabilities.length} 项能力` : '能力清单尚未获取', 'device-meta'));
-    const actions = node('div',undefined,'device-actions');
-    const terminal = action('终端', () => window.hakoTerminal.open(agent));
-    terminal.disabled = !agent.online;
-    actions.append(terminal);
-    const invoke = action('调用能力', () => showCommands(agent));
-    invoke.disabled = !agent.online || !Array.isArray(agent.capabilities) || !agent.capabilities.length;
-    info.append(node('p', '线上投资数据查询：' + (agent.dataQueryEnabled ? '已开启（只读）' : '未开启'), 'device-meta'));
-    const dataPermission = action(agent.dataQueryEnabled ? '关闭数据查询' : '开启数据查询', async () => {
-      if (!agent.dataQueryEnabled && !await window.hakoDialogs.confirm(`允许「${agent.name}」通过 CLI 读取线上全部投资账本数据和表结构？仅允许只读查询，不包含认证、通知等其他数据库。`, {title:'开启数据查询',confirmLabel:'开启'})) return;
-      dataPermission.disabled = true;
-      try {
-        await api('agents/' + encodeURIComponent(agent.id) + '/data-query', 'PATCH', {enabled: !agent.dataQueryEnabled});
-        await refresh(); notice('数据查询权限已更新，下一次查询立即生效。', true);
-      } catch (e) { notice(e.message); } finally { dataPermission.disabled = false; }
-    });
-    actions.append(dataPermission);
-    actions.append(invoke,action('公钥',() => showKey(agent.name,agent.publicKeyPem,agent.id + '.public.pem')),action('移除',async () => { if (!await window.hakoDialogs.confirm(`移除「${agent.name}」？当前连接将立即断开。`, {title:'移除设备',confirmLabel:'移除',danger:true})) return; await api('agents/' + encodeURIComponent(agent.id),'DELETE'); await refresh(); notice('Agent 已移除。',true); },'danger'));
-    row.append(info,actions); $('agent-list').append(row);
+  if (!agentListing) return;
+  const list = $('agent-list');
+  const agents = agentListing.agents;
+  const online = agents.filter(agent => agent.online).length;
+  $('agent-count').textContent = agents.length;
+  $('agent-active-count').textContent = online;
+  $('agent-inactive-count').textContent = agents.length - online;
+  if (!agents.length) {
+    empty('agent-list', '还没有设备。点击「登记设备」添加 Agent 导出的公钥。');
+    return;
+  }
+  const query = $('agent-search').value.trim().toLowerCase();
+  const visible = agents.filter(agent => {
+    if ($('agent-active').checked && !agent.online) return false;
+    if ($('agent-inactive').checked && agent.online) return false;
+    return [agent.name, agent.id].some(value => value.toLowerCase().includes(query));
+  });
+  if (!visible.length) {
+    empty('agent-list', '没有符合条件的设备');
+    return;
+  }
+  // Polling should preserve open panels, keyboard focus and pending actions.
+  const existing = new Map(Array.from(list.children, card => [card.dataset.id, card]));
+  const cards = visible.map(agent => {
+    const previous = existing.get(agent.id);
+    const snapshot = JSON.stringify([agent.name, agent.online, agent.keyId, agent.capabilities, agent.dataQueryEnabled]);
+    if (previous?.agentSnapshot === snapshot) {
+      previous.querySelector('.agent-last-seen').textContent = date(agent.lastSeen);
+      return previous;
+    }
+    const card = agentCard(agent);
+    card.dataset.id = agent.id;
+    card.agentSnapshot = snapshot;
+    if (previous?.querySelector('details').open) card.querySelector('details').open = true;
+    return card;
+  });
+  if (cards.length !== list.children.length || cards.some((card, i) => card !== list.children[i])) {
+    list.replaceChildren(...cards);
   }
 }
+$('agent-filters').addEventListener('input', drawAgents);
 async function refresh() {
   if (currentPage !== 'agents' || refreshing || !csrf) return;
   const session = csrf;
@@ -321,8 +384,6 @@ async function refresh() {
     if (csrf !== session) return;
     agentListing = result;
     window.hakoTerminal?.updateAgents(agentListing.agents);
-    $('online-count').textContent = agentListing.agents.filter(a => a.online).length;
-    $('agent-count').textContent = agentListing.agents.length;
     $('updated').textContent = '状态更新于 ' + date(agentListing.updatedAt);
     drawAgents();
   } finally { refreshing = false; }

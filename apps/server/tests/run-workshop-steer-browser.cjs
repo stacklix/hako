@@ -50,10 +50,13 @@ const web = path.resolve(__dirname,'../internal/server/web');
         const state = states.get(id); let result = {};
         if (frame.method === 'connection.open') result = {protocol:'hako.workshop/1',computerId:'PC'};
         if (frame.method === 'applications.list') result = {applications:[app],sessions:[{id:'main-thread',operationId:states.get('main').operation.id,title:'Steer 顺序验收',applicationId:'app',cwd:app.path,state:states.get('main').operation.state,lastSentAt:Math.floor(Date.now()/1000)}],nextCursor:null};
-        if (frame.method === 'models.list') result = {models:[]};
+        if (frame.method === 'models.list') result = {models:[
+          {id:'gpt-5',name:'GPT-5',isDefault:true,serviceTiers:[{id:'priority',name:'Fast'}]},
+          {id:'live-model',name:'Live',serviceTiers:[{id:'priority',name:'Fast'}]}
+        ]};
         if (frame.method === 'commands.list') result = {tasks:[]};
         if (frame.method === 'sidechat.list') result = {sessions:[{id:'side-thread',parentThreadId:'main-thread',title:'独立侧聊',state:'running',operationId:'side-operation'}],nextCursor:null};
-        if (frame.method === 'history.read') { state.reads++; result = {entries:state.history,artifacts:[],nextCursor:null,operationId:state.operation.id,contextUsage:state.usage}; }
+        if (frame.method === 'history.read') { state.reads++; result = {entries:state.history,artifacts:[],nextCursor:null,operationId:state.operation.id,model:'gpt-5',reasoningEffort:'xhigh',contextUsage:state.usage}; }
         if (frame.method === 'operation.read') result = {cursor:frame.params.cursor,events:[],operation:state.operation,approvals:[],artifacts:[],followups:[]};
         if (frame.method === 'message.queue') { state.queues++; state.receipt = frame.params.requestId; result = {id:state.receipt,revision:0,state:'queued'}; }
         if (frame.method === 'message.steer') { state.held = route; return; }
@@ -83,6 +86,17 @@ const web = path.resolve(__dirname,'../internal/server/web');
     await page.locator('#workshop-tab-all').click();
     assert.equal(await project.evaluate(element => element.open),false);
     await project.locator('summary').click();
+    const model = page.locator('#workshop-current-model');
+    await model.filter({hasText:'GPT-5 · Standard · Extra High'}).waitFor();
+    await page.locator('#workshop-more-toggle').click();
+    await page.locator('#workshop-settings-open').click();
+    await page.locator('#workshop-tier').selectOption('priority');
+    await page.locator('#workshop-settings-close').click();
+    assert.equal(await model.innerText(), 'GPT-5 · Fast · Extra High');
+    const modelBox = await model.boundingBox(), ring = await page.locator('#workshop-context-toggle').boundingBox();
+    const workspace = await page.locator('#workshop-worktree-open').boundingBox();
+    assert.ok(modelBox.x + modelBox.width <= ring.x && ring.x + ring.width <= workspace.x);
+    assert.ok(Math.abs(modelBox.y + modelBox.height/2 - ring.y - ring.height/2) < 2);
     await page.locator('#workshop-context-toggle').click();
     await page.locator('#workshop-context-tip').waitFor();
     assert.match(await page.locator('#workshop-context-used').innerText(),/4k \/ 16k tokens · 25%/);
@@ -114,8 +128,11 @@ const web = path.resolve(__dirname,'../internal/server/web');
       await page.locator(prefix+'-message').fill('中途补充'); await page.locator(prefix+'-message').press('Enter');
       await page.waitForFunction(selector => !!document.querySelector(selector+' .workshop-message-delivery'),prefix+'-transcript');
       const reply = {id:id+'-reply',kind:'item',role:'assistant',text:'补充后的回复',turnId:state.operation.turnId,startedAtMs:3000};
+      state.operation.model = side ? 'side-model' : 'live-model';
+      state.operation.reasoningEffort = side ? 'low' : 'high';
       await emit([reply]);
       await page.locator(prefix+'-transcript .workshop-message.assistant').filter({hasText:'补充后的回复'}).waitFor(); await check(expected);
+      assert.equal(await model.innerText(), 'Live · Fast · High');
       const deadline = Date.now()+10000;
       while (!state.held && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve,10));
       assert.ok(state.held,'A steer request must be submitted');
@@ -151,6 +168,7 @@ const web = path.resolve(__dirname,'../internal/server/web');
     });
     await page.locator('#workshop-context-toggle').click();
     await page.waitForFunction(() => document.getElementById('workshop-context-used').textContent.includes('1.6k / 16k'));
+    await model.filter({hasText:'GPT-5 · Fast · Extra High'}).waitFor();
     assert.equal(await page.locator('#workshop-context-toggle').getAttribute('aria-label'),'上下文剩余 90%');
     const tip = await page.locator('#workshop-context-tip').boundingBox(), editor = await page.locator('#workshop-editor').boundingBox();
     assert.ok(tip.x >= editor.x && tip.x+tip.width <= editor.x+editor.width,'Context details remain inside the conversation');
