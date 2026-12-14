@@ -32,6 +32,7 @@ UTC = timezone.utc
 BEIJING = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
 BODY_LIMIT = 15_000  # Hako currently limits these request bodies to 16 KiB.
+MARKET_SOURCES = Path(__file__).with_name('hako_market_sources.json')
 
 
 class SyncError(Exception):
@@ -40,6 +41,22 @@ class SyncError(Exception):
 
 class ProviderDeferred(SyncError):
     """A provider domain is temporarily paused; other providers can continue."""
+
+
+def provider_endpoint(provider, suffix=''):
+    """Both Qinglong tasks use the same explicit provider configuration."""
+    try:
+        settings = json.loads(MARKET_SOURCES.read_text(encoding='utf-8-sig'))
+        value = settings[provider]
+        if not isinstance(value, str):
+            raise ValueError()
+        parsed = urlsplit(value)
+        if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+                or parsed.query or parsed.fragment or any(c.isspace() for c in value)):
+            raise ValueError()
+        return value.rstrip('/') + suffix if suffix else value
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SyncError('行情接口配置缺失或无效，请检查 hako_market_sources.json') from None
 
 
 def transport_failure(error):
@@ -286,7 +303,7 @@ class Providers:
         date_field = 'trade_time' if latest else 'trade_date'
         fields = ['ts_code', 'close'] if hong_kong and latest else ['ts_code', date_field, 'close']
         channel = 'tushare_hk_daily' if api == 'hk_daily' else 'tushare'
-        payload = self.http.request(channel, 'https://api.tushare.pro/',
+        payload = self.http.request(channel, provider_endpoint('tushare'),
             body={'api_name': api, 'token': self.tushare_token, 'params': params, 'fields': ','.join(fields)})
         if not isinstance(payload, dict) or payload.get('code') != 0:
             code = payload.get('code') if isinstance(payload, dict) else None
@@ -439,7 +456,7 @@ class Providers:
         if not latest:
             query.update(interval='1day', start_date=target['fromDate'], end_date=target['throughDate'],
                          outputsize=5000, adjust='none')
-        payload = self.http.request('twelve', 'https://api.twelvedata.com/' + ('quote' if latest else 'time_series'), query=query)
+        payload = self.http.request('twelve', provider_endpoint('twelve', '/quote' if latest else '/time_series'), query=query)
         if (payload.get('code') == 400 and payload.get('meta', {}).get('symbol', '').upper() == symbol
                 and str(payload.get('message', '')).startswith('No data is available on the specified dates.')):
             return [], not latest
@@ -524,7 +541,7 @@ class Providers:
             raise SyncError('当前汇率采集仅支持美元、港币兑人民币中间价')
         symbol = 'CNY' + base
         fields = ['trade_date', 'ts_code', 'mid_rate']
-        payload = self.http.request('tushare', 'https://api.tushare.pro/',
+        payload = self.http.request('tushare', provider_endpoint('tushare'),
             body={'api_name': 'fx_midrate', 'token': self.tushare_token,
                   'params': {'ts_code': symbol, 'start_date': target['fromDate'].replace('-', ''),
                              'end_date': target['throughDate'].replace('-', '')}, 'fields': ','.join(fields)})

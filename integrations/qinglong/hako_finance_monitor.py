@@ -19,9 +19,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from zoneinfo import ZoneInfo
+import hako_market_sync as market_sync
 
 UTC = timezone.utc
-VERSION = '2.0.0'
+VERSION = '2.0.1'
 
 
 class MonitorError(Exception):
@@ -46,7 +47,7 @@ def endpoint(name, suffix=''):
 
 class HTTP:
     def __init__(self):
-        self.opener = build_opener(NoRedirect(), ProxyHandler() if os.getenv('HAKO_MONITOR_USE_PROXY') == '1' else ProxyHandler({}))
+        self.opener = build_opener(NoRedirect(), ProxyHandler() if os.getenv('HAKO_MARKET_USE_PROXY') == '1' else ProxyHandler({}))
         self.next_request = {}
 
     def call(self, url, *, body=None, query=None, headers=None, label='hako', deadline=None):
@@ -142,6 +143,13 @@ def optional_price(value):
         return ''
 
 
+def provider_endpoint(provider, suffix=''):
+    try:
+        return market_sync.provider_endpoint(provider, suffix)
+    except market_sync.SyncError:
+        raise MonitorError('credentials_missing') from None
+
+
 def fetch_quote(http, job):
     deadline = job['expiresAt'] / 1000
     if time.time() >= deadline:
@@ -152,7 +160,7 @@ def fetch_quote(http, job):
         key = os.getenv('TWELVE_DATA_API_KEY', '').strip()
         if not key:
             raise MonitorError('credentials_missing')
-        data = http.call(endpoint('HAKO_MONITOR_TWELVE_URL', '/quote'), label='twelve', deadline=deadline,
+        data = http.call(provider_endpoint('twelve', '/quote'), label='twelve', deadline=deadline,
                          query={'symbol': symbol, 'mic_code': instrument['exchange'], 'apikey': key,
                                 'timezone': 'America/New_York', 'prepost': 'false'})
         if not isinstance(data, dict) or data.get('status') == 'error':
@@ -177,7 +185,7 @@ def fetch_quote(http, job):
     params = {'ts_code': symbol}
     if api == 'rt_etf_k' and symbol.endswith('.SH'):
         params['topic'] = 'HQ_FND_TICK'
-    data = http.call(endpoint('HAKO_MONITOR_TUSHARE_URL'), label='tushare', deadline=deadline,
+    data = http.call(provider_endpoint('tushare'), label='tushare', deadline=deadline,
                      body={'api_name': api, 'token': token, 'params': params, 'fields': fields})
     if not isinstance(data, dict) or data.get('code') != 0:
         raise MonitorError('provider_permission' if isinstance(data, dict) and data.get('code') in (-2001, -2002, 2002, 401, 403) else 'provider_unavailable')

@@ -1,15 +1,24 @@
 import importlib.util
+import json
 from pathlib import Path
+import sys
 import unittest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 spec = importlib.util.spec_from_file_location('finance_monitor', Path(__file__).resolve().parents[1] / 'hako_finance_monitor.py')
 monitor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(monitor)
 
 
 class FinanceMonitorTests(unittest.TestCase):
+    def setUp(self):
+        sources = patch.object(monitor.market_sync, 'MARKET_SOURCES')
+        self.sources = sources.start()
+        self.addCleanup(sources.stop)
+        self.sources.read_text.return_value = json.dumps({'tushare': 'https://tushare.invalid/api', 'twelve': 'https://twelve.invalid/api'})
+
     def job(self):
         now = datetime.now(timezone.utc)
         return {'id': 'check', 'claimToken': 'claim', 'tradeDate': now.astimezone(monitor.ZoneInfo('Asia/Shanghai')).date().isoformat(),
@@ -31,7 +40,7 @@ class FinanceMonitorTests(unittest.TestCase):
         class HTTP:
             def call(self, *args, **options):
                 return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close'], 'items': [['00700.HK', '500', '490']]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test', 'HAKO_MONITOR_TUSHARE_URL': 'https://provider.invalid'}):
+        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True):
             with self.assertRaises(monitor.MonitorError) as error:
                 monitor.fetch_quote(HTTP(), job)
             self.assertEqual(error.exception.code, 'date_unconfirmed')
@@ -66,7 +75,7 @@ class FinanceMonitorTests(unittest.TestCase):
                 requests.append(options)
                 return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_time'],
                         'items': [['600036.SH', '38', '40', datetime.now(monitor.ZoneInfo('Asia/Shanghai')).isoformat()]]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test', 'HAKO_MONITOR_TUSHARE_URL': 'https://provider.invalid'}):
+        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True):
             result = monitor.fetch_quote(HTTP(), job)
         self.assertEqual(len(requests), 1)
         self.assertEqual(result['price'], '38')
@@ -81,7 +90,7 @@ class FinanceMonitorTests(unittest.TestCase):
                 return {'symbol': 'TLT', 'mic_code': 'XNMS', 'currency': 'USD', 'is_market_open': True,
                         'timestamp': 1000000000, 'last_quote_at': int(datetime.now(timezone.utc).timestamp()),
                         'open': '90', 'close': '81.07', 'previous_close': '82'}
-        with patch.dict(monitor.os.environ, {'TWELVE_DATA_API_KEY': 'test', 'HAKO_MONITOR_TWELVE_URL': 'https://provider.invalid'}):
+        with patch.dict(monitor.os.environ, {'TWELVE_DATA_API_KEY': 'test'}, clear=True):
             result = monitor.fetch_quote(HTTP(), job)
         self.assertEqual(result['price'], '81.07')
         self.assertEqual(result['previousClose'], '82')
@@ -94,7 +103,7 @@ class FinanceMonitorTests(unittest.TestCase):
                 requests.append(options['body'])
                 return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_time'],
                         'items': [['510300.SH', '4', '3.9', datetime.now(monitor.ZoneInfo('Asia/Shanghai')).isoformat()]]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test', 'HAKO_MONITOR_TUSHARE_URL': 'https://provider.invalid'}):
+        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True):
             result = monitor.fetch_quote(HTTP(), job)
         self.assertEqual(requests[0]['api_name'], 'rt_etf_k')
         self.assertEqual(requests[0]['params'], {'ts_code': '510300.SH', 'topic': 'HQ_FND_TICK'})
@@ -109,6 +118,20 @@ class FinanceMonitorTests(unittest.TestCase):
         with self.assertRaises(monitor.MonitorError) as error:
             monitor.fetch_quote(None, job)
         self.assertEqual(error.exception.code, 'slot_expired')
+
+    def test_monitor_reuses_sync_endpoints_without_monitor_environment(self):
+        with patch.dict(monitor.os.environ, {}, clear=True):
+            self.assertEqual(monitor.provider_endpoint('tushare'), monitor.market_sync.provider_endpoint('tushare'))
+            self.assertEqual(monitor.provider_endpoint('twelve', '/quote'), 'https://twelve.invalid/api/quote')
+        self.sources.read_text.side_effect = FileNotFoundError()
+        with self.assertRaises(monitor.MonitorError) as error:
+            monitor.provider_endpoint('tushare')
+        self.assertEqual(error.exception.code, 'credentials_missing')
+
+    def test_monitor_reuses_sync_proxy_setting(self):
+        with patch.dict(monitor.os.environ, {'HAKO_MARKET_USE_PROXY': '1'}, clear=True), patch.object(monitor, 'ProxyHandler') as handler:
+            monitor.HTTP()
+        handler.assert_called_once_with()
 
 
 if __name__ == '__main__':

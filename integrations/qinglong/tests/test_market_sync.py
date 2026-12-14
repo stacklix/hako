@@ -38,6 +38,26 @@ class FakeHTTP:
 
 
 class MarketTests(unittest.TestCase):
+    def setUp(self):
+        sources = patch.object(sync, 'MARKET_SOURCES')
+        self.sources = sources.start()
+        self.addCleanup(sources.stop)
+        self.sources.read_text.return_value = json.dumps({'tushare': 'https://tushare.invalid/api', 'twelve': 'https://twelve.invalid/api'})
+
+    def test_shared_provider_configuration_is_explicit_and_validated(self):
+        self.assertEqual(sync.provider_endpoint('tushare'), 'https://tushare.invalid/api')
+        self.assertEqual(sync.provider_endpoint('twelve', '/quote'), 'https://twelve.invalid/api/quote')
+        self.sources.read_text.return_value = json.dumps({'tushare': 'https://tushare.invalid/api/'})
+        self.assertEqual(sync.provider_endpoint('tushare'), 'https://tushare.invalid/api/')
+        for address in ['', 'http://source.invalid', 'https://user:PRIVATE@source.invalid', 'https://source.invalid?token=PRIVATE', 'https://source.invalid/#PRIVATE', 123]:
+            self.sources.read_text.return_value = json.dumps({'tushare': address})
+            with self.assertRaises(sync.SyncError) as error:
+                sync.provider_endpoint('tushare')
+            self.assertNotIn('PRIVATE', str(error.exception))
+        self.sources.read_text.side_effect = FileNotFoundError()
+        with self.assertRaises(sync.SyncError):
+            sync.provider_endpoint('tushare')
+
     def test_log_keeps_multiline_entry_and_two_blank_lines_between_entries(self):
         output = io.StringIO()
         with patch.object(sync.time, 'strftime', return_value='16:00:00'), redirect_stdout(output):
@@ -118,7 +138,7 @@ class MarketTests(unittest.TestCase):
                 self.assertEqual(rows[0]['date'], '2026-11-25')
                 self.assertEqual(rows[0]['observedAt'], '2026-11-25T07:00:00Z')
                 label, url, options = http.calls[0]
-                self.assertEqual((label, url), ('tushare', 'https://api.tushare.pro/'))
+                self.assertEqual((label, url), ('tushare', 'https://tushare.invalid/api'))
                 self.assertEqual(options['body']['api_name'], api)
                 self.assertEqual(options['body']['params']['ts_code'], symbol)
                 self.assertNotIn('Authorization', options.get('headers', {}))

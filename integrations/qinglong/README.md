@@ -1,8 +1,10 @@
 # 青龙：Hako 行情同步
 
-价格与当日涨跌幅监控共用脚本 `hako_finance_monitor.py`（2.0.0），青龙每分钟唤醒，Hako 在交易时段分配五分钟检查轮次；同一股票每轮只获取一次报价，同一阈值每天最多提醒一次。该脚本独立于 `hako_market_sync.py`，需配合服务端 0.13.0 和 iOS 0.14.0。凭据复用、独立权限、接口地址、Bark 重要警告与通知回执的配置见[金融监控说明](../../docs/finance-monitor.md)。
+价格与当日涨跌幅监控共用脚本 `hako_finance_monitor.py`（2.0.1），青龙每分钟唤醒，Hako 在交易时段分配五分钟检查轮次；同一股票每轮只获取一次报价，同一阈值每天最多提醒一次。监控与 `hako_market_sync.py` 分别执行，共用同一份行情配置，需配合服务端 0.13.0 和 iOS 0.14.0。凭据复用、独立权限、Bark 重要警告与通知回执的配置见[金融监控说明](../../docs/finance-monitor.md)。
 
-将同目录 `hako_market_sync.py` 上传到青龙「脚本管理」。脚本只依赖 Python 3.10+ 标准库；容器需安装系统时区数据库 `tzdata`，供 Tushare 时间换算使用。不要将密钥写在脚本中。
+将 `hako_market_sync.py` 与 `hako_market_sources.json` 一起放到青龙脚本目录；启用金融监控时，将 `hako_finance_monitor.py` 也放在同一目录。脚本只依赖 Python 3.10+ 标准库；容器需安装系统时区数据库 `tzdata`，供 Tushare 时间换算使用。不要将密钥写在脚本中。
+
+两个任务读取同一份 `hako_market_sources.json` 中的 Tushare JSON API 地址和 Twelve Data 根地址，随附配置沿用原行情同步的官方地址；使用自定义行情入口时，只修改这一份配置。配置文件不包含 Token，不需要监控专用的接口地址环境变量。缺失或无效的配置会报告错误，不会猜测其他地址。
 
 ## 配置
 
