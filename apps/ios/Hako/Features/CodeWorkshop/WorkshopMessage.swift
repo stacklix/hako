@@ -2,10 +2,15 @@ import Foundation
 
 enum WorkshopSelectionCopy {
     static func text(_ source: String, range: NSRange) -> String? {
-        guard range.location != NSNotFound, range.length > 0,
-              range.location <= source.utf16.count, range.length <= source.utf16.count - range.location,
-              let selected = Range(range, in: source) else { return nil }
-        return String(source[selected])
+        let units = source.utf16
+        guard range.location != NSNotFound, range.location >= 0, range.length > 0,
+              range.location <= units.count, range.length <= units.count - range.location else { return nil }
+        let selected = units.dropFirst(range.location).prefix(range.length)
+        let text = String(decoding: selected, as: UTF16.self)
+        // Foundation's NSRange conversion differs across platforms for split
+        // surrogate pairs. Reject decoding repairs instead of copying broken text.
+        guard text.utf16.elementsEqual(selected) else { return nil }
+        return text
     }
 }
 

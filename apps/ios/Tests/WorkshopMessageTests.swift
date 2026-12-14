@@ -7,10 +7,18 @@ import Foundation
             precondition(WorkshopSelectionCopy.text(selectionText, range: (selectionText as NSString).range(of: part)) == part,
                 "Native UTF-16 selection must preserve Chinese, emoji, combining marks, newlines and RTL text")
         }
-        for range in [NSRange(location: NSNotFound, length: 1), NSRange(location: 0, length: 0), NSRange(location: 999, length: 1),
-                      NSRange(location: 0, length: Int.max), NSRange(location: 4, length: 1)] {
+        for range in [NSRange(location: NSNotFound, length: 1), NSRange(location: -1, length: 1),
+                      NSRange(location: 0, length: 0), NSRange(location: 999, length: 1),
+                      NSRange(location: 0, length: Int.max), NSRange(location: 3, length: 1), NSRange(location: 4, length: 1)] {
             precondition(WorkshopSelectionCopy.text(selectionText, range: range) == nil, "Invalid/stale selections must never write unrelated or broken text")
         }
+        precondition(WorkshopSelectionCopy.text("😀", range: NSRange(location: 0, length: 2)) == "😀")
+        precondition(WorkshopSelectionCopy.text("A😀B", range: NSRange(location: 0, length: 2)) == nil,
+            "A valid start does not make an end inside a surrogate pair valid")
+        precondition(WorkshopSelectionCopy.text("A😀B", range: NSRange(location: 2, length: 2)) == nil,
+            "A valid end does not make a start inside a surrogate pair valid")
+        precondition(WorkshopSelectionCopy.text("A�B", range: NSRange(location: 1, length: 1)) == "�",
+            "An actual replacement character in the source is valid; only decoding repairs are rejected")
         let table = """
             | 依赖方向 | 实际引用 |
             |---|---|
