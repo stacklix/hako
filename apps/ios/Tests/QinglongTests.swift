@@ -229,7 +229,23 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         for _ in 0..<10 { await Task.yield() }
         newConnection.release(); await current.value; await currentFollower.value
     }
+    static func recordValidationNamesOnlyMissingFields() {
+        func missing(_ resource: QinglongResource, _ fields: [String: String], schedule: Bool = true) -> [String] {
+            QinglongRecordValidation.missingFields(resource: resource, fields: fields, showsSchedule: schedule)
+        }
+        precondition(missing(.subscriptions, [:]) == ["仓库地址", "别名", "拉取计划（Cron）"])
+        precondition(missing(.subscriptions, ["type": "file", "url": " \n ", "alias": "\t", "schedule": "0 2 * * *"]) == ["文件地址（Raw）", "别名"])
+        precondition(missing(.subscriptions, ["url": "已填写地址", "alias": "行情"]) == ["拉取计划（Cron）"])
+        precondition(missing(.subscriptions, ["url": "已填写地址", "alias": "行情"], schedule: false).isEmpty,
+                     "Interval subscriptions must not require a hidden Cron field")
+        precondition(missing(.subscriptions, ["url": "已填写地址", "alias": "行情", "schedule": "0 2 * * *"]).isEmpty,
+                     "Subscription name, branch and filters are optional")
+        precondition(missing(.envs, [:]) == ["变量名", "变量值"])
+        precondition(missing(.envs, ["name": "EXAMPLE_KEY", "value": " \n "]) == ["变量值"])
+        precondition(missing(.envs, ["name": "EXAMPLE_KEY", "value": "已填写"]).isEmpty)
+    }
     static func main() async throws {
+        recordValidationNamesOnlyMissingFields()
         try RouteTokenFixture.install(publicAddress: "https://panel.example.com/panel")
         await refreshHandoff()
         try await dualAddressAccess()

@@ -54,6 +54,7 @@ struct QinglongRecordFields: View {
     @Binding var fields: [String: String]
     @Binding var enabled: Bool
     let showsSchedule: Bool
+    var errorMessage: String? = nil
     var body: some View {
         Section {
             field(resource == .envs ? "变量名" : "订阅名称", "name")
@@ -86,6 +87,10 @@ struct QinglongRecordFields: View {
             if fields["type"] != QinglongSubscription.file {
                 DisclosureGroup("更多选项") { field("分支", "branch"); field("包含关键词", "whitelist"); field("排除关键词", "blacklist") }
             }
+            }
+        } footer: {
+            if let errorMessage {
+                Text(errorMessage).font(.footnote).foregroundStyle(.orange).textCase(nil)
             }
         }
         if resource == .envs { Section { Toggle("启用此变量", isOn: $enabled).font(.subheadline) } }

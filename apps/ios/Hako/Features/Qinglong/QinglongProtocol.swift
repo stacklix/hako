@@ -349,6 +349,20 @@ enum QinglongSubscription {
     }
 }
 
+enum QinglongRecordValidation {
+    static func missingFields(resource: QinglongResource, fields: [String: String], showsSchedule: Bool) -> [String] {
+        let required: [(String, String)]
+        switch resource {
+        case .envs: required = [("name", "变量名"), ("value", "变量值")]
+        case .subscriptions:
+            required = [("url", fields["type"] == QinglongSubscription.file ? "文件地址（Raw）" : "仓库地址"), ("alias", "别名")]
+                + (showsSchedule ? [("schedule", "拉取计划（Cron）")] : [])
+        default: required = []
+        }
+        return required.filter { (fields[$0.0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.1)
+    }
+}
+
 struct QinglongTaskSaveResult: Sendable {
     let item: QinglongItem?
     let stateError: String?

@@ -135,6 +135,7 @@ struct QinglongRecordEditor: View {
     @State private var fields: [String: String]
     @State private var error: String?
     @State private var enabled: Bool
+    @State private var validationRequested = false
     @State private var persistedItem: QinglongItem?
     @State private var saveBlocked = false
     private let revision: UUID
@@ -150,6 +151,15 @@ struct QinglongRecordEditor: View {
     }
     @State private var action: String?
     @State private var didDelete = false
+    private var showsSchedule: Bool { item == nil || item?.raw["schedule_type"].text == "crontab" }
+    private var missingFields: [String] {
+        QinglongRecordValidation.missingFields(resource: resource, fields: fields, showsSchedule: showsSchedule)
+    }
+    private var formError: String? {
+        if let error { return error }
+        guard validationRequested, !missingFields.isEmpty else { return nil }
+        return "请填写：\(missingFields.joined(separator: "、"))。"
+    }
     var body: some View {
         Group {
             if resource == .tasks { QinglongTaskEditor(store: store, item: item) }
@@ -159,8 +169,7 @@ struct QinglongRecordEditor: View {
     private var recordForm: some View {
         QinglongSheet("\(item == nil ? "新建" : "编辑")\(resource == .envs ? "变量" : resource == .subscriptions ? "订阅" : "任务")", disabled: store.busy, saveDisabled: saveBlocked, save: { Task { await save() } }) {
             QinglongRecordFields(resource: resource, fields: $fields, enabled: $enabled,
-                                 showsSchedule: item == nil || item?.raw["schedule_type"].text == "crontab")
-            if let error { QinglongNotice(text: error, error: true) }
+                                 showsSchedule: showsSchedule, errorMessage: formError)
             if let item = persistedItem {
                 Section {
                     if resource != .envs {
@@ -182,6 +191,8 @@ struct QinglongRecordEditor: View {
     }
     private func save() async {
         guard revision == store.revision else { error = "连接已改变，请关闭后重新编辑。"; return }
+        validationRequested = true; error = nil
+        guard missingFields.isEmpty else { return }
         var payload: [String: String]
         switch resource {
         case .envs: payload = fields.filter { ["name", "value", "remarks"].contains($0.key) }
@@ -189,10 +200,6 @@ struct QinglongRecordEditor: View {
             payload = fields.filter { ["type", "name", "url", "alias", "branch", "whitelist", "blacklist"].contains($0.key) }
             if item == nil || item?.raw["schedule_type"].text == "crontab" { payload["schedule"] = fields["schedule"] }
         default: return
-        }
-        let required = resource == .envs ? ["name", "value"] : ["url", "alias"]
-        guard required.allSatisfy({ !(payload[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            error = "请填写所有必填内容。"; return
         }
         if resource == .envs {
             guard !saveBlocked else { return }

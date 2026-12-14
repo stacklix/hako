@@ -32,7 +32,10 @@ UTC = timezone.utc
 BEIJING = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
 BODY_LIMIT = 15_000  # Hako currently limits these request bodies to 16 KiB.
-MARKET_SOURCES = Path(__file__).with_name('hako_market_sources.json')
+PROVIDER_ENDPOINTS = {
+    'tushare': 'https://api.tushare.pro/',
+    'twelve': 'https://api.twelvedata.com/',
+}
 
 
 class SyncError(Exception):
@@ -67,19 +70,12 @@ def tushare_failure(payload):
 
 
 def provider_endpoint(provider, suffix=''):
-    """Both Qinglong tasks use the same explicit provider configuration."""
+    """Official API endpoints are shared by both tasks without a companion file."""
     try:
-        settings = json.loads(MARKET_SOURCES.read_text(encoding='utf-8-sig'))
-        value = settings[provider]
-        if not isinstance(value, str):
-            raise ValueError()
-        parsed = urlsplit(value)
-        if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
-                or parsed.query or parsed.fragment or any(c.isspace() for c in value)):
-            raise ValueError()
+        value = PROVIDER_ENDPOINTS[provider]
         return value.rstrip('/') + suffix if suffix else value
-    except (OSError, ValueError, KeyError, TypeError):
-        raise SyncError('行情接口配置缺失或无效，请检查 hako_market_sources.json') from None
+    except KeyError:
+        raise SyncError('不支持的行情数据源') from None
 
 
 def market_user_agent():

@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import hako_market_sync as market_sync
 
 UTC = timezone.utc
-VERSION = '2.0.2'
+VERSION = '2.0.3'
 
 
 class MonitorError(Exception):
@@ -151,7 +151,7 @@ def provider_endpoint(provider, suffix=''):
     try:
         return market_sync.provider_endpoint(provider, suffix)
     except market_sync.SyncError:
-        raise MonitorError('credentials_missing') from None
+        raise MonitorError('provider_unavailable') from None
 
 
 def fetch_quote(http, job):

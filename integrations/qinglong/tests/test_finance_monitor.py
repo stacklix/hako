@@ -17,10 +17,9 @@ class FinanceMonitorTests(unittest.TestCase):
         environment = patch.dict(monitor.os.environ, {'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'})
         environment.start()
         self.addCleanup(environment.stop)
-        sources = patch.object(monitor.market_sync, 'MARKET_SOURCES')
-        self.sources = sources.start()
+        sources = patch.dict(monitor.market_sync.PROVIDER_ENDPOINTS, {'tushare': 'https://tushare.invalid/api', 'twelve': 'https://twelve.invalid/api'})
+        sources.start()
         self.addCleanup(sources.stop)
-        self.sources.read_text.return_value = json.dumps({'tushare': 'https://tushare.invalid/api', 'twelve': 'https://twelve.invalid/api'})
 
     def job(self):
         now = datetime.now(timezone.utc)
@@ -129,10 +128,9 @@ class FinanceMonitorTests(unittest.TestCase):
         with patch.dict(monitor.os.environ, {}, clear=True):
             self.assertEqual(monitor.provider_endpoint('tushare'), monitor.market_sync.provider_endpoint('tushare'))
             self.assertEqual(monitor.provider_endpoint('twelve', '/quote'), 'https://twelve.invalid/api/quote')
-        self.sources.read_text.side_effect = FileNotFoundError()
         with self.assertRaises(monitor.MonitorError) as error:
-            monitor.provider_endpoint('tushare')
-        self.assertEqual(error.exception.code, 'credentials_missing')
+            monitor.provider_endpoint('unsupported-source')
+        self.assertEqual(error.exception.code, 'provider_unavailable')
 
     def test_monitor_reuses_sync_proxy_setting(self):
         with patch.dict(monitor.os.environ, {'HAKO_MARKET_USE_PROXY': '1', 'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'}, clear=True), patch.object(monitor, 'ProxyHandler') as handler:
