@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import hako_market_sync as market_sync
 
 UTC = timezone.utc
-VERSION = '2.0.1'
+VERSION = '2.0.2'
 
 
 class MonitorError(Exception):
@@ -184,11 +184,34 @@ def fetch_quote(http, job):
     token = os.getenv('TUSHARE_TOKEN', '').strip()
     if not token:
         raise MonitorError('credentials_missing')
-    api = 'rt_hk_k' if market == 'HK' else 'rt_etf_k' if instrument['assetType'] == 'etf' else 'rt_k'
+    if market == 'CN_A' and instrument['assetType'] == 'etf':
+        if job.get('quoteKind') != 'close':
+            raise MonitorError('no_data')
+        data = http.call(provider_endpoint('tushare'), label='tushare', deadline=deadline,
+                         body={'api_name': 'fund_daily', 'token': token,
+                               'params': {'ts_code': symbol, 'trade_date': job['tradeDate'].replace('-', '')},
+                               'fields': 'ts_code,trade_date,close,pre_close'})
+        if not isinstance(data, dict) or data.get('code') != 0:
+            category = market_sync.tushare_failure(data)
+            raise MonitorError('provider_permission' if category == 'permission' else 'provider_unavailable')
+        table = data.get('data') or {}
+        fields, items = table.get('fields', []), table.get('items', [])
+        if not items:
+            raise MonitorError('no_data')
+        if len(items) != 1 or len(fields) != len(set(fields)) or len(items[0]) != len(fields):
+            raise MonitorError('provider_unavailable')
+        row = dict(zip(fields, items[0]))
+        if row.get('ts_code') != symbol or row.get('trade_date') != job['tradeDate'].replace('-', ''):
+            raise MonitorError('date_unconfirmed')
+        # The confirmed exchange close is supplied by the server's calendar slot.
+        observed = datetime.fromtimestamp(job['scheduledAt'] / 1000, UTC) - timedelta(hours=1)
+        if observed.astimezone(ZoneInfo('Asia/Shanghai')).date().isoformat() != job['tradeDate'] or time.time() < job['scheduledAt'] / 1000:
+            raise MonitorError('date_unconfirmed')
+        return {'status': 'completed', 'tradeDate': job['tradeDate'], 'price': price(row.get('close')),
+                'previousClose': optional_price(row.get('pre_close')), 'source': 'tushare', 'sourceTime': observed.isoformat(timespec='seconds')}
+    api = 'rt_hk_k' if market == 'HK' else 'rt_k'
     fields = 'ts_code,close,pre_close' if market == 'HK' else 'ts_code,close,pre_close,trade_time'
     params = {'ts_code': symbol}
-    if api == 'rt_etf_k' and symbol.endswith('.SH'):
-        params['topic'] = 'HQ_FND_TICK'
     data = http.call(provider_endpoint('tushare'), label='tushare', deadline=deadline,
                      body={'api_name': api, 'token': token, 'params': params, 'fields': fields})
     if not isinstance(data, dict) or data.get('code') != 0:
@@ -240,7 +263,7 @@ def main():
     http = HTTP()
     try:
         hako = Hako(http)
-        result = hako.call('checks/claim', {'version': VERSION, 'protocolVersion': 2, 'maxChecks': 6})
+        result = hako.call('checks/claim', {'version': VERSION, 'protocolVersion': 2, 'quoteKinds': ['price', 'close'], 'maxChecks': 6})
         if result.get('calendarRequests'):
             print('部分市场缺少已确认交易日历，请先通过行情同步应用的交易日历接口补齐；未使用周一至周五猜测。')
         checks = result.get('checks', [])

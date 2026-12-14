@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -284,9 +285,10 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Version         string `json:"version"`
-		ProtocolVersion int    `json:"protocolVersion"`
-		MaxChecks       int    `json:"maxChecks"`
+		Version         string   `json:"version"`
+		ProtocolVersion int      `json:"protocolVersion"`
+		QuoteKinds      []string `json:"quoteKinds"`
+		MaxChecks       int      `json:"maxChecks"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -404,6 +406,14 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		local := now.In(calendarLocation(instrument.Market))
 		date := local.Format(time.DateOnly)
 		schedule, expires, known := financeCheckWindow(calendars, instrument.Market, now)
+		quoteKind := "price"
+		if financeClosingOnly(instrument) {
+			if !slices.Contains(input.QuoteKinds, "close") {
+				continue
+			}
+			schedule, expires, known = financeClosingWindow(calendars, now)
+			quoteKind = "close"
+		}
 		if !known {
 			missing[instrument.Market+strconv.Itoa(local.Year())] = calendarRequest{instrument.Market, local.Year()}
 			continue
@@ -431,7 +441,7 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		token := randomToken()
-		job := financeCheck{ID: existingID, Instrument: instrument, TradeDate: date, ScheduledAt: schedule.UnixMilli(), ExpiresAt: expires.UnixMilli(), ClaimedAt: now.UnixMilli(), Status: "claimed", QuoteKind: "price", Rules: active, Attempt: attempt + 1}
+		job := financeCheck{ID: existingID, Instrument: instrument, TradeDate: date, ScheduledAt: schedule.UnixMilli(), ExpiresAt: expires.UnixMilli(), ClaimedAt: now.UnixMilli(), Status: "claimed", QuoteKind: quoteKind, Rules: active, Attempt: attempt + 1}
 		if job.ID == "" {
 			job.ID = "fc_" + randomToken()[:24]
 		}
@@ -542,7 +552,13 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Status == "completed" {
 		observed, e := time.Parse(time.RFC3339, input.SourceTime)
-		if !valid || input.TradeDate != check.TradeDate || (input.Source != "tushare" && input.Source != "twelve") || e != nil || observed.In(calendarLocation(check.Instrument.Market)).Format(time.DateOnly) != check.TradeDate || observed.After(now.Add(2*time.Minute)) || observed.Before(time.UnixMilli(check.ScheduledAt).Add(-5*time.Minute)) || now.Sub(observed) > 5*time.Minute || (input.PreviousClose != "" && !previousValid) {
+		correctTime := e == nil && !observed.After(now.Add(2*time.Minute)) && observed.In(calendarLocation(check.Instrument.Market)).Format(time.DateOnly) == check.TradeDate
+		if financeClosingOnly(check.Instrument) {
+			correctTime = correctTime && check.QuoteKind == "close" && observed.Equal(time.UnixMilli(check.ScheduledAt).Add(-time.Hour))
+		} else {
+			correctTime = correctTime && !observed.Before(time.UnixMilli(check.ScheduledAt).Add(-5*time.Minute)) && now.Sub(observed) <= 5*time.Minute
+		}
+		if !valid || input.TradeDate != check.TradeDate || (input.Source != "tushare" && input.Source != "twelve") || !correctTime || (input.PreviousClose != "" && !previousValid) {
 			reject(w, 400, "finance_quote_date_unconfirmed")
 			return
 		}
@@ -556,7 +572,11 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 	check.Price = input.Price
 	check.PreviousClose = input.PreviousClose
 	check.ChangePercent = financeChangePercent(value, previous)
-	check.QuoteKind = "price"
+	if financeClosingOnly(check.Instrument) {
+		check.QuoteKind = "close"
+	} else {
+		check.QuoteKind = "price"
+	}
 	check.Source = input.Source
 	check.SourceTime = input.SourceTime
 	check.Error = input.Error
@@ -570,7 +590,7 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(hits) > 0 {
 			title, body, importance := financeMessage(check.Instrument, check.TradeDate, check.Price, check.ChangePercent, hits)
-			event := financeEvent{ID: "fe_" + randomToken()[:24], CheckID: check.ID, Instrument: check.Instrument, TradeDate: check.TradeDate, Price: check.Price, PreviousClose: check.PreviousClose, ChangePercent: check.ChangePercent, QuoteKind: "price", SourceTime: check.SourceTime, Title: title, Body: body, Importance: importance, CreatedAt: check.FinishedAt, Hits: hits, Deliveries: []financeDelivery{}}
+			event := financeEvent{ID: "fe_" + randomToken()[:24], CheckID: check.ID, Instrument: check.Instrument, TradeDate: check.TradeDate, Price: check.Price, PreviousClose: check.PreviousClose, ChangePercent: check.ChangePercent, QuoteKind: check.QuoteKind, SourceTime: check.SourceTime, Title: title, Body: body, Importance: importance, CreatedAt: check.FinishedAt, Hits: hits, Deliveries: []financeDelivery{}}
 			blob, e := f.seal(event.ID, event)
 			if e != nil {
 				err = e

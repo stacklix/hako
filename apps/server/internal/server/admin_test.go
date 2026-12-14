@@ -213,7 +213,7 @@ func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 		}
 		spaPolicy = policy
 	}
-	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/style.css", "/consilium/sora-logo.svg", "/consilium/marked.js", "/consilium/workshop-markdown.js", "/consilium/workshop-diagrams.js", "/consilium/mermaid.js", "/consilium/mermaid-LICENSE.txt"} {
+	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/style.css", "/consilium/sora-logo.svg", "/consilium/marked.js", "/consilium/workshop-markdown.js", "/consilium/workshop-image-markup.js", "/consilium/workshop-diagrams.js", "/consilium/mermaid.js", "/consilium/mermaid-LICENSE.txt"} {
 		status, data, res := a.request("GET", path, nil, "", "")
 		if status != 200 || len(data) == 0 || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") || res.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("embedded page or headers missing", path)

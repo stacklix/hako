@@ -616,11 +616,14 @@ import Foundation
         let prototype = WorkshopArtifact(id: "prototype", name: "demo", path: #"C:\Code\hako\docs\demo.html"#, threadId: "thread")
         let other = WorkshopArtifact(id: "other", name: "demo", path: #"C:\Code\hako\other\demo.html"#, threadId: "thread")
         let missing = WorkshopArtifact(id: "older", name: "older", path: #"C:\Code\hako\docs\older.html"#, threadId: "thread")
+        func reference(_ path: String) -> String {
+            "\u{E200}visualize\u{E202}" + String(data: try! JSONSerialization.data(withJSONObject: ["path": path]), encoding: .utf8)! + "\u{E201}"
+        }
         let delivery = [
             entry("user", prototype.path, role: "user"),
             entry("change", prototype.path, kind: "fileChange", role: ""),
-            entry("similar", "docs/demo.html.backup other/demo.html"),
-            entry("reply", "[预览](/C:/Code/hako/docs/demo.html)"),
+            entry("similar", "docs/demo.html.backup " + reference("other/demo.html")),
+            entry("reply", reference("/C:/Code/hako/docs/demo.html")),
             entry("later", "继续修改"),
             entry("repeat", prototype.path)
         ]
@@ -628,12 +631,14 @@ import Foundation
         precondition(placement["reply"] == [prototype] && placement["similar"] == [other])
         precondition(placement.count == 2, "Cards belong to their delivered reply once, never to later messages or unrelated paths")
         let changedOnly = WorkshopArtifactPlacement.group([prototype], entries: [delivery[1]], projectPath: #"C:\Code\hako"#)
-        precondition(changedOnly["change"] == [prototype])
-        for reference in [#"{"path":"C:\\Code\\hako\\docs\\demo.html"}"#, "C%3A%5CCode%5Chako%5Cdocs%5Cdemo.html", "docs/demo.html", "C:/CODE/HAKO/docs/demo.html",
-                          "\u{E200}visualize\u{E202}" + #"{"path":"C:/Code/hako/docs/demo.html"}"# + "\u{E201}"] {
-            let grouped = WorkshopArtifactPlacement.group([prototype], entries: [entry("reply", reference)], projectPath: #"C:\Code\hako"#)
+        precondition(changedOnly.isEmpty, "Editing ordinary HTML source must not create a prototype card")
+        for path in [#"C:\Code\hako\docs\demo.html"#, "C%3A%5CCode%5Chako%5Cdocs%5Cdemo.html", "docs/demo.html", "C:/CODE/HAKO/docs/demo.html"] {
+            let grouped = WorkshopArtifactPlacement.group([prototype], entries: [entry("reply", reference(path))], projectPath: #"C:\Code\hako"#)
             precondition(grouped["reply"] == [prototype], "Windows, visualization JSON, encoded and relative references must match")
         }
+        let sourceOnly = WorkshopArtifactPlacement.group([prototype], entries: [entry("file", prototype.path, kind: "fileChange", role: ""),
+            entry("explain", "修改页面源码 " + prototype.path), entry("json", #"{"path":"C:\\Code\\hako\\docs\\demo.html"}"#)], projectPath: #"C:\Code\hako"#)
+        precondition(sourceOnly.isEmpty, "HTML extensions, ordinary links and JSON path examples are not explicit prototype deliveries")
         let noMatch = WorkshopArtifactPlacement.group([prototype], entries: [entry("wrong", "other/docs/demo.html docs/demo.html.backup")], projectPath: #"C:\Code\hako"#)
         precondition(noMatch.isEmpty, "A path fragment must not attach an unrelated prototype")
 

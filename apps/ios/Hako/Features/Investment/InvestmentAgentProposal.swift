@@ -14,7 +14,7 @@ enum InvestmentAgentCommitError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .stale: "账本已变化，请重新生成预览并核对。"
+        case .stale: "本次预览涉及的账户或交易已变化，请重新预览并核对。"
         case .unverified: "暂时无法确认是否写入。请先查询账本核对结果，避免重复记账。"
         }
     }
@@ -46,6 +46,7 @@ struct InvestmentAgentProposal: Identifiable, Codable {
     let book: InvestmentBook
     let snapshotsOnly: Bool
     let changes: [Change]
+    let source: Source?
     var destructive: Bool { actions.contains(where: \.deletesData) }
     var editable: Bool { !entryEditorIndices.isEmpty }
 
@@ -67,6 +68,9 @@ struct InvestmentAgentProposal: Identifiable, Codable {
         let records = InvestmentServerRecords()
         let old = try records.encode(base.book, revision: base.revision)
         let new = try records.encode(candidate, revision: base.revision)
+        source = Source(before: old, after: new, allAccounts: actions.contains {
+            $0.kind == .refreshMarket || $0.kind == .rebuildSnapshots
+        })
         let before = Presentation(book: base.book)
         let after = Presentation(book: candidate)
         var result: [Change] = []
@@ -118,6 +122,183 @@ struct InvestmentAgentProposal: Identifiable, Codable {
         }
         guard !result.isEmpty else { throw InvestmentError.invalid("本次操作没有可写入的变更。") }
         changes = result
+    }
+
+    func isStale(comparedTo current: InvestmentAgentSnapshot) throws -> Bool {
+        guard let source else { return true }
+        return try !source.matches(Self.sourceTables(current.book, revision: 0))
+    }
+
+    func merging(into current: InvestmentAgentSnapshot) throws -> InvestmentBook {
+        guard current.session == session else { throw CancellationError() }
+        guard let source else { throw InvestmentAgentCommitError.stale }
+        let records = InvestmentServerRecords()
+        let live = try Self.sourceTables(current.book, revision: current.revision)
+        guard source.matches(live) else { throw InvestmentAgentCommitError.stale }
+        let tables = source.merging(into: live)
+        var merged = try records.decode(.init(calendars: current.book.tradingCalendars,
+            generation: current.generation, revision: current.revision, tables: tables))
+        merged.dailySnapshots = current.book.dailySnapshots
+        merged.usesServerSnapshots = current.book.usesServerSnapshots
+        return merged
+    }
+
+    private static func sourceTables(_ book: InvestmentBook, revision: Int64) throws -> InvestmentServerTables {
+        var inputs = book
+        inputs.dailySnapshots = nil
+        return try InvestmentServerRecords().encode(inputs, revision: revision)
+    }
+
+    // Persist only the source rows that determine this preview and its approved
+    // delta. Snapshot checkpoints and market observations do not expire trades.
+    struct Source: Codable {
+        struct Patch: Codable {
+            let before: [InvestmentServerRow]
+            let after: [InvestmentServerRow]
+        }
+        let allAccounts: Bool
+        var accounts = Set<String>()
+        var assets = Set<String>()
+        var balances = Set<String>()
+        var instruments = Set<String>()
+        var events = Set<String>()
+        var plans = Set<String>()
+        var removedAssets = Set<String>()
+        var removedInstruments = Set<String>()
+        var accountNames = Set<String>()
+        var assetNames = Set<String>()
+        var keys: [String: Set<String>] = [:]
+        var expected: InvestmentServerTables = [:]
+        var patches: [String: Patch] = [:]
+
+        init(before: InvestmentServerTables, after: InvestmentServerTables, allAccounts: Bool) {
+            self.allAccounts = allAccounts
+            for section in InvestmentAgentProposal.sections where !InvestmentServerRecords.snapshotTables.contains(section.name) {
+                let old = Dictionary(before[section.name, default: []].map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+                let new = Dictionary(after[section.name, default: []].map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+                let changed = Set(old.keys).union(new.keys).filter { Self.normalized(old[$0]) != Self.normalized(new[$0]) }
+                guard !changed.isEmpty else { continue }
+                keys[section.name] = changed
+                patches[section.name] = .init(before: changed.sorted().compactMap { old[$0] }, after: changed.sorted().compactMap { new[$0] })
+                for key in changed {
+                    for row in [old[key], new[key]].compactMap({ $0 }) {
+                        if section.name == "investment_accounts", let id = row["id"] { accounts.insert(id) }
+                        if section.name == "investment_assets", let id = row["id"] { assets.insert(id) }
+                        if section.name == "investment_balance_accounts", let id = row["id"] { balances.insert(id) }
+                        if let id = row["account_id"] { accounts.insert(id) }
+                        if let id = row["transfer_account_id"] { accounts.insert(id) }
+                        if let id = row["asset_id"] { assets.insert(id) }
+                        if let id = row["balance_account_id"] { balances.insert(id) }
+                        if section.name == "investment_derivative_event_details", let id = row["event_id"] { events.insert(id) }
+                        if section.name == "investment_plan_runs", let id = row["plan_id"] { plans.insert(id) }
+                    }
+                    if section.name == "investment_accounts", old[key] == nil, let row = new[key] { accountNames.insert(Self.accountName(row)) }
+                    if section.name == "investment_assets", old[key] == nil, let row = new[key] { assetNames.insert(Self.assetName(row)) }
+                    if section.name == "investment_assets", new[key] == nil { removedAssets.insert(key) }
+                    if section.name == "market_instruments", new[key] == nil { removedInstruments.insert(key) }
+                }
+            }
+            for tables in [before, after] {
+                for row in tables["investment_events", default: []] where accounts.contains(row["account_id"] ?? "") || events.contains(row["id"] ?? "") {
+                    if let id = row["id"] { events.insert(id) }
+                    if let id = row["account_id"] { accounts.insert(id) }
+                    if let id = row["transfer_account_id"], keys["investment_events", default: []].contains(row["id"] ?? "") { accounts.insert(id) }
+                    if let id = row["asset_id"] { assets.insert(id) }
+                }
+                for row in tables["investment_plans", default: []] where accounts.contains(row["account_id"] ?? "") || plans.contains(row["id"] ?? "") {
+                    if let id = row["id"] { plans.insert(id) }
+                    if let id = row["account_id"] { accounts.insert(id) }
+                    if let id = row["asset_id"] { assets.insert(id) }
+                }
+            }
+            for tables in [before, after] {
+                for row in tables["investment_events", default: []] where accounts.contains(row["account_id"] ?? "") {
+                    if let id = row["id"] { events.insert(id) }
+                    if let id = row["asset_id"] { assets.insert(id) }
+                }
+                for row in tables["investment_plans", default: []] where accounts.contains(row["account_id"] ?? "") {
+                    if let id = row["id"] { plans.insert(id) }
+                    if let id = row["asset_id"] { assets.insert(id) }
+                }
+            }
+            for tables in [before, after] {
+                for row in tables["investment_assets", default: []] where assets.contains(row["id"] ?? "") {
+                    if let id = row["instrument_id"] { instruments.insert(id) }
+                }
+            }
+            expected = selected(before)
+        }
+
+        func matches(_ tables: InvestmentServerTables) -> Bool { selected(tables) == expected }
+
+        private static func normalized(_ row: InvestmentServerRow?) -> InvestmentServerRow? {
+            row.map { $0.filter { !["revision", "version", "created_at", "updated_at", "db_created_at", "db_updated_at"].contains($0.key) } }
+        }
+        private static func accountName(_ row: InvestmentServerRow) -> String { ["name", "currency", "account_type"].map { row[$0] ?? "" }.joined(separator: "\u{1F}") }
+        private static func assetName(_ row: InvestmentServerRow) -> String { ["name", "asset_type", "symbol", "exchange", "quote_currency"].map { row[$0] ?? "" }.joined(separator: "\u{1F}") }
+
+        private func selected(_ tables: InvestmentServerTables) -> InvestmentServerTables {
+            var result: InvestmentServerTables = [:]
+            for section in InvestmentAgentProposal.sections where !InvestmentServerRecords.snapshotTables.contains(section.name)
+                && !["market_daily_prices", "market_daily_fx"].contains(section.name) {
+                result[section.name] = tables[section.name, default: []].filter { row in
+                    if allAccounts || keys[section.name, default: []].contains(section.key(row)) { return true }
+                    switch section.name {
+                    case "investment_accounts": return accounts.contains(row["id"] ?? "") || accountNames.contains(Self.accountName(row))
+                    case "investment_events": return accounts.contains(row["account_id"] ?? "") || removedAssets.contains(row["asset_id"] ?? "")
+                    case "investment_derivative_event_details": return events.contains(row["event_id"] ?? "")
+                    case "investment_assets": return assets.contains(row["id"] ?? "") || removedInstruments.contains(row["instrument_id"] ?? "") || assetNames.contains(Self.assetName(row))
+                    case "investment_plans": return accounts.contains(row["account_id"] ?? "") || removedAssets.contains(row["asset_id"] ?? "")
+                    case "investment_plan_runs": return plans.contains(row["plan_id"] ?? "")
+                    case "investment_manual_prices": return assets.contains(row["asset_id"] ?? "")
+                    case "investment_watchlist": return removedAssets.contains(row["asset_id"] ?? "")
+                    case "market_instruments": return instruments.contains(row["id"] ?? "")
+                    case "market_derivative_specs": return instruments.contains(row["instrument_id"] ?? "")
+                    case "investment_balance_accounts": return balances.contains(row["id"] ?? "")
+                    case "investment_balance_records": return balances.contains(row["balance_account_id"] ?? "")
+                    default: return false
+                    }
+                }.sorted { section.key($0) < section.key($1) }.compactMap(Self.normalized)
+            }
+            return result
+        }
+
+        func merging(into tables: InvestmentServerTables) -> InvestmentServerTables {
+            var result = tables
+            for section in InvestmentAgentProposal.sections {
+                guard let patch = patches[section.name] else { continue }
+                let before = Dictionary(patch.before.map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+                let after = Dictionary(patch.after.map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+                var live = Dictionary(result[section.name, default: []].map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+                let appends = ["investment_accounts", "investment_balance_accounts", "investment_watchlist"].contains(section.name)
+                let ordered = Set(before.keys).union(after.keys).sorted { left, right in
+                    if appends {
+                        let newLeft = before[left] == nil, newRight = before[right] == nil
+                        if newLeft != newRight { return !newLeft }
+                        if newLeft {
+                            let l = Int(after[left]?["sort_order"] ?? "") ?? 0
+                            let r = Int(after[right]?["sort_order"] ?? "") ?? 0
+                            if l != r { return l < r }
+                        }
+                    }
+                    return left < right
+                }
+                for key in ordered {
+                    if ["market_daily_prices", "market_daily_fx"].contains(section.name), live[key] != nil,
+                       Self.normalized(live[key]) != Self.normalized(before[key]) { continue }
+                    if var row = after[key] {
+                        if before[key] == nil, appends {
+                            row["sort_order"] = String((live.values.compactMap { Int($0["sort_order"] ?? "") }.max() ?? -1) + 1)
+                        }
+                        live[key] = row
+                    } else if !InvestmentServerRecords.sharedTables.contains(section.name) {
+                        live.removeValue(forKey: key)
+                    }
+                }
+                result[section.name] = live.keys.sorted().compactMap { live[$0] }
+            }
+            return result
+        }
     }
 
     struct Section {

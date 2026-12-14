@@ -229,7 +229,11 @@ struct WorkshopConversationView: View {
         .sheet(item: $linkedFile) { file in
             WorkshopLinkedFileView(store: conversation.store, agent: conversation.agent, application: conversation.application, file: file, threadId: conversation.threadId, worktreeId: conversation.requestedWorktreeId)
         }
-        .sheet(item: $previewPhoto) { photo in WorkshopPhotoPreview(photo: photo, photos: conversation.photos) }
+        .sheet(item: $previewPhoto) { photo in
+            WorkshopPhotoPreview(photo: photo, photos: conversation.photos,
+                loadMarkup: { try conversation.store.photoMarkup($0) },
+                onAnnotate: { try conversation.annotatePhoto($0, data: $1, markup: $2) })
+        }
         .sheet(isPresented: $showingCamera, onDismiss: finishCamera) {
             WorkshopCameraPicker { image in
                 capturedPhoto = image?.jpegData(compressionQuality: 0.9)

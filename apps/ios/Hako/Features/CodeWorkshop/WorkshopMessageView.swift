@@ -73,7 +73,7 @@ struct WorkshopMessageView: View, Equatable {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 switch part {
                 case .text(let prose):
-                    WorkshopInlineProse(source: prose.trimmingCharacters(in: .newlines), projectPath: projectPath)
+                    WorkshopProseView(source: prose.trimmingCharacters(in: .newlines), projectPath: projectPath)
                 case .code(let code, let language):
                     if WorkshopDiagramDocument.supports(language) {
                         WorkshopDiagramView(source: code)
@@ -123,7 +123,7 @@ private struct WorkshopTableView: View {
     private func compactRow(_ cells: [String], header: Bool) -> some View {
         GridRow(alignment: .top) {
             ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
-                WorkshopInlineProse(source: cell.isEmpty ? "—" : cell, projectPath: projectPath)
+                WorkshopInlineProse(source: cell.isEmpty ? "—" : cell, projectPath: projectPath, bold: header, muted: header)
                     .fontWeight(header ? .medium : .regular)
                     .foregroundStyle(header ? HakoStyle.muted : HakoStyle.text)
                     .fixedSize(horizontal: true, vertical: true)
@@ -139,7 +139,7 @@ private struct WorkshopTableView: View {
         VStack(alignment: .leading, spacing: 0) {
             if table.rows.isEmpty {
                 ForEach(Array(table.headers.enumerated()), id: \.offset) { _, header in
-                    WorkshopInlineProse(source: header, projectPath: projectPath).fontWeight(.medium)
+                    WorkshopInlineProse(source: header, projectPath: projectPath, bold: true)
                 }
             }
             ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIndex, cells in
@@ -148,7 +148,7 @@ private struct WorkshopTableView: View {
                     ForEach(Array(table.headers.enumerated()), id: \.offset) { column, header in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(header).font(.caption).foregroundStyle(HakoStyle.muted)
-                            WorkshopInlineProse(source: cells[column].isEmpty ? "—" : cells[column], projectPath: projectPath)
+                            WorkshopInlineProse(source: cells[column].isEmpty ? "—" : cells[column], projectPath: projectPath, bold: column == 0)
                                 .fontWeight(column == 0 ? .medium : .regular)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -184,9 +184,6 @@ private struct WorkshopMessageCopy: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .contentShape(Rectangle())
-            // Preserve the system's text-selection gestures alongside whole-message copying.
-            .simultaneousGesture(TapGesture(count: 2).onEnded { copy() })
             .accessibilityAction(named: Text("复制整条消息")) { copy() }
     }
 
@@ -198,110 +195,84 @@ private struct WorkshopMessageCopy: ViewModifier {
     }
 }
 
-private struct WorkshopInlineProse: View {
+private struct WorkshopProseView: View {
     let source: String
-    var projectPath = ""
-    @Environment(\.openURL) private var openURL
-    @State private var rendered: (text: Text, copies: [URL: String])?
+    let projectPath: String
+    @State private var parsed: (source: String, blocks: [WorkshopProse.Block])?
 
     var body: some View {
-        let current = rendered ?? (text: Text(verbatim: source), copies: [:])
-        current.text
-            .font(.subheadline).lineSpacing(5).textSelection(.enabled)
-            .tint(HakoStyle.link)
-            .textRenderer(WorkshopInlineCodeRenderer())
-            .accessibilityHint(current.copies.isEmpty ? "双击复制整条消息，长按可选择文本" : "轻点行内代码复制该段，双击复制整条消息，长按可选择文本")
-            .environment(\.openURL, OpenURLAction { url in
-                guard let code = current.copies[url] else {
-                    openURL(url)
-                    return .handled
+        Group {
+            if let parsed, parsed.source == source { WorkshopProseBlocksView(blocks: parsed.blocks, projectPath: projectPath) }
+            else { WorkshopInlineProse(source: source, projectPath: projectPath) }
+        }
+        .task(id: source) {
+            let source = source
+            let result = await Task.detached(priority: .userInitiated) { WorkshopProse.blocks(source) }.value
+            guard !Task.isCancelled else { return }
+            parsed = (source, result)
+        }
+    }
+}
+
+private struct WorkshopProseBlocksView: View {
+    let blocks: [WorkshopProse.Block]
+    let projectPath: String
+    var muted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, value in block(value) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // Erase only the recursive block boundary, keeping selection and code/link
+    // interactions in the existing native text and snippet views.
+    private func block(_ value: WorkshopProse.Block) -> AnyView {
+        switch value {
+        case .paragraph(let source):
+            return AnyView(WorkshopInlineProse(source: source, projectPath: projectPath, muted: muted))
+        case .heading(let level, let source):
+            return AnyView(WorkshopInlineProse(source: source, projectPath: projectPath, style: headingStyle(level), bold: true, muted: muted)
+                .id(level).accessibilityAddTraits(.isHeader))
+        case .rule:
+            return AnyView(Divider().padding(.vertical, 4))
+        case .quote(let children):
+            return AnyView(WorkshopProseBlocksView(blocks: children, projectPath: projectPath, muted: true)
+                    .foregroundStyle(HakoStyle.muted)
+                    .padding(.leading, 13)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(HakoStyle.line).frame(width: 3)
+                    })
+        case .list(let ordered, let start, let items):
+            return AnyView(VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .top, spacing: 8) {
+                        Group {
+                            if let checked = item.checked {
+                                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                    .accessibilityLabel(checked ? "已完成" : "未完成")
+                            } else {
+                                Text(ordered ? "\(start + index)." : "•").monospacedDigit()
+                                    .accessibilityHidden(true)
+                            }
+                        }.font(.subheadline).frame(minWidth: 20, alignment: .trailing)
+                        WorkshopProseBlocksView(blocks: item.blocks, projectPath: projectPath, muted: muted)
+                    }.accessibilityElement(children: .combine)
                 }
-                HakoClipboard.copy(code)
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                UIAccessibility.post(notification: .announcement, argument: "已复制")
-                return .handled
             })
-            .task(id: source + "\n" + projectPath) {
-                let source = source
-                let parsed = await Task.detached(priority: .userInitiated) {
-                    (try? AttributedString(markdown: source,
-                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
-                }.value
-                guard !Task.isCancelled else { return }
-                rendered = render(parsed)
-            }
+        case .code(let code, let language):
+            if WorkshopDiagramDocument.supports(language) { return AnyView(WorkshopDiagramView(source: code)) }
+            return AnyView(WorkshopCodeSnippet(code: code, language: language))
+        }
     }
 
-    private func render(_ parsed: AttributedString) -> (text: Text, copies: [URL: String]) {
-        var text = parsed
-        var copies: [URL: String] = [:]
-        // Keep one Text layout so code wraps naturally with the surrounding prose.
-        let spans = text.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true && $0.link == nil }
-            .map { (range: $0.range, value: String(text[$0.range].characters)) }
-        for (index, span) in spans.enumerated() {
-            guard let url = URL(string: "hako-inline-copy://snippet/\(index)") else { continue }
-            copies[url] = span.value
-            text[span.range].font = .system(.subheadline, design: .monospaced)
-            text[span.range].foregroundColor = HakoStyle.text
-            text[span.range].link = url
-        }
-        let runs = Array(text.runs)
-        let rendered = runs.enumerated().reduce(Text("")) { result, item in
-            let (index, run) = item
-            var value = AttributedString(text[run.range])
-            let localFile = run.link.flatMap { WorkshopProjectLink(url: $0, projectPath: projectPath) } != nil
-            if let link = run.link, copies[link] == nil, !WorkshopBrowserLink.allows(link), !localFile {
-                value.link = nil
-            }
-            var fragment = Text(value)
-            if let link = run.link, copies[link] != nil {
-                fragment = fragment.customAttribute(WorkshopInlineCodeAttribute(id: link))
-            } else if let link = run.link, WorkshopBrowserLink.allows(link) || localFile {
-                fragment = fragment.foregroundColor(HakoStyle.link).underline(true, color: HakoStyle.link)
-                // A link can contain several styled runs. Add one marker at its end,
-                // with the same destination so tapping the marker also opens it.
-                if index + 1 == runs.count || runs[index + 1].link != link {
-                    var marker = AttributedString("\u{202F}↗")
-                    marker.link = link
-                    marker.font = .caption2
-                    marker.foregroundColor = HakoStyle.link
-                    fragment = Text("\(fragment)\(Text(marker))")
-                }
-            }
-            return Text("\(result)\(fragment)")
-        }
-        return (rendered, copies)
-    }
-}
-
-private struct WorkshopInlineCodeAttribute: TextAttribute {
-    let id: URL
-}
-
-private struct WorkshopInlineCodeRenderer: TextRenderer {
-    private static let background = HakoStyle.line
-    var displayPadding: EdgeInsets { EdgeInsets(top: 2, leading: 3, bottom: 2, trailing: 3) }
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        // Merge fragments of the same code span on each line, including font
-        // fallback runs. Wrapped spans receive a separate rounded background.
-        for line in layout {
-            var backgrounds: [(id: URL, rect: CGRect)] = []
-            for run in line {
-                guard let code = run[WorkshopInlineCodeAttribute.self] else { continue }
-                let rect = run.typographicBounds.rect
-                if let last = backgrounds.indices.last, backgrounds[last].id == code.id {
-                    backgrounds[last].rect = backgrounds[last].rect.union(rect)
-                } else {
-                    backgrounds.append((code.id, rect))
-                }
-            }
-            for background in backgrounds {
-                let rect = background.rect.insetBy(dx: -3, dy: -1.5)
-                let path = RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: rect)
-                context.fill(path, with: .color(Self.background))
-            }
-            context.draw(line)
+    private func headingStyle(_ level: Int) -> UIFont.TextStyle {
+        switch level {
+        case 1: .title2
+        case 2: .title3
+        case 3: .headline
+        case 4: .subheadline
+        default: .footnote
         }
     }
 }
@@ -404,7 +375,7 @@ struct WorkshopUserMessage: View {
                     }
                 }
                     .modifier(WorkshopMessageCopy(text: caption.text))
-                    .accessibilityHint("双击复制整条消息，长按可选择文本")
+                            .accessibilityHint("长按可选择文本")
             }
             if photos.count > 1 {
                 WorkshopPhotoLayout {
@@ -501,133 +472,6 @@ private struct WorkshopQuestionReplyView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-        }
-    }
-}
-
-struct WorkshopPhotoPreview: View {
-    let photos: [WorkshopPhoto]
-    @State private var selection: String
-    private var photo: WorkshopPhoto { photos.first { $0.id == selection } ?? photos[0] }
-    private var saved: Bool { savedIDs.contains(photo.id) }
-
-    init(photo: WorkshopPhoto, photos: [WorkshopPhoto] = []) {
-        self.photos = photos.contains(where: { $0.id == photo.id }) ? photos : [photo]
-        _selection = State(initialValue: photo.id)
-    }
-    @Environment(\.openURL) private var openURL
-    @State private var saving = false
-    @State private var savedIDs = Set<String>()
-    @State private var showsSaveError = false
-    @State private var saveError = ""
-    @State private var canOpenSettings = false
-
-    var body: some View {
-        SettingsSheet(title: photos.count > 1 ? "图片 \((photos.firstIndex { $0.id == selection } ?? 0) + 1)/\(photos.count)" : "图片", isBusy: saving) {
-            TabView(selection: $selection) {
-                ForEach(photos) { item in
-                    Group {
-                        if let image = UIImage(data: item.data) {
-                            WorkshopImageZoom(image: image)
-                                .accessibilityLabel("图片，可左右滑动切换、双指缩放")
-                        } else {
-                            ContentUnavailableView("无法预览图片", systemImage: "photo")
-                        }
-                    }.tag(item.id)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
-            .indexViewStyle(.page(backgroundDisplayMode: .always))
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    Task { await saveToPhotos() }
-                } label: {
-                    HStack(spacing: 8) {
-                        if saving { ProgressView() }
-                        Label(saving ? "正在保存…" : saved ? "已保存到相册" : "保存到相册",
-                              systemImage: saved ? "checkmark" : "square.and.arrow.down")
-                    }
-                }
-                .buttonStyle(HakoActionButtonStyle())
-                .disabled(saving || saved)
-                .padding()
-                .background(.bar)
-            }
-        }
-        .alert("无法保存图片", isPresented: $showsSaveError) {
-            if canOpenSettings {
-                Button("打开设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }
-            }
-            Button("好", role: .cancel) { }
-        } message: { Text(saveError) }
-    }
-
-    @MainActor private func saveToPhotos() async {
-        guard !saving, !saved else { return }
-        let selectedPhoto = photo
-        saving = true
-        canOpenSettings = false
-        defer { saving = false }
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized else {
-            canOpenSettings = status == .denied
-            saveError = canOpenSettings
-                ? "请在系统设置中允许 Hako 添加照片，然后重新保存。"
-                : "系统未允许添加照片，请检查设备的相册权限或访问限制。"
-            showsSaveError = true
-            return
-        }
-        do {
-            let data = selectedPhoto.data
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
-            }
-            savedIDs.insert(selectedPhoto.id)
-            UIAccessibility.post(notification: .announcement, argument: "已保存到相册")
-        } catch {
-            saveError = "保存未完成：\(error.localizedDescription) 请先检查相册再重试。"
-            showsSaveError = true
-        }
-    }
-}
-
-struct WorkshopImageZoom: UIViewRepresentable {
-    let image: UIImage
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> UIScrollView {
-        let scroll = WorkshopZoomScrollView()
-        scroll.minimumZoomScale = 1; scroll.maximumZoomScale = 5
-        scroll.delegate = context.coordinator
-        let picture = context.coordinator.picture
-        scroll.picture = picture
-        picture.contentMode = .scaleAspectFit; picture.image = image
-        scroll.addSubview(picture)
-        return scroll
-    }
-    func updateUIView(_ scroll: UIScrollView, context: Context) {
-        let picture = context.coordinator.picture
-        picture.image = image
-        scroll.setNeedsLayout()
-    }
-    final class Coordinator: NSObject, UIScrollViewDelegate {
-        let picture = UIImageView()
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
-        func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            picture.center = CGPoint(x: max(scrollView.bounds.width, scrollView.contentSize.width) / 2,
-                y: max(scrollView.bounds.height, scrollView.contentSize.height) / 2)
-        }
-    }
-}
-
-private final class WorkshopZoomScrollView: UIScrollView {
-    weak var picture: UIImageView?
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if zoomScale == 1, picture?.frame != bounds {
-            picture?.frame = bounds
-            contentSize = bounds.size
         }
     }
 }

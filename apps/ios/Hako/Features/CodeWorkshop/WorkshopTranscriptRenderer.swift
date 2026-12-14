@@ -96,7 +96,6 @@ actor WorkshopTranscriptRenderer {
         }
         var parts: [String: [WorkshopMessagePart]] = [:]
         var assistantOwners: [String: String] = [:]
-        var fileOwners: [String: String] = [:]
         var parsedIDs = Set<String>(), matchedIDs = Set<String>()
         for entry in presentation.history {
             if entry.role == "assistant", entry.kind != "imageGeneration" {
@@ -106,25 +105,23 @@ actor WorkshopTranscriptRenderer {
                 }
                 parts[entry.id] = parsed[entry.id]?.parts
             }
-            guard !patterns.isEmpty, entry.role == "assistant" || entry.kind == "fileChange" else { continue }
+            guard !patterns.isEmpty, entry.role == "assistant", !["fileChange", "commandExecution"].contains(entry.kind) else { continue }
             matchedIDs.insert(entry.id)
             if matched[entry.id]?.text != entry.text {
-                let text = Self.normalize(entry.text)
+                let text = Self.normalize(WorkshopArtifactPlacement.references(in: entry.text).joined(separator: "\n"))
                 let range = NSRange(text.startIndex..<text.endIndex, in: text)
                 let ids = Set(patterns.compactMap { id, regex in regex.firstMatch(in: text, range: range) == nil ? nil : id })
                 matched[entry.id] = Matched(text: entry.text, artifacts: ids)
             }
             for id in matched[entry.id]?.artifacts ?? [] {
-                if entry.role == "assistant" {
-                    if assistantOwners[id] == nil { assistantOwners[id] = entry.id }
-                } else if fileOwners[id] == nil { fileOwners[id] = entry.id }
+                if assistantOwners[id] == nil { assistantOwners[id] = entry.id }
             }
         }
         parsed = parsed.filter { parsedIDs.contains($0.key) }
         matched = matched.filter { matchedIDs.contains($0.key) }
         var placement: [String: [WorkshopArtifact]] = [:]
         for artifact in artifacts {
-            if let owner = assistantOwners[artifact.id] ?? fileOwners[artifact.id] {
+            if let owner = assistantOwners[artifact.id] {
                 placement[owner, default: []].append(artifact)
             }
         }

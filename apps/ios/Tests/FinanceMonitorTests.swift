@@ -5,6 +5,11 @@ import Foundation
         let watch = ReferenceWatch(id: UUID(), name: "招商银行", symbol: "600036.SH", market: "A", exchange: "SSE")
         let instrument = FinanceMonitorInstrument(watch)
         precondition(instrument.market == "CN_A" && instrument.exchange == "SH" && instrument.matches(watch))
+        var etfInstrument = instrument
+        etfInstrument.assetType = "etf"
+        precondition(etfInstrument.usesClosingPrice && !instrument.usesClosingPrice)
+        etfInstrument.market = "US"
+        precondition(!etfInstrument.usesClosingPrice, "US ETF intraday monitoring must remain available")
         var rule = FinanceMonitorRule(id: "new-rule", instrument: instrument)
         for valid in ["38", "0.000001", "35.123456", "999999999.999999"] { rule.price = valid; precondition(rule.validPrice) }
         for invalid in ["", "0", "-35", "NaN", "35.1234567", "1e2", "1,000", "1000000000"] { rule.price = invalid; precondition(!rule.validPrice) }

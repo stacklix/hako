@@ -2,7 +2,24 @@ import Foundation
 
 @main
 struct InvestmentBookTests {
+    private static func fixedAssetExclusionChangesOnlyTheSummaryCopy() {
+        let day = InvestmentBook.day()
+        let original = InvestmentBalanceSnapshot(day: day, manual: [.fixed: 800, .cash: 100, .liabilities: 50],
+                                                investment: 100, updatedAt: day, investmentDay: day)
+        let filtered = original.excludingFixedAssets()
+        precondition(filtered.assets == 200 && filtered.net == 150 && filtered.debtRatio == Decimal(string: "0.25"))
+        precondition(filtered.liabilities == original.liabilities && filtered.investmentDay == original.investmentDay)
+        precondition(original.assets == 1000 && original.net == 950 && original.manual[.fixed] == 800,
+                     "Summary filtering must not alter the snapshot passed to comparison, composition, trends or history")
+        let fixedOnly = InvestmentBalanceSnapshot(day: day, manual: [.fixed: 800, .liabilities: 50], investment: 0, updatedAt: nil)
+        let zero = fixedOnly.excludingFixedAssets()
+        precondition(zero.assets == 0 && zero.net == -50 && zero.debtRatio == nil)
+        let missing = InvestmentBalanceSnapshot(day: day, manual: [.fixed: 800], investment: nil, updatedAt: nil).excludingFixedAssets()
+        precondition(missing.assets == nil && missing.net == nil && missing.debtRatio == nil)
+    }
+
     static func main() throws {
+        fixedAssetExclusionChangesOnlyTheSummaryCopy()
         snapshotReportDistinguishesExistingHistoryFromUpdates()
         try globalInstrumentIDsAndPrices()
         try finalizedExchangeRatesAreReused()

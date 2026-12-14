@@ -1305,6 +1305,25 @@ import CryptoKit
         WorkshopPhoto(id: id, data: try Data(contentsOf: imageFile(id)))
     }
 
+    func photoMarkup(_ id: String) throws -> WorkshopPhotoMarkup? {
+        let file = try imageFile(id).deletingPathExtension().appendingPathExtension("markup")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let value = try JSONDecoder().decode(WorkshopPhotoMarkup.self, from: Data(contentsOf: file))
+        guard value.annotation.isValid else { throw HakoError(message: "图片标注数据无效，无法继续编辑。") }
+        return value
+    }
+
+    func saveAnnotatedImage(_ photo: WorkshopPhoto, markup: WorkshopPhotoMarkup) throws {
+        try saveImage(photo)
+        let file = try imageFile(photo.id).deletingPathExtension().appendingPathExtension("markup")
+        let data = try JSONEncoder().encode(markup)
+        #if os(iOS)
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try data.write(to: file, options: .atomic)
+        #endif
+    }
+
     func messagePhotos(_ messageID: String, imageIDs: [String] = []) -> [WorkshopPhoto] {
         let ids = imageIDs.isEmpty
             ? (preferences.receipts.first(where: { $0.id == messageID })?.imageIds ??

@@ -94,13 +94,13 @@ struct InvestmentBalanceView: View {
     }
 
     private func summary(_ snapshot: InvestmentBalanceSnapshot) -> some View {
-        let mainAmount = snapshot.assets.map { $0 - (excludesFixed ? snapshot.manual[.fixed, default: 0] : 0) }
+        let summary = excludesFixed ? snapshot.excludingFixedAssets() : snapshot
         return VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 HStack { summaryHeading; Spacer(minLength: 4); fixedToggle }
                 VStack(alignment: .leading, spacing: 0) { summaryHeading; fixedToggle }
             }
-            Text(InvestmentBalanceStyle.amount(mainAmount, hidden: hidesAmounts))
+            Text(InvestmentBalanceStyle.amount(summary.assets, hidden: hidesAmounts))
                 .font(.largeTitle.weight(.semibold)).tracking(-0.8).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.55)
             if excludesFixed {
@@ -116,14 +116,10 @@ struct InvestmentBalanceView: View {
             }
             .font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .top, spacing: 12) {
-                metric("净资产", snapshot.net)
-                metric("总负债", snapshot.liabilities)
-                InvestmentMetric(title: "负债率", value: ratio(snapshot.debtRatio), alignment: .trailing)
+                metric("净资产", summary.net)
+                metric("总负债", summary.liabilities)
+                InvestmentMetric(title: "负债率", value: ratio(summary.debtRatio), alignment: .trailing)
                     .lineLimit(1).minimumScaleFactor(0.7)
-            }
-            if excludesFixed {
-                Text("仅影响上方资产汇总；净资产、负债率仍按全部资产计算。")
-                    .font(.caption2).foregroundStyle(.secondary)
             }
             if snapshot.investment == nil {
                 Text("缺少已确认的投资日终快照，暂无法汇总全部资产。请在数据检验中查看待补齐项。")

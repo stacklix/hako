@@ -3,6 +3,8 @@
   let enabled = false, epoch = 0, computer = '', computers = [], applications = [], sessions = [], models = [];
   let catalogCursor = null, catalogBusy = false, catalogVersion = 0, selected = null, stream = null, reconnect = null;
   let streamVersion = 0, previewURL = null, approvalSignature = '', sessionFilter = 'active';
+  let previewAttachment = null, markupEditor = null, markupVersion = 0, markupBusy = false;
+  let markupColor = '#f04452';
   let contextView = null;
   const conversations = new Map(), collapsed = new Set();
   const localCatalog = new Map(), projectCatalogs = new Map();
@@ -1013,19 +1015,85 @@
     }));
     drawPrediction(view);
   }
-  function previewImage(view, url, title, blob) {
+  function previewImage(view, url, title, blob, file = null) {
     if (!current(view)) return;
+    disposeMarkup();
+    previewAttachment = file ? {view,file} : null;
     if (previewURL) URL.revokeObjectURL(previewURL);
     // A draft may be removed or sent while its preview is still open.
     previewURL = blob ? URL.createObjectURL(blob) : null;
     $('workshop-preview-title').textContent = title;
-    $('workshop-preview-frame').src = previewURL || url; $('workshop-preview-dialog').showModal();
+    $('workshop-preview-frame').src = previewURL || url;
+    $('workshop-image-mark-status').hidden = true;
+    updateMarkupControls();
+    if (!$('workshop-preview-dialog').open) $('workshop-preview-dialog').showModal();
   }
   function localImage(view, file, className) {
-    const tile = button('', () => previewImage(view, file.url, file.name, file.blob), className);
+    const tile = button('', () => previewImage(view, file.url, file.name, file.blob, view.attachments.includes(file) ? file : null), className);
     tile.setAttribute('aria-label', '查看图片：' + file.name);
     const image = node('img'); image.src = file.url; image.alt = file.name;
     tile.append(image); return tile;
+  }
+  function editablePreview() {
+    const item = previewAttachment;
+    return item && current(item.view) && !item.view.sending && !item.view.preparing && !item.view.pending && item.view.attachments.includes(item.file);
+  }
+  function markupStatus(message) { $('workshop-image-mark-status').textContent = message; $('workshop-image-mark-status').hidden = !message; }
+  function updateMarkupControls(failure) {
+    if (failure) markupStatus(failure.message);
+    const editing = !!markupEditor, locked = markupBusy || !!markupEditor?.drawing;
+    $('workshop-image-mark').hidden = !editablePreview() || editing;
+    $('workshop-image-mark').disabled = locked;
+    $('workshop-image-mark-save').hidden = !editing;
+    $('workshop-image-mark-save').disabled = locked || !markupEditor?.dirty;
+    $('workshop-image-mark-save').textContent = markupBusy ? '正在保存…' : '✓ 保存标注';
+    $('workshop-preview-close').disabled = locked;
+    $('workshop-preview-close').setAttribute('aria-label', editing ? '取消本次标注' : '关闭预览');
+    $('workshop-image-mark-undo').disabled = locked || !markupEditor?.canUndo;
+    $('workshop-image-mark-redo').disabled = locked || !markupEditor?.canRedo;
+  }
+  function disposeMarkup() {
+    markupVersion++; markupEditor?.dispose(); markupEditor = null; markupBusy = false;
+    $('workshop-image-mark-editor').hidden = true; $('workshop-preview-frame').hidden = false;
+  }
+  async function beginMarkup() {
+    if (!editablePreview() || markupBusy || markupEditor) return;
+    const version = ++markupVersion, item = previewAttachment;
+    markupBusy = true; markupStatus('正在读取图片…'); updateMarkupControls();
+    try {
+      const editor = await window.hakoWorkshopImageMarkup.createEditor($('workshop-image-mark-canvas'),item.file,updateMarkupControls);
+      if (version !== markupVersion || previewAttachment !== item || !editablePreview()) { editor.dispose(); return; }
+      markupEditor = editor; markupEditor.setBrush(markupColor,Number($('workshop-image-mark-width').value));
+      $('workshop-preview-frame').hidden = true; $('workshop-image-mark-editor').hidden = false;
+      markupStatus('圈出要说明的位置，保存后更新当前待发送图片。');
+    } catch (e) { if (version === markupVersion) markupStatus(e.message); }
+    finally { if (version === markupVersion) { markupBusy = false; updateMarkupControls(); } }
+  }
+  async function saveMarkup() {
+    if (markupBusy || !markupEditor || markupEditor.drawing || !markupEditor.dirty) return;
+    const item = previewAttachment, editor = markupEditor, version = markupVersion;
+    if (!editablePreview()) { markupStatus('图片已发送或草稿状态已变化，请重新打开待发送图片。'); return; }
+    markupBusy = true; updateMarkupControls();
+    try {
+      const rendered = await editor.export();
+      if (version !== markupVersion || previewAttachment !== item || !editablePreview()) throw new Error('草稿状态已变化，标注尚未保存。');
+      const replacement = {...rendered,id:crypto.randomUUID(),name:item.file.name,url:URL.createObjectURL(rendered.blob)};
+      const index = item.view.attachments.indexOf(item.file);
+      item.view.attachments[index] = replacement;
+      URL.revokeObjectURL(item.file.url);
+      previewImage(item.view,replacement.url,replacement.name,replacement.blob,replacement);
+      drawAttachments(item.view); drawProjects(); markupStatus('标注已保存到待发送图片。');
+    } catch (e) { if (version === markupVersion) markupStatus(e.message); }
+    finally { if (version === markupVersion) { markupBusy = false; updateMarkupControls(); } }
+  }
+  async function requestPreviewClose() {
+    if (markupBusy || markupEditor?.drawing) return;
+    if (markupEditor) {
+      const editor = markupEditor;
+      if (editor.dirty && !await window.hakoDialogs.confirm('未保存的标注将不会保留。', {title:'放弃本次标注？',confirmLabel:'放弃修改',danger:true})) return;
+      if (markupEditor !== editor) return;
+      disposeMarkup(); updateMarkupControls(); markupStatus('');
+    } else $('workshop-preview-dialog').close();
   }
   function predictedMessage(view) {
     const operation = view?.operationInfo, prediction = operation?.prediction;
@@ -2260,8 +2328,19 @@
     if (!event.clipboardData.getData('text/plain')) event.preventDefault();
     void addImages(selected, files);
   });
-  $('workshop-preview-close').addEventListener('click', () => $('workshop-preview-dialog').close());
-  $('workshop-preview-dialog').addEventListener('close', () => { $('workshop-preview-frame').removeAttribute('src'); if (previewURL) URL.revokeObjectURL(previewURL); previewURL = null; });
+  $('workshop-image-mark').addEventListener('click', beginMarkup);
+  $('workshop-image-mark-save').addEventListener('click', saveMarkup);
+  $('workshop-image-mark-undo').addEventListener('click', () => markupEditor?.undo());
+  $('workshop-image-mark-redo').addEventListener('click', () => markupEditor?.redo());
+  for (const color of document.querySelectorAll('[data-mark-color]')) color.addEventListener('click', () => {
+    markupColor = color.dataset.markColor;
+    for (const button of document.querySelectorAll('[data-mark-color]')) button.setAttribute('aria-pressed',String(button === color));
+    markupEditor?.setBrush(markupColor,Number($('workshop-image-mark-width').value));
+  });
+  $('workshop-image-mark-width').addEventListener('input', () => markupEditor?.setBrush(markupColor,Number($('workshop-image-mark-width').value)));
+  $('workshop-preview-close').addEventListener('click', requestPreviewClose);
+  $('workshop-preview-dialog').addEventListener('cancel', event => { event.preventDefault(); void requestPreviewClose(); });
+  $('workshop-preview-dialog').addEventListener('close', () => { disposeMarkup(); previewAttachment = null; $('workshop-preview-frame').removeAttribute('src'); if (previewURL) URL.revokeObjectURL(previewURL); previewURL = null; });
   document.addEventListener('visibilitychange', () => {
     if (!enabled) return;
     if (document.hidden) stopStream();

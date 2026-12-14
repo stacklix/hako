@@ -86,6 +86,7 @@ struct InvestmentAgentSheet: View {
         .onDisappear { agent.saveComposerDraft() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { agent.saveComposerDraft() } }
         .onChange(of: store.ledgerRevision) { _, _ in showsHistory = false }
+        .task(id: store.bookVersion) { await agent.checkProposal() }
         .onChange(of: store.hasLoaded, initial: true) { _, loaded in
             if loaded { agent.restoreConversation() }
         }
@@ -128,7 +129,8 @@ struct InvestmentAgentSheet: View {
         .sheet(item: $editing) { proposal in
             InvestmentAgentEditSheet(proposal: proposal, store: store) { actions in
                 let live = try store.agentSnapshot()
-                guard agent.proposal?.id == proposal.id, live.session == proposal.session, live.generation == proposal.generation else {
+                guard agent.proposal?.id == proposal.id, live.session == proposal.session,
+                      try !proposal.isStale(comparedTo: live) else {
                     throw InvestmentAgentCommitError.stale
                 }
                 guard !agent.working, !agent.committing else { throw InvestmentError.invalid("助手正在处理，请稍后完成修改。") }

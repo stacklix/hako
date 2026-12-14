@@ -1,5 +1,14 @@
 import Foundation
 
+enum WorkshopSelectionCopy {
+    static func text(_ source: String, range: NSRange) -> String? {
+        guard range.location != NSNotFound, range.length > 0,
+              range.location <= source.utf16.count, range.length <= source.utf16.count - range.location,
+              let selected = Range(range, in: source) else { return nil }
+        return String(source[selected])
+    }
+}
+
 enum WorkshopDiff {
     enum Kind { case context, addition, removal, hunk, metadata }
     struct Line {
@@ -46,6 +55,182 @@ struct WorkshopMarkdownTable: Equatable, Sendable {
     let headers: [String]
     let alignments: [Alignment]
     let rows: [[String]]
+}
+
+enum WorkshopProse {
+    indirect enum Block: Equatable, Sendable {
+        case paragraph(String)
+        case heading(Int, String)
+        case list(ordered: Bool, start: Int, items: [Item])
+        case quote([Block])
+        case code(String, language: String?)
+        case rule
+    }
+    struct Item: Equatable, Sendable {
+        let checked: Bool?
+        let blocks: [Block]
+    }
+    private struct Marker {
+        let indent: Int
+        let contentIndent: Int
+        let number: Int?
+        let delimiter: Character
+        let text: String
+        func matches(_ other: Self) -> Bool {
+            indent == other.indent && (number == nil) == (other.number == nil) && delimiter == other.delimiter
+        }
+    }
+    private struct Fence {
+        let marker: Character
+        let count: Int
+        let language: String?
+    }
+
+    static func blocks(_ source: String) -> [Block] {
+        parse(source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n"), depth: 0)
+    }
+
+    private static func parse(_ lines: [String], depth: Int) -> [Block] {
+        guard depth < 16 else { return [.paragraph(lines.joined(separator: "\n"))] }
+        var result: [Block] = [], paragraph: [String] = []
+        var index = 0
+        func flush() {
+            if !paragraph.isEmpty { result.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
+        }
+        while index < lines.count {
+            let line = lines[index]
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { flush(); index += 1; continue }
+            if let fence = fence(line) {
+                flush(); index += 1
+                let indent = indentation(line)
+                var code: [String] = []
+                while index < lines.count {
+                    let value = lines[index].dropFirst(indentation(lines[index]))
+                    let count = value.prefix { $0 == fence.marker }.count
+                    if indentation(lines[index]) <= 3, count >= fence.count,
+                       value.dropFirst(count).allSatisfy({ $0 == " " || $0 == "\t" }) { index += 1; break }
+                    code.append(String(lines[index].dropFirst(min(indent, indentation(lines[index]))))); index += 1
+                }
+                result.append(.code(code.joined(separator: "\n"), language: fence.language))
+            } else if let heading = heading(line) {
+                flush(); result.append(.heading(heading.0, heading.1)); index += 1
+            } else if !paragraph.isEmpty, let level = setext(line) {
+                result.append(.heading(level, paragraph.joined(separator: "\n"))); paragraph = []; index += 1
+            } else if isRule(line) {
+                flush(); result.append(.rule); index += 1
+            } else if quote(line) != nil {
+                flush()
+                var content: [String] = []
+                while index < lines.count {
+                    if let value = quote(lines[index]) { content.append(value); index += 1 }
+                    else if lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+                        guard index + 1 < lines.count, quote(lines[index + 1]) != nil else { break }
+                        content.append(""); index += 1
+                    } else if !startsBlock(lines[index]) { content.append(lines[index]); index += 1 }
+                    else { break }
+                }
+                result.append(.quote(parse(content, depth: depth + 1)))
+            } else if let first = marker(line), paragraph.isEmpty || first.number == nil || first.number == 1 {
+                flush()
+                var items: [Item] = []
+                while index < lines.count, let current = marker(lines[index]), first.matches(current), !isRule(lines[index]) {
+                    var text = current.text
+                    let checked: Bool?
+                    if text == "[ ]" || text.hasPrefix("[ ] ") || text.hasPrefix("[ ]\t") {
+                        checked = false; text = String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    } else if text == "[x]" || text == "[X]" || text.hasPrefix("[x] ") || text.hasPrefix("[X] ") || text.hasPrefix("[x]\t") || text.hasPrefix("[X]\t") {
+                        checked = true; text = String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    } else { checked = nil }
+                    var content = [text]
+                    index += 1
+                    while index < lines.count {
+                        let next = lines[index]
+                        if let sibling = marker(next), sibling.indent == first.indent { break }
+                        if next.trimmingCharacters(in: .whitespaces).isEmpty {
+                            guard index + 1 < lines.count, indentation(lines[index + 1]) >= current.contentIndent else { break }
+                            content.append(""); index += 1
+                        } else if indentation(next) >= current.contentIndent {
+                            content.append(String(next.dropFirst(current.contentIndent))); index += 1
+                        } else if content.last?.isEmpty == false && !startsBlock(next) {
+                            content.append(next); index += 1
+                        } else { break }
+                    }
+                    items.append(Item(checked: checked, blocks: parse(content, depth: depth + 1)))
+                    var next = index
+                    while next < lines.count && lines[next].trimmingCharacters(in: .whitespaces).isEmpty { next += 1 }
+                    if next < lines.count, let sibling = marker(lines[next]), first.matches(sibling), !isRule(lines[next]) { index = next }
+                }
+                result.append(.list(ordered: first.number != nil, start: first.number ?? 1, items: items))
+            } else { paragraph.append(line); index += 1 }
+        }
+        flush()
+        return result
+    }
+
+    private static func indentation(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+    private static func heading(_ line: String) -> (Int, String)? {
+        let indent = indentation(line)
+        guard indent <= 3 else { return nil }
+        let value = line.dropFirst(indent), count = value.prefix { $0 == "#" }.count
+        guard (1...6).contains(count), value.dropFirst(count).first.map({ $0 == " " || $0 == "\t" }) ?? true else { return nil }
+        var text = String(value.dropFirst(count)).trimmingCharacters(in: .whitespaces)
+        if text.allSatisfy({ $0 == "#" }) { text = "" }
+        else if let closing = text.range(of: #"[ \t]+#+[ \t]*$"#, options: .regularExpression) { text = String(text[..<closing.lowerBound]) }
+        return (count, text)
+    }
+    private static func setext(_ line: String) -> Int? {
+        guard indentation(line) <= 3 else { return nil }
+        let value = line.trimmingCharacters(in: .whitespaces)
+        guard let first = value.first, first == "=" || first == "-", value.allSatisfy({ $0 == first }) else { return nil }
+        return first == "=" ? 1 : 2
+    }
+    private static func isRule(_ line: String) -> Bool {
+        guard indentation(line) <= 3 else { return false }
+        let value = line.filter { $0 != " " && $0 != "\t" }
+        guard value.count >= 3, let first = value.first, "-*_".contains(first) else { return false }
+        return value.allSatisfy { $0 == first }
+    }
+    private static func quote(_ line: String) -> String? {
+        let indent = indentation(line)
+        guard indent <= 3, line.dropFirst(indent).first == ">" else { return nil }
+        var content = line.dropFirst(indent + 1)
+        if content.first == " " || content.first == "\t" { content = content.dropFirst() }
+        return String(content)
+    }
+    private static func marker(_ line: String) -> Marker? {
+        let indent = indentation(line)
+        guard indent <= 3 else { return nil }
+        let value = line.dropFirst(indent)
+        guard let first = value.first else { return nil }
+        let length: Int, number: Int?, delimiter: Character
+        if "-+*".contains(first) { length = 1; number = nil; delimiter = first }
+        else {
+            let digits = value.prefix { $0.isASCII && $0.isNumber }
+            guard (1...9).contains(digits.count), let parsed = Int(digits), let end = value.dropFirst(digits.count).first, end == "." || end == ")" else { return nil }
+            length = digits.count + 1; number = parsed; delimiter = end
+        }
+        let rest = value.dropFirst(length)
+        guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
+        let spaces = rest.prefix { $0 == " " || $0 == "\t" }.count
+        // Four or more spaces after a marker start indented content; consume one.
+        let padding = (1...4).contains(spaces) ? spaces : 1
+        return Marker(indent: indent, contentIndent: indent + length + padding, number: number, delimiter: delimiter,
+                      text: String(rest.dropFirst(min(padding, rest.count))))
+    }
+    private static func fence(_ line: String) -> Fence? {
+        guard indentation(line) <= 3 else { return nil }
+        let value = line.dropFirst(indentation(line))
+        guard let first = value.first, first == "`" || first == "~" else { return nil }
+        let count = value.prefix { $0 == first }.count
+        guard count >= 3 else { return nil }
+        let info = value.dropFirst(count).trimmingCharacters(in: .whitespaces)
+        guard first != "`" || !info.contains("`") else { return nil }
+        return Fence(marker: first, count: count, language: info.split(whereSeparator: \.isWhitespace).first.map(String.init))
+    }
+    private static func startsBlock(_ line: String) -> Bool {
+        heading(line) != nil || isRule(line) || quote(line) != nil || fence(line) != nil || marker(line).map { $0.number == nil || $0.number == 1 } == true
+    }
 }
 
 enum WorkshopMessage {

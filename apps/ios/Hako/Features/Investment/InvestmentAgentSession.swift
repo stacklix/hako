@@ -66,6 +66,19 @@ final class InvestmentAgentSession: ObservableObject {
         catch { storageIssue = "无法读取本机保存的会话。" }
     }
 
+    func checkProposal() async {
+        guard !working, !committing, let proposal, let current = try? store.agentSnapshot(), current.session == proposal.session else { return }
+        let version = store.bookVersion
+        do {
+            let changed = try await Task.detached(priority: .utility) { try proposal.isStale(comparedTo: current) }.value
+            guard !Task.isCancelled, !committing, self.proposal?.id == proposal.id,
+                  current.session == (try? store.agentSnapshot().session), version == store.bookVersion else { return }
+            stale = changed
+            if stale { error = InvestmentAgentCommitError.stale.localizedDescription }
+            else if error == InvestmentAgentCommitError.stale.localizedDescription { error = nil }
+        } catch { self.error = error.localizedDescription }
+    }
+
     func saveComposerDraft(whileSwitching: Bool = false) {
         guard !changingConversation || whileSwitching else { return }
         guard let conversationFile else { return }
@@ -541,6 +554,7 @@ final class InvestmentAgentSession: ObservableObject {
         let task = Task.detached(priority: .userInitiated) { try InvestmentAgentProposal(base: base, actions: actions, prepared: prepared) }
         let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         try ensureSession(base.session)
+        guard try !result.isStale(comparedTo: store.agentSnapshot()) else { throw InvestmentAgentCommitError.stale }
         return result
     }
 
@@ -580,9 +594,10 @@ final class InvestmentAgentSession: ObservableObject {
             modelKey = saved.modelKey
             format = saved.format
             canExport = saved.canExport
-            proposal = saved.commitStarted ? nil : saved.proposal?.restored(for: base.session)
-            stale = proposal.map { $0.generation != base.generation } ?? false
+            proposal = saved.commitStarted ? nil : saved.proposal.flatMap { $0.source == nil ? nil : $0.restored(for: base.session) }
+            stale = try proposal.map { try $0.isStale(comparedTo: base) } ?? false
             if stale { error = InvestmentAgentCommitError.stale.localizedDescription }
+            else if error == InvestmentAgentCommitError.stale.localizedDescription { error = nil }
             messages = saved.messages
             let ids = Set(messages.map(\.id))
             toolCalls = Dictionary(savedTools.filter { ids.contains($0.id) }.map { ($0.id, $0.restored()) },
@@ -594,6 +609,10 @@ final class InvestmentAgentSession: ObservableObject {
         }
         session = base.session
         storageIssue = nil
+        if saved?.commitStarted == false, let oldProposal = saved?.proposal, oldProposal.source == nil {
+            messages.append(.init(text: "旧版待确认预览已清除，截图和会话已保留。请基于当前账本重新生成预览。", isUser: false))
+            persistConversation()
+        }
         if saved?.commitStarted == true {
             unverifiedWrite = true
             addOutcome(InvestmentAgentCommitError.unverified.localizedDescription)

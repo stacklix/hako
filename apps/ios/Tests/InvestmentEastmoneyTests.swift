@@ -276,12 +276,15 @@ extension InvestmentMarketDataTests {
         }
         let etf = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
-            precondition(body["api_name"] as? String == "rt_etf_k")
-            return response(request, #"{"code":0,"data":{"fields":["ts_code","close","trade_time"],"items":[["159941.SZ",2.3456,"2026-10-30 14:00:00"]]}}"#)
+            precondition(body["api_name"] as? String == "fund_daily", "ETF quote requests must use formal daily closes")
+            return response(request, #"{"code":0,"data":{"fields":["ts_code","trade_date","close"],"items":[["159941.SZ","20261029",2.3456]]}}"#)
         }
         let etfNow = ISO8601DateFormatter().date(from: "2026-10-30T06:00:00Z")!
-        let etfQuote = try await etf.latestQuote(for: asset("159941.SZ", .etf, .cny), keys: [.tushare: "fixture"], now: etfNow)
-        precondition(etfQuote.price == Decimal(string: "2.3456") && etfQuote.isDailyClose == false)
+        let mainlandETF = asset("159941.SZ", .etf, .cny)
+        precondition(!etf.needsLatestQuote(for: mainlandETF, observations: [], now: etfNow))
+        let etfQuote = try await etf.latestQuote(for: mainlandETF, keys: [.tushare: "fixture"], now: etfNow)
+        precondition(etfQuote.day == InvestmentBook.snapshotDateFormatter().date(from: "2026-10-29"))
+        precondition(etfQuote.isDailyClose == true)
         var calls = 0
         let fund = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
             calls += 1

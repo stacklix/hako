@@ -25,6 +25,24 @@ private final class DraftWrites: @unchecked Sendable {
     }
 
     @MainActor static func main() async throws {
+        let points = [WorkshopImageAnnotation.Point(x: -1, y: 2), .init(x: 0.8, y: 0.4)]
+        precondition(points[0].x == 0 && points[0].y == 1)
+        let red = WorkshopImageAnnotation.Stroke(points: points, ink: .red, width: 0.015)
+        var drawing = WorkshopAnnotationHistory()
+        precondition(drawing.append(red) && drawing.canUndo && !drawing.canRedo)
+        let savedDrawing = drawing.annotation
+        drawing.undo(); precondition(drawing.annotation.strokes.isEmpty && drawing.canRedo)
+        drawing.redo(); precondition(drawing.annotation == savedDrawing)
+        drawing.undo()
+        precondition(drawing.append(.init(points: [.init(x: 0.2, y: 0.3)], ink: .blue, width: 0.01)) && !drawing.canRedo)
+        var reopened = WorkshopAnnotationHistory(savedDrawing)
+        reopened.undo(); precondition(reopened.annotation.strokes.isEmpty, "Reopening must retain editable strokes, not a flattened baseline")
+        precondition(!drawing.append(.init(points: [], ink: .red, width: 0.01)))
+        precondition(!drawing.append(.init(points: points, ink: .red, width: .nan)))
+        let markup = WorkshopPhotoMarkup(original: Data("original pixels".utf8), annotation: savedDrawing)
+        let restoredMarkup = try JSONDecoder().decode(WorkshopPhotoMarkup.self, from: JSONEncoder().encode(markup))
+        precondition(restoredMarkup.original == markup.original && restoredMarkup.annotation == savedDrawing)
+        precondition(drawing.annotation != reopened.annotation && savedDrawing.strokes == [red], "Independent drafts and cancelled edits must not mutate saved annotations")
         #if canImport(Combine)
         let composer = WorkshopComposerInput()
         let suggestion = WorkshopInputPrediction(sourceTurnId: "latest", text: "查看修改")

@@ -31,13 +31,12 @@ enum InvestmentChannelCatalog {
     static let all: [InvestmentChannelDefinition] = [
         .init(provider: .tushare, summary: "A 股、境内 ETF、港股通、汇率、比较基准", host: "api.tushare.pro",
               coverage: "提供 A 股、境内 ETF、港股通行情与人民币汇率中间价，以及沪深 300、标普 500 两个指数比较基准；国内期货、期权历史行情可用于补查。",
-              policy: "股票、ETF、港股通和指数接口需具备相应权限。A 股及境内 ETF 正式日线在实际收盘一小时后允许查询，港股通当天日线在北京时间18:00起查询，取得确认数据后计算快照。指数基准只使用已发布日线，按所属市场的次日查询；标普 500 的美东交易日按北京时间归属。基准按区间起点归零，不含分红与汇率。",
+              policy: "股票、ETF、港股通和指数接口需具备相应权限。A 股 ETF 仅使用正式收盘价，不查询实时日线。A 股及境内 ETF 正式日线在实际收盘一小时后允许查询，港股通当天日线在北京时间18:00起查询，取得确认数据后计算快照。指数基准只使用已发布日线，按所属市场的次日查询；标普 500 的美东交易日按北京时间归属。基准按区间起点归零，不含分红与汇率。",
               endpoints: [
                 .init(name: "daily", purpose: "A 股历史日线", detail: "补齐股票历史收盘价，用于历史估值和日终快照。", method: "POST"),
                 .init(name: "fund_daily", purpose: "境内 ETF 历史日线", detail: "获取场内 ETF 的历史收盘价；不用于场外基金净值。", method: "POST"),
                 .init(name: "hk_daily", purpose: "港股通历史日线", detail: "获取港股通持仓的历史收盘价，当天数据从北京时间18:00起查询。", method: "POST"),
                 .init(name: "rt_k", purpose: "A 股最新价", detail: "返回带交易时间的股票报价，用于当前持仓暂估。", method: "POST"),
-                .init(name: "rt_etf_k", purpose: "境内 ETF 最新价", detail: "返回带交易时间的场内 ETF 报价，用于当前估值。", method: "POST"),
                 .init(name: "rt_hk_k", purpose: "港股通盘中报价", detail: "用于已确认的港股交易时段；响应不含报价日期，闭市后保留已有缓存，不将无日期报价记作新一天行情。", method: "POST"),
                 .init(name: "index_daily", purpose: "沪深 300 比较基准", detail: "指数代码 000300.SH。获取沪深 300 指数日线，作为组合盈亏率曲线的比较基准；使用指数收盘点位，不使用 ETF 价格。需具备指数日线权限。", method: "POST"),
                 .init(name: "index_global", purpose: "标普 500 比较基准", detail: "指数代码 SPX。获取标普 500 指数日线，按北京时间归属收盘日期；作为组合盈亏率比较基准，不含分红或汇率影响。需具备国际指数接口权限。", method: "POST"),

@@ -43,6 +43,29 @@ class ProviderDeferred(SyncError):
     """A provider domain is temporarily paused; other providers can continue."""
 
 
+class ProviderPermission(SyncError):
+    """Confirmed access denial; do not repeat this interface in this run."""
+
+
+class ProviderRateLimited(ProviderDeferred):
+    def __init__(self, message, seconds=61):
+        super().__init__(message)
+        self.seconds = seconds
+
+
+def tushare_failure(payload):
+    if not isinstance(payload, dict):
+        return 'unknown'
+    code = payload.get('code')
+    message = str(payload.get('msg') or '').lower()
+    # 40203 is used for both permissions and quotas. Its message is essential.
+    if code == 429 or any(word in message for word in ('频率', '频次', '每分钟', '每小时', '每天最多', '每日最多', 'rate limit', 'too many requests')):
+        return 'rate'
+    if code in (2002, -2001, -2002, 401, 403) or any(word in message for word in ('没有接口', '没有访问', '无权限', '权限不足', '访问权限', '积分不足', 'permission denied', 'not authorized')):
+        return 'permission'
+    return 'unknown'
+
+
 def provider_endpoint(provider, suffix=''):
     """Both Qinglong tasks use the same explicit provider configuration."""
     try:
@@ -227,6 +250,11 @@ class HTTP:
                     finally:
                         error.close()
                 error.close()
+                if label.startswith('tushare') and status in (401, 403):
+                    raise ProviderPermission(f'Tushare HTTP {status}：权限不足') from None
+                if label.startswith('tushare') and status == 429:
+                    raise ProviderRateLimited('Tushare HTTP 429：请求频率超限',
+                        max(61, int(retry_after) if retry_after.isdigit() else 0)) from None
                 if attempt < 2 and (status == 429 or status >= 500):
                     seconds = max(60 if status == 429 else 2 ** attempt,
                                   int(retry_after) if retry_after.isdigit() else 0)
@@ -257,6 +285,35 @@ class Providers:
     def __init__(self, http, twelve_key='', tushare_token=''):
         self.http, self.twelve_key, self.tushare_token = http, twelve_key, tushare_token
         self.cache = {}
+        self.denied_interfaces = {}
+        self.limited_interfaces = {}
+
+    def tushare_request(self, api, params, fields, channel='tushare'):
+        endpoint = provider_endpoint('tushare')
+        identity = sha256((endpoint + '\0' + self.tushare_token + '\0' + api).encode()).hexdigest()
+        if identity in self.denied_interfaces:
+            raise ProviderPermission(f'Tushare {api} 权限不足，本次运行已停用该接口；请核对 Token 和接口授权')
+        if self.limited_interfaces.get(identity, 0) > time.monotonic():
+            raise ProviderDeferred(f'Tushare {api} 请求频率超限，接口仍在冷却；留待下一轮重查')
+        try:
+            payload = self.http.request(channel, endpoint,
+                body={'api_name': api, 'token': self.tushare_token, 'params': params, 'fields': ','.join(fields)})
+            if not isinstance(payload, dict) or payload.get('code') != 0:
+                code = payload.get('code') if isinstance(payload, dict) else None
+                safe_code = str(code) if isinstance(code, int) else 'unknown'
+                kind = tushare_failure(payload)
+                if kind == 'permission':
+                    raise ProviderPermission(f'Tushare {api} 权限不足（代码 {safe_code}），本次运行停止请求该接口；请核对 Token 和接口授权')
+                if kind == 'rate':
+                    raise ProviderRateLimited(f'Tushare {api} 请求频率超限（代码 {safe_code}），接口冷却后重查')
+                raise SyncError(f'Tushare {api} 业务错误，代码 {safe_code}；原因无法确认，未按权限不足或限流处理')
+            return payload
+        except ProviderPermission:
+            self.denied_interfaces[identity] = True
+            raise
+        except ProviderRateLimited as error:
+            self.limited_interfaces[identity] = time.monotonic() + error.seconds
+            raise
 
     def fetch(self, target):
         self.quote_log_source = '未知'
@@ -302,7 +359,9 @@ class Providers:
                 raise SyncError('Tushare 标的代码或交易所无效')
             symbol = base + '.' + venue
         latest = target['kind'] == 'latest'
-        api = ('rt_hk_k' if latest else 'hk_daily') if hong_kong else (('rt_etf_k' if kind == 'etf' else 'rt_k') if latest else ('fund_daily' if kind == 'etf' else 'daily'))
+        if latest and kind == 'etf' and not hong_kong:
+            raise ProviderDeferred('A 股 ETF 不获取实时行情，仅同步正式收盘价')
+        api = ('rt_hk_k' if latest else 'hk_daily') if hong_kong else ('rt_k' if latest else ('fund_daily' if kind == 'etf' else 'daily'))
         self.quote_log_source = 'Tushare Pro · ' + api
         self.quote_log_has_actual_time = latest and not hong_kong
         params = {'ts_code': symbol}
@@ -311,15 +370,7 @@ class Providers:
         date_field = 'trade_time' if latest else 'trade_date'
         fields = ['ts_code', 'close'] if hong_kong and latest else ['ts_code', date_field, 'close']
         channel = 'tushare_hk_daily' if api == 'hk_daily' else 'tushare'
-        payload = self.http.request(channel, provider_endpoint('tushare'),
-            body={'api_name': api, 'token': self.tushare_token, 'params': params, 'fields': ','.join(fields)})
-        if not isinstance(payload, dict) or payload.get('code') != 0:
-            code = payload.get('code') if isinstance(payload, dict) else None
-            if code in (429, 40203):
-                self.http.next_request[channel] = time.monotonic() + 61
-                raise ProviderDeferred(f'Tushare {api} 请求频率超限，等待下一轮重查')
-            safe_code = str(code) if isinstance(code, int) else 'unknown'
-            raise SyncError(f'Tushare {api} 业务错误，代码 {safe_code}；请检查 Token、积分及该接口权限')
+        payload = self.tushare_request(api, params, fields, channel)
         data = payload.get('data')
         if not isinstance(data, dict) or not isinstance(data.get('fields'), list) or not isinstance(data.get('items'), list):
             raise SyncError('Tushare 响应缺少字段或记录列表')
@@ -549,15 +600,8 @@ class Providers:
             raise SyncError('当前汇率采集仅支持美元、港币兑人民币中间价')
         symbol = 'CNY' + base
         fields = ['trade_date', 'ts_code', 'mid_rate']
-        payload = self.http.request('tushare', provider_endpoint('tushare'),
-            body={'api_name': 'fx_midrate', 'token': self.tushare_token,
-                  'params': {'ts_code': symbol, 'start_date': target['fromDate'].replace('-', ''),
-                             'end_date': target['throughDate'].replace('-', '')}, 'fields': ','.join(fields)})
-        if not isinstance(payload, dict) or payload.get('code') != 0:
-            code = payload.get('code') if isinstance(payload, dict) else None
-            if code == 429:
-                self.http.next_request['tushare'] = time.monotonic() + 60
-            raise SyncError('Tushare fx_midrate 业务错误，代码 ' + (str(code) if isinstance(code, int) else 'unknown'))
+        payload = self.tushare_request('fx_midrate', {'ts_code': symbol,
+            'start_date': target['fromDate'].replace('-', ''), 'end_date': target['throughDate'].replace('-', '')}, fields)
         data = payload.get('data')
         if not isinstance(data, dict) or not isinstance(data.get('fields'), list) or not isinstance(data.get('items'), list):
             raise SyncError('Tushare 汇率响应缺少字段或记录列表')
@@ -733,6 +777,9 @@ def run(hako, providers, *, check=False, dry_run=False, rounds=10):
                             log(f'完成 {label}\n{quote_log_details(target, quotes, providers)}\n取得 {len(quotes)} 条，实际变更 {count} 条')
                     else:
                         log('暂无该日期已发布报价 ' + label)
+                except ProviderPermission as error:
+                    failed += 1
+                    log(f'无权限跳过 {label}：{error}')
                 except ProviderDeferred as error:
                     deferred += 1
                     log(f'延后 {label}：{error}')

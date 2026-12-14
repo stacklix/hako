@@ -143,11 +143,21 @@ struct WorkshopTranscriptPresentation {
 }
 
 enum WorkshopArtifactPlacement {
+    static func references(in text: String) -> [String] {
+        let regex = try! NSRegularExpression(pattern: "\u{E200}visualize\u{E202}(\\{[^\\r\\n]*?\\})\u{E201}")
+        return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).compactMap { match in
+            guard let range = Range(match.range(at: 1), in: text),
+                  let object = try? JSONSerialization.jsonObject(with: Data(text[range].utf8)) as? [String: Any],
+                  let path = object["path"] as? String, !path.isEmpty else { return nil }
+            return path
+        }
+    }
+
     static func group(_ artifacts: [WorkshopArtifact], entries: [WorkshopEntry], projectPath: String) -> [String: [WorkshopArtifact]] {
         guard !artifacts.isEmpty else { return [:] }
         let project = normalize(projectPath).trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/"
-        let candidates = entries.filter { $0.role == "assistant" || $0.kind == "fileChange" }
-            .map { (entry: $0, text: normalize($0.text)) }
+        let candidates = entries.filter { $0.role == "assistant" && !["fileChange", "commandExecution"].contains($0.kind) }
+            .map { (entry: $0, text: normalize(references(in: $0.text).joined(separator: "\n"))) }
         var result: [String: [WorkshopArtifact]] = [:]
         for artifact in artifacts {
             let path = normalize(artifact.path)
@@ -157,8 +167,7 @@ enum WorkshopArtifactPlacement {
             // Match complete paths, not a basename shared by unrelated prototypes.
             let pattern = "(?<![\\p{L}\\p{N}_./:-])(?:" + paths.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")(?![\\p{L}\\p{N}_./-])"
             let matches = candidates.filter { $0.text.range(of: pattern, options: .regularExpression) != nil }
-            // Prefer the delivered reply over the earlier file-change record.
-            if let owner = matches.first(where: { $0.entry.role == "assistant" }) ?? matches.first {
+            if let owner = matches.first {
                 result[owner.entry.id, default: []].append(artifact)
             }
         }

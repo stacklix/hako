@@ -63,7 +63,8 @@ enum WorkshopArchivedImageCleanup {
             protected.formUnion(draft.originalInput?.imageIds ?? [])
         }
         var failure: Error?
-        let removable = attachments + uploads.filter { !protected.contains($0.deletingPathExtension().lastPathComponent) }
+        let unusedUploads = uploads.filter { !protected.contains($0.deletingPathExtension().lastPathComponent) }
+        let removable = attachments + unusedUploads + unusedUploads.map { $0.deletingPathExtension().appendingPathExtension("markup") }
         for file in Set(removable) {
             do { try FileManager.default.removeItem(at: file) }
             catch let error as CocoaError where error.code == .fileNoSuchFile { }

@@ -133,11 +133,16 @@ private actor CleanupGate {
         let upload = root.appendingPathComponent(UUID().uuidString + ".jpg")
         let orphan = root.appendingPathComponent(UUID().uuidString + ".jpg")
         try bytes.write(to: upload); try bytes.write(to: orphan)
+        let protectedMarkup = upload.deletingPathExtension().appendingPathExtension("markup")
+        let unusedMarkup = orphan.deletingPathExtension().appendingPathExtension("markup")
+        try bytes.write(to: protectedMarkup); try bytes.write(to: unusedMarkup)
         let draft = WorkshopComposerDraft(input: WorkshopDraftInput(text: "unsent", imageIds: [upload.deletingPathExtension().lastPathComponent]))
         try WorkshopDraftDisk.write(draft, to: root.appendingPathComponent("test.draft.json"))
         try WorkshopArchivedImageCleanup.remove(attachments: [], uploads: [upload, orphan], protecting: [], draftDirectory: root)
         precondition(FileManager.default.fileExists(atPath: upload.path) && !FileManager.default.fileExists(atPath: orphan.path),
             "An unsent draft's photo must survive sent-attachment cache cleanup")
+        precondition(FileManager.default.fileExists(atPath: protectedMarkup.path) && !FileManager.default.fileExists(atPath: unusedMarkup.path),
+            "Annotation originals and strokes follow their owning photo's draft protection and cleanup")
         print("PASS: nonblocking archive cleanup, restore barrier, independent sessions, cache ownership, write fences, shared images and draft protection")
     }
 }

@@ -7,6 +7,11 @@ import FoundationNetworking
 struct InvestmentAgentTests {
     @MainActor
     static func main() async throws {
+        try previewChecksOnlyRelatedSourcesAndMergesSafely()
+        try transferPreviewChecksBothAccounts()
+        try persistedPreviewRetainsItsSourceAndOldPreviewIsDiscardable()
+        try snapshotPreviewIgnoresCheckpointsAndKeepsLatestMarketInputs()
+        try deletingPositionDetectsNewReferencesInOtherAccounts()
         // Editing a signed cost in an assistant draft must remain a draft and
         // replay the same cost-only operation, rather than a cash adjustment.
         let costDay = InvestmentBook.day()
@@ -1070,6 +1075,154 @@ struct InvestmentAgentTests {
         } catch let error as InvestmentError { precondition(error.localizedDescription.contains("不支持手动报价")) }
         precondition(stockQuote.form(in: book).fields.contains { $0.key == "price" } == false)
         precondition(book.quote(stock) == nil)
+    }
+
+    private static func requirePreview(_ value: Bool, _ message: String = "") { precondition(value, message) }
+
+    private static func previewChecksOnlyRelatedSourcesAndMergesSafely() throws {
+        let day = InvestmentBook.day()
+        let first = InvestmentAccount(name: "相关账户", currency: .cny, type: .securities)
+        let second = InvestmentAccount(name: "其他账户", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [first, second])
+        try book.post(.init(day: day, kind: .deposit, amount: 1000), accountID: first.id)
+        try book.post(.init(day: day, kind: .deposit, amount: 2000), accountID: second.id)
+        let asset = try book.register(.init(name: "测试股票", code: "600000.SH", market: "SH", kind: .stock, currency: .cny))
+        let base = snapshot(book)
+        func live(_ book: InvestmentBook) -> InvestmentAgentSnapshot {
+            .init(book: book, session: base.session, generation: 100, revision: 40, dirtyFrom: nil, tables: [:])
+        }
+        let action = InvestmentAgentAction(kind: .addEvent, values: ["account_id": first.id.uuidString,
+            "event_type": "buy", "asset_id": asset.uuidString, "date": InvestmentBook.snapshotDateFormatter().string(from: day),
+            "quantity": "10", "price": "1"])
+        let proposal = try InvestmentAgentProposal(base: base, actions: [action])
+        try requirePreview(!proposal.isStale(comparedTo: live(book)), "Global generation alone must not expire a preview")
+        var concurrent = book
+        concurrent.accounts[1].name = "其他账户已更新"
+        try concurrent.post(.init(day: day, kind: .deposit, amount: 20), accountID: second.id)
+        concurrent.accounts.append(.init(name: "新账户", currency: .cny, type: .securities))
+        concurrent.dailySnapshots = .init(through: day, values: [:], accountValues: [:])
+        concurrent.addQuotes([.init(day: day, price: 2, source: "test", isDailyClose: true)], assetID: asset)
+        concurrent.addExchangeRates([.init(day: day, price: 7)], for: .usd)
+        try requirePreview(!proposal.isStale(comparedTo: live(concurrent)), "Other accounts, market observations and snapshot checkpoints must not expire a trade")
+        let merged = try proposal.merging(into: live(concurrent))
+        precondition(merged.account(first.id)?.events.count == 2)
+        precondition(merged.account(second.id)?.name == "其他账户已更新" && merged.account(second.id)?.events.count == 2)
+        precondition(merged.accounts.count == 3 && merged.dailySnapshots?.through == concurrent.dailySnapshots?.through,
+                     "Merging must preserve the latest checkpoint, including any market-driven invalidation")
+        precondition(merged.quote(asset)?.price == 2 && merged.fx[.usd]?.last?.price == 7)
+        precondition(merged.tradingCalendars == concurrent.tradingCalendars)
+        precondition(merged.account(first.id)?.events.last?.id == proposal.book.account(first.id)?.events.last?.id,
+                     "Merging must preserve approved event identities and never replay an action with new IDs")
+
+        var related = book
+        try related.post(.init(day: day, kind: .deposit, amount: 1), accountID: first.id)
+        try requirePreview(proposal.isStale(comparedTo: live(related)))
+        do { _ = try proposal.merging(into: live(related)); preconditionFailure("Changed related account was accepted") }
+        catch InvestmentAgentCommitError.stale {}
+        related = book; related.accounts[0].name = "相关账户已修改"
+        try requirePreview(proposal.isStale(comparedTo: live(related)))
+        related = book; related.accounts[0].events[0].note = "修改相关流水"
+        try requirePreview(proposal.isStale(comparedTo: live(related)))
+        related = book; related.accounts[0].events.removeAll()
+        try requirePreview(proposal.isStale(comparedTo: live(related)))
+        related = book; related.accounts.removeFirst()
+        try requirePreview(proposal.isStale(comparedTo: live(related)))
+        related = book; related.assets[asset]?.name = "标的资料已变化"
+        try requirePreview(proposal.isStale(comparedTo: live(related)))
+
+        // Two independently prepared screenshots may both commit when their
+        // accounts are independent; neither is allowed to erase the other's row.
+        let other = InvestmentAgentAction(kind: .addEvent, values: ["account_id": second.id.uuidString,
+            "event_type": "buy", "asset_id": asset.uuidString, "quantity": "5", "price": "2",
+            "date": InvestmentBook.snapshotDateFormatter().string(from: day)])
+        let otherProposal = try InvestmentAgentProposal(base: base, actions: [other])
+        let afterFirst = try proposal.merging(into: live(book))
+        try requirePreview(!otherProposal.isStale(comparedTo: live(afterFirst)))
+        let afterBoth = try otherProposal.merging(into: live(afterFirst))
+        precondition(afterBoth.account(first.id)?.events.count == 2 && afterBoth.account(second.id)?.events.count == 2)
+
+        let newAccount = try InvestmentAgentProposal(base: base, actions: [.init(kind: .addAccount,
+            values: ["name": "待新增", "currency": "CNY", "account_type": "securities"])])
+        let appended = try newAccount.merging(into: live(concurrent))
+        precondition(appended.accounts.map(\.name).suffix(2) == ["新账户", "待新增"], "New rows append without changing concurrent account order")
+        let additions = try InvestmentAgentProposal(base: base, actions: [
+            .init(kind: .addAccount, values: ["name": "先新增", "currency": "CNY", "account_type": "securities"]),
+            .init(kind: .addAccount, values: ["name": "后新增", "currency": "CNY", "account_type": "securities"])
+        ])
+        let ordered = try additions.merging(into: live(concurrent))
+        precondition(ordered.accounts.map(\.name).suffix(3) == ["新账户", "先新增", "后新增"], "Multiple additions retain their approved order after concurrent accounts")
+        var duplicate = concurrent
+        duplicate.accounts.append(.init(name: "待新增", currency: .cny, type: .securities))
+        try requirePreview(newAccount.isStale(comparedTo: live(duplicate)), "A newly created matching account must be treated as a related change")
+    }
+
+    private static func transferPreviewChecksBothAccounts() throws {
+        let first = InvestmentAccount(name: "转出", currency: .cny, type: .securities)
+        let second = InvestmentAccount(name: "转入", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [first, second])
+        let day = InvestmentBook.day()
+        try book.post(.init(day: day, kind: .deposit, amount: 100), accountID: first.id)
+        let base = snapshot(book)
+        let proposal = try InvestmentAgentProposal(base: base, actions: [.init(kind: .transfer,
+            values: ["account_id": first.id.uuidString, "target_id": second.id.uuidString, "amount": "10",
+                     "date": InvestmentBook.snapshotDateFormatter().string(from: day)])])
+        try book.post(.init(day: day, kind: .deposit, amount: 1), accountID: second.id)
+        let current = InvestmentAgentSnapshot(book: book, session: base.session, generation: 8, revision: 4, dirtyFrom: nil, tables: [:])
+        try requirePreview(proposal.isStale(comparedTo: current), "The receiving account is part of a transfer preview")
+    }
+
+    private static func persistedPreviewRetainsItsSourceAndOldPreviewIsDiscardable() throws {
+        let base = snapshot(InvestmentClosingPriceFixtures.book())
+        let proposal = try InvestmentAgentProposal(base: base, actions: [.init(kind: .addAccount,
+            values: ["name": "新账户", "currency": "CNY", "account_type": "securities"])])
+        let encoder = JSONEncoder()
+        let data = try encoder.encode(proposal)
+        let decoded = try JSONDecoder().decode(InvestmentAgentProposal.self, from: data)
+        let restored = decoded.restored(for: UUID())
+        let current = InvestmentAgentSnapshot(book: base.book, session: restored.session, generation: 99, revision: 5, dirtyFrom: nil, tables: [:])
+        try requirePreview(restored.source != nil && !restored.isStale(comparedTo: current))
+        var old = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        old.removeValue(forKey: "source")
+        let unsupported = try JSONDecoder().decode(InvestmentAgentProposal.self, from: JSONSerialization.data(withJSONObject: old))
+        try requirePreview(unsupported.source == nil && unsupported.isStale(comparedTo: current),
+                     "Old previews must be identifiable for clearing rather than silently accepting an unverifiable baseline")
+    }
+
+    private static func snapshotPreviewIgnoresCheckpointsAndKeepsLatestMarketInputs() throws {
+        let account = InvestmentAccount(name: "快照账户", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let day = InvestmentBook.addDays(-1, to: InvestmentBook.day())
+        let asset = try book.register(.init(name: "测试股票", code: "600000.SH", market: "SH", kind: .stock, currency: .cny))
+        try book.post(.init(day: day, kind: .opening, assetID: asset, quantity: 10, price: 1), accountID: account.id)
+        book.addQuotes([.init(day: day, price: 1, source: "test", isDailyClose: true)], assetID: asset)
+        let base = snapshot(book)
+        var prepared = book
+        prepared.addQuotes([.init(day: day, price: 2, source: "test", isDailyClose: true)], assetID: asset)
+        prepared.dailySnapshots = prepared.makeDailySnapshots(through: day, rebuild: true)
+        let proposal = try InvestmentAgentProposal(base: base, actions: [.init(kind: .rebuildSnapshots, values: [:])], prepared: prepared)
+        var current = book
+        current.dailySnapshots = .init(through: day, values: [:], accountValues: [:])
+        current.addQuotes([.init(day: day, price: 3, source: "test", isDailyClose: true)], assetID: asset)
+        let live = InvestmentAgentSnapshot(book: current, session: base.session, generation: 100, revision: 40, dirtyFrom: nil, tables: [:])
+        try requirePreview(!proposal.isStale(comparedTo: live))
+        let merged = try proposal.merging(into: live)
+        precondition(merged.quote(asset)?.price == 3, "Approved older market observations must not overwrite a concurrent price update")
+        precondition(merged.dailySnapshots?.values.isEmpty == true, "Snapshot confirmation recalculates from current inputs rather than restoring old output rows")
+    }
+
+    private static func deletingPositionDetectsNewReferencesInOtherAccounts() throws {
+        let first = InvestmentAccount(name: "删除持仓", currency: .cny, type: .securities)
+        let second = InvestmentAccount(name: "新引用", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [first, second])
+        let day = InvestmentBook.day()
+        let asset = try book.register(.init(name: "测试股票", code: "600000.SH", market: "SH", kind: .stock, currency: .cny))
+        try book.post(.init(day: day, kind: .opening, assetID: asset, quantity: 10, price: 1), accountID: first.id)
+        let base = snapshot(book)
+        let proposal = try InvestmentAgentProposal(base: base, actions: [.init(kind: .removePosition,
+            values: ["account_id": first.id.uuidString, "asset_id": asset.uuidString])])
+        try book.post(.init(day: day, kind: .opening, assetID: asset, quantity: 1, price: 1), accountID: second.id)
+        let live = InvestmentAgentSnapshot(book: book, session: base.session, generation: 100, revision: 40, dirtyFrom: nil, tables: [:])
+        try requirePreview(proposal.isStale(comparedTo: live), "A new reference to a registration being removed changes the approved deletion scope")
     }
 
     private static func snapshotPreviewIncludesFetchedInputs() throws {

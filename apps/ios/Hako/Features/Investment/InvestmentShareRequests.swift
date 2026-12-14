@@ -104,9 +104,9 @@ final class InvestmentShareRequests: ObservableObject {
         guard let record = request(id), record.scope == scope, let files else { return nil }
         if let session = sessions[id] { return session }
         let agent = InvestmentAgentSession(store: store, requestFile: files.conversation(id), requestScope: record.scope)
-        agent.restoreConversation()
         agent.sharedRequestDidPersist = { [weak self] agent in self?.update(id, agent: agent) }
         agent.sharedRequestDidFinish = { [weak self] state in self?.finish(id, state: state) }
+        agent.restoreConversation()
         sessions[id] = agent
         return agent
     }

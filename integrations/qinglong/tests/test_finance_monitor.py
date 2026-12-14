@@ -98,20 +98,23 @@ class FinanceMonitorTests(unittest.TestCase):
         self.assertEqual(result['price'], '81.07')
         self.assertEqual(result['previousClose'], '82')
 
-    def test_shanghai_etf_selects_documented_topic_and_quote_fields(self):
+    def test_mainland_etf_uses_only_confirmed_daily_close(self):
         job = self.job(); job['instrument'].update(symbol='510300.SH', assetType='etf')
+        close = datetime(2026, 12, 11, 15, tzinfo=monitor.ZoneInfo('Asia/Shanghai'))
+        job.update(quoteKind='close', tradeDate='2026-12-11', scheduledAt=int((close+timedelta(hours=1)).timestamp()*1000), expiresAt=int((close+timedelta(hours=9)).timestamp()*1000))
         requests = []
         class HTTP:
             def call(self, *args, **options):
                 requests.append(options['body'])
-                return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_time'],
-                        'items': [['510300.SH', '4', '3.9', datetime.now(monitor.ZoneInfo('Asia/Shanghai')).isoformat()]]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True):
+                return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_date'],
+                        'items': [['510300.SH', '4', '3.9', '20261211']]}}
+        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True), patch.object(monitor.time, 'time', return_value=(close+timedelta(hours=2)).timestamp()):
             result = monitor.fetch_quote(HTTP(), job)
-        self.assertEqual(requests[0]['api_name'], 'rt_etf_k')
-        self.assertEqual(requests[0]['params'], {'ts_code': '510300.SH', 'topic': 'HQ_FND_TICK'})
-        self.assertIn('trade_time', requests[0]['fields'].split(','))
-        self.assertEqual(result['price'], '4')
+            self.assertEqual(requests[0]['api_name'], 'fund_daily')
+            self.assertEqual(result['sourceTime'], close.astimezone(timezone.utc).isoformat(timespec='seconds'))
+            job['quoteKind'] = 'price'
+            with self.assertRaises(monitor.MonitorError): monitor.fetch_quote(HTTP(), job)
+            self.assertEqual(len(requests), 1, 'An old intraday ETF job must not call a realtime provider')
 
     def test_stale_quote_and_expired_slot_skip_alert(self):
         with self.assertRaises(monitor.MonitorError) as error:

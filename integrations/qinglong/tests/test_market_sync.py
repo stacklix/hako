@@ -70,15 +70,15 @@ class MarketTests(unittest.TestCase):
             '16:00:00 完成 BTC\n报价日期：2026-11-26\n来源：Binance 现货\n\n\n16:00:00 结束\n\n\n')
 
     def test_quote_logs_distinguish_actual_time_from_retrieval_time(self):
-        t = target(assetType='etf', symbol='159941.SZ', kind='latest',
+        t = target(assetType='stock', symbol='600000.SH', kind='latest',
                    fromDate='2026-11-25', throughDate='2026-11-25')
         http = FakeHTTP([{'code': 0, 'data': {'fields': ['ts_code', 'trade_time', 'close'],
-                            'items': [['159941.SZ', '2026-11-25 13:05:00', '2']]}}])
+                            'items': [['600000.SH', '2026-11-25 13:05:00', '2']]}}])
         provider = sync.Providers(http, tushare_token='PRIVATE-TOKEN')
         rows, _ = provider.fetch(t)
         detail = sync.quote_log_details(t, rows, provider)
         self.assertIn('报价实际时间（UTC）：2026-11-25T05:05:00Z', detail)
-        self.assertIn('来源：Tushare Pro · rt_etf_k', detail)
+        self.assertIn('来源：Tushare Pro · rt_k', detail)
         self.assertIn('最终价：否（按临时报价处理）', detail)
         self.assertNotIn('PRIVATE-TOKEN', detail)
         day = datetime.now(sync.BEIJING).date().isoformat()
@@ -168,16 +168,66 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(live.calls[0][2]['body']['api_name'], 'rt_hk_k')
         self.assertEqual(live.calls[0][2]['body']['fields'], 'ts_code,close')
         t['kind'] = 'daily_close'
-        limited = FakeHTTP([{'code': 40203}])
+        limited = FakeHTTP([{'code': 40203, 'msg': '每分钟最多访问一次'}])
+        provider = sync.Providers(limited, tushare_token='key')
         with self.assertRaises(sync.ProviderDeferred):
-            sync.Providers(limited, tushare_token='key').fetch(t)
-        self.assertGreater(limited.next_request['tushare_hk_daily'], time.monotonic() + 59)
+            provider.fetch(t)
+        self.assertGreater(next(iter(provider.limited_interfaces.values())), time.monotonic() + 59)
         t['kind'] = 'latest'
         for response in [{'code': 2002}, {'code': 0, 'data': {'fields': ['ts_code', 'close'], 'items': [['00001.HK', 1]]}}]:
             denied = FakeHTTP([response])
             with self.assertRaises(sync.SyncError):
                 sync.Providers(denied, tushare_token='key').fetch(t)
             self.assertEqual(len(denied.calls), 1)
+
+    def test_tushare_permissions_and_limits_are_not_inferred_from_40203_alone(self):
+        denied = {'code': 40203, 'msg': '抱歉，您没有接口(rt_etf_k)访问权限。PRIVATE-TOKEN https://private.invalid/?token=PRIVATE-TOKEN'}
+        http = FakeHTTP([denied, {'code': 0}, {'code': 0}])
+        provider = sync.Providers(http, tushare_token='PRIVATE-TOKEN')
+        with self.assertRaises(sync.ProviderPermission) as failure:
+            provider.tushare_request('rt_etf_k', {'ts_code': '159525.SZ'}, ['close'])
+        self.assertIn('权限不足', str(failure.exception))
+        self.assertNotIn('PRIVATE-TOKEN', str(failure.exception))
+        self.assertNotIn('https://', str(failure.exception))
+        for symbol in ['159781.SZ', '512170.SH']:
+            with self.assertRaises(sync.ProviderPermission):
+                provider.tushare_request('rt_etf_k', {'ts_code': symbol}, ['close'])
+        self.assertEqual(len(http.calls), 1, 'All denied symbols share one interface permission check')
+        self.assertEqual(http.next_request, {}, 'A denial must not introduce a one-minute provider wait')
+        provider.tushare_request('rt_k', {}, ['close'])
+        provider.tushare_token = 'new-key'
+        provider.tushare_request('rt_etf_k', {}, ['close'])
+        self.assertEqual(len(http.calls), 3, 'Other interfaces and changed credentials remain usable')
+
+        limited = FakeHTTP([{'code': 40203, 'msg': '每分钟最多访问一次'}, {'code': 0}, {'code': 0}])
+        provider = sync.Providers(limited, tushare_token='key')
+        with self.assertRaises(sync.ProviderRateLimited):
+            provider.tushare_request('rt_etf_k', {}, ['close'])
+        with self.assertRaises(sync.ProviderDeferred):
+            provider.tushare_request('rt_etf_k', {}, ['close'])
+        provider.tushare_request('fund_daily', {}, ['close'])
+        self.assertEqual(len(limited.calls), 2, 'Per-interface cooldown must not block historical ETF data')
+        provider.limited_interfaces = {key: 0 for key in provider.limited_interfaces}
+        provider.tushare_request('rt_etf_k', {}, ['close'])
+        self.assertEqual(len(limited.calls), 3)
+        self.assertEqual(sync.tushare_failure({'code': 40203}), 'unknown')
+
+    def test_tushare_http_denial_and_retry_after_are_not_retried_per_symbol(self):
+        for status in (403, 429):
+            with self.subTest(status=status):
+                http = sync.HTTP(time.monotonic() + 500)
+                failure = HTTPError('https://tushare.invalid/api', status, 'PRIVATE-TOKEN', {'Retry-After': '180'}, None)
+                with patch.object(http.opener, 'open', side_effect=failure) as fetch, patch.object(sync.time, 'sleep') as sleep:
+                    provider = sync.Providers(http, tushare_token='key')
+                    expected = sync.ProviderPermission if status == 403 else sync.ProviderRateLimited
+                    with self.assertRaises(expected):
+                        provider.tushare_request('rt_etf_k', {}, ['close'])
+                    with self.assertRaises(sync.SyncError):
+                        provider.tushare_request('rt_etf_k', {}, ['close'])
+                    self.assertEqual(fetch.call_count, 1)
+                    sleep.assert_not_called()
+                    if status == 429:
+                        self.assertGreater(next(iter(provider.limited_interfaces.values())), time.monotonic() + 178)
 
     def test_tushare_denial_and_mismatched_data_do_not_fall_back(self):
         t = target(assetType='stock', symbol='600000.SH', fromDate='2026-11-25', throughDate='2026-11-25')
@@ -196,14 +246,20 @@ class MarketTests(unittest.TestCase):
             sync.Providers(http).fetch(t)
         self.assertFalse(http.calls)
 
+    def test_mainland_etf_latest_never_calls_provider(self):
+        http = FakeHTTP([])
+        with self.assertRaisesRegex(sync.ProviderDeferred, '仅同步正式收盘价'):
+            sync.Providers(http, tushare_token='key').fetch(target(assetType='etf', symbol='159941.SZ', kind='latest'))
+        self.assertEqual(http.calls, [])
+
     def test_tushare_realtime_keeps_actual_date_and_time(self):
-        t = target(assetType='etf', symbol='159941.SZ', kind='latest', fromDate='2026-11-25', throughDate='2026-11-25')
-        http = FakeHTTP([{'code': 0, 'data': {'fields': ['ts_code', 'trade_time', 'close'], 'items': [['159941.SZ', '2026-11-25 13:05:00', '2']]}}])
+        t = target(assetType='stock', symbol='600000.SH', kind='latest', fromDate='2026-11-25', throughDate='2026-11-25')
+        http = FakeHTTP([{'code': 0, 'data': {'fields': ['ts_code', 'trade_time', 'close'], 'items': [['600000.SH', '2026-11-25 13:05:00', '2']]}}])
         rows, complete = sync.Providers(http, tushare_token='PRIVATE-TOKEN').fetch(t)
         self.assertFalse(complete)
         self.assertEqual(rows[0]['observedAt'], '2026-11-25T05:05:00Z')
-        self.assertEqual(http.calls[0][2]['body']['api_name'], 'rt_etf_k')
-        http.responses.append({'code': 0, 'data': {'fields': ['ts_code', 'trade_time', 'close'], 'items': [['159941.SZ', '2026-11-24 15:00:00', '2']]}})
+        self.assertEqual(http.calls[0][2]['body']['api_name'], 'rt_k')
+        http.responses.append({'code': 0, 'data': {'fields': ['ts_code', 'trade_time', 'close'], 'items': [['600000.SH', '2026-11-24 15:00:00', '2']]}})
         self.assertEqual(sync.Providers(http, tushare_token='PRIVATE-TOKEN').fetch(t), ([], False))
 
     def test_global_id_is_opaque_and_upload_uses_new_target_signature(self):

@@ -327,7 +327,11 @@ func financeMessage(i financeInstrument, date, price, change string, hits []fina
 			importance = "critical"
 		}
 	}
-	context := fmt.Sprintf("%s · 价格 %s %s", date, price, i.Currency)
+	label := "价格"
+	if financeClosingOnly(i) {
+		label = "收盘价"
+	}
+	context := fmt.Sprintf("%s · %s %s %s", date, label, price, i.Currency)
 	if change != "" {
 		context += " · 当日 " + change + "%"
 	}

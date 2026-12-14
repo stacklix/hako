@@ -134,6 +134,12 @@ struct InvestmentBalanceSnapshot {
     var liabilities: Decimal { manual[.liabilities, default: 0] + investmentDeficit }
     var net: Decimal? { assets.map { $0 - liabilities } }
     var debtRatio: Decimal? { assets.flatMap { $0 > 0 ? liabilities / $0 : nil } }
+
+    func excludingFixedAssets() -> Self {
+        var amounts = manual
+        amounts[.fixed] = 0
+        return Self(day: day, manual: amounts, investment: investment, updatedAt: updatedAt, investmentDay: investmentDay)
+    }
 }
 
 struct InvestmentBalanceTrendPoint: Identifiable {

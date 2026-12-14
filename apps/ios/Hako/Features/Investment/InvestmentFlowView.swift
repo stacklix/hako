@@ -64,7 +64,7 @@ struct InvestmentFlowView: View {
             .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .top)
         }
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await store.refresh() }
+        .refreshable { await store.refreshLedger() }
         .task(id: store.bookVersion) {
             let version = store.bookVersion, book = store.book, presentation = store.presentation
             let prepared = await Task.detached(priority: .userInitiated) {

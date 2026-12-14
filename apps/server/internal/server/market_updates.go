@@ -333,7 +333,7 @@ func (s *Server) marketTargets(c AuthClientConfig, owner string, bookState inves
 			}
 		}
 		add(target)
-		if fundNAV || !active[id] || !latestAvailable {
+		if fundNAV || (market == "CN_A" && instrument["asset_type"] == "etf") || !active[id] || !latestAvailable {
 			continue
 		}
 		localDay := now.In(marketLocation(instrument["exchange"])).Format(time.DateOnly)

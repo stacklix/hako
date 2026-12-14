@@ -239,17 +239,18 @@ private final class Counter: @unchecked Sendable {
         var history = (0..<300).map { entry("message-\($0)", "Message \($0): **text** and `code`.") }
         let artifact = WorkshopArtifact(id: "prototype", name: "Preview", path: "C:/Code/app/docs/demo.html", threadId: "thread")
         history.append(entry("file", "C:/Code/app/docs/demo.html\n+contents", kind: "fileChange", role: ""))
-        history.append(entry("live", "See docs/demo.html"))
+        let deliveredSource = "See docs/demo.html" + "\u{E200}visualize\u{E202}" + #"{"path":"docs/demo.html"}"# + "\u{E201}"
+        history.append(entry("live", deliveredSource))
         let localFrame = WorkshopTranscriptLayout.initial(entries: history, followups: [], revision: 2)
         precondition(parses.value == 0 && localFrame.containsMessage("live") && localFrame.containsMessage("message-0"),
             "Local cached entries must be present without awaiting the rich renderer")
-        precondition(localFrame.messageParts["live"] == [.text("See docs/demo.html")])
+        precondition(localFrame.messageParts["live"] == [.text(deliveredSource)])
         precondition(!WorkshopTranscriptLayout(revision: 1).canReplace(localFrame, latestRevision: 2),
             "An in-flight empty render must not blank a newly restored cache")
         precondition(WorkshopTranscriptLayout(revision: 3).canReplace(localFrame, latestRevision: 3),
             "A current empty transcript must still be able to clear removed messages")
         let local = WorkshopTranscriptLayout.initial(entries: history, followups: [], revision: 2)
-        precondition(!local.isEmpty && local.containsMessage("live") && local.messageParts["live"] == [.text("See docs/demo.html")])
+        precondition(!local.isEmpty && local.containsMessage("live") && local.messageParts["live"] == [.text(deliveredSource)])
         precondition(parses.value == 0, "Cached history must appear before expensive rich-message parsing")
         let staleProgress = WorkshopTranscriptLayout.initial(entries: [entry("progress-only", "Still testing")], followups: [], revision: 1)
         precondition(!staleProgress.canReplace(local, latestRevision: 3),
@@ -268,8 +269,8 @@ private final class Counter: @unchecked Sendable {
         precondition(parses.value == 302, "Metadata updates must reuse parsed messages")
         history.removeLast()
         let removed = await renderer.render(entries: history, followups: [], artifacts: [artifact], projectPath: "C:/Code/app", revision: 4)
-        precondition(removed.artifactsByEntry["file"] == [artifact] && removed.messageParts["live"] == nil,
-            "Removing a reply must remove its parse cache and relocate its prototype")
+        precondition(removed.artifactsByEntry.isEmpty && removed.messageParts["live"] == nil,
+            "Removing an explicit delivery must not relocate its prototype onto an ordinary HTML file change")
         let renamed = WorkshopArtifact(id: artifact.id, name: artifact.name, path: "C:/Code/app/docs/new.html", threadId: artifact.threadId)
         let moved = await renderer.render(entries: history, followups: [], artifacts: [renamed], projectPath: "C:/Code/app", revision: 5)
         precondition(moved.artifactsByEntry.isEmpty, "A changed artifact path must invalidate old matches")

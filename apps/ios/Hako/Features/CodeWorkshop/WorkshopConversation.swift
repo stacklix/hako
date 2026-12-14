@@ -569,6 +569,18 @@ import Combine
 
     func removePhoto(_ id: String) { if canCompose { photos.removeAll { $0.id == id } } }
 
+    func annotatePhoto(_ id: String, data: Data, markup: WorkshopPhotoMarkup) throws -> WorkshopPhoto {
+        guard canCompose, editingMessageID == nil, !busy, let index = photos.firstIndex(where: { $0.id == id }),
+              !data.isEmpty, data.count <= 2_000_000, markup.annotation.isValid else {
+            throw HakoError(message: "图片已发送或草稿状态已变化，请重新打开待发送图片。")
+        }
+        // New identity keeps immutable queued/sent attachments and their cached pixels intact.
+        let replacement = WorkshopPhoto(id: UUID().uuidString.lowercased(), data: data)
+        try store.saveAnnotatedImage(replacement, markup: markup)
+        photos[index] = replacement
+        return replacement
+    }
+
     func setReadingLatest(_ visible: Bool) {
         readingLatest = visible
         markLatestRead()

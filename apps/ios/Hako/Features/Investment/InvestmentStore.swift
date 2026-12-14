@@ -332,48 +332,53 @@ final class InvestmentStore: ObservableObject {
     func commitAgent(_ proposal: InvestmentAgentProposal) async throws {
         while saving || loading { try await Task.sleep(for: .milliseconds(50)) }
         try Task.checkCancellation()
-        let current = try agentSnapshot()
-        guard current.session == proposal.session else { throw CancellationError() }
-        guard current.generation == proposal.generation else { throw InvestmentAgentCommitError.stale }
-        do {
-            if proposal.snapshotsOnly {
-                try await InvestmentDiagnostics.run("确认助手快照重算") {
-                    // The approved preview may contain freshly fetched prices/FX.
-                    // Commit those inputs first, then recalculate through the same
-                    // account/month checkpoint pipeline as app and Shortcuts.
-                    try await update(scheduleSnapshots: false) { draft in
-                        let live = try agentSnapshot()
-                        guard live.session == proposal.session else { throw CancellationError() }
-                        guard live.generation == proposal.generation else { throw InvestmentAgentCommitError.stale }
-                        draft = proposal.book
+        await load(force: true, scheduleSnapshots: false)
+        guard lastServerReadSucceeded else { throw InvestmentError.invalid("暂时无法核对最新账本，请稍后重试。") }
+        for attempt in 0..<3 {
+            let current = try agentSnapshot()
+            guard current.session == proposal.session else { throw CancellationError() }
+            guard try !proposal.isStale(comparedTo: current) else { throw InvestmentAgentCommitError.stale }
+            var inputsSaved = false
+            do {
+                if proposal.snapshotsOnly {
+                    try await InvestmentDiagnostics.run("确认助手快照重算") {
+                        try await update(scheduleSnapshots: false) { draft in
+                            draft = try proposal.merging(into: agentSnapshot())
+                        }
+                        inputsSaved = true
+                        try Task.checkCancellation()
+                        guard try agentSnapshot().session == proposal.session else { throw CancellationError() }
+                        do { _ = try await saveDailySnapshots(rebuild: true) }
+                        catch {
+                            snapshotSaveError = error.localizedDescription
+                            throw error
+                        }
                     }
-                    try Task.checkCancellation()
-                    guard try agentSnapshot().session == proposal.session else { throw CancellationError() }
-                    do { _ = try await saveDailySnapshots(rebuild: true) }
-                    catch {
-                        snapshotSaveError = error.localizedDescription
-                        throw error
+                } else {
+                    let deletesHistory = proposal.actions.contains { $0.kind == .removeAccount || $0.kind == .removePosition }
+                    try await update(scheduleSnapshots: deletesHistory) { draft in
+                        draft = try proposal.merging(into: agentSnapshot())
                     }
                 }
-            } else {
-                let deletesHistory = proposal.actions.contains { $0.kind == .removeAccount || $0.kind == .removePosition }
-                try await update(scheduleSnapshots: deletesHistory) { draft in
-                    let live = try agentSnapshot()
-                    guard live.session == proposal.session else { throw CancellationError() }
-                    guard live.generation == proposal.generation else { throw InvestmentAgentCommitError.stale }
-                    draft = proposal.book
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as InvestmentAgentCommitError {
+                throw error
+            } catch let error as InvestmentError {
+                if case .invalid(let message) = error, !inputsSaved,
+                   message.contains("账本已重新读取") || message.contains("账本版本已变更") {
+                    // These conflicts are confirmed rejections, never ambiguous writes.
+                    // Recheck the affected rows before rebasing onto the latest state.
+                    guard lastServerReadSucceeded else { throw InvestmentError.invalid("暂时无法核对最新账本，请稍后重试。") }
+                    guard try !proposal.isStale(comparedTo: agentSnapshot()) else { throw InvestmentAgentCommitError.stale }
+                    if attempt < 2 { continue }
+                    throw InvestmentError.invalid("账本正在同步，本次交易尚未写入，请稍后重试。")
                 }
+                throw InvestmentAgentCommitError.unverified
+            } catch {
+                throw InvestmentAgentCommitError.unverified
             }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as InvestmentAgentCommitError {
-            throw error
-        } catch {
-            if case .invalid(let message)? = error as? InvestmentError,
-               message.contains("账本已重新读取") || message.contains("账本版本已变更") {
-                throw InvestmentAgentCommitError.stale
-            }
-            throw InvestmentAgentCommitError.unverified
         }
     }
 
@@ -384,7 +389,7 @@ final class InvestmentStore: ObservableObject {
         try await refreshQuotes(preview: { prepared = $0 })
         try Task.checkCancellation()
         let current = try agentSnapshot()
-        guard current.session == base.session, current.generation == base.generation else { throw InvestmentAgentCommitError.stale }
+        guard current.session == base.session else { throw CancellationError() }
         guard let prepared else { throw InvestmentError.invalid(quoteStatus.isEmpty ? "未找到可更新的行情。" : quoteStatus) }
         return prepared
     }
@@ -395,7 +400,7 @@ final class InvestmentStore: ObservableObject {
         try await validateCatalogChanges(candidate, previous: base.book)
         try Task.checkCancellation()
         let current = try agentSnapshot()
-        guard current.session == base.session, current.generation == base.generation else { throw InvestmentAgentCommitError.stale }
+        guard current.session == base.session else { throw CancellationError() }
         return candidate
     }
 
@@ -430,12 +435,12 @@ final class InvestmentStore: ObservableObject {
         try await refreshQuotes(fullSnapshotHistory: true, preview: { source = $0 })
         try Task.checkCancellation()
         let refreshed = try agentSnapshot()
-        guard refreshed.session == base.session, refreshed.generation == base.generation else { throw InvestmentAgentCommitError.stale }
+        guard refreshed.session == base.session else { throw CancellationError() }
         if let dirty = base.dirtyFrom { source.invalidateDailySnapshots(from: dirty) }
         let end = InvestmentBook.addDays(-1, to: InvestmentBook.day())
         source = try await calculatedSnapshots(source, through: end, rebuild: true)
         let current = try agentSnapshot()
-        guard current.session == base.session, current.generation == base.generation else { throw InvestmentAgentCommitError.stale }
+        guard current.session == base.session else { throw CancellationError() }
         return source
     }
 
@@ -1281,6 +1286,16 @@ final class InvestmentStore: ObservableObject {
         try await diskCache.remove(scope: dataCacheScope, category: category, rows: rows)
         automaticRefreshHistory.invalidate(scope: dataCacheScope)
         cacheWasCleared = true
+    }
+
+    func refreshLedger() async {
+        await InvestmentDiagnostics.run("刷新交易流水") {
+            do {
+                while saving || loading { try await Task.sleep(for: .milliseconds(50)) }
+                try Task.checkCancellation()
+                await load(force: true, scheduleSnapshots: false)
+            } catch is CancellationError {} catch { loadError = error.localizedDescription }
+        }
     }
 
     func refresh(publicQuotesOnly: Bool = false) async {

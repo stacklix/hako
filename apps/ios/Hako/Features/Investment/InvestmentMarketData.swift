@@ -428,6 +428,15 @@ struct InvestmentQuoteProvider {
     }
 
     func latestQuote(for asset: InvestmentAsset, keys: [InvestmentQuoteSource: String], now: Date = .now) async throws -> InvestmentQuote {
+        if asset.kind == .etf && asset.currency == .cny && !asset.isStockConnect {
+            guard let closed = asset.availableDailyQuoteDay(at: now, calendars: calendars) else {
+                throw InvestmentError.noMarketData("A 股 ETF 暂无已确认的收盘交易日。")
+            }
+            let quotes = try await history(asset: asset, start: InvestmentBook.addDays(-14, to: closed),
+                through: closed, cached: nil, keys: keys, now: now)
+            guard let latest = quotes.last else { throw InvestmentError.noMarketData("A 股 ETF 暂无已发布收盘价。") }
+            return latest
+        }
         let today = InvestmentBook.day(now)
         if asset.kind == .crypto {
             return try await publicSpotUSDQuote(for: asset)
@@ -497,6 +506,7 @@ struct InvestmentQuoteProvider {
     }
 
     func needsLatestQuote(for asset: InvestmentAsset, observations: [InvestmentQuote], now: Date) -> Bool {
+        if asset.kind == .etf && asset.currency == .cny && !asset.isStockConnect { return false }
         guard let market = InvestmentTradingCalendar.market(for: asset),
               asset.usesUSEquityClose || (asset.usesTushareEquityData && !asset.isStockConnect) else { return false }
         // A missing final bar after close must not cause repeated quote requests.
@@ -862,7 +872,7 @@ struct InvestmentQuoteProvider {
             // during a confirmed HK session; never mark it as a final daily close.
             return .init(day: InvestmentBook.day(now), price: price, source: "Tushare Pro", isDailyClose: false)
         }
-        let api = asset.kind == .etf ? "rt_etf_k" : "rt_k"
+        let api = "rt_k"
         let table = try await tushareTable(api: api, params: ["ts_code": code], fields: ["ts_code", "close", "trade_time"], key: key)
         guard table.items.count == 1, let row = table.items.first,
               let codeIndex = table.fields.firstIndex(of: "ts_code"), let priceIndex = table.fields.firstIndex(of: "close"),

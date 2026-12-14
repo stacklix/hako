@@ -30,10 +30,12 @@ const web=path.resolve(__dirname,'../internal/server/web');
       };
     });
     const operation={id:'operation',threadId:'thread',state:'completed'};
+    const uploaded=[];
     await context.route('**/*',async route=>{
       const url=new URL(route.request().url()),name=url.pathname.split('/').pop();
       if(url.origin!==origin)return route.abort();
       if(url.pathname.startsWith('/consilium/api/'))return route.fulfill({json:name==='session'?{username:'owner',csrfToken:'fixture-csrf'}:name==='agents'?{agents:[]}:name==='applications'?{applications:[]}:name==='databases'?{databases:[]}: {}});
+      if(url.pathname.startsWith('/agent/workshop/v1/images/')){uploaded.push({id:name,bytes:route.request().postDataBuffer()});return route.fulfill({json:{id:name}});}
       if(url.pathname==='/agent/workshop/v1/browser'){
         const frame=route.request().postDataJSON();let result={};
         if(frame.method==='connection.open')result={protocol:'hako.workshop/1',computerId:'PC'};
@@ -70,7 +72,7 @@ const web=path.resolve(__dirname,'../internal/server/web');
     await delivery.selectOption('queue');assert.equal(await delivery.inputValue(),'queue');
     await page.getByRole('button',{name:'关闭会话设置'}).click();
     await page.locator('#workshop-message').fill('保留草稿');
-    const png=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;canvas.getContext('2d').fillRect(0,0,32,32);return canvas.toDataURL('image/png').split(',')[1];});
+    const png=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=640;canvas.height=860;const c=canvas.getContext('2d');c.fillStyle='#f5f5f7';c.fillRect(0,0,640,860);c.fillStyle='#202124';c.font='32px sans-serif';c.fillText('工坊连接设置',210,75);c.fillStyle='#fff';c.fillRect(35,120,570,250);c.fillStyle='#76777d';c.font='26px sans-serif';c.fillText('连接名称',65,175);c.fillStyle='#202124';c.fillText('执行电脑',65,230);return canvas.toDataURL('image/png').split(',')[1];});
     await page.locator('#workshop-files').setInputFiles({name:'draft.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
     const attachment=page.locator('#workshop-attachments .workshop-attachment');
     await attachment.getByRole('button',{name:'查看图片：draft.png'}).click();
@@ -78,6 +80,28 @@ const web=path.resolve(__dirname,'../internal/server/web');
     const image=page.frameLocator('#workshop-preview-frame').locator('img');
     await image.waitFor();assert.ok(await image.evaluate(el=>el.complete&&el.naturalWidth>0));
     assert.equal(await page.locator('#workshop-message').inputValue(),'保留草稿');assert.equal(sends.length,0);
+    assert.equal(await page.locator('#workshop-image-mark').isVisible(),true);
+    const pixels=()=>page.locator('#workshop-attachments img').evaluate(img=>{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);return c.toDataURL();});
+    const originalPixels=await pixels();
+    await page.locator('#workshop-image-mark').click();
+    await page.locator('#workshop-image-mark-editor').waitFor({state:'visible'});
+    const canvas=page.locator('#workshop-image-mark-canvas');
+    const draw=async()=>{const box=await canvas.boundingBox();await page.mouse.move(box.x+box.width*.15,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width*.85,box.y+box.height*.5,{steps:12});await page.mouse.up();};
+    await draw();await page.locator('#workshop-image-mark-undo').click();assert.equal(await page.locator('#workshop-image-mark-save').isEnabled(),false);
+    await page.locator('#workshop-image-mark-redo').click();
+    const markBounds=await canvas.boundingBox();assert.ok(markBounds.y>=0&&markBounds.y+markBounds.height<=1000,'Portrait image and tools remain within the desktop preview');
+    if(process.env.SCREENSHOT_DIR){mkdirSync(process.env.SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR,process.env.SCREENSHOT_NAME.replace('.png','-annotation.png'))});}
+    await page.locator('#workshop-image-mark-save').click();
+    await page.locator('#workshop-image-mark-editor').waitFor({state:'hidden'});
+    await page.waitForFunction(()=>document.querySelector('#workshop-attachments img')?.complete);
+    const markedPixels=await pixels();assert.notEqual(markedPixels,originalPixels,'Thumbnail includes flattened marks');
+    assert.equal(await page.locator('#workshop-message').inputValue(),'保留草稿');
+    await page.locator('#workshop-image-mark').click();await page.locator('#workshop-image-mark-editor').waitFor({state:'visible'});
+    assert.equal(await page.locator('#workshop-image-mark-undo').isEnabled(),true,'Reopening retains editable saved strokes');
+    await draw();await page.locator('#workshop-preview-close').click();
+    await page.locator('#app-dialog[open]').waitFor();await page.locator('#app-dialog-submit').click();
+    await page.locator('#workshop-image-mark-editor').waitFor({state:'hidden'});
+    assert.equal(await pixels(),markedPixels,'Discard leaves the saved attachment unchanged');
     await page.locator('#workshop-preview-close').click();
     await attachment.getByRole('button',{name:'查看图片：draft.png'}).focus();await page.keyboard.press('Enter');
     await page.locator('#workshop-preview-dialog[open]').waitFor();await page.keyboard.press('Escape');
@@ -161,6 +185,15 @@ const web=path.resolve(__dirname,'../internal/server/web');
     assert.deepEqual(sends.at(-1).imageIds,[]);
     assert.equal(await page.locator('#workshop-message').inputValue(),'我正在编辑的下一条消息');
     assert.equal(await page.locator('#workshop-attachments img').count(),1);
+    // The actual upload must carry the marked bitmap, not the retained original used for editing.
+    await page.locator('#workshop-attachments .workshop-attachment-preview').click();await page.locator('#workshop-image-mark').click();
+    await page.locator('#workshop-image-mark-editor').waitFor({state:'visible'});await draw();await page.locator('#workshop-image-mark-save').click();
+    await page.locator('#workshop-image-mark-editor').waitFor({state:'hidden'});await page.locator('#workshop-preview-close').click();
+    await page.locator('#workshop-send').click();
+    await page.waitForFunction(()=>!document.querySelector('.workshop-message-delivery'));
+    assert.equal(uploaded.length,1);assert.deepEqual(sends.at(-1).imageIds,[uploaded[0].id]);
+    const uploadPixels=await page.evaluate(async bytes=>{const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;const ctx=c.getContext('2d');ctx.drawImage(bitmap,0,0);const p=ctx.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data;bitmap.close();return [...p];},[...uploaded[0].bytes]);
+    assert.ok(uploadPixels[0]>150&&uploadPixels[1]<130,'Uploaded center pixel is the red mark');
     assert.deepEqual(errors,[]);
     console.log('PASS: instant sending, inline retry, plan checkbox, frozen modes, pinned question pagination, independent answers, draft and image preservation');
   }finally{await browser.close();}

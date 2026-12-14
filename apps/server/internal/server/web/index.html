@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-diagrams.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop-prototype.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
+  <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-diagrams.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop-prototype.js" defer></script><script src="/consilium/workshop-image-markup.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
 <script src="/consilium/connection-backup.js" defer></script><link rel="stylesheet" href="/consilium/terminal-xterm.css"><link rel="stylesheet" href="/consilium/terminal.css"><script src="/consilium/terminal-xterm.js" defer></script><script src="/consilium/terminal-fit.js" defer></script><script src="/consilium/terminal-connection.js" defer></script><script src="/consilium/terminal.js" defer></script></head>
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
@@ -264,7 +264,28 @@
   <h2 id="workshop-prototype-type-heading">选择原型类型</h2><p id="workshop-prototype-type-name"></p><p class="muted">这个原型没有明确标记显示类型，请选择打开方式。本会话会记住你的选择。</p>
   <div class="workshop-prototype-type-actions"><button id="workshop-prototype-type-cancel" type="button" class="quiet">取消</button><button id="workshop-prototype-type-mobile" type="button" class="primary">iPhone 14 预览</button><button id="workshop-prototype-type-desktop" type="button">桌面 · 新标签页 ↗</button></div>
 </dialog>
-<dialog id="workshop-preview-dialog"><div class="section-heading"><h2 id="workshop-preview-title">图片预览</h2><button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button></div><iframe id="workshop-preview-frame" title="图片预览" sandbox="" referrerpolicy="no-referrer"></iframe></dialog>
+<dialog id="workshop-preview-dialog" aria-labelledby="workshop-preview-title">
+  <div class="section-heading"><h2 id="workshop-preview-title">图片预览</h2><div class="workshop-image-actions">
+    <button id="workshop-image-mark" type="button" class="quiet" hidden>✎ 标注图片</button>
+    <button id="workshop-image-mark-save" type="button" class="primary" hidden>✓ 保存标注</button>
+    <button id="workshop-preview-close" type="button" class="quiet" aria-label="关闭预览">✕</button>
+  </div></div>
+  <iframe id="workshop-preview-frame" title="图片预览" sandbox="" referrerpolicy="no-referrer"></iframe>
+  <div id="workshop-image-mark-editor" hidden>
+    <div class="workshop-image-mark-stage"><canvas id="workshop-image-mark-canvas" aria-label="图片标注区域，拖动画线圈出位置"></canvas></div>
+    <div class="workshop-image-mark-tools">
+      <strong>✎ 标记笔</strong><div class="workshop-image-mark-colors" role="group" aria-label="画笔颜色">
+        <button type="button" data-mark-color="#f04452" style="--mark-ink:#f04452" aria-label="红色" aria-pressed="true"><span></span></button>
+        <button type="button" data-mark-color="#f5b72c" style="--mark-ink:#f5b72c" aria-label="黄色" aria-pressed="false"><span></span></button>
+        <button type="button" data-mark-color="#3885ef" style="--mark-ink:#3885ef" aria-label="蓝色" aria-pressed="false"><span></span></button>
+        <button type="button" data-mark-color="#38a56c" style="--mark-ink:#38a56c" aria-label="绿色" aria-pressed="false"><span></span></button>
+      </div>
+      <label class="workshop-image-mark-width"><span>粗细</span><input id="workshop-image-mark-width" type="range" min="3" max="14" value="6"></label>
+      <button id="workshop-image-mark-undo" type="button" class="quiet" disabled>↶ 撤销</button><button id="workshop-image-mark-redo" type="button" class="quiet" disabled>↷ 重做</button>
+    </div>
+  </div>
+  <p id="workshop-image-mark-status" class="muted" role="status" hidden></p>
+</dialog>
 <button id="terminal-resume" class="terminal-resume session-dock" data-session-dock type="button" hidden aria-label="返回终端工作区" title="返回终端工作区 · 拖动可调整位置"><span class="session-dock-grip" aria-hidden="true">⋮</span><span class="session-dock-label">终端 <span id="terminal-global-count"></span></span></button>
 <script src="/consilium/session-dock.js" defer></script>
 <dialog id="terminal-editor" aria-labelledby="terminal-editor-heading">

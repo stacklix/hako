@@ -1,5 +1,57 @@
 import Foundation
 
+struct WorkshopImageAnnotation: Codable, Equatable, Sendable {
+    enum Ink: String, Codable, CaseIterable, Sendable {
+        case red, yellow, blue, green
+        var rgb: UInt32 {
+            switch self { case .red: 0xf04452; case .yellow: 0xf5b72c; case .blue: 0x3885ef; case .green: 0x38a56c }
+        }
+        var title: String {
+            switch self { case .red: "红色"; case .yellow: "黄色"; case .blue: "蓝色"; case .green: "绿色" }
+        }
+    }
+    struct Point: Codable, Equatable, Sendable {
+        let x: Double
+        let y: Double
+        init(x: Double, y: Double) {
+            self.x = x.isFinite ? min(1, max(0, x)) : 0
+            self.y = y.isFinite ? min(1, max(0, y)) : 0
+        }
+    }
+    struct Stroke: Codable, Equatable, Sendable {
+        var points: [Point]
+        let ink: Ink
+        // Width is relative to image width, so preview and export use the same geometry.
+        let width: Double
+        var isValid: Bool {
+            !points.isEmpty && points.count <= 100_000 && width.isFinite && width > 0 && width <= 0.1 &&
+                points.allSatisfy { $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y) }
+        }
+    }
+    var strokes: [Stroke] = []
+    var isValid: Bool { strokes.count <= 1_000 && strokes.reduce(0, { $0 + $1.points.count }) <= 100_000 && strokes.allSatisfy(\.isValid) }
+}
+
+struct WorkshopAnnotationHistory {
+    private(set) var annotation: WorkshopImageAnnotation
+    private var undone: [WorkshopImageAnnotation.Stroke] = []
+    init(_ annotation: WorkshopImageAnnotation = .init()) { self.annotation = annotation }
+    var canUndo: Bool { !annotation.strokes.isEmpty }
+    var canRedo: Bool { !undone.isEmpty }
+    @discardableResult mutating func append(_ stroke: WorkshopImageAnnotation.Stroke) -> Bool {
+        var next = annotation; next.strokes.append(stroke)
+        guard next.isValid else { return false }
+        annotation = next; undone = []; return true
+    }
+    mutating func undo() { if let stroke = annotation.strokes.popLast() { undone.append(stroke) } }
+    mutating func redo() { if let stroke = undone.popLast() { annotation.strokes.append(stroke) } }
+}
+
+struct WorkshopPhotoMarkup: Codable, Sendable {
+    let original: Data
+    let annotation: WorkshopImageAnnotation
+}
+
 struct WorkshopComposerText: Equatable {
     private(set) var text = ""
     private(set) var editorID = UUID()
