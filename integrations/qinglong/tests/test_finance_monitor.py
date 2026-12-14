@@ -1,5 +1,10 @@
 import importlib.util
 import json
+import io
+import socket
+import ssl
+from contextlib import redirect_stdout
+from urllib.error import HTTPError, URLError
 from pathlib import Path
 import sys
 import unittest
@@ -157,6 +162,86 @@ class FinanceMonitorTests(unittest.TestCase):
         with patch.dict(monitor.os.environ, {}, clear=True):
             with self.assertRaises(monitor.MonitorError) as error: monitor.HTTP()
             self.assertEqual(error.exception.code, 'user_agent_invalid')
+
+
+    def test_http_errors_include_operation_status_and_safe_protocol_reason(self):
+        with patch.dict(monitor.os.environ, {'HAKO_URL': 'https://hako.invalid', 'HAKO_CLIENT_ID': 'fixture', 'HAKO_CLIENT_SECRET': 'SUPER_SECRET'}):
+            for status, payload, expected in [(503, {'error': 'finance_storage_unavailable'}, '金融监控数据库不可用'),
+                                               (404, {'error': 'SUPER_SECRET'}, '接口不存在'),
+                                               (403, {'error': 'finance_monitor_permission_required'}, '未开启执行金融监控权限'),
+                                               (429, {'error': 'rate_limited'}, '请求频率或额度超限')]:
+                http = monitor.HTTP()
+                error = HTTPError('https://secret.invalid/?token=SUPER_SECRET', status, 'SUPER_SECRET', {}, io.BytesIO(json.dumps(payload).encode()))
+                with patch.object(http.opener, 'open', side_effect=error) as request:
+                    with self.assertRaises(monitor.MonitorError) as caught:
+                        monitor.Hako(http).call('checks/claim', {})
+                detail = caught.exception.describe()
+                self.assertIn('领取监控检查', detail)
+                self.assertIn('HTTP '+str(status), detail)
+                self.assertIn(expected, detail)
+                self.assertNotIn('SUPER_SECRET', detail)
+                self.assertNotIn('secret.invalid', detail)
+                self.assertEqual(request.call_count, 1)
+
+    def test_transport_and_response_errors_are_specific_without_exposing_contents(self):
+        for error, expected in [(URLError(socket.gaierror(-2, 'SUPER_SECRET')), 'DNS'),
+                                (URLError(ssl.SSLError('SUPER_SECRET')), 'TLS'),
+                                (TimeoutError('SUPER_SECRET'), '超时')]:
+            http = monitor.HTTP()
+            with patch.object(http.opener, 'open', side_effect=error):
+                with self.assertRaises(monitor.MonitorError) as caught: http.call('https://fixture.invalid')
+            self.assertIn(expected, caught.exception.describe())
+            self.assertNotIn('SUPER_SECRET', caught.exception.describe())
+        for raw, expected in [(b'<html>SUPER_SECRET</html>', 'JSON'), (b'[]', '不是对象'), (b'x'*(1024*1024+1), '1 MiB')]:
+            class Response:
+                def __enter__(self): return self
+                def __exit__(self, *args): pass
+                def read(self, limit): return raw
+            http = monitor.HTTP()
+            with patch.object(http.opener, 'open', return_value=Response()):
+                with self.assertRaises(monitor.MonitorError) as caught: http.call('https://fixture.invalid')
+            self.assertIn(expected, caught.exception.describe())
+            self.assertNotIn('SUPER_SECRET', caught.exception.describe())
+
+    def test_provider_business_failures_keep_code_and_category_without_message(self):
+        error = monitor.provider_failure({'code': 40203, 'msg': '没有访问接口的权限 SUPER_SECRET'}, 'Tushare')
+        self.assertEqual(error.code, 'provider_permission')
+        self.assertIn('40203', error.describe())
+        self.assertIn('权限不足', error.describe())
+        self.assertNotIn('SUPER_SECRET', error.describe())
+
+    def test_failed_market_check_returns_nonzero_even_when_its_receipt_succeeds(self):
+        calls = []
+        job = self.job()
+        class Hako:
+            def __init__(self, http): pass
+            def call(self, path, body, **options):
+                calls.append(path)
+                if path == 'checks/claim': return {'checks': [job]}
+                if path == 'deliveries/claim': return {'deliveries': []}
+                return {'ok': True}
+        output = io.StringIO()
+        with patch.object(monitor, 'Hako', Hako), patch.object(monitor, 'fetch_quote', side_effect=monitor.MonitorError('provider_unavailable', 'Tushare HTTP 503：服务暂不可用')) as fetch, redirect_stdout(output):
+            result = monitor.main()
+        self.assertEqual(result, 1)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertIn('checks/'+job['id']+'/result', calls)
+        self.assertIn('HTTP 503', output.getvalue())
+        self.assertIn('失败或结果未确认 1 项', output.getvalue())
+
+    def test_startup_configuration_and_invalid_claims_produce_diagnostic_exit(self):
+        output = io.StringIO()
+        with patch.dict(monitor.os.environ, {}, clear=True), redirect_stdout(output):
+            self.assertEqual(monitor.main(), 1)
+        self.assertIn('HAKO_MARKET_USER_AGENT', output.getvalue())
+        class Hako:
+            def __init__(self, http): pass
+            def call(self, *args, **kwargs): return {}
+        output = io.StringIO()
+        with patch.object(monitor, 'Hako', Hako), redirect_stdout(output):
+            self.assertEqual(monitor.main(), 1)
+        self.assertIn('领取监控检查', output.getvalue())
+        self.assertIn('checks', output.getvalue())
 
 
 if __name__ == '__main__':

@@ -315,4 +315,11 @@ actor QinglongClient {
         guard let records = root["data"].array else { return nil }
         return records.max(by: { ($0["started_at"].int ?? 0) < ($1["started_at"].int ?? 0) }).map { QinglongOutcome(raw: $0) }
     }
+    func executionSnapshot(_ item: QinglongItem) async throws -> QinglongExecutionSnapshot {
+        async let content = log(item)
+        // A failed metadata request must not leave the previous successful result visible.
+        let instance = try? await latestOutcome(item)
+        let text = try await content
+        return .init(text: text, outcome: .reconciled(log: text, instance: instance))
+    }
 }

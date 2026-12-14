@@ -298,6 +298,7 @@ struct QinglongExecutionLog: View {
     @State private var stopping = false
     @State private var refreshed: Date?
     @State private var copied = false
+    @State private var executionOutcome = QinglongOutcome.unknown
     init(store: QinglongStore, item: QinglongItem, initialAction: String? = nil, revision: UUID? = nil) {
         self.store = store; self.item = item; self.initialAction = initialAction
         _revision = State(initialValue: revision ?? store.revision)
@@ -309,7 +310,7 @@ struct QinglongExecutionLog: View {
     private var title: String { initialAction == nil ? "执行日志" : monitoring ? "任务执行" : initialAction == "stop" ? "停止任务" : "运行任务" }
     var body: some View {
         QinglongSheet(title, disabled: performing || store.busy, usesForm: false, showsClose: false) {
-            QinglongTaskHeader(item: current, outcome: store.outcomes[item.id]).qinglongCard(padding: 16, cornerRadius: 16)
+            QinglongTaskHeader(item: current, outcome: executionOutcome).qinglongCard(padding: 16, cornerRadius: 16)
             if !monitoring, initialAction == "stop" {
                 Text("停止此任务当前的执行？").font(.subheadline)
                 Button(performing ? "正在提交…" : "确认停止") {
@@ -367,7 +368,7 @@ struct QinglongExecutionLog: View {
             Button("停止任务", role: .destructive) { Task { await perform("stop") } }
         }
         .onAppear { visible = true }.onDisappear { visible = false }
-        .onChange(of: store.revision) { _, _ in text = ""; refreshed = nil; error = nil; actionMessage = nil }
+        .onChange(of: store.revision) { _, _ in text = ""; executionOutcome = .unknown; refreshed = nil; error = nil; actionMessage = nil }
         .onChange(of: text) { _, _ in copied = false }
         .task(id: copied) {
             guard copied else { return }
@@ -420,9 +421,15 @@ struct QinglongExecutionLog: View {
         loading = true
         defer { loading = false }
         do {
-            let result = try await store.client().log(item)
+            let result = try await store.client().executionSnapshot(item)
             guard !Task.isCancelled, revision == store.revision else { return }
-            text = result; error = nil; refreshed = .now
-        } catch { if !Task.isCancelled && revision == store.revision { self.error = error.localizedDescription } }
+            text = result.text; executionOutcome = result.outcome; error = nil; refreshed = .now
+            store.recordExecutionOutcome(result.outcome, item: current, revision: revision)
+        } catch {
+            if !Task.isCancelled && revision == store.revision {
+                executionOutcome = .unknown; store.recordExecutionOutcome(.unknown, item: current, revision: revision)
+                self.error = error.localizedDescription
+            }
+        }
     }
 }

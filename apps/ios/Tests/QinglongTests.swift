@@ -420,6 +420,30 @@ final class QinglongMockProtocol: URLProtocol, @unchecked Sendable {
         let unknown = QinglongOutcome(raw: try json(#"{"status":1}"#))
         precondition(failure.failed && !failure.succeeded && success.succeeded && !success.failed)
         precondition(!unknown.succeeded && !unknown.failed, "Missing exit code must not imply success")
+        let failedLog = "## Starting... 2026-12-14 16:10:00\n金融监控未完成：provider_unavailable\n## Failed ❌(exit code 1)... 2026-12-14 16:10:02 took 2 seconds"
+        let finishedLog = "## Starting... 2026-12-14 16:15:00\n## Finished... 2026-12-14 16:15:02"
+        precondition(QinglongOutcome.reconciled(log: failedLog, instance: success).failed, "The current log's explicit nonzero exit overrides a stale successful instance")
+        precondition(QinglongOutcome.reconciled(log: failedLog, instance: nil).failed, "A failed instance lookup must not hide confirmed log failure")
+        precondition(QinglongOutcome.reconciled(log: finishedLog, instance: success).succeeded)
+        precondition(QinglongOutcome.reconciled(log: failedLog + "\n" + finishedLog, instance: success).succeeded, "Ignore earlier runs in appended logs")
+        for log in ["", failedLog + "\n## Starting... 2026-12-14 16:20:00\nwaiting", "## Starting... now\n## Failed ❌(exit code"] {
+            precondition(!QinglongOutcome.reconciled(log: log, instance: success).succeeded, "Empty, new or incomplete runs must not inherit old success")
+        }
+        let sameDurationA = QinglongItem(resource: .tasks, raw: try json(#"{"id":1,"status":1,"last_running_time":2,"log_path":"one.log"}"#))
+        let sameDurationB = QinglongItem(resource: .tasks, raw: try json(#"{"id":1,"status":1,"last_running_time":2,"log_path":"two.log"}"#))
+        precondition(sameDurationA.executionSignature != sameDurationB.executionSignature, "A different execution invalidates cached outcomes even with the same status and duration")
+        QinglongMockProtocol.respond { request in
+            if request.url!.path.hasSuffix("/log") { return (200, #"{"code":200,"data":\#(try String(data: JSONEncoder().encode(failedLog), encoding: .utf8)!)}"#) }
+            return (200, #"{"code":200,"data":[{"status":1,"exit_code":0,"started_at":100}]}"#)
+        }
+        let execution = try await client.executionSnapshot(list[0])
+        precondition(execution.text == failedLog && execution.outcome.failed)
+        QinglongMockProtocol.respond { request in
+            if request.url!.path.hasSuffix("/log") { return (200, #"{"code":200,"data":\#(try String(data: JSONEncoder().encode(finishedLog), encoding: .utf8)!)}"#) }
+            return (403, #"{"code":403}"#)
+        }
+        let unavailable = try await client.executionSnapshot(list[0])
+        precondition(!unavailable.outcome.succeeded && unavailable.outcome.stateText == "结果未知", "Unavailable metadata cannot reuse the previous successful result")
         QinglongMockProtocol.respond { request in
             precondition(request.url!.path.hasSuffix("crons/1/instances"))
             return (200, #"{"code":200,"data":[{"status":1,"exit_code":0,"started_at":100},{"status":3,"started_at":200}]}"#)

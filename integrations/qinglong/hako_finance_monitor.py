@@ -22,13 +22,41 @@ from zoneinfo import ZoneInfo
 import hako_market_sync as market_sync
 
 UTC = timezone.utc
-VERSION = '2.0.3'
+VERSION = '2.0.4'
 
 
 class MonitorError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, detail='', operation=''):
         super().__init__(code)
         self.code = code
+        self.detail = detail
+        self.operation = operation
+
+    def describe(self):
+        hints = {'credentials_missing': '缺少 Hako 或行情环境配置',
+                 'user_agent_invalid': '请配置有效的 HAKO_MARKET_USER_AGENT',
+                 'provider_permission': '接口权限不足或凭据无效',
+                 'provider_unavailable': '接口不可用或返回数据无效',
+                 'invalid_response': '响应缺少必要字段或字段类型错误',
+                 'receipt_unconfirmed': '未取得可靠回执，发送结果未确认',
+                 'no_data': '尚无有效行情', 'date_unconfirmed': '行情日期无法确认',
+                 'stale_quote': '行情已过时', 'slot_expired': '本轮检查已过期'}
+        return (self.operation + '：' if self.operation else '') + (self.detail or hints.get(self.code, self.code)) + ' [' + self.code + ']'
+
+
+def http_reason(status, data):
+    hints = {400: '请求参数或协议无效', 401: '鉴权失败，请核对应用凭据', 403: '接口未授权',
+             404: '接口不存在，请核对服务地址和版本', 409: '请求与当前服务状态冲突',
+             429: '请求频率或额度超限', 500: '服务内部错误', 502: '网关无法连接上游服务', 503: '服务暂不可用', 504: '网关等待上游超时'}
+    # Raw server/provider messages can contain credentials; only known codes are logged.
+    codes = {'finance_storage_unavailable': '金融监控数据库不可用',
+             'finance_worker_upgrade_required': '监控脚本协议版本过旧，请更新脚本',
+             'finance_monitor_permission_required': 'Hako 应用未开启执行金融监控权限',
+             'finance_claim_invalid': '检查领取凭证无效或已过期',
+             'finance_check_expired': '本轮检查已过期', 'invalid_worker_version': '脚本版本格式无效'}
+    code = data.get('error') if isinstance(data, dict) else None
+    reason = codes.get(code) if isinstance(code, str) else None
+    return 'HTTP ' + str(status) + '：' + (reason or hints.get(status, '返回重定向，请配置最终接口地址' if 300 <= status < 400 else 'HTTP 请求被拒绝')) + (' (' + code + ')' if reason else '')
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -36,12 +64,20 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def provider_failure(data, source):
+    code = data.get('code') if isinstance(data, dict) else None
+    category = market_sync.tushare_failure(data) if source == 'Tushare' else 'permission' if code in (401, 403) else 'unknown'
+    reason = '权限不足' if category == 'permission' else '请求频率超限' if category == 'rate' else '业务请求被拒绝'
+    return MonitorError('provider_permission' if category == 'permission' else 'provider_unavailable',
+                        source + ' 业务错误，代码 ' + (str(code) if isinstance(code, int) else '未知') + '：' + reason)
+
+
 def endpoint(name, suffix=''):
     value = os.getenv(name, '').strip().rstrip('/')
     parsed = urlsplit(value)
     if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
             or parsed.query or parsed.fragment or any(c.isspace() for c in value)):
-        raise MonitorError('credentials_missing')
+        raise MonitorError('credentials_missing', name + ' 缺失或不是不含账号、查询参数和片段的 HTTPS 地址')
     return value + suffix
 
 
@@ -55,6 +91,11 @@ class HTTP:
         self.next_request = {}
 
     def call(self, url, *, body=None, query=None, headers=None, label='hako', deadline=None):
+        source = {'hako': 'Hako', 'tushare': 'Tushare', 'twelve': 'Twelve Data', 'bark': 'Bark'}.get(label, '接口')
+        if label == 'tushare' and isinstance(body, dict) and body.get('api_name') in ('rt_k', 'rt_etf_k', 'rt_hk_k', 'fund_daily'):
+            source += ' ' + body['api_name']
+        if label == 'twelve':
+            source += ' quote'
         if query:
             url += '?' + urlencode(query)
         delay = self.next_request.get(label, 0) - time.monotonic()
@@ -71,14 +112,25 @@ class HTTP:
             with self.opener.open(request, timeout=20 if deadline is None else min(20, max(0.1, deadline-time.time()))) as response:
                 raw = response.read(1024 * 1024 + 1)
             if len(raw) > 1024 * 1024:
-                raise MonitorError('provider_unavailable')
-            return json.loads(raw, parse_float=Decimal)
+                raise MonitorError('provider_unavailable', source + ' 响应超过 1 MiB 上限')
+            try:
+                data = json.loads(raw, parse_float=Decimal)
+            except ValueError:
+                raise MonitorError('provider_unavailable', source + ' 返回内容不是有效 JSON') from None
+            if not isinstance(data, dict):
+                raise MonitorError('provider_unavailable', source + ' 返回的 JSON 不是对象')
+            return data
         except HTTPError as error:
             status = error.code
-            error.close()
-            raise MonitorError('provider_permission' if status in (401, 403) else 'provider_unavailable') from None
-        except (URLError, OSError, ValueError, HTTPException):
-            raise MonitorError('receipt_unconfirmed' if label == 'bark' else 'provider_unavailable') from None
+            try:
+                data = json.loads(error.read(8192))
+            except (ValueError, OSError, HTTPException):
+                data = None
+            finally:
+                error.close()
+            raise MonitorError('provider_permission' if status in (401, 403) else 'provider_unavailable', source + ' ' + http_reason(status, data)) from None
+        except (URLError, OSError, HTTPException) as error:
+            raise MonitorError('receipt_unconfirmed' if label == 'bark' else 'provider_unavailable', source + ' ' + market_sync.transport_failure(error)) from None
 
 
 class Hako:
@@ -87,16 +139,18 @@ class Hako:
         self.url = endpoint('HAKO_URL') + '/api/v1/finance-monitor/worker/'
         client, secret = os.getenv('HAKO_CLIENT_ID', '').strip(), os.getenv('HAKO_CLIENT_SECRET', '').strip()
         if not client or not secret or '\n' in client + secret or '\r' in client + secret:
-            raise MonitorError('credentials_missing')
+            raise MonitorError('credentials_missing', '请配置有效的 HAKO_CLIENT_ID 和 HAKO_CLIENT_SECRET')
         self.headers = {'X-Hako-Client': client, 'Authorization': 'Bearer ' + secret}
 
     def call(self, path, body, *, report=False):
+        operation = '领取监控检查' if path == 'checks/claim' else '领取 Bark 推送' if path == 'deliveries/claim' else '回传监控结果' if path.startswith('checks/') else '回传 Bark 结果'
         # Only immutable receipts are retried; never repeat claims or market calls.
         for attempt in range(3 if report else 1):
             try:
                 return self.http.call(self.url + path, body=body, headers=self.headers)
-            except MonitorError:
+            except MonitorError as error:
                 if not report or attempt == 2:
+                    error.operation = operation
                     raise
                 time.sleep(1 + attempt)
 
@@ -163,12 +217,12 @@ def fetch_quote(http, job):
     if market == 'US':
         key = os.getenv('TWELVE_DATA_API_KEY', '').strip()
         if not key:
-            raise MonitorError('credentials_missing')
+            raise MonitorError('credentials_missing', '缺少 TWELVE_DATA_API_KEY')
         data = http.call(provider_endpoint('twelve', '/quote'), label='twelve', deadline=deadline,
                          query={'symbol': symbol, 'mic_code': instrument['exchange'], 'apikey': key,
                                 'timezone': 'America/New_York', 'prepost': 'false'})
         if not isinstance(data, dict) or data.get('status') == 'error':
-            raise MonitorError('provider_permission' if isinstance(data, dict) and data.get('code') in (401, 403) else 'provider_unavailable')
+            raise provider_failure(data, 'Twelve Data')
         if data.get('symbol') != symbol or data.get('currency') != instrument['currency']:
             raise MonitorError('date_unconfirmed')
         if data.get('mic_code') != instrument['exchange']:
@@ -183,7 +237,7 @@ def fetch_quote(http, job):
         raise MonitorError('provider_unavailable')
     token = os.getenv('TUSHARE_TOKEN', '').strip()
     if not token:
-        raise MonitorError('credentials_missing')
+        raise MonitorError('credentials_missing', '缺少 TUSHARE_TOKEN')
     if market == 'CN_A' and instrument['assetType'] == 'etf':
         if job.get('quoteKind') != 'close':
             raise MonitorError('no_data')
@@ -192,8 +246,7 @@ def fetch_quote(http, job):
                                'params': {'ts_code': symbol, 'trade_date': job['tradeDate'].replace('-', '')},
                                'fields': 'ts_code,trade_date,close,pre_close'})
         if not isinstance(data, dict) or data.get('code') != 0:
-            category = market_sync.tushare_failure(data)
-            raise MonitorError('provider_permission' if category == 'permission' else 'provider_unavailable')
+            raise provider_failure(data, 'Tushare')
         table = data.get('data') or {}
         fields, items = table.get('fields', []), table.get('items', [])
         if not items:
@@ -215,7 +268,7 @@ def fetch_quote(http, job):
     data = http.call(provider_endpoint('tushare'), label='tushare', deadline=deadline,
                      body={'api_name': api, 'token': token, 'params': params, 'fields': fields})
     if not isinstance(data, dict) or data.get('code') != 0:
-        raise MonitorError('provider_permission' if isinstance(data, dict) and data.get('code') in (-2001, -2002, 2002, 401, 403) else 'provider_unavailable')
+        raise provider_failure(data, 'Tushare')
     table = data.get('data')
     if not isinstance(table, dict) or not isinstance(table.get('fields'), list) or not isinstance(table.get('items'), list):
         raise MonitorError('provider_unavailable')
@@ -238,10 +291,14 @@ def process_check(http, hako, job):
     try:
         result = fetch_quote(http, job)
     except MonitorError as error:
-        result = {'status': 'no_data' if error.code in ('no_data', 'date_unconfirmed', 'stale_quote', 'slot_expired') else 'failed', 'error': error.code}
+        skipped = error.code in ('no_data', 'date_unconfirmed', 'stale_quote', 'slot_expired')
+        print(('本轮行情检查跳过：' if skipped else '行情检查失败：') + error.describe())
+        result = {'status': 'no_data' if skipped else 'failed', 'error': error.code}
     except (KeyError, TypeError, ValueError):
+        print('行情检查未完成：响应缺少必要字段或字段类型错误 [invalid_response]')
         result = {'status': 'failed', 'error': 'provider_unavailable'}
     hako.call('checks/' + job['id'] + '/result', {'claimToken': job['claimToken'], **result}, report=True)
+    return result['status'] != 'failed'
 
 
 def process_bark(http, hako, delivery):
@@ -255,25 +312,32 @@ def process_bark(http, hako, delivery):
                                'group': 'Hako 金融监控', 'isArchive': '1'})
         result = {'status': 'accepted'} if isinstance(data, dict) and data.get('code') == 200 else {'status': 'failed', 'error': 'bark_rejected'}
     except MonitorError as error:
+        print('Bark 推送未完成：' + error.describe())
         result = {'status': 'unknown', 'error': 'receipt_unconfirmed'} if error.code == 'receipt_unconfirmed' else {'status': 'failed', 'error': 'bark_unavailable'}
     hako.call('deliveries/' + delivery['id'] + '/result', {'claimToken': delivery['claimToken'], **result}, report=True)
+    if result['status'] == 'failed':
+        print('Bark 推送失败：服务拒绝推送或未返回成功回执 [' + result['error'] + ']')
+    return result['status'] == 'accepted'
 
 
 def main():
-    http = HTTP()
     try:
+        http = HTTP()
         hako = Hako(http)
         result = hako.call('checks/claim', {'version': VERSION, 'protocolVersion': 2, 'quoteKinds': ['price', 'close'], 'maxChecks': 6})
         if result.get('calendarRequests'):
             print('部分市场缺少已确认交易日历，请先通过行情同步应用的交易日历接口补齐；未使用周一至周五猜测。')
-        checks = result.get('checks', [])
+        checks = result.get('checks')
+        if not isinstance(checks, list):
+            raise MonitorError('invalid_response', 'Hako 响应缺少 checks 列表', '领取监控检查')
         failed = 0
         for job in checks:
             try:
-                process_check(http, hako, job)
-            except MonitorError:
+                if not process_check(http, hako, job):
+                    failed += 1
+            except MonitorError as error:
                 failed += 1
-                print('检查结果回执未确认，请在金融通知中心核对；没有重新获取行情。')
+                print('检查结果回执未确认：' + error.describe() + '；没有重新获取行情。')
         bark_ready = False
         if os.getenv('BARK_DEVICE_KEY', '').strip():
             try:
@@ -281,18 +345,21 @@ def main():
                 bark_ready = True
             except MonitorError:
                 pass
-        deliveries = hako.call('deliveries/claim', {'ready': bark_ready}).get('deliveries', [])
+        deliveries = hako.call('deliveries/claim', {'ready': bark_ready}).get('deliveries')
+        if not isinstance(deliveries, list):
+            raise MonitorError('invalid_response', 'Hako 响应缺少 deliveries 列表', '领取 Bark 推送')
         for delivery in deliveries:
             try:
-                process_bark(http, hako, delivery)
-            except MonitorError:
+                if not process_bark(http, hako, delivery):
+                    failed += 1
+            except MonitorError as error:
                 failed += 1
-                print('Bark 结果回执未确认，请在金融通知中心核对；没有重复发送。')
-        print(f'金融监控完成：领取 {len(checks)} 只股票的盘中检查，处理 {len(deliveries)} 条 Bark 推送，回执未确认 {failed} 条。')
+                print('Bark 结果回执未确认：' + error.describe() + '；没有重复发送。')
+        print(f'金融监控完成：领取 {len(checks)} 只股票的检查，处理 {len(deliveries)} 条 Bark 推送，失败或结果未确认 {failed} 项。')
         return 1 if failed else 0
     except (MonitorError, KeyError, TypeError, ValueError) as error:
-        code = error.code if isinstance(error, MonitorError) else 'invalid_response'
-        print('金融监控未完成：' + code + '。请检查应用权限、环境配置或服务端状态。')
+        detail = error.describe() if isinstance(error, MonitorError) else '响应缺少必要字段或字段类型错误 [invalid_response]'
+        print('金融监控未完成：' + detail)
         return 1
 
 

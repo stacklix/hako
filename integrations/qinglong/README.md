@@ -1,6 +1,6 @@
 # 青龙：Hako 行情同步
 
-价格与当日涨跌幅监控共用脚本 `hako_finance_monitor.py`（2.0.3），青龙每分钟唤醒，Hako 在交易时段分配五分钟检查轮次；同一股票每轮只获取一次报价，同一阈值每天最多提醒一次。监控与 `hako_market_sync.py` 分别执行，共用脚本内的官方行情接口地址，需配合服务端 0.13.0 和 iOS 0.14.0。凭据复用、独立权限、Bark 重要警告与通知回执的配置见[金融监控说明](../../docs/finance-monitor.md)。
+价格与当日涨跌幅监控共用脚本 `hako_finance_monitor.py`（2.0.4），青龙每分钟唤醒，Hako 在交易时段分配五分钟检查轮次；同一股票每轮只获取一次报价，同一阈值每天最多提醒一次。监控与 `hako_market_sync.py` 分别执行，共用脚本内的官方行情接口地址，需配合服务端 0.13.0 和 iOS 0.14.0。凭据复用、独立权限、Bark 重要警告与通知回执的配置见[金融监控说明](../../docs/finance-monitor.md)。
 
 将 `hako_market_sync.py` 放到青龙脚本目录；启用金融监控时，将 `hako_finance_monitor.py` 也放在同一目录。脚本只依赖 Python 3.10+ 标准库；容器需安装系统时区数据库 `tzdata`，供 Tushare 时间换算使用。不要将密钥写在脚本中。
 

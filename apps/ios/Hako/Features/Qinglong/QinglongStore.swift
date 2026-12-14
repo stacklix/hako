@@ -123,19 +123,23 @@ enum QinglongCredentials {
             items[resource] = values; errors[resource] = nil; updated[resource] = .now
             if resource == .tasks {
                 outcomesComplete = false
-                let ids = Set(values.map(\.id)); outcomes = outcomes.filter { ids.contains($0.key) }
+                let signatures = Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0.executionSignature) })
+                outcomes = outcomes.filter { signatures[$0.key] == outcomeSignatures[$0.key] && signatures[$0.key] != nil }
                 for item in values {
                     guard !Task.isCancelled, ticket == revision else { return }
-                    let signature = item.raw["status"].text + ":" + item.raw["last_running_time"].text
+                    let signature = item.executionSignature
                     guard outcomeSignatures[item.id] != signature else { continue }
                     do {
                         let result = try await api.latestOutcome(item)
                         guard ticket == revision else { return }
                         outcomes[item.id] = result; outcomeSignatures[item.id] = signature
-                    } catch let failure as QinglongFailure where failure.status == 404 || failure.status == 410 || failure.status == 403 { break }
-                    catch { break }
+                    } catch {
+                        guard ticket == revision, !Task.isCancelled else { return }
+                        outcomes[item.id] = nil; outcomeSignatures[item.id] = nil
+                        break
+                    }
                 }
-                if ticket == revision { outcomesComplete = values.allSatisfy { outcomeSignatures[$0.id] == $0.raw["status"].text + ":" + $0.raw["last_running_time"].text } }
+                if ticket == revision { outcomesComplete = values.allSatisfy { outcomeSignatures[$0.id] == $0.executionSignature } }
             }
         } catch {
             guard ticket == revision, !Task.isCancelled else { return }
@@ -163,6 +167,13 @@ enum QinglongCredentials {
             return false
         }
     }
+    func recordExecutionOutcome(_ outcome: QinglongOutcome, item: QinglongItem, revision ticket: UUID) {
+        guard ticket == revision else { return }
+        outcomes[item.id] = outcome
+        let current = items[item.resource]?.first { $0.id == item.id } ?? item
+        outcomeSignatures[item.id] = outcome.failed || outcome.succeeded || outcome.raw["status"].int == 2 ? current.executionSignature : nil
+    }
+
     func action(_ action: String, item: QinglongItem) async {
         await perform(item.resource, success: "请求已提交，请刷新状态或查看执行日志。") { try await $0.action(action, item: item) }
     }

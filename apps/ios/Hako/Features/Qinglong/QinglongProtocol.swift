@@ -256,6 +256,9 @@ struct QinglongItem: Codable, Identifiable, Equatable, Sendable {
     var disabled: Bool { resource == .envs ? raw["status"].int == 1 : raw["isDisabled"].flag || raw["is_disabled"].flag || raw["status"].int == 2 }
     var running: Bool { (resource == .tasks || resource == .subscriptions) && raw["status"].int == 0 }
     var queued: Bool { (resource == .tasks || resource == .subscriptions) && raw["status"].int == 3 }
+    var executionSignature: String {
+        ["status", "last_running_time", "last_execution_time", "log_path", "pid", "exit_code"].map { raw[$0].text }.joined(separator: ":")
+    }
     var stateText: String {
         if running { return "运行中" }
         if queued { return "排队中" }
@@ -385,6 +388,26 @@ enum QinglongPermissionResult: Equatable {
 
 struct QinglongOutcome: Equatable, Sendable {
     let raw: QinglongJSON
+    static let unknown = Self(raw: .object([:]))
+    static func reconciled(log: String, instance: Self?) -> Self {
+        guard !log.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .unknown }
+        // Only inspect the latest run, never an earlier failure in an appended log.
+        let lines = log.components(separatedBy: .newlines)
+        let start = lines.lastIndex(where: { $0.hasPrefix("## Starting...") })
+        let current = lines[(start ?? 0)...]
+        let footer = try! NSRegularExpression(pattern: #"^## (Failed|Finished)[^\r\n]*\(exit code\s+(-?\d+)\)"#)
+        if let line = current.last(where: { $0.hasPrefix("## Failed") || $0.hasPrefix("## Finished") }) {
+            if let match = footer.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let range = Range(match.range(at: 2), in: line), let code = Int(line[range]),
+               code != 0 || line.hasPrefix("## Failed") {
+                return Self(raw: .object(["status": .number(3), "exit_code": .number(Double(code))]))
+            }
+            if line.hasPrefix("## Failed") { return .unknown }
+        }
+        // A new run without a terminal footer cannot inherit a prior success.
+        if start != nil && !current.contains(where: { $0.hasPrefix("## Finished") || $0.hasPrefix("## Failed") }) { return .unknown }
+        return instance ?? .unknown
+    }
     var failed: Bool { raw["status"].int == 3 || raw["status"].int == 1 && raw["exit_code"].int.map { $0 != 0 } == true }
     var succeeded: Bool { raw["status"].int == 1 && raw["exit_code"].int == 0 }
     var stateText: String { failed ? "失败" : succeeded ? "成功" : raw["status"].int == 2 ? "已停止" : "结果未知" }
@@ -392,6 +415,11 @@ struct QinglongOutcome: Equatable, Sendable {
         guard let time = raw["started_at"].int else { return stateText }
         return Date(timeIntervalSince1970: Double(time) / (time > 1_000_000_000_000 ? 1000 : 1)).formatted(date: .abbreviated, time: .shortened) + " · " + stateText
     }
+}
+
+struct QinglongExecutionSnapshot: Sendable {
+    let text: String
+    let outcome: QinglongOutcome
 }
 
 enum QinglongParsing {
