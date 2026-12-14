@@ -270,3 +270,7 @@ body.is-authenticated:has(#workshop-page:not([hidden])) .dashboard-header{displa
 #workshop-sidechat-retry{margin-top:6px;width:100%}
 @media(max-width:1200px){.workshop-editor[data-sidechat-open=true]>.workshop-plan-panel{width:min(464px,calc(100% - 44px))}}
 @media(max-width:760px){.workshop-conversation-head{flex-wrap:wrap}.workshop-head-actions{max-width:none;margin-left:auto;align-items:center;flex-wrap:nowrap}.workshop-head-actions .workshop-worktree-button{max-width:150px}}
+.workshop-notification-settings{padding:0 0 18px;margin:0 0 18px;border-bottom:1px solid var(--line)}
+.workshop-notification-settings label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.workshop-notification-settings input[type=checkbox]{width:16px;height:16px;margin:0;padding:0;accent-color:var(--green);cursor:pointer}
+.workshop-notification-settings button:disabled{cursor:default}

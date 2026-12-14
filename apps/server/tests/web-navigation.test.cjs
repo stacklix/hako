@@ -124,6 +124,8 @@ for (const [path, page, title] of [
     assert.equal(get('terminal-page').hidden, !terminal);
     assert.equal(get('applications-page').hidden, page !== 'applications');
     assert.equal(get(`nav-${page}`).attributes['aria-current'], page === 'agents' ? 'true' : 'page');
+    assert.equal(get('agents-subnav').hidden, false);
+    assert.equal(get('nav-agents').attributes['aria-current'], 'true');
     if (page === 'agents') {
       assert.equal(get('agents-subnav').hidden, false);
       assert.equal(get('nav-agents-' + (terminal ? 'terminal' : 'overview')).attributes['aria-current'], 'page');
@@ -188,6 +190,8 @@ test('SPA navigation switches page data and clears old menu selection without re
   assert.equal(document.getElementById('agents-page').hidden, true);
   assert.equal(document.getElementById('nav-agents-overview').attributes['aria-current'], undefined);
   assert.equal(document.getElementById('nav-applications').attributes['aria-current'], 'page');
+  assert.equal(document.getElementById('agents-subnav').hidden, false);
+  assert.equal(document.getElementById('nav-agents').attributes['aria-current'], 'true');
   assert.equal(navigate('/consilium/notifications/messages?channel=apns'), true);
   assert.equal(document.getElementById('notifications-frame').dataset.route, '/consilium/notifications-ui/?view=messages&channel=apns');
   assert.equal(navigate('/consilium/agents/overview'), true);
@@ -196,6 +200,7 @@ test('SPA navigation switches page data and clears old menu selection without re
   assert.equal(calls.filter(url => url.endsWith('/session')).length, 1);
   assert.equal(resets, 0);
   assert.equal(navigate('/consilium/api/agents'), false);
+  assert.equal(navigate('/consilium/investment/watchlist'), false);
   assert.equal(navigate('https://other.test/consilium/agents'), false);
   context.loggedIn(false);
   assert.equal(resets, 1);
@@ -228,7 +233,6 @@ const investmentData = {tables: {
     {snapshot_date: '2026-11-09', total_cny: '1000', total_usd: '140', cumulative_gain_cny: '100', daily_gain_cny: '10', status: 'complete'}
   ],
   investment_account_daily_snapshots: [{account_id: 'bank', snapshot_date: '2026-11-09', status: 'complete', cash_native: '600', holdings_native: '400', gain_native: '100'}],
-  investment_watchlist: [{asset_id: 'watch', instrument_id: 'stock', sort_order: '0'}],
   market_daily_prices: [
     {instrument_id: 'stock', session_date: '2026-11-02', price: '50', is_final: '1', source: '测试行情'},
     {instrument_id: 'stock', session_date: '2026-11-09', price: '55', is_final: '1', source: '测试行情'}
@@ -241,7 +245,6 @@ const investmentData = {tables: {
 for (const [view, title, contents] of [
   ['overview', '总览', [/日终总览.*1,000\.00/, /资产变化曲线/, /盈亏日历/, /测试银行/]],
   ['accounts', '账户', [/测试银行.*1,000\.00/, /测试存单/, /支取利息.*20\.00.*400\.00/]],
-  ['watchlist', '关注', [/测试股票.*600519/, /近1周.*近1年/, /55 CNY.*\+10%/]],
   ['balance-sheet', '资产负债', [/总资产.*1,050\.00/, /较上月底.*\+[^\d]*100\.00/, /资产构成/, /资产趋势.*净资产趋势/, /资产月历.*11 月.*1,050\.00/,
     /现金钱包/, /2026-10-31.*950\.00/]]
 ]) {

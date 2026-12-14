@@ -1271,7 +1271,10 @@ struct InvestmentAgentTests {
         ])
         precondition(aliasDeletion.preview.items[0].groups.flatMap(\.fields).contains { $0.id == "asset" && $0.before?.contains(contract.displayCode) == true })
         var shared = committed
-        shared.watched = [contract.id]
+        let anotherOwner = InvestmentAccount(name: "另一账户", currency: owner.currency, type: owner.type)
+        shared.accounts.append(anotherOwner)
+        shared.plans = [.init(accountID: anotherOwner.id, assetID: contract.id, amount: 10,
+                              schedule: try .init(frequency: .monthly, day: 1), nextDay: InvestmentBook.day())]
         let retained = try InvestmentAgentProposal(base: snapshot(shared), actions: deletion.actions)
         precondition(retained.book.asset(contract.id) != nil && retained.book.quotes[contract.id] != nil)
         precondition(retained.preview.items[0].groups.flatMap(\.fields).contains { $0.id == "retained_assets" && $0.before?.contains(contract.displayName) == true })

@@ -40,7 +40,8 @@ internal sealed partial class CodeWorkshop
 
     public Task<object?> QueueAsync(JsonElement parameters, CancellationToken token)
     {
-        CodexJson.Keys(parameters, "operationId", "requestId", "message", "imageIds", "questionId", "reasoningEffort", "collaborationMode");
+        CodexJson.Keys(parameters, "operationId", "requestId", "message", "imageIds", "questionId", "reasoningEffort", "collaborationMode", "notificationChannel");
+        var channel = NotificationChannel(parameters);
         var operationId = OperationId(parameters);
         var id = OperationId(parameters, "requestId");
         var message = CodexJson.Text(parameters, "message");
@@ -60,6 +61,7 @@ internal sealed partial class CodeWorkshop
             var fingerprint = Digest(root.Id + "\n" + message + "\n" + string.Join(",", images) + (questionId.Length > 0 ? "\n" + questionId : ""));
             if (parameters.TryGetProperty("reasoningEffort", out var effortField)) fingerprint = Digest(fingerprint + "\nreasoningEffort:" + effortField.GetRawText());
             if (parameters.TryGetProperty("collaborationMode", out var modeField)) fingerprint = Digest(fingerprint + "\ncollaborationMode:" + modeField.GetRawText());
+            if (parameters.TryGetProperty("notificationChannel", out var channelField)) fingerprint = Digest(fingerprint + "\nnotificationChannel:" + channelField.GetRawText());
             if (jobs.ContainsKey(id) || File.Exists(JobPath(id)))
             {
                 var existing = GetJob(id);
@@ -81,6 +83,7 @@ internal sealed partial class CodeWorkshop
             var paused = !current.Active && current.State is not ("queued" or "completed");
             var job = new WorkshopJob { Id = id, RootId = root.Id, Fingerprint = fingerprint,
                 NotificationScope = notificationScope, QuestionId = questionId.Length > 0 ? questionId : null,
+                NotificationChannel = channel,
                 ApplicationId = root.ApplicationId, Cwd = root.Cwd, ThreadId = current.ThreadId ?? root.ThreadId,
                 SessionName = current.SessionName,
                 InputMessage = message, ImageIds = images, Model = current.Model, Permission = current.Permission,
@@ -205,7 +208,11 @@ internal sealed partial class CodeWorkshop
                 lock (gate)
                 {
                     job.State = CodexJson.Text(result, "turnId") == turnId ? "steered" : "unknown";
-                    if (job.State == "steered") job.TurnId = turnId;
+                    if (job.State == "steered") {
+                        job.TurnId = turnId;
+                        current.NotificationChannel = job.NotificationChannel;
+                        Persist(current);
+                    }
                     Persist(job); AppendFollowup(job); return FollowupSummary(job);
                 }
             }

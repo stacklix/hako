@@ -397,15 +397,7 @@ import Combine
         guard authenticated, !logoutPending else { throw HakoError(message: "请先登录 Hako 服务器。") }
         let context = requestContext
         let data: Data
-        if DeviceSecretCommand.requiresDirect(method) {
-            data = try await lan.invokeSecret(method: method, version: version, params: params) { [weak self] in
-                guard let self, self.requestContext == context else { throw CancellationError() }
-                let ticket = try await self.authorized("request", agentID: agent.id,
-                    body: ["method": DeviceSecretCommand.connection, "version": 1, "params": [String: Any]()])
-                guard self.requestContext == context else { throw CancellationError() }
-                return ticket
-            }
-        } else if let direct = try await lanData(agent, method: method, version: version, params: params) { data = direct }
+        if let direct = try await lanData(agent, method: method, version: version, params: params) { data = direct }
         else { data = try await authorized("request", agentID: agent.id, body: ["method": method, "version": version, "params": params]) }
         guard context == requestContext else { throw CancellationError() }
         try Task.checkCancellation()
@@ -417,6 +409,7 @@ import Combine
     }
     private func lanData(_ agent: ConsoleAgent, method: String, version: Int, params: [String: Any]) async throws -> Data? {
         guard authenticated, !logoutPending, method.hasPrefix("query."), method != AgentLanDescriptor.command,
+              !DeviceSecretCommand.isSecret(method),
               agent.capabilities?.contains(where: { $0.name == AgentLanDescriptor.command && $0.version == 1 }) == true else { return nil }
         let context = requestContext
         let data = try await lan.invoke(agentID: agent.id, context: context, method: method, version: version, params: params) { [weak self] in

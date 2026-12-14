@@ -8,7 +8,7 @@ struct InvestmentAgentAction: Codable {
         case addAsset = "add_asset", editAsset = "edit_asset"
         case addEvent = "add_event", editEvent = "edit_event", deleteEvent = "delete_event"
         case transfer, distribution, cashBalance = "cash_balance", spotBalance = "spot_balance", assetBalance = "asset_balance"
-        case plan, removePlan = "remove_plan", watch, quote
+        case plan, removePlan = "remove_plan", quote
         case balanceAccount = "balance_account", balanceRecord = "balance_record"
         case editBalanceRecord = "edit_balance_record", deleteBalanceRecord = "delete_balance_record"
         case refreshMarket = "refresh_market", rebuildSnapshots = "rebuild_snapshots"
@@ -33,7 +33,6 @@ struct InvestmentAgentAction: Codable {
             case .assetBalance: "调整标的余额"
             case .plan: "新建或修改定投"
             case .removePlan: "删除定投"
-            case .watch: "调整关注"
             case .quote: "更新保单现金价值"
             case .balanceAccount: "添加资产负债账户"
             case .balanceRecord: "记录资产负债余额"
@@ -132,7 +131,6 @@ struct InvestmentAgentAction: Codable {
                             .init(key: "frequency", label: "执行周期", required: true, choices: InvestmentPlanFrequency.allCases.map(\.rawValue)),
                             .init(key: "schedule_day", label: "执行日：每周或每两周为周一 1 至周日 7，每月为 1 至 31，每日为 0"), enabled]
         case .removePlan: return [.init(key: "plan_id", label: "定投任务 ID", required: true)]
-        case .watch: return [asset, enabled]
         case .quote: return [asset, day, .init(key: "price", label: "保单现金价值", required: true)]
         case .balanceAccount:
             return [name, .init(key: "category", label: "资产负债分类", required: true, choices: balanceCategories.keys.sorted()), day, amount]
@@ -266,14 +264,6 @@ struct InvestmentAgentAction: Codable {
                                         balance: decimal("amount", fallback: 0), on: date("date", through: today))
         case .plan, .removePlan:
             try applyPlan(to: &book, today: today)
-        case .watch:
-            let item = try asset(in: book)
-            if text("enabled") == "true" {
-                guard InvestmentKind.watchKinds(in: item.settlementCurrency).contains(item.kind) else {
-                    throw InvestmentError.invalid("该标的类型不支持关注。")
-                }
-                if !book.watched.contains(item.id) { book.watched.append(item.id) }
-            } else { book.watched.removeAll { $0 == item.id } }
         case .quote:
             let item = try asset(in: book)
             let price = try price(for: item.kind, fallback: 0)

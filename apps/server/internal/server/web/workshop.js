@@ -34,6 +34,82 @@
   const online = () => computers.some(item => item.id === computer && item.online);
   const key = (pc, app, thread) => JSON.stringify([pc, app, thread || 'new']);
   const error = message => { $('workshop-error').textContent = message; $('workshop-error').hidden = !message; };
+  let notificationSource = null, notificationComputer = '', notificationRetry = null;
+  const shownNotifications = new Set();
+  const notificationsEnabledKey = 'hako.workshop.notifications.enabled';
+  const notificationsEnabled = () => localStorage.getItem(notificationsEnabledKey) !== 'false';
+  function notificationStatus() {
+    const permission = window.Notification?.permission;
+    const active = notificationsEnabled();
+    $('workshop-notifications-enabled').checked = active;
+    const button = $('workshop-notifications');
+    button.textContent = !active ? 'Chrome 通知已关闭' : permission === 'granted' ? 'Chrome 通知已开启' : permission === 'denied' ? 'Chrome 通知被阻止' : '允许 Chrome 通知';
+    button.disabled = !active || !window.Notification || permission === 'granted';
+    $('workshop-notifications-status').textContent = permission === 'denied' ? '请在 Chrome 的网站设置中允许通知。网页消息不会发送 iOS 推送。' : !window.Notification ? '当前浏览器无法使用网站通知。' : '';
+    button.title = '网页消息的完成和补充信息提醒使用 Chrome 通知。请保持网页打开；若被阻止，请在 Chrome 网站设置中允许通知。';
+  }
+  function stopNotifications() {
+    clearTimeout(notificationRetry); notificationRetry = null;
+    notificationSource?.close(); notificationSource = null; notificationComputer = '';
+  }
+  function syncNotifications() {
+    notificationStatus();
+    if (!enabled || !online() || !notificationsEnabled() || window.Notification?.permission !== 'granted') { stopNotifications(); return; }
+    if (notificationSource && notificationComputer === computer) return;
+    stopNotifications();
+    const pc = computer, source = window.hakoWorkshopConnection.watchNotifications(pc);
+    notificationSource = source; notificationComputer = pc;
+    source.onmessage = async event => {
+      if (notificationSource !== source) return;
+      if (window.Notification?.permission !== 'granted') { stopNotifications(); notificationStatus(); return; }
+      try {
+        const frame = JSON.parse(event.data);
+        if (frame.kind !== 'event') throw new Error(frame.error?.message || 'Chrome 通知连接中断。');
+        const {operationId, notice} = frame.result;
+        const id = JSON.stringify([pc, operationId, notice.questionId, notice.state, notice.finishedAt]);
+        if (!shownNotifications.has(id) && Date.now() - notice.finishedAt <= 900000) {
+          const question = notice.state === 'input_required';
+          const notification = new window.Notification(question ? '工坊需要补充信息' : '工坊任务' + stateName(notice.state), {
+            body:[notice.projectName, notice.sessionName, notice.summary].filter(Boolean).join('\n'), tag:id
+          });
+          notification.onclick = () => {
+            notification.close(); window.focus();
+            if (!enabled || pc !== computer) return;
+            window.hakoNavigation?.navigate('/consilium/workshop');
+            const view = [...conversations.values()].find(view => view.computer === pc && view.thread === notice.threadId);
+            const session = sessions.find(session => session.id === notice.threadId);
+            const app = view?.app || applications.find(app => app.id === session?.applicationId);
+            if (app) void openConversation(app, view ? {id:view.thread, localView:view} : session).catch(e => error(e.message));
+          };
+          shownNotifications.add(id);
+          if (shownNotifications.size > 512) shownNotifications.delete(shownNotifications.values().next().value);
+        }
+        await call(pc, 'notifications.acknowledge', {operationId, questionId:notice.questionId || ''});
+      } catch (e) { if (enabled && notificationSource === source) error('Chrome 通知暂未送达：' + e.message); }
+    };
+    source.onerror = () => {
+      if (notificationSource !== source) return;
+      stopNotifications(); notificationRetry = setTimeout(syncNotifications, 5000);
+    };
+  }
+  async function requestNotifications() {
+    if (!notificationsEnabled()) { syncNotifications(); return; }
+    if (window.Notification?.permission === 'default') {
+      try { await window.Notification.requestPermission(); }
+      catch { error('无法申请 Chrome 通知权限，请检查网站设置。'); }
+    }
+    syncNotifications();
+  }
+  $('workshop-notifications').addEventListener('click', () => {
+    if (window.Notification?.permission === 'denied') notificationStatus();
+    else void requestNotifications();
+  });
+  $('workshop-notifications-enabled').addEventListener('change', () => {
+    try {
+      localStorage.setItem(notificationsEnabledKey, String($('workshop-notifications-enabled').checked));
+      void requestNotifications();
+    } catch { notificationStatus(); error('无法保存 Chrome 通知设置，请检查浏览器存储。'); }
+  });
   function connectionRecovered(view) {
     if (current(view) && view.connectionIssue && $('workshop-error').textContent === view.connectionIssue) error('');
     view.connectionIssue = '';
@@ -282,6 +358,7 @@
     const previous = computer;
     if (!computers.some(item => item.id === computer)) computer = computers.find(item => item.selected)?.id || computers.find(item => item.online)?.id || computers[0]?.id || '';
     const selectedComputer = computers.find(item => item.id === computer);
+    syncNotifications();
     $('workshop-computer-name').textContent = selectedComputer ? selectedComputer.name + (selectedComputer.online ? ' · 在线' : ' · 离线') : '尚未配置电脑';
     if ($('workshop-connection-dialog').open) drawConnectionList();
     if (computer !== previous) { saveDraft(); stopStream(); selected = null; applications = []; sessions = []; models = []; catalogCursor = null; }
@@ -1380,6 +1457,7 @@
   async function sendMessage(retry = false, answer = null) {
     const view = selected;
     if (!view || view.sending || view.preparing || view.compactRequest || view.compacting || view.archived) return;
+    void requestNotifications();
     if (!retry) saveDraft(); error('');
     if (!retry && view.pending) return;
     if (!view.pending) {
@@ -1930,6 +2008,7 @@
   async function sendSide(retry = false, answer = null) {
     const state = sideParent, child = state?.child;
     if (!child || !sideCurrent(child) || !online() || child.sending || child.syncing || state.invalid || child.pending && !retry) return;
+    void requestNotifications();
     child.error = '';
     try {
       if (!child.pending) {
@@ -2057,7 +2136,7 @@
       else { drawPrototype(selected); if (sideParent) void refreshSideActivity(sideParent); }
     },
     reset() {
-      enabled = false; epoch++; catalogVersion++; approvalSignature = ''; stopStream();
+      enabled = false; epoch++; catalogVersion++; approvalSignature = ''; stopStream(); stopNotifications(); shownNotifications.clear();
       window.hakoWorkshopConnection.close();
       window.hakoWorkshopCommands?.reset();
       resetSidechats(); sidechatOpen = false; prototypeOpen = false; prototypeRequest++; cancelPrototypeChoice();
@@ -2089,6 +2168,7 @@
     options('workshop-default-effort', effortItems, effort, ''); options('workshop-default-tier', tierItems, tier, '');
   }
   function loadDefaultsForm() {
+    notificationStatus();
     const saved = globalDefaults(), available = [{id:'',name:'Codex 默认'}, ...models];
     if (saved.model && !available.some(item => item.id === saved.model)) available.push({id:saved.model,name:saved.model});
     options('workshop-default-model', available, saved.model, ''); drawDefaultModelDetails(saved.effort, saved.tier);
@@ -2158,7 +2238,7 @@
     }
   }
   function switchComputer(id) {
-    saveDraft(); stopStream(); catalogVersion++;
+    saveDraft(); stopStream(); stopNotifications(); catalogVersion++;
     if (id) window.hakoWorkshopConnection.select(id);
     else window.hakoWorkshopConnection.close();
     computer = id || ''; selected = null; applications = []; sessions = []; models = []; catalogCursor = null;
@@ -2375,6 +2455,6 @@
     if (document.hidden) stopStream();
     else { drawProjects(); void refreshAll(); }
   });
-  window.addEventListener('pagehide', stopStream);
+  window.addEventListener('pagehide', () => { stopStream(); stopNotifications(); });
   setInterval(() => { if (enabled && csrf && !document.hidden) { drawProjects(); void refreshAll(); } }, 20000);
 })();

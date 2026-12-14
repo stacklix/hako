@@ -150,7 +150,7 @@ func (s *Server) marketUpdateTargets(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	owner := s.investmentSubject()
-	state, err := readInvestmentState(r.Context(), tx, owner, []string{"market_instruments", "investment_assets", "investment_accounts", "investment_events", "investment_watchlist", "investment_plans", "market_daily_prices", "market_daily_fx"})
+	state, err := readInvestmentState(r.Context(), tx, owner, []string{"market_instruments", "investment_assets", "investment_accounts", "investment_events", "investment_plans", "market_daily_prices", "market_daily_fx"})
 	if err != nil {
 		reject(w, 503, "storage_unavailable")
 		return
@@ -212,20 +212,18 @@ func (s *Server) marketTargets(c AuthClientConfig, owner string, bookState inves
 			currencies[asset["quote_currency"]] = true
 		}
 	}
-	for _, table := range []string{"investment_watchlist", "investment_plans"} {
-		for _, row := range bookState.Tables[table] {
-			if table == "investment_plans" && row["enabled"] != "1" {
-				continue
+	for _, row := range bookState.Tables["investment_plans"] {
+		if row["enabled"] != "1" {
+			continue
+		}
+		asset := assets[row["asset_id"]]
+		id := asset["instrument_id"]
+		if id != "" {
+			active[id] = true
+			if needed[id] == "" {
+				needed[id] = today
 			}
-			asset := assets[row["asset_id"]]
-			id := asset["instrument_id"]
-			if id != "" {
-				active[id] = true
-				if needed[id] == "" {
-					needed[id] = today
-				}
-				currencies[asset["quote_currency"]] = true
-			}
+			currencies[asset["quote_currency"]] = true
 		}
 	}
 	coverage := map[string]marketCoverage{}
@@ -320,7 +318,7 @@ func (s *Server) marketTargets(c AuthClientConfig, owner string, bookState inves
 			latestAvailable = calendarLatestAvailable(bookState.Calendars, market, now)
 		}
 		if market != "" && target.From > target.Through {
-			// Newly watched assets need their last completed session before today's open.
+			// Newly tracked assets need their last completed session before today's open.
 			target.From = target.Through
 		}
 		// NAVs have no intraday/latest quote; new holdings also need the latest published NAV.
@@ -425,9 +423,9 @@ func (s *Server) writeMarketQuotes(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		total += len(item.Quotes)
-		table := investmentTables[9]
+		table := marketPriceTable
 		if target.Kind == "fx" {
-			table = investmentTables[10]
+			table = marketFXTable
 		}
 		// Validate an entire item before saving any of its observations.
 		rows := []investmentRow{}

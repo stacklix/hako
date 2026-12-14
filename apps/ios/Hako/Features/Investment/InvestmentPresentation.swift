@@ -417,7 +417,11 @@ extension InvestmentBook {
             // Explicit recalculation revalidates every old complete row, even
             // when its computed revision still matches the source inputs.
             start = earliest
-        } else { start = dirty ?? snapshotStart(rebuild: false) }
+        } else {
+            let next = snapshotStart(rebuild: false)
+            let repair = firstHistoricalSnapshotGap(through: end, now: now, requireInputs: true)
+            start = [dirty, next, repair].compactMap { $0 }.min()
+        }
         let today = Self.day(now)
         if !rebuild, end >= today, needsClosingSnapshotUpdate(now: now) {
             start = min(start ?? today, today)

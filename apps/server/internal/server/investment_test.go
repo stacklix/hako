@@ -193,7 +193,10 @@ func TestAdminInvestmentIsReadOnlyAndUsesTheIOSBook(t *testing.T) {
 		t.Fatalf("iOS investment write = %d %s", status, body)
 	}
 	admin := loginAdmin(f)
-	for _, view := range []string{"overview", "accounts", "watchlist", "balance-sheet"} {
+	if status, _, _ := admin.request(http.MethodGet, path+"watchlist", nil, f.s.config.PublicURL, ""); status != http.StatusNotFound {
+		t.Fatalf("removed watchlist view = %d", status)
+	}
+	for _, view := range []string{"overview", "accounts", "balance-sheet"} {
 		status, html, _ := guest.request(http.MethodGet, "/consilium/investment/"+view, nil, "", "")
 		if status != 200 || !strings.Contains(string(html), "investment-subnav") || strings.Contains(string(html), "测试账户") {
 			t.Fatalf("investment shell %s = %d", view, status)

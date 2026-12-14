@@ -48,7 +48,7 @@ enum InvestmentChannelCatalog {
               coverage: "提供美股和美股 ETF 的搜索、最新报价及历史日线。Binance Stock 持仓的股票报价也使用此渠道。",
               policy: "美股及 ETF 正式日线在交易日实际收盘一小时后允许查询，按交易日历处理休市、半日市和夏令时；最新价仅在开市时查询，收盘后不因缺少正式日线反复补查最新价。",
               endpoints: [
-                .init(name: "/symbol_search", purpose: "标的搜索", detail: "按代码或名称查找美股、ETF，核对币种和交易所，供添加持仓或关注时选择。", method: "GET"),
+                .init(name: "/symbol_search", purpose: "标的搜索", detail: "按代码或名称查找美股、ETF，核对币种和交易所，供添加持仓时选择。", method: "GET"),
                 .init(name: "/quote", purpose: "最新价与暂估", detail: "获取最新可用报价。保留响应中的交易日期，闭市后也不将它直接标记为正式日线。", method: "GET"),
                 .init(name: "/time_series · interval=1day", purpose: "历史日线", detail: "获取已发布的历史收盘价，用于美股及 ETF 的历史趋势和日终快照。指数比较基准由 Tushare Pro 提供。", method: "GET"),
                 .init(name: "/api_usage", purpose: "密钥验证与额度", detail: "验证 API Key，并读取当前用量与套餐额度。", method: "GET")

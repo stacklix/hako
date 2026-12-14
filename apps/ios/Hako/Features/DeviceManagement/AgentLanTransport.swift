@@ -10,7 +10,7 @@ enum DeviceSecretCommand {
     static let update = "action.secrets.update"
     static let delete = "action.secrets.delete"
 
-    static func requiresDirect(_ method: String) -> Bool {
+    static func isSecret(_ method: String) -> Bool {
         method != connection && (method.hasPrefix("query.secrets.") || method.hasPrefix("action.secrets."))
     }
 }
@@ -63,12 +63,6 @@ struct AgentLanDescriptor: Decodable {
 }
 
 @MainActor final class AgentLanTransport {
-    private struct SecretTicket: Decodable {
-        let id: UUID
-        let addresses: [String]
-        let port: Int
-        let token: String
-    }
     private struct Cached { let value: AgentLanDescriptor?; let expires: Date }
     private var context = ""
     private var cache: [String: Cached] = [:]
@@ -93,7 +87,7 @@ struct AgentLanDescriptor: Decodable {
                 discover: @escaping @MainActor () async throws -> Data) async throws -> Data? {
         reset(context: context)
         guard method.hasPrefix("query."), method != AgentLanDescriptor.command,
-              method != DeviceSecretCommand.connection, !DeviceSecretCommand.requiresDirect(method) else { return nil }
+              method != DeviceSecretCommand.connection, !DeviceSecretCommand.isSecret(method) else { return nil }
         var descriptor = cache[agentID].flatMap { $0.expires > Date() ? $0 : nil }
         if descriptor == nil {
             let task = discoveries[agentID] ?? Task<AgentLanDescriptor?, Never> {
@@ -130,37 +124,10 @@ struct AgentLanDescriptor: Decodable {
         cache[agentID] = Cached(value: nil, expires: Date().addingTimeInterval(15))
         return nil
     }
-    func invokeSecret(method: String, version: Int, params: [String: Any],
-                      discover: @MainActor () async throws -> Data) async throws -> Data {
-        let ticketReply = try JSONDecoder().decode(ConsoleAgentReply<SecretTicket>.self, from: await discover())
-        let ticket: SecretTicket
-        switch ticketReply {
-        case .failure(let error): throw error
-        case .result(let result): ticket = result
-        }
-        guard (1...65535).contains(ticket.port), let key = Data(base64Encoded: ticket.token), key.count == 32 else {
-            throw HakoError(message: "Kage 返回的密钥连接凭据无效，请刷新后重试。")
-        }
-        guard let address = ticket.addresses.prefix(8).first(where: AgentLanDescriptor.isOnWiFiSubnet) else {
-            throw HakoError(message: "请将 iPhone 与 Kage 连接到同一局域网，并确认设备直连可用。")
-        }
-        try Task.checkCancellation()
-        do {
-            // A ticket is single-use. Never replay a write after a transport failure.
-            return try await request(address: address, port: ticket.port, key: SymmetricKey(data: key), method: method,
-                                     version: version, params: params, ticketID: ticket.id)
-        } catch is CancellationError { throw CancellationError() }
-        catch {
-            try Task.checkCancellation()
-            throw HakoError(message: "密钥直连未返回结果，请刷新列表确认设备状态。")
-        }
-    }
-
     private func request(address: String, port: Int, key: SymmetricKey, method: String, version: Int,
-                         params: [String: Any], ticketID: UUID? = nil) async throws -> Data {
-        let route = ticketID == nil ? "query" : "secrets"
-        let aadPrefix = ticketID == nil ? "hako-agent-lan-v1:" : "hako-agent-lan-v1:secrets:"
-        guard let url = URL(string: "http://\(address):\(port)/agent/v1/\(route)") else { throw URLError(.badURL) }
+                         params: [String: Any]) async throws -> Data {
+        let aadPrefix = "hako-agent-lan-v1:"
+        guard let url = URL(string: "http://\(address):\(port)/agent/v1/query") else { throw URLError(.badURL) }
         let id = UUID().uuidString
         let plain = try JSONSerialization.data(withJSONObject: ["id": id, "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
                                                                "method": method, "version": version, "params": params])
@@ -171,8 +138,7 @@ struct AgentLanDescriptor: Decodable {
         request.timeoutInterval = 4
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var envelope: [String: Any] = ["version": 1, "payload": combined.base64EncodedString()]
-        if let ticketID { envelope["ticketId"] = ticketID.uuidString }
+        let envelope: [String: Any] = ["version": 1, "payload": combined.base64EncodedString()]
         request.httpBody = try JSONSerialization.data(withJSONObject: envelope)
         let (bytes, response) = try await session.bytes(for: HakoHTTPUserAgent.applying(to: request))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }

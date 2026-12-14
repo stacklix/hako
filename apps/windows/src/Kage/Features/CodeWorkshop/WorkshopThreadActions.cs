@@ -38,13 +38,15 @@ internal sealed partial class CodeWorkshop
 
     public async Task<object?> CompactAsync(JsonElement parameters, CancellationToken token)
     {
-        CodexJson.Keys(parameters, "threadId", "applicationId", "requestId", "permission");
+        CodexJson.Keys(parameters, "threadId", "applicationId", "requestId", "permission", "notificationChannel");
+        var channel = NotificationChannel(parameters);
         var threadId = ThreadId(parameters);
         var id = OperationId(parameters, "requestId");
         var applicationId = CodexJson.Required(parameters, "applicationId", 100);
         var permission = CodexJson.Required(parameters, "permission", 20);
         if (permission is not ("ask" or "auto" or "full" or "custom")) throw CodexJson.Invalid();
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("compact\n" + applicationId + "\n" + threadId + "\n" + permission)));
+        if (channel.Length > 0) fingerprint = Digest(fingerprint + "\nnotificationChannel:" + channel);
         lock (gate)
         {
             RecoverJobs();
@@ -74,6 +76,7 @@ internal sealed partial class CodeWorkshop
             {
                 var job = new WorkshopJob { Id = id, Fingerprint = fingerprint, ApplicationId = applicationId,
                     Cwd = cwd, ThreadId = threadId, IsCompaction = true, Permission = permission,
+                    NotificationChannel = channel,
                     SessionName = NotificationText(CodexJson.Text(thread, "name"), 120), QueueOrder = DateTime.UtcNow.Ticks };
                 Persist(job);
                 jobs.Add(id, job);

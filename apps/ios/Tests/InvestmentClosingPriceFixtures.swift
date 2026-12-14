@@ -11,10 +11,10 @@ enum InvestmentClosingPriceFixtures {
     }
     static func book(accounts: [InvestmentAccount] = [], assets: [UUID: InvestmentAsset] = [:],
                      quotes: [UUID: [InvestmentQuote]] = [:], fx: [InvestmentCurrency: [InvestmentQuote]] = [:],
-                     watched: [UUID] = [], plans: [InvestmentPlan] = [], planRuns: [InvestmentPlanRun] = [],
+                     plans: [InvestmentPlan] = [], planRuns: [InvestmentPlanRun] = [],
                      balanceSheet: InvestmentBalanceLedger? = nil, dailySnapshots: InvestmentDailySnapshots? = nil,
                      usesServerSnapshots: Bool = false) -> InvestmentBook {
-        InvestmentBook(accounts: accounts, assets: assets, quotes: quotes, fx: fx, watched: watched,
+        InvestmentBook(accounts: accounts, assets: assets, quotes: quotes, fx: fx,
             plans: plans, planRuns: planRuns, balanceSheet: balanceSheet, dailySnapshots: dailySnapshots,
             usesServerSnapshots: usesServerSnapshots, tradingCalendars: calendars)
     }

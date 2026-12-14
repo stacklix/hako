@@ -5,7 +5,6 @@ extension InvestmentAgentAction {
         switch kind {
         case .removeAccount, .removePosition, .deleteEvent, .removePlan, .deleteBalanceRecord,
              .archiveAccount, .restoreAccount, .refreshMarket, .rebuildSnapshots: false
-        case .watch: text("enabled") != "false"
         default: true
         }
     }
@@ -17,7 +16,7 @@ extension InvestmentAgentAction {
 
 extension InvestmentAgentProposal {
     func assetSetupIndex(for index: Int) -> Int? {
-        guard actions.indices.contains(index), [.addEvent, .watch, .plan].contains(actions[index].kind),
+        guard actions.indices.contains(index), [.addEvent, .plan].contains(actions[index].kind),
               let asset = try? actions[index].asset(in: book) else { return nil }
         let setup = actions.indices.first { candidate in
             guard candidate < index, actions[candidate].kind == .addAsset else { return false }
@@ -29,7 +28,7 @@ extension InvestmentAgentProposal {
         guard let setup else { return nil }
         // A shared registration belongs to its first entry; later entries use the registered asset.
         guard !(setup + 1..<index).contains(where: { position in
-            [.addEvent, .watch, .plan].contains(actions[position].kind)
+            [.addEvent, .plan].contains(actions[position].kind)
                 && (try? actions[position].resolvingPlan(in: book).asset(in: book).id) == asset.id
         }) else { return nil }
         return setup
@@ -107,7 +106,6 @@ struct InvestmentEditorDraft {
         for plan in book.plans.indices {
             if let id = book.plans[plan].assetID, let new = identifiers[id] { book.plans[plan].assetID = new }
         }
-        book.watched = book.watched.map { identifiers[$0] ?? $0 }
         return book
     }
 

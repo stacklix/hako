@@ -38,7 +38,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         resourceHistorySampler = new ResourceHistorySampler(history, Metrics);
         dispatcher = new AgentDispatcher(Metrics, codexUsage: codexUsage, dataDirectory: store.DirectoryPath, resourceHistory: history);
         Connection = new GuardianConnection(store.DirectoryPath);
-        secrets = new SecretStore(store.DirectoryPath);
+        secrets = dispatcher.Secrets;
         lan = new AgentLanEndpoint(dispatcher, new SecretCommands(secrets));
         dispatcher.StreamOrigin = () => Store.Load().Origin();
         dispatcher.StreamPort = () => lan.Port;

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const prototypeRef = (path, title) => 'visualize' + JSON.stringify({path,...(title ? {title} : {})}) + '';
 
 async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'已有内容'}], artifacts = [], storage = new Map(), options = {}) {
-  const elements = new Map(), calls = [], sources = [], timers = [], intervals = [], observers = [], revoked = [], uploads = [], opened = [];
+  const elements = new Map(), calls = [], sources = [], timers = [], intervals = [], observers = [], revoked = [], uploads = [], opened = [], notifications = [], documentEvents = {};
   const media = {matches:!!options.narrow, addEventListener(event, callback) { this.change = callback; }};
   class Element {
     constructor(tag = '') { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; this.value = ''; this.hidden = false; this.checked = false; this.classList = {add() {}}; this.scrollHeight = 100; this.clientHeight = 100; this.scrollTop = 0; }
@@ -38,7 +38,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     ResizeObserver:class { observe() {} },
     csrf:'token', $:el, node, localStorage:{getItem:key => storage.get(key) ?? null, setItem:(key,value) => storage.set(key,value)},
     action(text, fn, className) { const result = node('button', text, className); result.events.click = fn; return result; },
-    document:{hidden:false, addEventListener() {}, createElement:tag => tag === 'canvas' ? {getContext:() => ({fillRect() {}, drawImage() {}}), toBlob:callback => callback(new Blob(['compressed'], {type:'image/jpeg'}))} : node(tag), querySelectorAll:() => []},
+    document:{hidden:false, addEventListener(name, callback) { documentEvents[name] = callback; }, createElement:tag => tag === 'canvas' ? {getContext:() => ({fillRect() {}, drawImage() {}}), toBlob:callback => callback(new Blob(['compressed'], {type:'image/jpeg'}))} : node(tag), querySelectorAll:() => []},
     createImageBitmap:async () => ({width:100,height:100,close() {}}),
     window:{addEventListener() {}, open:(...args) => { opened.push(args); }, hakoDialogs:{confirm:async () => true,prompt:async () => null}, matchMedia:() => media},
     setInterval(callback, delay) { intervals.push({callback,delay}); }, clearTimeout() {}, setTimeout(callback) { timers.push(callback); },
@@ -72,6 +72,12 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       return {kind:'result',result};
     }
   });
+  if (options.notificationPermission) context.window.Notification = class {
+    static permission = options.notificationPermission;
+    static async requestPermission() { this.permission = options.grantNotifications ? 'granted' : 'denied'; return this.permission; }
+    constructor(title, options) { this.title = title; this.options = options; notifications.push(this); }
+    close() { this.closed = true; }
+  };
   context.window.hakoWorkshopConnection = {
     connect:async () => [{id:pc,name:'Windows',online:true}], close() {}, select() {}, load:() => null,
     list:() => [{id:pc,name:'Windows',address:'https://workshop.example.test/'}],
@@ -82,6 +88,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
       return reply.result;
     },
     watch:(computer, operation, cursor) => new context.EventSource(`/direct/${operation}/${cursor}`),
+    watchNotifications:computer => new context.EventSource(`/notifications/${computer}`),
     async artifact(computer, threadId, artifactId) {
       const parts = []; let offset = 0;
       do {
@@ -106,7 +113,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
   function page(cursor, events, state = 'running') {
     return {cursor,events,operation:{id:'operation-1',threadId:thread,state},approvals:[],artifacts:[],followups:[]};
   }
-  return {el,calls,sources,timers,intervals,context,group,page,revoked,uploads,media,opened, failNextSend() { failSend = true; },
+  return {el,calls,sources,timers,intervals,context,group,page,revoked,uploads,media,opened,notifications,documentEvents, failNextSend() { failSend = true; },
     revealImages() { for (const observer of observers) observer.callback([...observer.targets].map(target => ({target,isIntersecting:true}))); },
     async send(text) { el('workshop-message').value = text; el('workshop-message').events.input(); await el('workshop-compose').events.submit({preventDefault() {}}); await tick(); },
     async retry() { await el('workshop-retry').events.click(); await tick(); }};
@@ -2338,4 +2345,88 @@ test('catalog refresh synchronizes titles of cached conversations and keeps unre
   await descendants(w.el('workshop-projects'),'workshop-session')[0].events.click();
   assert.equal(w.el('workshop-title').textContent,'新生成的标题');
   assert.equal(w.el('workshop-message').value,'保留草稿');
+});
+
+test('Chrome notifications receive completion and questions while hidden, deduplicate retries and acknowledge delivery', async () => {
+  const w = await workshop(undefined, [], new Map(), {notificationPermission:'granted'});
+  const source = w.sources.find(source => source.url === '/notifications/PC');
+  assert.ok(source);
+  w.context.document.hidden = true; w.documentEvents.visibilitychange();
+  assert.equal(source.closed, undefined, 'Background notification stream must remain open');
+  const notice = {state:'completed',finishedAt:Date.now(),projectName:'项目',sessionName:'会话',summary:'已经完成',questionId:'',threadId:'thread-1'};
+  source.emit({operationId:'operation-1',notice}); await tick();
+  source.emit({operationId:'operation-1',notice}); await tick();
+  source.emit({operationId:'operation-1',notice:{...notice,state:'input_required',questionId:'question-1',summary:'请选择方案'}}); await tick();
+  assert.equal(w.notifications.length,2);
+  assert.match(w.notifications[0].title,/已完成/);
+  assert.equal(w.notifications[1].title,'工坊需要补充信息');
+  assert.match(w.notifications[1].options.body,/请选择方案/);
+  assert.notEqual(w.notifications[0].options.tag,w.notifications[1].options.tag);
+  assert.equal(w.calls.filter(call => call.method === 'notifications.acknowledge').length,3);
+  source.emit({operationId:'expired',notice:{...notice,finishedAt:Date.now()-901000}}); await tick();
+  assert.equal(w.notifications.length,2);
+  w.context.window.hakoWorkshop.reset();
+  assert.equal(source.closed,true);
+});
+
+test('Chrome notification permission can be granted on sending and denial never registers iOS push', async () => {
+  const granted = await workshop(undefined, [], new Map(), {notificationPermission:'default',grantNotifications:true});
+  assert.ok(!granted.sources.some(source => source.url.startsWith('/notifications/')));
+  await granted.send('开始任务');
+  assert.ok(granted.sources.some(source => source.url === '/notifications/PC'));
+  const denied = await workshop(undefined, [], new Map(), {notificationPermission:'default'});
+  await denied.send('开始任务');
+  assert.equal(denied.el('workshop-notifications').textContent,'Chrome 通知被阻止');
+  assert.ok(!denied.sources.some(source => source.url.startsWith('/notifications/')));
+  assert.ok(!denied.calls.some(call => call.method === 'notifications.register'));
+});
+
+test('Chrome notification stream reconnects after interruption without resending messages', async () => {
+  const w = await workshop(undefined, [], new Map(), {notificationPermission:'granted'});
+  const source = w.sources.find(source => source.url === '/notifications/PC');
+  source.onerror(); assert.equal(source.closed,true);
+  await w.timers.at(-1)(); await tick();
+  assert.equal(w.sources.filter(source => source.url === '/notifications/PC').length,2);
+  assert.ok(!w.calls.some(call => call.method === 'turn.start'));
+});
+
+test('failed Chrome notification creation remains unacknowledged until a later successful retry', async () => {
+  const w = await workshop(undefined, [], new Map(), {notificationPermission:'granted'});
+  const source = w.sources.find(source => source.url === '/notifications/PC');
+  const NativeNotification = w.context.window.Notification;
+  w.context.window.Notification = class extends NativeNotification { constructor() { throw new Error('系统通知暂不可用'); } };
+  const notice = {state:'input_required',finishedAt:Date.now(),summary:'需要回答',questionId:'question',threadId:'thread-1'};
+  source.emit({operationId:'operation-1',notice}); await tick();
+  assert.equal(w.notifications.length,0);
+  assert.ok(!w.calls.some(call => call.method === 'notifications.acknowledge'));
+  w.context.window.Notification = NativeNotification;
+  source.emit({operationId:'operation-1',notice}); await tick();
+  assert.equal(w.notifications.length,1);
+  assert.equal(w.calls.filter(call => call.method === 'notifications.acknowledge').length,1);
+});
+
+test('Chrome notifications default to enabled and the global switch persists across sessions and reloads', async () => {
+  const storage = new Map(), w = await workshop(undefined, [], storage, {notificationPermission:'granted'});
+  assert.equal(w.el('workshop-notifications-enabled').checked,true);
+  const source = w.sources.find(source => source.url === '/notifications/PC');
+  w.el('workshop-notifications-enabled').checked=false;
+  w.el('workshop-notifications-enabled').events.change(); await tick();
+  assert.equal(source.closed,true);
+  assert.equal(storage.get('hako.workshop.notifications.enabled'),'false');
+  const reopened = await workshop(undefined, [], storage, {notificationPermission:'granted'});
+  assert.equal(reopened.el('workshop-notifications-enabled').checked,false);
+  assert.ok(!reopened.sources.some(source => source.url.startsWith('/notifications/')));
+  await reopened.send('关闭提醒后仍可发送');
+  assert.ok(!reopened.calls.some(call => call.method === 'notifications.register'));
+  reopened.el('workshop-notifications-enabled').checked=true;
+  reopened.el('workshop-notifications-enabled').events.change(); await tick();
+  assert.ok(reopened.sources.some(source => source.url === '/notifications/PC'));
+});
+
+test('Chrome notification controls are inside global settings and absent from the conversation toolbar', () => {
+  const html=readFileSync(new URL('../internal/server/web/index.html',`file://${__filename}`),'utf8');
+  assert.ok(!html.slice(html.indexOf('class="workshop-conversation-head"'),html.indexOf('id="workshop-transcript"')).includes('id="workshop-notifications"'));
+  const settings=html.slice(html.indexOf('id="workshop-config-defaults-panel"'),html.indexOf('id="workshop-connection-editor"'));
+  assert.match(settings,/id="workshop-notifications-enabled" type="checkbox" checked/);
+  assert.match(settings,/id="workshop-notifications"/);
 });

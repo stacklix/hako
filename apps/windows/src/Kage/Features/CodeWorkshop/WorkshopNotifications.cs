@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -17,11 +18,20 @@ internal sealed class WorkshopQuestionNotice
     public long CreatedAt { get; set; }
     public string Summary { get; set; } = "";
     public bool Acknowledged { get; set; }
+    public bool IsApproval { get; set; }
 }
 
 internal sealed partial class CodeWorkshop
 {
     private string? notificationScope;
+    internal static void RecordBrowserQuestion(WorkshopJob job, WorkshopApproval approval)
+    {
+        if (job.NotificationChannel != "browser" || approval.Kind != "question") return;
+        job.QuestionNotifications.TryAdd(approval.Id, new() {
+            CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), IsApproval = true,
+            Summary = NotificationText(string.Join(" ", approval.Questions.Select(question => question.Question)), 240)
+        });
+    }
     internal static string NotificationText(string value, int limit)
     {
         // The excerpt comes from an assistant message, never tool output or input.
@@ -41,7 +51,15 @@ internal sealed partial class CodeWorkshop
             session.Length > 0 ? session : "未命名会话", question?.Summary ?? NotificationText(job.ReplySummary, 240), questionId, job.ThreadId ?? "");
     }
     internal static bool TerminalState(string state) => state is "completed" or "failed" or "interrupted" or "unknown";
-    private static bool NotificationScopeMatches(WorkshopJob job, string scope) => scope.StartsWith("direct:", StringComparison.Ordinal) || job.NotificationScope == scope;
+    private static string NotificationChannel(JsonElement parameters)
+    {
+        if (!parameters.TryGetProperty("notificationChannel", out var value)) return "";
+        if (value.ValueKind != JsonValueKind.String || value.GetString() != "browser") throw CodexJson.Invalid();
+        return "browser";
+    }
+    private static bool NotificationScopeMatches(WorkshopJob job, string scope) => job.NotificationChannel == "browser"
+        ? scope == "browser"
+        : scope != "browser" && (scope.StartsWith("direct:", StringComparison.Ordinal) || job.NotificationScope == scope);
     internal void SetNotificationScope(string? scope) { lock (gate) notificationScope = scope; }
     internal void AcknowledgeTerminal(string scope, string id, string questionId = "")
     {
@@ -72,9 +90,12 @@ internal sealed partial class CodeWorkshop
             {
                 RecoverJobs();
                 signal = changed.Task;
-                pending = jobs.Values.Where(job => NotificationScopeMatches(job, scope) && TerminalState(job.State) && !job.NotificationAcknowledged && job.FinishedAt > 0)
-                    .Select(job => Terminal(job)).Concat(jobs.Values.Where(job => NotificationScopeMatches(job, scope))
+                // A steer reply decides which message source owns this turn's notifications.
+                var steeringThreads = jobs.Values.Where(job => job.State == "steering").Select(job => job.ThreadId).ToHashSet();
+                pending = jobs.Values.Where(job => !steeringThreads.Contains(job.ThreadId) && NotificationScopeMatches(job, scope) && TerminalState(job.State) && !job.NotificationAcknowledged && job.FinishedAt > 0)
+                    .Select(job => Terminal(job)).Concat(jobs.Values.Where(job => !steeringThreads.Contains(job.ThreadId) && NotificationScopeMatches(job, scope))
                         .SelectMany(job => job.QuestionNotifications.Where(question => !question.Value.Acknowledged &&
+                            (!question.Value.IsApproval || job.Active && job.Approvals.ContainsKey(question.Key)) &&
                             !jobs.Values.Any(answer => answer.ThreadId == job.ThreadId && answer.QuestionId == question.Key && answer.State != "cancelled"))
                             .Select(question => Terminal(job, question.Key))))
                     .OrderBy(item => item.FinishedAt).ToArray();

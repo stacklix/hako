@@ -12,6 +12,15 @@ internal static class WorkshopNotificationChecks
 {
     internal static async Task RunAsync()
     {
+        var liveBrowser = new WorkshopJob { NotificationChannel="browser" };
+        var native = new WorkshopJob();
+        var input = new WorkshopApproval("input", "question", "", [new("choice","请选择部署目标",[])]);
+        CodeWorkshop.RecordBrowserQuestion(liveBrowser,input);
+        CodeWorkshop.RecordBrowserQuestion(native,input);
+        CodeWorkshop.RecordBrowserQuestion(liveBrowser,new("command","command","",[]));
+        if (liveBrowser.QuestionNotifications.Count!=1 || !liveBrowser.QuestionNotifications["input"].IsApproval ||
+            liveBrowser.QuestionNotifications["input"].Summary!="请选择部署目标" || native.QuestionNotifications.Count!=0)
+            throw new Exception("Blocking user-input request did not route exclusively to browser notifications");
         var excerpt = CodeWorkshop.NotificationText("  最后回复\n\t完成。 visualize{\"path\":\"C:/private.html\"} \0", 240);
         if (excerpt != "最后回复 完成。") throw new Exception("Notification excerpt did not normalize whitespace/control characters or remove internal preview references");
         excerpt = CodeWorkshop.NotificationText(string.Concat(Enumerable.Repeat("🛠", 250)), 240);
@@ -19,11 +28,12 @@ internal static class WorkshopNotificationChecks
             throw new Exception("Notification excerpt split Unicode or exceeded its length limit");
         var directory = Path.Combine(Path.GetTempPath(), "hako-workshop-notifications-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        string Save(string state, string? scope, bool acknowledged = false)
+        string Save(string state, string? scope, bool acknowledged = false, string channel = "")
         {
             var id = Guid.NewGuid().ToString("D");
             File.WriteAllBytes(Path.Combine(directory,id+".json"),JsonSerializer.SerializeToUtf8Bytes(new WorkshopJob {
                 Id=id,State=state,Submitted=state=="running",NotificationScope=scope,NotificationAcknowledged=acknowledged,
+                NotificationChannel=channel,
                 Cwd=Path.Combine(directory,"Project"),SessionName="我的会话",ReplySummary="本轮最后回复",InputMessage="secret-prompt",
                 FinishedAt=CodeWorkshop.TerminalState(state)?DateTimeOffset.UtcNow.ToUnixTimeMilliseconds():0
             },WorkshopProtocol.Json));
@@ -33,6 +43,11 @@ internal static class WorkshopNotificationChecks
         var failed=Save("failed","cloud");
         var interrupted=Save("interrupted","cloud");
         var recovered=Save("running","cloud");
+        var browser=Save("completed","cloud",channel:"browser");
+        var browserJob=JsonSerializer.Deserialize<WorkshopJob>(File.ReadAllBytes(Path.Combine(directory,browser+".json")),WorkshopProtocol.Json)!;
+        browserJob.QuestionNotifications["browser-question"]=new() { CreatedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Summary="请补充选择" };
+        browserJob.QuestionNotifications["expired-input"]=new() { CreatedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Summary="已失效的问题",IsApproval=true };
+        File.WriteAllBytes(Path.Combine(directory,browser+".json"),JsonSerializer.SerializeToUtf8Bytes(browserJob,WorkshopProtocol.Json));
         var ignored=new[] {Save("completed",null),Save("completed","other-server"),Save("completed","cloud",true),Save("paused","cloud"),Save("queued","cloud"),Save("steered","cloud"),Save("cancelled","cloud")};
         using var lifetime=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
@@ -43,7 +58,7 @@ internal static class WorkshopNotificationChecks
                 var watcher=workshop.WatchTerminalsAsync("cloud", item => { received[item.OperationId]=item; return Task.CompletedTask; },lifetime.Token);
                 var deadline=DateTime.UtcNow.AddSeconds(5);
                 while (received.Count<4 && DateTime.UtcNow<deadline) await Task.Delay(10);
-                if (received.Count!=4 || ignored.Any(received.ContainsKey) || received[recovered].State!="unknown") throw new Exception("Incorrect scope, terminal classification or restart recovery");
+                if (received.Count!=4 || ignored.Any(received.ContainsKey) || received.ContainsKey(browser) || received[recovered].State!="unknown") throw new Exception("Incorrect scope, terminal classification or restart recovery");
                 if (received.Values.Any(item => item.ProjectName != "Project" || item.SessionName != "我的会话" || item.Summary != "本轮最后回复"))
                     throw new Exception("Restart lost project/session/reply metadata");
                 if (JsonSerializer.Serialize(received[completed], WorkshopProtocol.Json).Contains("secret-prompt", StringComparison.Ordinal))
@@ -52,6 +67,23 @@ internal static class WorkshopNotificationChecks
                 workshop.AcknowledgeTerminal("other-server",completed);
                 if (JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,completed+".json"))).RootElement.GetProperty("notificationAcknowledged").GetBoolean()) throw new Exception("Cross-server ACK accepted");
                 foreach(var id in received.Keys) workshop.AcknowledgeTerminal("cloud",id);
+                using (var directTimeout=new CancellationTokenSource(150)) {
+                    var directBrowser=0;
+                    try { await workshop.WatchTerminalsAsync("direct:fixture", notice=>{if(notice.OperationId==browser)directBrowser++;return Task.CompletedTask;},directTimeout.Token); } catch(OperationCanceledException) { }
+                    if(directBrowser!=0) throw new Exception("Browser completion/question leaked into direct iOS push");
+                }
+                using (var browserTimeout=new CancellationTokenSource(150)) {
+                    var browserNotices=new ConcurrentDictionary<string,WorkshopTerminal>();
+                    try { await workshop.WatchTerminalsAsync("browser", notice=>{browserNotices[notice.QuestionId]=notice;return Task.CompletedTask;},browserTimeout.Token); } catch(OperationCanceledException) { }
+                    if(browserNotices.Count!=2 || browserNotices[""].OperationId!=browser || browserNotices["browser-question"].State!="input_required")
+                        throw new Exception("Browser outbox lost completion/question or included native messages");
+                    workshop.AcknowledgeTerminal("direct:fixture",browser);
+                    workshop.AcknowledgeTerminal("cloud",browser,"browser-question");
+                    var unchanged=JsonSerializer.Deserialize<WorkshopJob>(File.ReadAllBytes(Path.Combine(directory,browser+".json")),WorkshopProtocol.Json)!;
+                    if(unchanged.NotificationAcknowledged || unchanged.QuestionNotifications["browser-question"].Acknowledged) throw new Exception("Push ACK consumed browser notification");
+                    workshop.AcknowledgeTerminal("browser",browser);
+                    workshop.AcknowledgeTerminal("browser",browser,"browser-question");
+                }
                 lifetime.Cancel();
                 try { await watcher; } catch(OperationCanceledException) { }
             }

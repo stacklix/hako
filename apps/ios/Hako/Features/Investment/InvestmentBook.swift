@@ -144,13 +144,6 @@ enum InvestmentKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    static func watchKinds(in currency: InvestmentCurrency) -> [Self] {
-        switch currency {
-        case .cny: [.stock, .etf, .fund, .future]
-        case .usd: [.stock, .etf, .crypto]
-        case .hkd: [.stock, .etf]
-        }
-    }
 }
 
 enum InvestmentContractSide: String, Codable, CaseIterable, Identifiable {
@@ -711,7 +704,7 @@ extension InvestmentBook {
             let removed = involved.filter { deleted.assets[$0] == nil }.compactMap { assets[$0]?.displayName }.sorted()
             let kept = involved.filter { deleted.assets[$0] != nil }.compactMap { assets[$0]?.displayName }.sorted()
             if !removed.isEmpty { registrations += "同时删除无其他引用的标的登记及报价：" + removed.joined(separator: "、") + "。" }
-            if !kept.isEmpty { registrations += "仍有其他流水、定投或关注引用的登记继续保留：" + kept.joined(separator: "、") + "。" }
+            if !kept.isEmpty { registrations += "仍有其他流水、定投引用的登记继续保留：" + kept.joined(separator: "、") + "。" }
         }
         return "将永久删除\(target)及其 \(entries.count) 条交易记录"
             + (transfers > 0 ? "，并删除其他账户中对应的 \(transfers) 条划转记录" : "")
@@ -759,7 +752,6 @@ extension InvestmentBook {
         var retained = Set(draft.assets.keys).subtracting(affectedAssets)
         retained.formUnion(draft.accounts.flatMap(\.events).compactMap(\.assetID))
         retained.formUnion(draft.plans.compactMap(\.assetID))
-        retained.formUnion(draft.watched)
         for id in affectedAssets.subtracting(retained) {
             draft.assets.removeValue(forKey: id)
             draft.quotes.removeValue(forKey: id)
@@ -967,7 +959,6 @@ struct InvestmentBook: Codable {
     var assets: [UUID: InvestmentAsset] = [:]
     var quotes: [UUID: [InvestmentQuote]] = [:]
     var fx: [InvestmentCurrency: [InvestmentQuote]] = [:]
-    var watched: [UUID] = []
     var plans: [InvestmentPlan] = []
     var planRuns: [InvestmentPlanRun] = []
     var balanceSheet: InvestmentBalanceLedger? = nil
@@ -977,7 +968,7 @@ struct InvestmentBook: Codable {
     // Calendars remain persisted only in InvestmentServerState, not a second cache.
     var tradingCalendars: [InvestmentTradingCalendar] = []
     private enum CodingKeys: String, CodingKey {
-        case accounts, assets, quotes, fx, watched, plans, planRuns, balanceSheet, dailySnapshots, usesServerSnapshots
+        case accounts, assets, quotes, fx, plans, planRuns, balanceSheet, dailySnapshots, usesServerSnapshots
     }
 
     // Use one accounting day across the ledger and date-only market data.
@@ -1890,7 +1881,6 @@ struct InvestmentBook: Codable {
         return due
     }
 }
-
 
 struct InvestmentHoldingHistoryPoint: Identifiable, Sendable {
     let day: Date

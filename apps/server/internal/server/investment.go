@@ -26,6 +26,9 @@ type investmentTable struct {
 	output             bool
 }
 
+var marketPriceTable = investmentTable{"market_daily_prices", "instrument_id session_date price_type", "source closed_at_utc valuation_date price is_final revision", false}
+var marketFXTable = investmentTable{"market_daily_fx", "rate_date base_currency quote_currency", "rate source available_at_utc is_final revision", false}
+
 var investmentTables = []investmentTable{
 	{"market_instruments", "id", "asset_type symbol exchange name quote_currency price_type", false},
 	{"market_derivative_specs", "instrument_id", "contract_multiplier expiry_date", false},
@@ -35,9 +38,8 @@ var investmentTables = []investmentTable{
 	{"investment_derivative_event_details", "event_id", "trade_action position_side margin_delta", false},
 	{"investment_plans", "id", "account_id asset_id amount frequency schedule_day next_date enabled last_result sort_order", false},
 	{"investment_plan_runs", "plan_id scheduled_date", "status event_id executed_at result_detail", false},
-	{"investment_watchlist", "asset_id", "instrument_id sort_order", false},
-	{"market_daily_prices", "instrument_id session_date price_type", "source closed_at_utc valuation_date price is_final revision", false},
-	{"market_daily_fx", "rate_date base_currency quote_currency", "rate source available_at_utc is_final revision", false},
+	marketPriceTable,
+	marketFXTable,
 	{"investment_manual_prices", "asset_id valuation_date", "value source is_final", false},
 	{"investment_daily_snapshots", "snapshot_date", "total_cny total_usd cumulative_gain_cny daily_gain_cny status missing_inputs computed_revision", true},
 	{"investment_account_daily_snapshots", "account_id snapshot_date", "cash_native holdings_native gain_native cash_native_raw holdings_native_raw gain_native_raw status", true},
@@ -62,7 +64,6 @@ var investmentRequired = map[string]string{
 	"investment_assets":                  "name asset_type quote_currency settlement_unit",
 	"investment_events":                  "account_id effective_date sequence event_type",
 	"investment_plans":                   "account_id amount frequency schedule_day next_date enabled",
-	"investment_watchlist":               "sort_order",
 	"market_daily_prices":                "price",
 	"market_daily_fx":                    "rate",
 	"investment_manual_prices":           "value",
@@ -140,6 +141,9 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")
+	if err == nil {
+		err = removeInvestmentWatchlist(db)
+	}
 	if err == nil {
 		err = dbschema.InitializeVersion(db, investmentSchemaVersion, func(tx *sql.Tx) error {
 			if _, err := tx.Exec(`CREATE TABLE investment_books (
@@ -557,7 +561,6 @@ func validateInvestmentLinks(ctx context.Context, tx *sql.Tx, owner string) erro
 		{"market_derivative_specs", "instrument_id", "market_instruments", "id"},
 		{"market_daily_prices", "instrument_id", "market_instruments", "id"},
 		{"investment_manual_prices", "asset_id", "investment_assets", "id"},
-		{"investment_watchlist", "asset_id", "investment_assets", "id"},
 		{"investment_plans", "account_id", "investment_accounts", "id"},
 		{"investment_plans", "asset_id", "investment_assets", "id"},
 		{"investment_plan_runs", "plan_id", "investment_plans", "id"},

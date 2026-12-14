@@ -41,15 +41,18 @@ public sealed class AgentDispatcher : IAgentDispatcher
     internal Func<int> StreamPort { get; set; } = () => 0;
     internal Func<object> LanSnapshot { get; set; } = () => new { enabled = false, addresses = AgentLanEndpoint.Addresses(), port = 0 };
     internal Func<object>? IssueSecretTicket { get; set; }
+    internal SecretStore Secrets { get; }
     public static IReadOnlyList<AgentCapability> MainCapabilities { get; } = [
         new(AgentLanEndpoint.Command, 1), new("query.system.metrics", 1), new("query.codex.usage", 1), new("query.network.listeners", 1),
         new(ResourceHistory.Command, 1),
         new(ProcessMetrics.Command, 1), new(AndroidManager.ListCommand, 1),
         new("action.network.http.check", 1), new("action.git.commit", 1), new("action.git.push", 1), new("action.git.pull", 1),
+        .. SecretCommands.Capabilities.Where(item => item.Name.StartsWith("action.", StringComparison.Ordinal)),
         .. AndroidManager.ActionCommands.Select(name => new AgentCapability(name, 1)),
         .. UserFiles.ActionCommands.Select(name => new AgentCapability(name, 1)),
         new("query.git.repositories", 1), new("query.git.repository", 1), new("query.git.operation", 1), new("query.git.remote", 1),
         new(SecretCommands.Connection, 1),
+        .. SecretCommands.Capabilities.Where(item => item.Name.StartsWith("query.", StringComparison.Ordinal)),
         .. AndroidManager.QueryCommands.Where(name => name != AndroidManager.ListCommand).Select(name => new AgentCapability(name, 1)),
         .. UserFiles.QueryCommands.Select(name => new AgentCapability(name, 1)),
     ];
@@ -60,6 +63,7 @@ public sealed class AgentDispatcher : IAgentDispatcher
     public AgentDispatcher(SystemMetrics metrics, HttpConnectivity? connectivity = null, CodexUsage? codexUsage = null, string? dataDirectory = null, ResourceHistory? resourceHistory = null)
     {
         this.metrics = metrics;
+        Secrets = new SecretStore(dataDirectory ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kage"));
         codex = codexUsage ?? new CodexUsage();
         android = new(() => {
             var manager = new AndroidManager(dataDirectory ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "kage-android-dispatcher-" + Guid.NewGuid().ToString("N")), streamOrigin: () => StreamOrigin());
@@ -129,6 +133,13 @@ public sealed class AgentDispatcher : IAgentDispatcher
             return Task.FromResult<object?>(IssueSecretTicket?.Invoke() ??
                 throw new AgentActionException("secret_direct_required", "请在 Kage 启用设备直连。"));
         });
+        var secrets = new SecretCommands(Secrets);
+        foreach (var capability in SecretCommands.Capabilities)
+        {
+            var handlers = capability.Name.StartsWith("query.", StringComparison.Ordinal) ? onDemandQueries : actions;
+            handlers[capability.Name] = new(capability.Version,
+                async (parameters, token) => await secrets.InvokeAsync(capability.Name, capability.Version, parameters, token));
+        }
         queries[AndroidManager.ListCommand] = new(1, (p, t) => Android.QueryAsync(AndroidManager.ListCommand, p, t), Aggregate: false);
         foreach (var name in AndroidManager.QueryCommands.Where(name => name != AndroidManager.ListCommand))
             onDemandQueries[name] = new(1, (p, t) => Android.QueryAsync(name, p, t));

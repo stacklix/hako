@@ -121,13 +121,13 @@ internal sealed class AgentLanEndpoint(IAgentDispatcher dispatcher, SecretComman
                 object? result;
                 if (secretChannel)
                 {
-                    if (secrets is null || !SecretCommands.RequiresDirect(method))
+                    if (secrets is null || !SecretCommands.IsSecret(method))
                         throw new AgentActionException("unsupported_method", "密钥通道只处理密钥命令。");
                     result = await secrets.InvokeAsync(method, version, parameters, budget.Token);
                 }
                 else
                 {
-                    if (method == SecretCommands.Connection || SecretCommands.RequiresDirect(method))
+                    if (method == SecretCommands.Connection || SecretCommands.IsSecret(method))
                         throw new AgentActionException("secret_direct_required", "请使用独立的密钥通道。");
                     if (!method.StartsWith("query.", StringComparison.Ordinal))
                         throw new AgentActionException("query_only", "局域网数据通道只支持 query 命令。");

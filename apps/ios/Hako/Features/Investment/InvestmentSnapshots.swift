@@ -65,6 +65,8 @@ struct InvestmentAccountDay: Codable {
     let holdings: Decimal?
     let gain: Decimal?
     var exact: Bool? = true
+
+    var isComplete: Bool { holdings != nil && gain != nil }
 }
 
 struct InvestmentSelectiveSnapshots {
@@ -173,7 +175,9 @@ extension InvestmentBook {
             let dirty = accountDirtyFrom[account.id]
             let pending = dates.filter { date in
                 guard date >= first else { return false }
-                return rebuild || dirty.map { date >= $0 } == true || histories[account.id]?[date]?.exact != true
+                let saved = histories[account.id]?[date]
+                return rebuild || dirty.map { date >= $0 } == true || saved?.exact != true
+                    || date < today && saved?.isComplete != true
                     || date == today && readyForClosing.contains(account.id)
             }
             guard !pending.isEmpty else {
@@ -184,20 +188,31 @@ extension InvestmentBook {
             calculated.insert(account.id)
             didReplay?(account.id, pending)
             for date in pending { histories[account.id]?.removeValue(forKey: date) }
-            var scoped = closing
+            // The closing view retains only today's required equity session.
+            // Historical rows need the full series to resolve their own sessions.
+            var scoped = self
             scoped.accounts = [account]
             scoped.visitDailyLedgers(on: pending) { date, ledgers in
                 guard let ledger = ledgers.first else { return }
-                let ready = date < today || scoped.canCloseSnapshot(ledger, on: date, now: now)
-                let value = ready ? scoped.value(ledger, on: date, requiresDailyPrices: true) : nil
+                let valuation = date < today ? scoped : closing
+                let ready = date < today || closing.canCloseSnapshot(ledger, on: date, now: now)
+                let value = ready ? valuation.value(ledger, on: date, requiresDailyPrices: true) : nil
                 histories[account.id, default: [:]][date] = .init(
                     cash: ledger.cash, holdings: value.map { $0.value - ledger.cash }, gain: value?.gain)
+            }
+            try Task.checkCancellation()
+            // A failed replay stops visiting days. Never commit the resulting
+            // truncated history as a replacement for the saved batch.
+            if let failed = pending.first(where: { histories[account.id]?[$0] == nil }) {
+                throw InvestmentError.invalid(account.name + " 在 " + Self.snapshotDateFormatter().string(from: failed)
+                    + " 的流水无法计算，本批快照未保存。")
             }
         }
         try Task.checkCancellation()
         var totals = dailySnapshots?.values ?? [:]
         for date in dates {
-            totals[date] = aggregateAccountSnapshots(on: date, histories: histories)
+            let valuation = date < today ? self : closing
+            totals[date] = valuation.aggregateAccountSnapshots(on: date, histories: histories)
         }
         let snapshots = InvestmentDailySnapshots(through: window.upperBound, values: totals,
             hasUSD: true, accountValues: histories)
@@ -263,10 +278,37 @@ extension InvestmentBook {
         dailySnapshots = snapshots
     }
 
+    // A committed batch can contain partial rows. Reopen a finished day only
+    // when an account or the portfolio can actually gain a missing value.
+    func firstHistoricalSnapshotGap(through end: Date, now: Date = .now, requireInputs: Bool) -> Date? {
+        guard let snapshots = dailySnapshots, let earliest else { return nil }
+        let last = min(end, snapshots.through, Self.addDays(-1, to: Self.day(now)))
+        guard earliest <= last else { return nil }
+        let histories = snapshots.accountValues ?? [:]
+        let active = accounts.compactMap { account in account.earliest.map { (account, $0) } }
+        for day in Self.days(in: earliest...last) {
+            if Task.isCancelled { return nil }
+            var complete = true
+            for (account, first) in active where first <= day {
+                guard histories[account.id]?[day]?.isComplete != true else { continue }
+                if !requireInputs { return day }
+                complete = false
+                if let ledger = try? ledger(account, through: day),
+                   value(ledger, on: day, requiresDailyPrices: true) != nil { return day }
+            }
+            if complete, snapshots.values[day]?.valueUSD == nil {
+                if !requireInputs { return day }
+                if let total = aggregateAccountSnapshots(on: day, histories: histories),
+                   snapshots.values[day] == nil || total.valueUSD != nil { return day }
+            }
+        }
+        return nil
+    }
+
     func needsDailySnapshots(through day: Date) -> Bool {
-        if let snapshots = dailySnapshots, snapshots.through >= day, snapshots.hasUSD == true { return false }
         guard let earliest, earliest <= day else { return false }
-        return true
+        guard let snapshots = dailySnapshots, snapshots.through >= day, snapshots.hasUSD == true else { return true }
+        return firstHistoricalSnapshotGap(through: day, requireInputs: false) != nil
     }
 
     func snapshotStart(rebuild: Bool) -> Date? {

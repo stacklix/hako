@@ -17,8 +17,7 @@ extension InvestmentAsset {
 extension InvestmentBook {
     func catalogAssetsRequiringValidation(comparedTo previous: InvestmentBook) -> [InvestmentAsset] {
         func usedAssets(in book: InvestmentBook) -> Set<UUID> {
-            Set(book.watched)
-                .union(book.accounts.flatMap(\.events).compactMap(\.assetID))
+            Set(book.accounts.flatMap(\.events).compactMap(\.assetID))
                 .union(book.plans.filter(\.enabled).compactMap(\.assetID))
         }
         // New ledger entries reuse the established identity. Rechecking the live
@@ -512,26 +511,6 @@ struct InvestmentQuoteProvider {
         // A missing final bar after close must not cause repeated quote requests.
         // Formal daily series are fetched later by the historical-data stage.
         return InvestmentTradingCalendar.isOpen(calendars, market: market, now: now)
-    }
-
-    func watchQuotes(for asset: InvestmentAsset, keys: [InvestmentQuoteSource: String],
-                     through today: Date = InvestmentBook.day()) async throws -> [InvestmentQuote] {
-        guard InvestmentKind.watchKinds(in: asset.currency).contains(asset.kind) else {
-            throw InvestmentError.invalid("该报价币种不支持关注此资产类型。")
-        }
-        try asset.validateMarket(settlingIn: asset.settlementCurrency)
-        let lookback = asset.usesPublishedFundNAV ? 30 : 14
-        do {
-            let quotes = try await history(asset: asset, start: InvestmentBook.addDays(-lookback, to: today),
-                                           through: today, cached: nil, keys: keys)
-            if let latest = quotes.last, latest.day >= InvestmentBook.addDays(-lookback, to: today) { return quotes }
-            throw InvestmentError.invalid("没有获取到近 \(lookback) 天的报价。")
-        } catch {
-            try Task.checkCancellation()
-            guard asset.kind == .crypto else { throw error }
-        }
-        try Task.checkCancellation()
-        return [try await publicSpotUSDQuote(for: asset)]
     }
 
     func history(asset: InvestmentAsset, start: Date, through today: Date, cached: Date?,

@@ -79,9 +79,6 @@ private struct InvestmentAgentNativeEditor: View {
                     InvestmentAssetInfoEditor(store: store, asset: asset, editing: draft)
                 }
             } else { unavailable }
-        case .watch:
-            if let asset = draft.asset { InvestmentAssetEditor(store: store, editing: draft, asset: asset) }
-            else { unavailable }
         case .addEvent:
             newEvent
         case .editEvent:

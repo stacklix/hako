@@ -143,9 +143,9 @@ func TestMarketTargetsUseSharedAnnualCalendar(t *testing.T) {
 	c := testTradingCalendar("US", 2026, "2026-11-26")
 	c.SessionOverrides["2026-11-27"] = []marketSession{{"09:30", "13:00"}}
 	book := investmentState{Calendars: []tradingCalendar{c}, Tables: investmentRows{
-		"market_instruments":   {{"id": id, "asset_type": "etf", "symbol": "SPYM", "exchange": "US", "quote_currency": "USD", "price_type": "close"}},
-		"investment_assets":    {{"id": "spym", "instrument_id": id}},
-		"investment_watchlist": {{"asset_id": "spym"}},
+		"market_instruments": {{"id": id, "asset_type": "etf", "symbol": "SPYM", "exchange": "US", "quote_currency": "USD", "price_type": "close"}},
+		"investment_assets":  {{"id": "spym", "instrument_id": id}},
+		"investment_plans":   {{"asset_id": "spym", "enabled": "1"}},
 	}}
 	for _, at := range []string{"2026-11-26T05:00:00Z", "2026-11-26T18:00:00Z", "2026-11-27T14:29:59Z"} {
 		now, _ := time.Parse(time.RFC3339, at)

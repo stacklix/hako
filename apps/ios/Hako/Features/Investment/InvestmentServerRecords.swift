@@ -91,7 +91,7 @@ struct InvestmentServerRecords {
     static let names = [
         "market_instruments", "market_derivative_specs", "investment_accounts", "investment_assets",
         "investment_events", "investment_derivative_event_details", "investment_plans", "investment_plan_runs",
-        "investment_watchlist", "market_daily_prices", "market_daily_fx", "investment_manual_prices",
+        "market_daily_prices", "market_daily_fx", "investment_manual_prices",
         "investment_daily_snapshots", "investment_account_daily_snapshots", "investment_balance_accounts",
         "investment_balance_records"
     ]
@@ -235,11 +235,7 @@ struct InvestmentServerRecords {
             row["executed_at"] = run.executedAt.map(timestamp.string(from:))
             result["investment_plan_runs", default: []].append(row)
         }
-        for (offset, id) in book.watched.enumerated() {
-            var row = ["asset_id": id.uuidString, "sort_order": String(offset)]
-            row["instrument_id"] = instrumentIDs[id]
-            result["investment_watchlist", default: []].append(row)
-        }
+
         for (currency, quotes) in book.fx.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             for quote in quotes {
                 var row = ["rate_date": day.string(from: quote.day), "base_currency": currency.rawValue,
@@ -474,7 +470,6 @@ struct InvestmentServerRecords {
                 status: required(row, "status"), eventID: row["event_id"].flatMap(UUID.init(uuidString:)),
                 executedAt: row["executed_at"].flatMap(timestamp.date(from:)), detail: row["result_detail"])
         }
-        book.watched = try records("investment_watchlist").sorted { ordering($0) < ordering($1) }.map { try uuid($0, "asset_id") }
         for row in Self.marketOrder(records("market_daily_fx")) {
             let base = try currency(row, "base_currency")
             book.fx[base, default: []].append(try quote(row, day: "rate_date", value: "rate"))

@@ -55,6 +55,7 @@ import Foundation
             }
         }
         try manualRebuildRevokesAndRepairsCompleteRows()
+        try selectiveHistoryRepairsPartialRowsAcrossWeekend()
         try intradayPricesOnlyAffectOverviewSummary()
         try closesCompleteAccountsIndependently()
         try provisionalTicksDoNotRecalculatePendingToday()
@@ -67,6 +68,49 @@ import Foundation
         dirtyFlagsRespectTheSnapshotInspectionWindow()
         fundNAVIsIndependent()
         print("Exact final closes: stocks/ETFs, all three markets, holidays, weekends, US cross-day, manual invalidation and late repair passed")
+    }
+
+    static func selectiveHistoryRepairsPartialRowsAcrossWeekend() throws {
+        let friday = day("2026-11-27"), saturday = day("2026-11-28"), sunday = day("2026-11-29")
+        let monday = day("2026-11-30")
+        let now = InvestmentTradingCalendar.instant(market: "CN_A", date: "2026-11-30", time: "18:00")!
+        let account = InvestmentAccount(name: "Broker", currency: .cny, type: .securities)
+        var book = InvestmentBook(accounts: [account], tradingCalendars: calendars())
+        let id = try book.register(.init(name: "ETF", code: "159941.SZ", market: "SZ", kind: .etf, currency: .cny))
+        try book.post(.init(day: friday, kind: .opening, assetID: id, quantity: 10, price: 10), accountID: account.id)
+        book.fx[.usd] = [.init(day: friday, price: 6, isDailyClose: true), .init(day: monday, price: 9, isDailyClose: false)]
+        book.addQuotes([.init(day: friday, price: 11, isDailyClose: true),
+                        .init(day: monday, price: 12, isDailyClose: true)], assetID: id)
+        let full = try book.makeSelectiveSnapshots(in: friday...monday, accountDirtyFrom: [:], rebuild: true, now: now)
+        for date in [friday, saturday, sunday] {
+            check(full.snapshots.accountValues?[account.id]?[date]?.holdings == 110, "History needs Friday's own close")
+        }
+        check(full.snapshots.values[monday]?.valueUSD == 20, "Today's total must exclude provisional FX")
+        book.dailySnapshots = full.snapshots
+        book.dailySnapshots?.accountValues?[account.id]?[saturday] = .init(cash: 0, holdings: nil, gain: nil)
+        book.dailySnapshots?.accountValues?[account.id]?[sunday] = nil
+        book.dailySnapshots?.values[sunday] = nil
+        let state = InvestmentClosingPriceFixtures.state(calendars: book.tradingCalendars, generation: 1, revision: 1,
+            through: "2026-11-30", tables: try records.encode(book, revision: 1))
+        var restored = try records.decode(state)
+        check(restored.snapshotBatchStart(state: state, through: monday, rebuild: false, now: now) == saturday,
+              "A completed checkpoint and a saved portfolio must not hide an incomplete account")
+        let repair = try restored.makeSelectiveSnapshots(in: saturday...monday, accountDirtyFrom: [:], now: now) { _, dates in
+            check(dates == [saturday, sunday], "Only the two broken rows need replay")
+        }
+        restored.dailySnapshots = repair.snapshots
+        check(repair.snapshots.values[saturday]?.gain == 10 && repair.snapshots.values[sunday]?.gain == 10,
+              "Repaired accounts must restore portfolio gains")
+        check(restored.snapshotBatchStart(state: state, through: monday, rebuild: false, now: now) == nil,
+              "A completed repair must not schedule another write")
+        restored.dailySnapshots?.values[sunday] = nil
+        check(restored.snapshotBatchStart(state: state, through: monday, rebuild: false, now: now) == sunday,
+              "An isolated missing total must be repairable without an account change")
+        restored.quotes[id] = [.init(day: monday, price: 12, isDailyClose: true)]
+        let gap = try restored.makeSelectiveSnapshots(in: friday...monday, accountDirtyFrom: [:], rebuild: true, now: now)
+        restored.dailySnapshots = gap.snapshots
+        check(gap.snapshots.values[sunday] == nil && restored.snapshotBatchStart(state: state, through: monday, rebuild: false, now: now) == nil,
+              "Do not use future prices or keep scheduling missing closes")
     }
 
     static func provisionalTicksDoNotRecalculatePendingToday() throws {

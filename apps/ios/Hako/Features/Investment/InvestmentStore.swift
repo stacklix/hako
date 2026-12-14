@@ -645,7 +645,16 @@ final class InvestmentStore: ObservableObject {
         let resetVersion = ledgerRevision
         let end = InvestmentBook.addDays(includingClosedToday ? 0 : -1, to: InvestmentBook.day())
         guard let initial = serverState else { throw InvestmentError.invalid("请先读取服务端投资账本。") }
-        guard let start = book.snapshotBatchStart(state: initial, through: end, rebuild: rebuild) else {
+        let input = book
+        let startDate = await Task.detached(priority: .utility) {
+            input.snapshotBatchStart(state: initial, through: end, rebuild: rebuild)
+        }.value
+        try Task.checkCancellation()
+        guard ledgerRevision == resetVersion, serverState?.generation == initial.generation,
+              serverState?.revision == initial.revision else {
+            throw InvestmentError.invalid("检查快照期间账本或行情已更新，请重试。")
+        }
+        guard let start = startDate else {
             HakoExecutionDiagnostics.record(InvestmentDiagnostics.snapshotTitle("快照跳过"), detail:
                 "没有需要计算的日期；检查至 " + records.day.string(from: end) + "。\n" + initial.snapshotLogSummary)
             var report = book.dailySnapshotReport(through: end)
@@ -839,39 +848,6 @@ final class InvestmentStore: ObservableObject {
         }
     }
 
-    func watchQuotes(for asset: InvestmentAsset) async throws -> [InvestmentQuote] {
-        try await InvestmentDiagnostics.run("准备关注报价 · " + asset.displayCode) { try await readWatchQuotes(for: asset) }
-    }
-
-    private func readWatchQuotes(for asset: InvestmentAsset) async throws -> [InvestmentQuote] {
-        let target = book.assets.values.first(where: { $0.matches(asset) }) ?? asset
-        let today = InvestmentBook.day(), start = InvestmentBook.addDays(target.usesPublishedFundNAV ? -30 : -14, to: InvestmentBook.day())
-        let scope = dataCacheScope, credentials = keys()
-        if let cached = try await diskCache.history(scope: scope, asset: target, start: start, end: today, today: today),
-           let latest = cached.last, latest.day >= start {
-            HakoExecutionDiagnostics.record("关注报价命中本地缓存", detail: InvestmentQuoteProvider.quoteSummary(cached))
-            return cached
-        }
-        if let state = serverState {
-            let shared = try records.sharedQuotes(for: target, in: state).filter { $0.day >= start && $0.day <= today }
-            let required = target.kind == .crypto ? today : target.lastClosedMarketDay(at: .now)
-            if let latest = shared.last, latest.day >= (target.usesPublishedFundNAV ? start : required) {
-                HakoExecutionDiagnostics.record("关注报价复用服务端记录", detail: InvestmentQuoteProvider.quoteSummary(shared))
-                return shared
-            }
-        }
-        let quotes = try await MarketAPIRequestContext.$reason.withValue("新增关注报价校验") {
-            try await InvestmentQuoteProvider(calendars: quoteCalendars).watchQuotes(for: target, keys: credentials, through: today)
-        }
-        try Task.checkCancellation()
-        guard scope == dataCacheScope, credentials == keys() else { throw CancellationError() }
-        // Public spot fallback is not proof that the historical range was queried successfully.
-        if quotes.contains(where: { $0.isDailyClose == true }) {
-            try await diskCache.saveHistory(scope: scope, asset: target, start: start, end: today, today: today, quotes: quotes)
-        }
-        return quotes
-    }
-
     func prepareEntryValuation(for asset: InvestmentAsset, account: InvestmentAccount) async throws
         -> (quotes: [InvestmentQuote], rates: [InvestmentCurrency: [InvestmentQuote]]) {
         try await InvestmentDiagnostics.run("准备持仓估值 · " + asset.displayCode) {
@@ -947,7 +923,7 @@ final class InvestmentStore: ObservableObject {
     var publicQuoteIDs: Set<UUID> {
         let supported = Set(book.assets.values.filter { $0.kind == .crypto }.map(\.id))
         guard !supported.isEmpty else { return [] }
-        let tracked = book.watched + book.plans.filter(\.enabled).compactMap(\.assetID)
+        let tracked = book.plans.filter(\.enabled).compactMap(\.assetID)
         let held = book.accounts.flatMap { account -> [UUID] in
             guard account.type == .crypto, let ledger = try? book.ledger(account) else { return [] }
             return ledger.positions.compactMap { $0.value.quantity > 0 ? $0.key : nil }
@@ -1378,7 +1354,7 @@ final class InvestmentStore: ObservableObject {
             let yearStart = InvestmentBook.addDays(-375, to: today)
             let start = min(yearStart, book.earliest ?? yearStart)
             let ids = snapshotRequests.map { Set($0.assets.keys) }
-                ?? Set(book.watched + book.accounts.flatMap(\.events).compactMap(\.assetID) + book.plans.compactMap(\.assetID))
+                ?? Set(book.accounts.flatMap(\.events).compactMap(\.assetID) + book.plans.compactMap(\.assetID))
             let provider = InvestmentQuoteProvider(calendars: quoteCalendars)
             let sourceBook = book
             var successfulLatestRequests = 0
@@ -1432,7 +1408,7 @@ final class InvestmentStore: ObservableObject {
                     var checkedWindows: [ClosedRange<Date>] = []
                     var requestedWindows = 0
                     var requestedLatest = false
-                    // Account history starts at this asset's first trade. Watch-only assets need a recent quote.
+                    // Account history starts at this asset's first trade. Planned assets need a recent quote.
                     let recent = reuseRecentMarketCache && marketCache.recentQuote(key: InvestmentDiskCache.latestKey(asset), now: now) != nil
                     if recent {
                         HakoExecutionDiagnostics.record("复用五分钟内行情 · " + asset.displayCode, detail: "读取本地缓存，不请求外部行情渠道。")
@@ -1468,7 +1444,7 @@ final class InvestmentStore: ObservableObject {
                                     requestedWindows += 1
                                     result = try await HakoExecutionDiagnostics.measure("读取行情 · " + asset.displayCode,
                                         success: InvestmentQuoteProvider.quoteSummary) {
-                                        try await MarketAPIRequestContext.$reason.withValue(snapshotRefresh ? "历史资产快照补数" : "持仓与关注行情刷新") {
+                                        try await MarketAPIRequestContext.$reason.withValue(snapshotRefresh ? "历史资产快照补数" : "持仓与定投行情刷新") {
                                             try await provider.history(asset: asset, start: request.lowerBound, through: request.upperBound,
                                                 cached: nil, keys: keys)
                                         }
@@ -1503,7 +1479,7 @@ final class InvestmentStore: ObservableObject {
                         defer { self.updateProgress.end(progressItem) }
                         do {
                             requestedLatest = true
-                            let quote = try await MarketAPIRequestContext.$reason.withValue("持仓与关注最新价暂估") {
+                            let quote = try await MarketAPIRequestContext.$reason.withValue("持仓与定投最新价暂估") {
                                 try await provider.latestQuote(for: asset, keys: keys, now: now)
                             }
                             try checkRefresh()

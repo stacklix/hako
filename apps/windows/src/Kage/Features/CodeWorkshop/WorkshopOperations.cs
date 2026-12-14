@@ -57,6 +57,7 @@ internal sealed class WorkshopJob
     public int Revision { get; set; }
     public long QueueOrder { get; set; }
     public string? NotificationScope { get; set; }
+    public string NotificationChannel { get; set; } = "";
     public long FinishedAt { get; set; }
     public bool NotificationAcknowledged { get; set; }
     public Dictionary<string, string> Commands { get; set; } = new();
@@ -148,7 +149,8 @@ internal sealed partial class CodeWorkshop
 
     public async Task<object?> StartAsync(JsonElement parameters, CancellationToken token)
     {
-        CodexJson.Keys(parameters, "requestId", "applicationId", "threadId", "name", "message", "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId", "worktreeId", "collaborationMode");
+        CodexJson.Keys(parameters, "requestId", "applicationId", "threadId", "name", "message", "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId", "worktreeId", "collaborationMode", "notificationChannel");
+        var channel = NotificationChannel(parameters);
         var id = OperationId(parameters, "requestId");
         var applicationId = CodexJson.Required(parameters, "applicationId", 16);
         var images = ImageIds(parameters);
@@ -176,7 +178,7 @@ internal sealed partial class CodeWorkshop
         var name = CodexJson.Text(parameters, "name");
         if (name.Length > 120) throw CodexJson.Invalid();
         var identity = applicationId + "\n" + threadId + "\n" + name + "\n" + message;
-        foreach (var key in new[] { "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId", "worktreeId", "collaborationMode" })
+        foreach (var key in new[] { "model", "permission", "imageIds", "serviceTier", "questionId", "systemPrompt", "reasoningEffort", "parentThreadId", "worktreeId", "collaborationMode", "notificationChannel" })
             if (parameters.TryGetProperty(key, out var option)) identity += "\n" + key + ":" + option.GetRawText();
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         var worktreeId = CodexJson.Text(parameters, "worktreeId");
@@ -227,6 +229,7 @@ internal sealed partial class CodeWorkshop
                 throw new WorkshopException("codex_image_missing", "图片尚未上传完成，请重新发送。");
             var job = new WorkshopJob { Id = id, Fingerprint = fingerprint, ApplicationId = applicationId, Cwd = cwd,
                 NotificationScope = notificationScope,
+                NotificationChannel = channel,
                 QuestionId = questionId.Length > 0 ? questionId : null,
                 SystemPrompt = systemPrompt,
                 ParentThreadId = parentThreadId.Length > 0 ? parentThreadId : null,
@@ -559,6 +562,7 @@ internal sealed partial class CodeWorkshop
                 if (detail.Length == 0) detail = kind == "files" ? "允许本次文件修改？" : "Codex 需要你补充信息。";
                 var approval = new WorkshopApproval(Guid.NewGuid().ToString("N"), kind, CodexJson.Clip(detail, 1000), questions);
                 job.Approvals.Add(approval.Id, (rpcId.Clone(), approval));
+                RecordBrowserQuestion(job, approval);
                 job.State = "waiting";
                 Persist(job);
                 return;

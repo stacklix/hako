@@ -337,6 +337,12 @@ internal static class CodeWorkshopChecks
                     service.AcknowledgeTerminal("fixture-cloud", terminal.OperationId, terminal.QuestionId);
                     return Task.CompletedTask;
                 }, notificationLife.Token);
+                var browserNotices = new ConcurrentDictionary<string, WorkshopTerminal>();
+                var browserWatch = service.WatchTerminalsAsync("browser", terminal => {
+                    browserNotices[terminal.OperationId + ":" + terminal.QuestionId] = terminal;
+                    service.AcknowledgeTerminal("browser", terminal.OperationId, terminal.QuestionId);
+                    return Task.CompletedTask;
+                }, notificationLife.Token);
                 var catalog = Result(await service.CatalogAsync(Json(new { }), default));
                 applicationId = catalog.GetProperty("applications")[0].GetProperty("id").GetString()!;
                 Check(catalog.GetProperty("sessions")[0].GetProperty("applicationId").GetString() == applicationId, "Session/application association failed");
@@ -677,18 +683,32 @@ internal static class CodeWorkshopChecks
                 await service.AnswerAsync(Json(new { operationId = defaultModeId, approvalId = defaultWaiting.GetProperty("approvals")[0].GetProperty("id").GetString(), decision = "accept" }), default);
                 await WaitAsync(service, defaultModeId, "completed");
                 var questionId = Guid.NewGuid().ToString();
-                await service.StartAsync(Json(new { requestId = questionId, applicationId, threadId = FixtureThread, message = "Question fixture" }), default);
+                await service.StartAsync(Json(new { requestId = questionId, applicationId, threadId = FixtureThread, message = "Question fixture", notificationChannel = "browser" }), default);
                 var questionWaiting = await WaitAsync(service, questionId, "waiting");
                 var question = questionWaiting.GetProperty("approvals")[0];
                 Check(CodexJson.Text(question, "kind") == "question" &&
                     question.GetProperty("questions")[0].GetProperty("options").GetArrayLength() == 2,
                     "Structured questions and selectable options did not reach the phone");
                 var questionApproval = question.GetProperty("id").GetString();
+                var browserDeadline = DateTime.UtcNow.AddSeconds(3);
+                while (!browserNotices.ContainsKey(questionId + ":" + questionApproval) && DateTime.UtcNow < browserDeadline) await Task.Delay(10);
+                Check(browserNotices.TryGetValue(questionId + ":" + questionApproval, out var browserQuestion) && browserQuestion.State == "input_required" &&
+                    browserQuestion.Summary.Contains("离线直连", StringComparison.Ordinal) && !notifications.ContainsKey(questionId),
+                    "Blocking browser question did not notify Chrome exclusively");
                 try { await service.AnswerAsync(Json(new { operationId = questionId, approvalId = questionApproval, answers = new { network = "" } }), default); throw new Exception("An unanswered question was accepted"); }
                 catch (WorkshopException e) when (e.Code == "invalid_params") { }
                 Check(Result(await service.OperationAsync(Json(new { operationId = questionId }), default)).GetProperty("approvals").GetArrayLength() == 1,
                     "Validation consumed the question before explicit confirmation");
                 await service.AnswerAsync(Json(new { operationId = questionId, approvalId = questionApproval, answers = new { network = "服务器认证" } }), default);
+                await WaitAsync(service, questionId, "completed");
+                browserDeadline = DateTime.UtcNow.AddSeconds(3);
+                while (!browserNotices.ContainsKey(questionId + ":") && DateTime.UtcNow < browserDeadline) await Task.Delay(10);
+                Check(browserNotices.ContainsKey(questionId + ":") && !notifications.ContainsKey(questionId), "Browser completion leaked into cloud push");
+                var browserQueued = Guid.NewGuid().ToString();
+                await service.QueueAsync(Json(new { operationId = questionId, requestId = browserQueued, message = "Browser follow-up", notificationChannel = "browser" }), default);
+                var browserWaiting = await WaitAsync(service, browserQueued, "waiting");
+                Check(JsonDocument.Parse(File.ReadAllBytes(Path.Combine(storage, browserQueued + ".json"))).RootElement.GetProperty("notificationChannel").GetString() == "browser", "Browser queue lost its channel");
+                await service.AnswerAsync(Json(new { operationId = questionId, approvalId = browserWaiting.GetProperty("approvals")[0].GetProperty("id").GetString(), decision = "accept" }), default);
                 await WaitAsync(service, questionId, "completed");
                 var asyncRequest = Guid.NewGuid().ToString();
                 await service.StartAsync(Json(new { requestId = asyncRequest, applicationId, threadId = FixtureThread, message = "Async question fixture" }), default);
@@ -730,6 +750,7 @@ internal static class CodeWorkshopChecks
                     "Cancelled, steered or paused messages incorrectly generated terminal notifications");
                 notificationLife.Cancel();
                 try { await notificationWatch; } catch (OperationCanceledException) { }
+                try { await browserWatch; } catch (OperationCanceledException) { }
             }
             await using (var recovered = new CodeWorkshop(storage, code, startServer: token => Start(token)))
             {

@@ -6,7 +6,6 @@ enum InvestmentRange: String, CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
     static let chart: [Self] = [.month, .quarter, .year, .all]
-    static let watch: [Self] = [.week, .month, .quarter, .half, .year]
 
     func start(from date: Date, earliest: Date?) -> Date {
         let calendar = InvestmentBook.calendar

@@ -626,7 +626,7 @@ extension InvestmentMarketDataTests {
         }
     }
 
-    static func twelveUSCloseTimesAndWatchFreshness() async throws {
+    static func twelveUSCloseTimes() async throws {
         let provider = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, secrets in
             let query = eastmoneyQuery(request)
             precondition(request.url?.host == "api.twelvedata.com" && request.url?.path == "/time_series")
@@ -634,8 +634,8 @@ extension InvestmentMarketDataTests {
             precondition(query["interval"] == "1day" && query["adjust"] == "none" && query["type"] == "ETF")
             precondition(query["country"] == "United States")
             if query["start_date"] != "2026-10-01" {
-                precondition(["2026-10-16", "2026-10-30"].contains(query["start_date"] ?? "") && query["end_date"] == "2026-10-31",
-                             "Watch validation uses 14 days; a current session can be queried separately")
+                precondition(["2026-10-30"].contains(query["start_date"] ?? "") && query["end_date"] == "2026-10-31",
+                             "A current session can be queried separately")
             }
             let code = query["symbol"]!
             if code == "VOO" { precondition(query["mic_code"] == "ARCX") }
@@ -655,12 +655,6 @@ extension InvestmentMarketDataTests {
         let done = try await provider.history(asset: symbol, start: day(1), through: day(30), cached: nil, keys: keys, now: eligible)
         precondition(early.last?.day == day(29) && early.last?.isDailyClose == true && done.last?.day == day(30) && done.last?.isDailyClose == true)
         precondition(done.last?.source == "Twelve Data" && done.last?.price == Decimal(string: "500.20"))
-        let watch = try await provider.watchQuotes(for: symbol, keys: keys, through: day(30))
-        precondition(watch.last?.price == Decimal(string: "500.20"))
-        do {
-            _ = try await provider.watchQuotes(for: asset("OLD", .etf, .usd), keys: keys, through: day(30))
-            preconditionFailure("Stale prices must not pass watch validation")
-        } catch is InvestmentError { }
         let hk = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { request, _ in
             precondition(request.url?.host == "api.tushare.pro")
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]

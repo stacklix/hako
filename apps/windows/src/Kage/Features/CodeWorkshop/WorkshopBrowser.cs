@@ -43,6 +43,12 @@ internal sealed partial class WorkshopLocalServer
         var data = request.RootElement;
         if (path.EndsWith("/events", StringComparison.Ordinal))
         {
+            if (data.TryGetProperty("notifications", out var notifications) && notifications.ValueKind == JsonValueKind.True)
+            {
+                CodexJson.Keys(data, "notifications");
+                await ServeBrowserEventsAsync(stream, data, headers, token, trace, notifications: true);
+                return;
+            }
             CodexJson.Keys(data, "operationId", "cursor");
             if (!Guid.TryParseExact(CodexJson.Text(data, "operationId"), "D", out _) || !data.TryGetProperty("cursor", out var cursor) || !cursor.TryGetInt64(out var offset) || offset < 0)
             { await Reply(400, new { error = new WorkshopError("invalid_subscription", "工坊订阅无效。") }); return; }
@@ -56,6 +62,24 @@ internal sealed partial class WorkshopLocalServer
         try
         {
             var command = CodexJson.Text(data, "method");
+            if (command is "turn.start" or "message.queue" or "thread.compact")
+            {
+                var fields = new Dictionary<string, JsonElement>();
+                foreach (var field in parameters.EnumerateObject()) fields[field.Name] = field.Value;
+                fields["notificationChannel"] = JsonSerializer.SerializeToElement("browser");
+                parameters = JsonSerializer.SerializeToElement(fields);
+            }
+            if (command == "notifications.acknowledge")
+            {
+                CodexJson.Keys(parameters, "operationId", "questionId");
+                var operationId = CodexJson.Required(parameters, "operationId", 36);
+                if (!Guid.TryParseExact(operationId, "D", out _)) throw CodexJson.Invalid();
+                var questionId = CodexJson.Text(parameters, "questionId");
+                if (questionId.Length > 200) throw CodexJson.Invalid();
+                await dispatcher.AcknowledgeTerminalAsync("browser", operationId, questionId, token);
+                await Reply(200, new { kind = "result", id, result = new { } });
+                return;
+            }
             object? result = command == "connection.open"
                 ? new { protocol = WorkshopProtocol.Name, computerId = computerId() ?? localId }
                 : await dispatcher.CallAsync(command, parameters, token);
@@ -66,7 +90,7 @@ internal sealed partial class WorkshopLocalServer
     }
 
     private async Task ServeBrowserEventsAsync(NetworkStream stream, JsonElement parameters, Dictionary<string, string> headers,
-        CancellationToken token, WorkshopLocalConnectionLog.Connection trace)
+        CancellationToken token, WorkshopLocalConnectionLog.Connection trace, bool notifications = false)
     {
         var head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n" + BrowserCors(headers) + "\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head), token);
@@ -95,7 +119,14 @@ internal sealed partial class WorkshopLocalServer
         }
         async Task Events()
         {
-            try { await dispatcher.WatchAsync(parameters, page => Chunk("data: " + JsonSerializer.Serialize(new { kind = "event", result = page }, WorkshopProtocol.Json) + "\n\n"), lifetime.Token); }
+            try {
+                if (notifications)
+                    await dispatcher.WatchTerminalsAsync("browser", notice => Chunk("data: " + JsonSerializer.Serialize(new {
+                        kind = "event", result = new { operationId = notice.OperationId, notice }
+                    }, WorkshopProtocol.Json) + "\n\n"), lifetime.Token);
+                else
+                    await dispatcher.WatchAsync(parameters, page => Chunk("data: " + JsonSerializer.Serialize(new { kind = "event", result = page }, WorkshopProtocol.Json) + "\n\n"), lifetime.Token);
+            }
             catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
             { await Chunk("data: " + JsonSerializer.Serialize(new { kind = "failure", error = WorkshopProtocol.Failure(error) }, WorkshopProtocol.Json) + "\n\n"); }
         }

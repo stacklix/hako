@@ -120,3 +120,14 @@ test('an existing single connection appears automatically and survives adding co
   assert.equal(again.client.list().length, 1);
   assert.equal(storage.get(key), original);
 });
+
+test('notification subscriptions use a dedicated stream without operation cursor fields', async () => {
+  const f = fixture(), saved = f.client.save(config);
+  await f.client.connect();
+  let body, stream;
+  f.events(options => { body = JSON.parse(options.body); return new Response(new ReadableStream({start(controller) { stream = controller; }}), {headers:{'Content-Type':'text/event-stream'}}); });
+  const source = f.client.watchNotifications(saved.id);
+  await new Promise(setImmediate);
+  assert.deepEqual(body,{notifications:true});
+  source.close(); stream.close();
+});

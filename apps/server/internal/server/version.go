@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	releaseVersion        = "0.14.2"
-	minimumIOSVersion     = "0.14.0"
+	releaseVersion        = "0.15.0"
+	minimumIOSVersion     = "0.15.0"
 	minimumAgentVersion   = "1.7.0"
 	minimumAndroidVersion = "1.1.2"
 )

@@ -686,7 +686,7 @@ private extension ConsoleAgent {
                 && $0.name != DeviceResourceHistoryCommand.name
                 && !KageAndroidCommand.supporting.contains($0.name)
                 && !DeviceFilesCommand.supporting.contains($0.name)
-                && ($0.name == DeviceSecretCommand.list || !DeviceSecretCommand.requiresDirect($0.name))
+                && ($0.name == DeviceSecretCommand.list || !DeviceSecretCommand.isSecret($0.name))
                 && $0.name != DeviceSecretCommand.connection
         }
     }

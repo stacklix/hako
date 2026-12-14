@@ -93,7 +93,7 @@ for (const page of Object.keys(navigationGroups)) $('nav-' + page).addEventListe
   expandNavigationGroup(page, $('nav-' + page).getAttribute('aria-expanded') !== 'true');
 });
 const notificationPages = {overview:'工作台', channels:'通知渠道', messages:'消息中心', webhooks:'Webhooks'};
-const investmentPages = {overview:'总览', accounts:'账户', watchlist:'关注', 'balance-sheet':'资产负债'};
+const investmentPages = {overview:'总览', accounts:'账户', 'balance-sheet':'资产负债'};
 const adminPages = {
   '/consilium/workshop': {id: 'workshop', title: '代码工坊', description: '连接执行电脑，在项目中继续你的编程会话。'},
   '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '查看连接状态，打开终端或调用设备能力。'},
@@ -104,7 +104,7 @@ const adminPages = {
 };
 function resolveAdminRoute(pathname) {
   const notifications = /^\/consilium\/notifications(?:\/(overview|channels|bots|messages|webhooks|settings))?$/.exec(pathname);
-  const investments = /^\/consilium\/investment(?:\/(overview|accounts|watchlist|balance-sheet))?$/.exec(pathname);
+  const investments = /^\/consilium\/investment(?:\/(overview|accounts|balance-sheet))?$/.exec(pathname);
   const page = adminPages[pathname] || (['/consilium/', '/consilium/agents/overview'].includes(pathname) ? adminPages['/consilium/agents'] : null);
   if (!notifications && !investments && !page) return null;
   const view = notifications?.[1] || 'overview';
@@ -150,9 +150,11 @@ function showPage() {
   document.body.classList.toggle('is-data-management', currentPage === 'system');
   $('notifications-page').hidden = !notificationPage;
   $('investment-page').hidden = !investmentPage;
-  if (navigationGroups[currentPage]) expandNavigationGroup(currentPage, true);
+  const navigationGroup = currentPage === 'applications' ? 'agents' : currentPage;
+  if (navigationGroups[navigationGroup]) expandNavigationGroup(navigationGroup, true);
   for (const link of document.querySelectorAll('#main-navigation [aria-current]')) link.removeAttribute('aria-current');
   $('nav-' + currentPage).setAttribute('aria-current', navigationGroups[currentPage] ? 'true' : 'page');
+  if (currentPage === 'applications') $('nav-agents').setAttribute('aria-current', 'true');
   if (agents) $('nav-agents-' + (terminal ? 'terminal' : 'overview')).setAttribute('aria-current', 'page');
   if (notificationPage) $('nav-notifications-' + notificationPage).setAttribute('aria-current', 'page');
   if (investmentPage) $('nav-investment-' + investmentPage).setAttribute('aria-current', 'page');

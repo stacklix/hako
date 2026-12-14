@@ -160,15 +160,7 @@ internal static class AgentLanChecks
                 throw new Exception("The first on-device registration failed or disclosed the value.");
         }
         await ExpectRejected(cipher);
-        await using (var guardian = new GuardianDispatcher(directory))
-        {
-            if (guardian.Capabilities.Count(item => item == new AgentCapability(SecretCommands.Connection, 1)) != 1 ||
-                !guardian.Capabilities.Contains(new AgentCapability(SecretCommands.List, 1)))
-                throw new Exception("The guardian must advertise secret discovery and the device management page.");
-            foreach (var method in new[] { SecretCommands.List, SecretCommands.Get, SecretCommands.Add })
-                await ExpectError(() => guardian.InvokeAsync(method, 1, JsonSerializer.SerializeToElement(new { }), token),
-                    "secret_direct_required");
-        }
+        await CheckRelayedSecretsAsync(Path.Combine(directory, "relay"));
 
         await ExpectError(() => store.AddAsync(entry, description, fixture, token), "secret_exists");
         await ExpectError(() => new SecretCommands(store).InvokeAsync("action.secrets.configure", 1,
@@ -227,6 +219,56 @@ internal static class AgentLanChecks
         try { await call(); }
         catch (AgentActionException error) when (error.Code == code) { return; }
         throw new Exception("Expected error: " + code);
+    }
+
+    private static async Task CheckRelayedSecretsAsync(string directory)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var main = new AgentDispatcher(new SystemMetrics(), dataDirectory: directory);
+        await using var rpc = new LocalRpcServer(LocalRpc.MainPipe(directory), async (request, publish, cancellation) =>
+        {
+            if (request.Kind != "agent") throw new Exception("Unexpected local request kind.");
+            await publish(await main.InvokeAsync(request.Method!, request.Version, request.Parameters, cancellation));
+        });
+        await using var guardian = new GuardianDispatcher(directory);
+        foreach (var capability in SecretCommands.Capabilities)
+            if (guardian.Capabilities.Count(item => item == capability) != 1 || !main.Capabilities.Contains(capability))
+                throw new Exception("Secret commands must be advertised once by both processes.");
+        async Task<JsonElement> Call(string method, object parameters, int version = 1) =>
+            JsonSerializer.SerializeToElement(await guardian.InvokeAsync(method, version,
+                JsonSerializer.SerializeToElement(parameters), token), AgentConnection.Json);
+        var lan = await Call(AgentLanEndpoint.Command, new { });
+        if (lan.GetProperty("enabled").GetBoolean()) throw new Exception("Relay fixture unexpectedly enabled direct access.");
+        if ((await Call(SecretCommands.List, new { })).GetArrayLength() != 0)
+            throw new Exception("Empty remote list failed without a direct listener.");
+        const string key = "relay.fixture";
+        const string value = "relay secret fixture";
+        var added = await Call(SecretCommands.Add, new { key, description = "fixture", value });
+        if (added.TryGetProperty("value", out _)) throw new Exception("Remote add disclosed the value.");
+        var listed = await Call(SecretCommands.List, new { });
+        if (listed.GetArrayLength() != 1 || listed[0].GetProperty("key").GetString() != key || listed[0].TryGetProperty("value", out _))
+            throw new Exception("Remote listing leaked values or lost metadata.");
+        if ((await Call(SecretCommands.Get, new { key })).GetProperty("value").GetString() != value)
+            throw new Exception("Remote reveal failed.");
+        await Call(SecretCommands.Update, new { key, description = "updated" });
+        if ((await Call(SecretCommands.Get, new { key })).GetProperty("value").GetString() != value)
+            throw new Exception("Remote metadata update changed the value.");
+        await Call(SecretCommands.Update, new { key, description = "updated", value = "replacement" });
+        if ((await Call(SecretCommands.Get, new { key })).GetProperty("value").GetString() != "replacement")
+            throw new Exception("Remote value update failed.");
+        await ExpectError(() => Call(SecretCommands.Get, new { key }, 2), "unsupported_method");
+        await ExpectError(() => Call(SecretCommands.Add, new { key, description = "", value }), "secret_exists");
+        await ExpectError(() => Call(SecretCommands.List, new { value }), "invalid_params");
+        var aggregate = (await Call("query.all", new { })).GetProperty("data");
+        if (aggregate.EnumerateObject().Any(item => SecretCommands.IsSecret(item.Name)))
+            throw new Exception("Secret commands entered the aggregate query.");
+        if (!(await Call(SecretCommands.Delete, new { key })).GetProperty("deleted").GetBoolean())
+            throw new Exception("Remote delete failed.");
+        await ExpectError(() => Call(SecretCommands.Get, new { key }), "secret_not_found");
+        if ((await Call(SecretCommands.List, new { })).GetArrayLength() != 0)
+            throw new Exception("Remote delete left an entry behind.");
+        Console.WriteLine("Relayed secret CRUD, validation and aggregate isolation passed with direct access disabled.");
     }
 
     private static async Task CheckExecutableAsync(string executable, string directory, string fixture)

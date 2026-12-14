@@ -146,7 +146,8 @@ internal sealed partial class CodeWorkshop
                             SessionName = original.SessionName, InputMessage = UpdateResumeMessage,
                             Model = original.Model, Permission = original.Permission, ServiceTier = original.ServiceTier,
                             ReasoningEffort = original.ReasoningEffort, CollaborationMode = original.CollaborationMode,
-                            NotificationScope = original.NotificationScope, QueueOrder = original.QueueOrder + 1
+                            NotificationScope = original.NotificationScope, NotificationChannel = original.NotificationChannel,
+                            QueueOrder = original.QueueOrder + 1
                         };
                         Persist(continuation); jobs.Add(continuation.Id, continuation); AppendFollowup(continuation);
                         continuation.Worker = Task.Run(() => ExecuteAsync(continuation, "", continuation.InputMessage,

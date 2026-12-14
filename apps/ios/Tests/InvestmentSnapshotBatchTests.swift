@@ -14,6 +14,7 @@ import Foundation
         try selectiveFXOnlyReaggregatesTotals()
         try selectiveReplayKeepsPrecisionAfterServerRoundTrip()
         try partialAccountCheckpointKeepsReusableHistory()
+        try failedReplayDoesNotReplaceSavedRows()
         try selectiveCleanupBeforeNewLedgerStart()
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2024-02-12")) == day("2024-02-29"))
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2026-12-31")) == day("2026-12-31"))
@@ -114,6 +115,21 @@ import Foundation
             "Account batches must survive even when the portfolio checkpoint has not been saved")
         let selected = try resumed.makeSelectiveSnapshots(in: end...end,accountDirtyFrom: [account.id:day("2026-12-10")],now: day("2026-12-12"))
         precondition(selected.calculatedAccounts.isEmpty && selected.snapshots.values[end]?.value == 100)
+    }
+
+    static func failedReplayDoesNotReplaceSavedRows() throws {
+        let first = day("2026-12-08"), end = day("2026-12-09")
+        let account = InvestmentAccount(name: "Broker", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: account.id)
+        book.dailySnapshots = book.makeDailySnapshots(through: end, rebuild: true)
+        book.accounts[0].events.append(.init(day: end, kind: .sell, assetID: UUID(), quantity: 1, price: 10))
+        do {
+            _ = try book.makeSelectiveSnapshots(in: first...end, accountDirtyFrom: [account.id: first], now: day("2026-12-12"))
+            preconditionFailure("A failed ledger replay must not produce a batch that deletes the saved day")
+        } catch InvestmentError.invalid(let message) {
+            precondition(message.contains(account.name) && message.contains("2026-12-09"))
+        }
     }
 
     static func selectiveCleanupBeforeNewLedgerStart() throws {

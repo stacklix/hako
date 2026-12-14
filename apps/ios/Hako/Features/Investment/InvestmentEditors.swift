@@ -755,7 +755,6 @@ private struct InvestmentAssetFields: View {
     let currency: InvestmentCurrency
     var kinds = InvestmentKind.allCases
     var allowsStockConnect = false
-    var watchOnly = false
     var accountType: InvestmentAccountType?
     var existing: InvestmentAsset?
     var locksSpecifications = false
@@ -766,7 +765,7 @@ private struct InvestmentAssetFields: View {
 
     var body: some View {
         Group {
-            if !locksSpecifications && (!watchOnly || currency != .hkd) {
+            if !locksSpecifications {
                 Picker("资产类型", selection: $draft.entryType) {
                     ForEach(kinds) { kind in
                         let title = kind == .stock ? (currency == .usd ? "美股" : "A 股") : kind.title
@@ -777,14 +776,13 @@ private struct InvestmentAssetFields: View {
                 .pickerStyle(.menu)
             }
             if draft.stockConnect && !locksSpecifications {
-                Picker(watchOnly ? "资产类型" : "港股通标的类型", selection: $draft.kind) {
-                    Text(watchOnly ? "港股通股票" : InvestmentKind.stock.rawValue).tag(InvestmentKind.stock)
-                    Text(watchOnly ? "港股通 ETF" : InvestmentKind.etf.rawValue).tag(InvestmentKind.etf)
+                Picker("港股通标的类型", selection: $draft.kind) {
+                    Text(InvestmentKind.stock.rawValue).tag(InvestmentKind.stock)
+                    Text(InvestmentKind.etf.rawValue).tag(InvestmentKind.etf)
                 }
                 .pickerStyle(.menu)
                 .onChange(of: draft.kind) { _, _ in
                     draft.clearInstrument()
-                    if watchOnly { query = "" }
                 }
             }
             if draft.kind == .insurance {
@@ -822,17 +820,17 @@ private struct InvestmentAssetFields: View {
 
             } else {
                 searchFields
-                if !watchOnly && !draft.kind.requiresCatalog {
+                if !draft.kind.requiresCatalog {
                     DisclosureGroup("手动录入", isExpanded: $manualEntry) { manualFields }
                 }
             }
-            if draft.kind.usesMargin, !watchOnly, !locksSpecifications {
+            if draft.kind.usesMargin, !locksSpecifications {
                 Picker("开仓方向", selection: $draft.contractSide) {
                     ForEach(InvestmentContractSide.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
             }
-            if !watchOnly, !locksSpecifications, existing == nil, draft.kind.derivative {
+            if !locksSpecifications, existing == nil, draft.kind.derivative {
                 InvestmentField("合约乘数", text: $draft.multiplier, keyboard: .decimalPad)
             }
         }
@@ -841,10 +839,8 @@ private struct InvestmentAssetFields: View {
         }
         .onChange(of: currency) { _, _ in
             draft.clearInstrument()
-            if watchOnly { query = "" }
         }
         .onChange(of: draft.entryType) { _, _ in
-            if watchOnly { query = "" }
         }
     }
 
@@ -888,7 +884,7 @@ private struct InvestmentAssetFields: View {
                             .investmentListRow()
                         }
                     } else {
-                        Text(result.message ?? (watchOnly || draft.kind.requiresCatalog ? "搜索暂不可用，请稍后重试；必须选择目录中的标的。" : "搜索暂不可用，可以修改关键词重试或手动录入。"))
+                        Text(result.message ?? (draft.kind.requiresCatalog ? "搜索暂不可用，请稍后重试；必须选择目录中的标的。" : "搜索暂不可用，可以修改关键词重试或手动录入。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
@@ -900,9 +896,9 @@ private struct InvestmentAssetFields: View {
 
     private func searchEmptyMessage(searchesCrypto: Bool) -> String {
         if searchesCrypto || [.stock, .etf, .fund, .future, .option].contains(draft.kind) || store.configured {
-            return watchOnly || draft.kind.requiresCatalog ? "没有找到匹配标的，请核对类型、市场和代码后重新搜索。" : "没有找到匹配标的，可以换个关键词或手动录入。"
+            return draft.kind.requiresCatalog ? "没有找到匹配标的，请核对类型、市场和代码后重新搜索。" : "没有找到匹配标的，可以换个关键词或手动录入。"
         }
-        return watchOnly || draft.kind.requiresCatalog ? "请先在投资记账设置中配置行情接口，再从目录选择标的。" : "配置行情源后可在线搜索，也可以手动录入。"
+        return draft.kind.requiresCatalog ? "请先在投资记账设置中配置行情接口，再从目录选择标的。" : "配置行情源后可在线搜索，也可以手动录入。"
     }
 
     @ViewBuilder private var manualFields: some View {
@@ -1075,17 +1071,9 @@ struct InvestmentAssetEditor: View {
     @Environment(\.investmentEventNote) private var eventNote
     var editorDraft: InvestmentEditorDraft? = nil
     var entryKind: InvestmentEventKind = .buy
-    private struct WatchQuoteResult {
-        let asset: InvestmentAsset
-        var quotes: [InvestmentQuote] = []
-        var failure: String?
-    }
-
     @ObservedObject var store: InvestmentStore
     let accountID: UUID?
     @State private var draft = InvestmentAssetDraft()
-    @State private var watchCurrency = InvestmentCurrency.cny
-    @State private var watchQuoteResult: WatchQuoteResult?
     @State private var date = InvestmentBook.day()
     @State private var quantity = ""
     @State private var price = ""
@@ -1099,58 +1087,34 @@ struct InvestmentAssetEditor: View {
     @State private var saveError: InvestmentSaveError?
 
     var body: some View {
-        let watchOnly = accountID == nil
         let account = accountID.flatMap { store.book.account($0) }
-        let currency: InvestmentCurrency = draft.stockConnect ? .hkd : account?.currency ?? watchCurrency
-        let known = store.book.assets.values.first { draft.matches($0, currency: currency) }
-        let watchOnlyDerivative: InvestmentAsset? = if !watchOnly, let known, known.kind.derivative,
-            store.book.watched.contains(known.id), !store.book.accounts.contains(where: { account in
-                account.events.contains { $0.assetID == known.id }
-            }) { known } else { nil }
-        let existing = watchOnlyDerivative == nil ? known : nil
+        let currency: InvestmentCurrency = draft.stockConnect ? .hkd : account?.currency ?? .cny
+        let existing = store.book.assets.values.first { draft.matches($0, currency: currency) }
         let hasPriorPosition = draft.kind == .generic && existing.flatMap { asset in
             account.flatMap { try? store.book.ledger($0, through: InvestmentBook.day(date)).positions[asset.id] }
         } != nil
-        let watchAsset = watchOnly && draft.selected ? try? draft.asset(currency: currency, reusing: existing) : nil
-        let watchResult = watchAsset.flatMap { watchQuoteResult?.asset == $0 ? watchQuoteResult : nil }
         let trade = InvestmentTradeFields(kind: draft.kind, currency: currency, event: entryKind,
                                           stockConnect: draft.stockConnect,
                                           date: $date, quantity: $quantity, price: $price, fee: $fee, margin: $margin,
                                           settlement: $settlement)
-        let kinds = account?.kinds ?? InvestmentKind.watchKinds(in: currency)
+        let kinds = account?.kinds ?? []
         let initialKind = kinds.first ?? .stock
         let hasChanges = draft.code != "" || draft.name != "" || draft.market != "" || draft.kind != initialKind || draft.stockConnect
             || !quantity.isEmpty || !price.isEmpty || !fee.isEmpty || !margin.isEmpty || !manualValue.isEmpty || !draft.multiplier.isEmpty
             || !settlement.isEmpty || !annualRate.isEmpty || autoFundCash || InvestmentBook.day(date) != InvestmentBook.day()
-        return InvestmentEditor(title: watchOnly ? "添加关注" : "录入资产", inSheet: true,
-                                hasChanges: hasChanges, saveEnabled: watchOnly ? watchResult?.quotes.last != nil : nil,
-                                inlineError: watchOnly ? nil : $saveError,
-                                draftValues: draft.editorValues + [watchCurrency.rawValue, date, quantity, price, fee, margin,
+        return InvestmentEditor(title: "录入资产", inSheet: true,
+                                hasChanges: hasChanges,
+                                inlineError: $saveError,
+                                draftValues: draft.editorValues + [date, quantity, price, fee, margin,
                                     settlement, manualValue, annualRate, maturity, autoFundCash]) {
             Section(account?.name ?? "标的信息") {
-                if watchOnly {
-                    Picker("报价币种", selection: watchCurrencySelection) {
-                        ForEach([InvestmentCurrency.cny, .usd, .hkd]) { Text($0.title + " · " + $0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                } else {
-                    LabeledContent(draft.kind == .insurance ? "保单币种" : draft.kind == .generic ? "记账币种" : "报价币种",
-                                   value: currency.title + " · " + currency.rawValue)
-                }
+                LabeledContent(draft.kind == .insurance ? "保单币种" : draft.kind == .generic ? "记账币种" : "报价币种",
+                               value: currency.title + " · " + currency.rawValue)
                 InvestmentAssetFields(draft: $draft, store: store, currency: currency, kinds: kinds,
-                                      allowsStockConnect: account?.allowsStockConnect ?? false, watchOnly: watchOnly, accountType: account?.type,
+                                      allowsStockConnect: account?.allowsStockConnect ?? false, accountType: account?.type,
                                       existing: existing)
-                if watchAsset != nil {
-                    if let quote = watchResult?.quotes.last {
-                        LabeledContent("最新报价", value: InvestmentText.number(quote.price) + " " + currency.rawValue)
-                        Text(InvestmentText.quoteDetail(quote)).font(.footnote).foregroundStyle(.secondary)
-                    } else if let failure = watchResult?.failure {
-                        Text(failure).font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        ProgressView("正在查询报价…").font(.footnote)
-                    }
-                }
             }
+
             if account != nil {
                 if let saveError {
                     Section {
@@ -1176,21 +1140,6 @@ struct InvestmentAssetEditor: View {
                 }
             }
         } save: {
-            if watchOnly {
-                guard let watchAsset, let quotes = watchResult?.quotes, !quotes.isEmpty else {
-                    throw InvestmentError.invalid("请选择能够获取报价的标的。")
-                }
-                if let editorDraft {
-                    try await editorDraft.submit(["enabled": "true"], asset: watchAsset)
-                    return
-                }
-                try await store.update(note: eventNote?.text) { book in
-                    let id = try book.register(watchAsset)
-                    book.addQuotes(quotes, assetID: id)
-                    if !book.watched.contains(id) { book.watched.append(id) }
-                }
-                return
-            }
             guard let account else { throw InvestmentError.invalid("找不到该投资账户。") }
             if let editorDraft {
                 var asset = try draft.asset(currency: currency, reusing: existing)
@@ -1212,14 +1161,6 @@ struct InvestmentAssetEditor: View {
             let market = try await store.prepareEntryValuation(for: preparedAsset, account: account)
             try await store.update(note: eventNote?.text) { book in
                 var asset = preparedAsset
-                if var tracked = watchOnlyDerivative {
-                    tracked.multiplier = asset.multiplier
-                    tracked.name = asset.name
-                    tracked.code = asset.code
-                    tracked.market = asset.market
-                    book.assets[tracked.id] = tracked
-                    asset = tracked
-                }
                 if asset.kind.isTermDeposit {
                     let rate = try investmentDecimal(annualRate, "年利率", allowZero: true) / 100
                     guard InvestmentBook.day(maturity) >= InvestmentBook.day(date) else {
@@ -1238,31 +1179,6 @@ struct InvestmentAssetEditor: View {
             }
         }
         .environment(\.investmentFieldPlaceholders, false)
-        .task(id: watchAsset) { await lookupWatchQuotes(watchAsset) }
-    }
-
-    private var watchCurrencySelection: Binding<InvestmentCurrency> {
-        Binding(get: { watchCurrency }, set: { currency in
-            guard watchCurrency != currency else { return }
-            watchCurrency = currency
-            let kind = InvestmentKind.watchKinds(in: currency).contains(draft.kind) ? draft.kind : .stock
-            draft.entryType = currency == .hkd ? .stockConnect : .standard(kind)
-            draft.clearInstrument()
-        })
-    }
-
-    private func lookupWatchQuotes(_ asset: InvestmentAsset?) async {
-        guard !Task.isCancelled else { return }
-        watchQuoteResult = nil
-        guard let asset else { return }
-        do {
-            let quotes = try await store.watchQuotes(for: asset)
-            try Task.checkCancellation()
-            watchQuoteResult = WatchQuoteResult(asset: asset, quotes: quotes)
-        } catch {
-            guard !Task.isCancelled else { return }
-            watchQuoteResult = WatchQuoteResult(asset: asset, failure: "暂时无法获取报价。 " + error.localizedDescription)
-        }
     }
 
 }
@@ -1392,9 +1308,7 @@ struct InvestmentQuoteEditor: View {
                     .navigationTitle("行情")
             }
         }
-        .alert("操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好", role: .cancel) { error = nil }
-        } message: { Text(error ?? "") }
+
     }
 
     @ViewBuilder private var quoteContent: some View {
@@ -1429,24 +1343,6 @@ struct InvestmentQuoteEditor: View {
                 }
             }
         }
-        if editorDraft == nil && store.book.watched.contains(asset.id) {
-            Section {
-                HakoDeleteButton(title: "移出关注") {
-                    Task { await removeWatch() }
-                }
-                .disabled(store.saving).investmentListRow()
-                .listRowBackground(Color.clear)
-            }
-        }
-    }
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var error: String?
-    private func removeWatch() async {
-        do {
-            try await store.update { $0.watched.removeAll { $0 == asset.id } }
-            dismiss()
-        } catch { self.error = error.localizedDescription }
     }
 }
 
@@ -1748,9 +1644,8 @@ extension InvestmentAssetEditor {
     init(store: InvestmentStore, editing: InvestmentEditorDraft, asset: InvestmentAsset) {
         self.store = store; editorDraft = editing
         entryKind = InvestmentAgentAction.eventKinds[editing.value("event_type")] ?? .buy
-        accountID = editing.action.kind == .watch ? nil : editing.account?.id
+        accountID = editing.account?.id
         _draft = State(initialValue: InvestmentAssetDraft(asset, book: editing.proposal.book))
-        _watchCurrency = State(initialValue: asset.currency)
         _date = State(initialValue: editing.date); _quantity = State(initialValue: editing.value("quantity"))
         _price = State(initialValue: editing.value("price")); _fee = State(initialValue: editing.value("fee"))
         _margin = State(initialValue: editing.value("margin")); _settlement = State(initialValue: editing.value("settled_amount"))

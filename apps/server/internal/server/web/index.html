@@ -7,9 +7,12 @@
 <body>
 <nav id="landing-nav" class="landing-nav" aria-label="首页导航" hidden><a class="landing-brand" href="/consilium/"><span class="landing-mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span>sora<span class="brand-dot">.</span></span></a><div class="landing-links"><a class="landing-nav-cta" href="#login-panel">扫码登录 <span aria-hidden="true">↗</span></a></div></nav>
 <div class="shell">
-  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><button id="nav-agents" class="nav-group-toggle" type="button" aria-controls="agents-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8"/></svg><span>设备管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
-    <div id="agents-subnav" class="admin-subnav" role="group" aria-label="设备管理二级菜单" hidden><a id="nav-agents-overview" href="/consilium/agents/overview">总览</a><a id="nav-agents-terminal" href="/consilium/agents/terminal">终端</a></div>
-    <a id="nav-applications" href="/consilium/applications"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>三方应用管理</a>
+  <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><button id="nav-agents" class="nav-group-toggle" type="button" aria-controls="agents-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8"/></svg><span>接入管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
+    <div id="agents-subnav" class="admin-subnav" role="group" aria-label="接入管理二级菜单" hidden>
+      <a id="nav-agents-overview" href="/consilium/agents/overview">设备管理</a>
+      <a id="nav-agents-terminal" href="/consilium/agents/terminal">终端</a>
+      <a id="nav-applications" href="/consilium/applications">三方应用</a>
+    </div>
     <button id="nav-notifications" class="nav-group-toggle" type="button" aria-controls="notification-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20q2 3 4 0"/></svg><span>通知网关</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="notification-subnav" class="admin-subnav" role="group" aria-label="通知网关二级菜单" hidden>
       <a id="nav-notifications-overview" href="/consilium/notifications/overview">工作台</a>
@@ -22,7 +25,6 @@
     <div id="investment-subnav" class="admin-subnav" role="group" aria-label="投资记账二级菜单" hidden>
       <a id="nav-investment-overview" href="/consilium/investment/overview">总览</a>
       <a id="nav-investment-accounts" href="/consilium/investment/accounts">账户</a>
-      <a id="nav-investment-watchlist" href="/consilium/investment/watchlist">关注</a>
       <a id="nav-investment-balance-sheet" href="/consilium/investment/balance-sheet">资产负债</a>
     </div><button id="nav-system" class="nav-group-toggle" type="button" aria-controls="system-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10M14 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg><span>系统管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button><div id="system-subnav" class="admin-subnav" role="group" aria-label="系统管理二级菜单" hidden><a id="nav-system-data" href="/consilium/system/data">数据管理</a></div></nav><div id="account-bar" hidden><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2Z"/></svg><span id="account"></span><button id="logout" class="quiet">退出管理</button></div></aside>
   <main>
@@ -283,7 +285,7 @@
 </dialog>
 <dialog id="workshop-connection-dialog" aria-labelledby="workshop-connection-heading">
   <div class="section-heading"><h2 id="workshop-connection-heading">工坊设置</h2><button id="workshop-connection-close" type="button" class="quiet" aria-label="关闭工坊设置">✕</button></div>
-  <div class="workshop-config-tabs" role="tablist" aria-label="工坊设置"><button id="workshop-config-connections" type="button" role="tab" aria-selected="true">连接与电脑</button><button id="workshop-config-defaults" type="button" role="tab" aria-selected="false">全局默认</button></div>
+  <div class="workshop-config-tabs" role="tablist" aria-label="工坊设置"><button id="workshop-config-connections" type="button" role="tab" aria-selected="true">连接与电脑</button><button id="workshop-config-defaults" type="button" role="tab" aria-selected="false">全局配置</button></div>
   <div id="workshop-config-connection-panel">
     <div class="workshop-connections-heading"><div><h3>执行电脑</h3><p class="muted">选择连接，切换当前使用的电脑。</p></div><button id="workshop-connection-add" type="button" class="primary">＋ 添加连接</button></div>
     <div id="workshop-connection-list" class="workshop-connection-list" aria-label="已保存的连接"></div>
@@ -292,7 +294,13 @@
     <p id="workshop-backup-status" class="muted" role="status" aria-live="polite"></p>
     <p class="workshop-connection-note muted">连接在当前浏览器使用。手动保存到后台时使用本次输入的密码加密并覆盖备份；拉取按连接 ID 覆盖，本地其他连接保留。</p>
   </div>
-  <div id="workshop-config-defaults-panel" hidden><p class="muted">默认设置保存在当前浏览器，新会话可以单独调整。</p>
+  <div id="workshop-config-defaults-panel" hidden><p class="muted">设置保存在当前浏览器。下方模型与发送方式作为新会话的默认值，可在会话中单独调整。</p>
+  <div class="workshop-notification-settings">
+    <label><input id="workshop-notifications-enabled" type="checkbox" checked> Chrome 通知</label>
+    <p class="muted">默认开启。网页消息完成或需要补充信息时通知，适用于所有会话。请允许 Chrome 网站通知并保持网页打开。</p>
+    <button id="workshop-notifications" type="button" class="quiet">允许 Chrome 通知</button>
+    <p id="workshop-notifications-status" class="muted" role="status"></p>
+  </div>
   <form id="workshop-defaults-form">
     <label>默认模型<select id="workshop-default-model"></select></label>
     <label>默认推理强度<select id="workshop-default-effort"></select></label>

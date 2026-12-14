@@ -150,12 +150,13 @@
       if (data.byteLength > 2 * 1024 * 1024) throw new Error('原型文件过大。');
       return new Blob([data], {type:'text/html'});
     },
+    watchNotifications(pc) { return this.watch(pc, null, 0); },
     watch(pc, operationId, cursor) {
       const config = current(pc), source = {closed:false, close() { this.closed = true; this.controller?.abort(); }};
       void (async () => {
         let result, watchdog;
         try {
-          result = await request(config, 'workshop/v1/browser/events', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({operationId, cursor})}, true);
+          result = await request(config, 'workshop/v1/browser/events', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(operationId === null ? {notifications:true} : {operationId, cursor})}, true);
           source.controller = result.controller;
           if (source.closed) { result.controller.abort(); return; }
           if (!result.response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw new Error('工坊事件流格式不正确。');

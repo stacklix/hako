@@ -405,9 +405,9 @@ func TestMarketFundNAVUsesPublishedHistoryInsteadOfIntradayLatest(t *testing.T) 
 	} {
 		now, _ := time.Parse(time.RFC3339, tc.at)
 		book := investmentState{Tables: investmentRows{
-			"market_instruments":   {{"id": "FUND:CN:017302.OF:CNY", "asset_type": "fund", "symbol": "017302.OF", "exchange": "OF", "quote_currency": "CNY", "price_type": "nav"}},
-			"investment_assets":    {{"id": "fund", "instrument_id": "FUND:CN:017302.OF:CNY"}},
-			"investment_watchlist": {{"asset_id": "fund"}},
+			"market_instruments": {{"id": "FUND:CN:017302.OF:CNY", "asset_type": "fund", "symbol": "017302.OF", "exchange": "OF", "quote_currency": "CNY", "price_type": "nav"}},
+			"investment_assets":  {{"id": "fund", "instrument_id": "FUND:CN:017302.OF:CNY"}},
+			"investment_plans":   {{"asset_id": "fund", "enabled": "1"}},
 		}}
 		targets := f.s.marketTargets(AuthClientConfig{ID: "collector"}, "owner", book, now)
 		if len(targets) != 1 || targets[0].Kind != "daily_close" || targets[0].Through != tc.through || targets[0].From >= targets[0].Through {

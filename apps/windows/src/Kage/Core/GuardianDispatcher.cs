@@ -12,14 +12,12 @@ internal sealed class GuardianDispatcher(string profile, RegisteredServices? reg
 {
     private readonly RegisteredServices services = registeredServices ?? new RegisteredServices();
     private readonly AgentVersions versions = agentVersions ?? new AgentVersions(profile);
-    public IReadOnlyList<AgentCapability> Capabilities => [.. AgentDispatcher.MainCapabilities, .. SecretCommands.DirectCapabilities,
+    public IReadOnlyList<AgentCapability> Capabilities => [.. AgentDispatcher.MainCapabilities,
         new(RegisteredServices.Command, 1), new(RegisteredServices.StartCommand, 1), new(RegisteredServices.StopCommand, 1), new(AgentVersions.Command, 1)];
 
     public async Task<object?> InvokeAsync(string method, int version, JsonElement parameters, CancellationToken token)
     {
         if (parameters.ValueKind != JsonValueKind.Object) throw new AgentActionException("invalid_params", "命令参数必须是 JSON 对象。");
-        if (SecretCommands.RequiresDirect(method))
-            throw new AgentActionException("secret_direct_required", "密钥命令只通过加密设备直连处理。");
         if (method.StartsWith("admin.", StringComparison.Ordinal) && (version != 1 || !Capabilities.Any(value => value.Name == method && value.Version == version)))
             throw new AgentActionException("unsupported_method", "设备不支持此命令或版本。");
         if (method == RegisteredServices.Command)

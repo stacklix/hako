@@ -31,7 +31,7 @@ struct InvestmentMarketDataTests {
         try await eastmoneyFundNAVPaginatesAndRejectsMoneyYields()
         try await publishedFundNAVUsesPublishedDatesAndNormalPendingResults()
         try await currentDayDailyFailuresWaitUntilNextMarketDate()
-        try await twelveUSCloseTimesAndWatchFreshness()
+        try await twelveUSCloseTimes()
         try await localMarketsBecomeFinalAtClose()
         try await sharedTradingCalendarSkipsUnopenedAndHolidayQuotes()
         try await eastmoneyFailuresAndRetryAreExplicit()
@@ -86,9 +86,6 @@ struct InvestmentMarketDataTests {
         traded.accounts[0].events.append(.init(day: day(1), kind: .buy, assetID: listed.id, quantity: 1, price: 1))
         precondition(traded.catalogAssetsRequiringValidation(comparedTo: original).map(\.id) == [listed.id])
         precondition(original.catalogAssetsRequiringValidation(comparedTo: traded).isEmpty, "Deletion must not require a catalog request")
-        var watched = original
-        watched.watched = [listed.id]
-        precondition(watched.catalogAssetsRequiringValidation(comparedTo: original).map(\.id) == [listed.id])
         var planned = original
         planned.plans = [.init(accountID: account.id, assetID: listed.id, amount: 10, schedule: try .init(frequency: .monthly, day: 1), nextDay: day(1))]
         precondition(planned.catalogAssetsRequiringValidation(comparedTo: original).map(\.id) == [listed.id])
@@ -113,9 +110,6 @@ struct InvestmentMarketDataTests {
             precondition(adjusted.catalogAssetsRequiringValidation(comparedTo: original).map(\.id) == [token.id],
                          "Balance adjustments must not bypass checks for changed instrument metadata")
         }
-        var watched = original
-        watched.watched = [token.id]
-        precondition(watched.catalogAssetsRequiringValidation(comparedTo: original).isEmpty)
         var planned = original
         planned.plans = [.init(accountID: account.id, assetID: token.id, amount: 10,
                               schedule: try .init(frequency: .monthly, day: 1), nextDay: day(2))]
@@ -311,8 +305,6 @@ struct InvestmentMarketDataTests {
         precondition(stable.price == 1 && stable.isDailyClose == false && calls == 1, "USDT parity is provisional and must not make a network request")
         let latest = try await provider.latestQuote(for: trx, keys: [:])
         precondition(latest.price == quote.price)
-        let watched = try await provider.watchQuotes(for: trx, keys: [:])
-        precondition(watched.last?.price == quote.price && watched.last?.source == quote.source)
         let failing = InvestmentQuoteProvider(calendars: sampleTradingCalendars()) { _, _ in throw URLError(.cannotConnectToHost) }
         do { _ = try await failing.publicSpotUSDQuote(for: trx); preconditionFailure("Binance failure was swallowed") }
         catch { precondition((error as? URLError)?.code == .cannotConnectToHost) }

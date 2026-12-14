@@ -15,10 +15,10 @@ internal sealed class SecretCommands(SecretStore store)
     internal const string Add = "action.secrets.add";
     internal const string Update = "action.secrets.update";
     internal const string Delete = "action.secrets.delete";
-    internal static IReadOnlyList<AgentCapability> DirectCapabilities { get; } =
+    internal static IReadOnlyList<AgentCapability> Capabilities { get; } =
         [new(List, 1), new(Get, 1), new(Add, 1), new(Update, 1), new(Delete, 1)];
 
-    internal static bool RequiresDirect(string method) => method != Connection &&
+    internal static bool IsSecret(string method) => method != Connection &&
         (method.StartsWith("query.secrets.", StringComparison.Ordinal) || method.StartsWith("action.secrets.", StringComparison.Ordinal));
 
     internal async Task<object> InvokeAsync(string method, int version, JsonElement parameters, CancellationToken token)

@@ -2197,14 +2197,13 @@ struct InvestmentBookTests {
             book.plans.append(plan)
             book.planRuns.append(.init(planID: plan.id, day: date(1), status: "executed", eventID: event.id, executedAt: date(1), detail: nil))
         }
-        book.watched = [id]
         book.addQuotes([.init(day: date(2), price: 10)], assetID: id)
         book.dailySnapshots = book.makeDailySnapshots(through: date(2), rebuild: true)
         let rightEvents = try require(book.account(right.id)).events
         try book.deleteInvestment(accountID: left.id, assetID: id)
         let ledger = try book.ledger(try require(book.account(left.id)))
         precondition(ledger.positions[id] == nil && ledger.cash == 100)
-        precondition(book.account(right.id)?.events == rightEvents && book.asset(id) != nil && book.watched == [id])
+        precondition(book.account(right.id)?.events == rightEvents && book.asset(id) != nil)
         precondition(book.plans.count == 1 && book.plans[0].accountID == right.id && book.planRuns.count == 1)
         precondition(book.dailySnapshots?.through == date(0))
         precondition(book.investmentMonthEndValues.isEmpty)

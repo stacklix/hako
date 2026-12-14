@@ -251,7 +251,6 @@ struct InvestmentAgentProposal: Identifiable, Codable {
                     case "investment_plans": return accounts.contains(row["account_id"] ?? "") || removedAssets.contains(row["asset_id"] ?? "")
                     case "investment_plan_runs": return plans.contains(row["plan_id"] ?? "")
                     case "investment_manual_prices": return assets.contains(row["asset_id"] ?? "")
-                    case "investment_watchlist": return removedAssets.contains(row["asset_id"] ?? "")
                     case "market_instruments": return instruments.contains(row["id"] ?? "")
                     case "market_derivative_specs": return instruments.contains(row["instrument_id"] ?? "")
                     case "investment_balance_accounts": return balances.contains(row["id"] ?? "")
@@ -270,7 +269,7 @@ struct InvestmentAgentProposal: Identifiable, Codable {
                 let before = Dictionary(patch.before.map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
                 let after = Dictionary(patch.after.map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
                 var live = Dictionary(result[section.name, default: []].map { (section.key($0), $0) }, uniquingKeysWith: { first, _ in first })
-                let appends = ["investment_accounts", "investment_balance_accounts", "investment_watchlist"].contains(section.name)
+                let appends = ["investment_accounts", "investment_balance_accounts"].contains(section.name)
                 let ordered = Set(before.keys).union(after.keys).sorted { left, right in
                     if appends {
                         let newLeft = before[left] == nil, newRight = before[right] == nil
@@ -320,7 +319,6 @@ struct InvestmentAgentProposal: Identifiable, Codable {
         .init(name: "market_derivative_specs", title: "合约规格", keys: ["instrument_id"]),
         .init(name: "investment_plans", title: "定投", keys: ["id"]),
         .init(name: "investment_plan_runs", title: "定投执行记录", keys: ["plan_id", "scheduled_date"]),
-        .init(name: "investment_watchlist", title: "关注标的", keys: ["asset_id"]),
         .init(name: "investment_balance_accounts", title: "资产负债账户", keys: ["id"]),
         .init(name: "investment_balance_records", title: "资产负债记录", keys: ["id"]),
         .init(name: "investment_manual_prices", title: "手工报价", keys: ["asset_id", "valuation_date"]),
@@ -493,7 +491,7 @@ extension InvestmentAgentProposal {
         var setups: [Int: [Int]] = [:]
         for (index, action) in actions.enumerated() where action.kind == .addAsset {
             guard let symbol = action.text("symbol") ?? action.text("name"), let owner = actions.indices.first(where: { candidate in
-                guard candidate > index, [.addEvent, .watch, .plan].contains(actions[candidate].kind) else { return false }
+                guard candidate > index, [.addEvent, .plan].contains(actions[candidate].kind) else { return false }
                 if actions[candidate].text("asset_id")?.caseInsensitiveCompare(symbol) == .orderedSame { return true }
                 guard let asset = try? actions[candidate].asset(in: book) else { return false }
                 return asset.code.caseInsensitiveCompare(symbol) == .orderedSame
@@ -555,7 +553,7 @@ extension InvestmentAgentProposal {
                 }
                 let retainedNames = involved.compactMap { book.asset($0)?.displayName }.sorted()
                 if !retainedNames.isEmpty {
-                    fields.append(.init(id: "retained_assets", label: "保留仍被引用的标的登记", before: retainedNames.joined(separator: "、") + "（其他流水、定投或关注仍引用）", after: nil))
+                    fields.append(.init(id: "retained_assets", label: "保留仍被引用的标的登记", before: retainedNames.joined(separator: "、") + "（其他流水、定投仍引用）", after: nil))
                 }
                 if !counterpartNames.isEmpty {
                     fields.append(.init(id: "transfers", label: "对应划转同时删除", before: counterpartNames.joined(separator: "、"), after: nil))
@@ -589,7 +587,6 @@ extension InvestmentAgentProposal {
             let operation: Change.Operation
             switch action.kind {
             case .deleteEvent, .removeAccount, .removePosition, .removePlan, .deleteBalanceRecord: operation = .remove
-            case .watch: operation = action.text("enabled") == "false" ? .remove : .add
             case .editEvent, .editAccount, .archiveAccount, .restoreAccount, .editAsset, .editBalanceRecord, .cashBalance, .spotBalance, .assetBalance: operation = .edit
             case .plan: operation = action.text("plan_id") == nil ? .add : .edit
             default: operation = record?.operation ?? .add
@@ -684,7 +681,6 @@ extension InvestmentAgentProposal {
         case .addAccount, .editAccount, .removeAccount, .archiveAccount, .restoreAccount: prefix = "investment_accounts:"
         case .addAsset, .editAsset: prefix = "investment_assets:"
         case .plan, .removePlan: prefix = "investment_plans:"
-        case .watch: prefix = "investment_watchlist:"
         case .quote: prefix = "investment_manual_prices:"
         case .balanceAccount: prefix = "investment_balance_accounts:"
         case .balanceRecord, .editBalanceRecord, .deleteBalanceRecord: prefix = "investment_balance_records:"

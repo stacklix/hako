@@ -50,7 +50,7 @@ async function refreshInvestment() {
     const data = await api('investment/' + page);
     if (request !== investmentRequest) return;
     const render = {overview: investmentOverview, accounts: investmentAccounts,
-      watchlist: investmentWatchlist, 'balance-sheet': investmentBalanceSheet}[page];
+      'balance-sheet': investmentBalanceSheet}[page];
     $('investment-content').replaceChildren(...render(data.tables));
     const snapshotStatus = data.dirtyFrom ? ` · ${data.dirtyFrom} 起的历史快照待 iOS 重算` : '';
     status.textContent = '只读 · 显示服务端已保存的数据' + snapshotStatus;
@@ -312,40 +312,6 @@ function investmentAccounts(tables) {
   select.addEventListener('change', draw);
   draw();
   return [label, content];
-}
-
-function investmentWatchlist(tables) {
-  const assets = new Map((tables.investment_assets ?? []).map(asset => [asset.id, asset]));
-  const market = new Map(), manual = new Map();
-  function group(target, key, quote) {
-    if (!target.has(key)) target.set(key, []);
-    target.get(key).push(quote);
-  }
-  for (const row of tables.market_daily_prices ?? []) group(market, row.instrument_id, {
-    day: row.session_date, price: row.price, source: row.source, final: row.is_final === '1', revision: Number(row.revision || 0)
-  });
-  for (const row of tables.investment_manual_prices ?? []) group(manual, row.asset_id, {
-    day: row.valuation_date, price: row.value, source: row.source, final: row.is_final === '1', revision: 0
-  });
-  const rows = investmentByOrder(tables.investment_watchlist).flatMap(watch => {
-    const asset = assets.get(watch.asset_id);
-    if (!asset) return [];
-    const quotes = [...(market.get(watch.instrument_id ?? asset.instrument_id) ?? []), ...(manual.get(asset.id) ?? [])]
-      .filter(quote => Number(quote.price) > 0)
-      .sort((a, b) => a.day.localeCompare(b.day) || Number(a.source === '手动录入') - Number(b.source === '手动录入') ||
-        Number(a.final) - Number(b.final) || a.revision - b.revision);
-    const latest = quotes.at(-1);
-    const changes = investmentPeriods.map(([, months, days]) => {
-      const start = latest && investmentBefore(latest.day, months, days);
-      const base = start && quotes.findLast(quote => quote.day <= start);
-      return base ? investmentPercent.format(Number(latest.price) / Number(base.price) - 1) : '—';
-    });
-    return [[asset.name, asset.symbol, investmentAssetTypes[asset.asset_type],
-      latest ? investmentNumber.format(latest.price) + ' ' + asset.quote_currency : '—',
-      latest ? `${latest.day} · ${latest.source ?? '已同步'}` : '待报价', ...changes]];
-  });
-  return [investmentCard('关注列表', investmentTable(['名称', '代码', '类型', '最新报价', '报价日期与来源',
-    ...investmentPeriods.map(([label]) => label)], rows, '暂无关注标的。'))];
 }
 
 const investmentBalanceAssets = ['cash', 'investments', 'fixed', 'receivables'];

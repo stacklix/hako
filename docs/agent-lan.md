@@ -34,9 +34,13 @@ Hako iOS 在已登录的设备管理会话内自动查询此能力，只选择�
 
 ## Kage 密钥通道
 
+Hako iOS 的密钥查看、添加、修改与删除通过已登录的服务器设备命令通道转发，不要求手机与 Kage 在同一局域网，也不依赖设备直连端口。手机到服务器和 Kage 到服务器分别由 HTTPS/WSS 保护；服务器可处理命令正文，不属于手机到 Kage 的端到端加密。设备访问鉴权与其他设备命令一致，服务端只负责通用命令透传。密钥查询仅按需执行，不进入 `query.all` 或实时遥测；列表只返回 Key 和描述。密钥仍由 Kage 在本机加密保存。
+
+设备同时提供独立的局域网密钥接口：
+
 已获设备访问权限的客户端通过服务器调用 `query.secrets.connection` v1，参数为 `{}`。Kage 返回一次性凭据的 `id`、`token`（32 字节标准 Base64）、局域网 `addresses` 和 `port`。凭据有效期 30 秒，在认证有效的请求执行前消费。
 
-客户端将密钥命令发送到设备直连的 `POST /agent/v1/secrets`。请求外层为 `{version:1,ticketId,payload}`，响应外层为 `{version:1,payload}`。加密正文格式和大小限制沿用设备查询协议。请求和响应的 AES-GCM AAD 分别为 `hako-agent-lan-v1:secrets:request` 和 `hako-agent-lan-v1:secrets:response`。密钥值只经密钥直连通道传输。若写入后连接中断，客户端刷新设备状态确认结果，避免自动重放写操作。
+客户端将密钥命令发送到设备直连的 `POST /agent/v1/secrets`。请求外层为 `{version:1,ticketId,payload}`，响应外层为 `{version:1,payload}`。加密正文格式和大小限制沿用设备查询协议。请求和响应的 AES-GCM AAD 分别为 `hako-agent-lan-v1:secrets:request` 和 `hako-agent-lan-v1:secrets:response`。普通局域网查询凭据不能调用密钥命令。无论使用服务器转发还是密钥直连，若写入后连接中断，客户端刷新设备状态确认结果，避免自动重放写操作。
 
 | v1 命令 | 参数 | 结果 |
 | --- | --- | --- |

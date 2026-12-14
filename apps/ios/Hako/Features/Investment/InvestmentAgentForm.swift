@@ -319,9 +319,6 @@ extension InvestmentAgentAction {
             if text("frequency") != "daily" { inputs.append(field("schedule_day", "执行日", required: true)) }
             inputs.append(field("enabled", "启用任务", required: true))
         case .removePlan: inputs = [field("plan_id", "定投任务", required: true)]
-        case .watch:
-            title = text("enabled") == "false" ? "移出关注" : "添加关注"
-            inputs = [instrument, field("enabled", "关注此标的", required: true)]
         case .quote:
             if let selected, !selected.kind.supportsManualQuote {
                 title = "行情"
