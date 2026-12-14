@@ -25,6 +25,7 @@
 | 配置项 | 用途 |
 | --- | --- |
 | `TUSHARE_TOKEN` | A 股、ETF 和港股数据权限，与行情同步复用 |
+| `HAKO_MARKET_USER_AGENT` | 与行情同步共用的 HTTP User-Agent，必填；建议 `Hako-Qinglong/1.0` |
 | `TWELVE_DATA_API_KEY` | 美股数据权限，与行情同步复用 |
 | `BARK_URL` | Bark 服务根地址，脚本追加 `/push` |
 | `BARK_DEVICE_KEY` | Bark 接收设备 Key，仅存青龙环境 |

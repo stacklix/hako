@@ -39,6 +39,9 @@ class FakeHTTP:
 
 class MarketTests(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(sync.os.environ, {'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'})
+        environment.start()
+        self.addCleanup(environment.stop)
         sources = patch.object(sync, 'MARKET_SOURCES')
         self.sources = sources.start()
         self.addCleanup(sources.stop)
@@ -568,6 +571,31 @@ class MarketTests(unittest.TestCase):
             http.request('twelve', 'https://host?apikey=SECRET')
         self.assertNotIn('SECRET', str(failure.exception))
         self.assertIsNone(sync.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other'))
+
+
+    def test_user_agent_environment_is_sent_on_initial_request_and_retry(self):
+        with patch.dict(sync.os.environ, {'HAKO_MARKET_USER_AGENT': 'Custom-Qinglong/3.0'}):
+            http = sync.HTTP(time.monotonic() + 120)
+        requests = []
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self, limit): return b'{}'
+        class Opener:
+            def open(self, request, timeout):
+                requests.append(request)
+                if len(requests) == 1: raise URLError('transport fixture')
+                return Response()
+        http.opener = Opener()
+        with patch.object(sync.time, 'sleep'):
+            http.request('hako', 'https://fixture.invalid', headers={'Authorization': 'Bearer fixture'})
+        self.assertEqual(len(requests), 2)
+        for request in requests:
+            self.assertEqual(request.get_header('User-agent'), 'Custom-Qinglong/3.0')
+            self.assertEqual(request.get_header('Authorization'), 'Bearer fixture')
+        for invalid in ['', ' ', 'UA\r\nInjected: value', 'UA\n', 'UA\t', '中文', 'a'*513]:
+            with patch.dict(sync.os.environ, {'HAKO_MARKET_USER_AGENT': invalid}):
+                with self.assertRaises(sync.SyncError): sync.HTTP(time.monotonic() + 120)
 
 
 if __name__ == '__main__':

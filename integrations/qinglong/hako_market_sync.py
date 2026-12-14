@@ -59,6 +59,13 @@ def provider_endpoint(provider, suffix=''):
         raise SyncError('行情接口配置缺失或无效，请检查 hako_market_sources.json') from None
 
 
+def market_user_agent():
+    value = os.getenv('HAKO_MARKET_USER_AGENT', '')
+    if not value.strip() or len(value) > 512 or any(ord(c) < 32 or ord(c) > 126 for c in value):
+        raise SyncError('请配置 HAKO_MARKET_USER_AGENT：非空、最多 512 个可打印 ASCII 字符')
+    return value.strip()
+
+
 def transport_failure(error):
     # Exception text may contain a URL, query or credentials. Emit only fixed hints,
     # exception type and numeric system codes, never str(error) or str(reason).
@@ -169,6 +176,7 @@ class HTTP:
     def __init__(self, deadline, timeout=25):
         proxies = ProxyHandler() if os.getenv('HAKO_MARKET_USE_PROXY') == '1' else ProxyHandler({})
         self.opener = build_opener(proxies, NoRedirect())
+        self.user_agent = market_user_agent()
         self.deadline, self.timeout = deadline, timeout
         self.next_request = {}
         self.blocked_hosts = {}
@@ -182,7 +190,7 @@ class HTTP:
             url += '?' + urlencode(query)
         intervals = {'hako': 0.6, 'twelve': 8.0, 'tushare': 1.3, 'tushare_hk_daily': 61, 'eastmoney': 0.4, 'binance': 0.25}
         payload = None if body is None else encode(body)
-        request_headers = {'User-Agent': 'HakoMarketSync/1.0', 'Accept': 'application/json', **(headers or {})}
+        request_headers = {'Accept': 'application/json', **(headers or {}), 'User-Agent': self.user_agent}
         if payload is not None:
             request_headers['Content-Type'] = 'application/json'
         for attempt in range(3):

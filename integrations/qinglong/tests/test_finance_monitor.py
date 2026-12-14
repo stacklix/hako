@@ -14,6 +14,9 @@ spec.loader.exec_module(monitor)
 
 class FinanceMonitorTests(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(monitor.os.environ, {'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'})
+        environment.start()
+        self.addCleanup(environment.stop)
         sources = patch.object(monitor.market_sync, 'MARKET_SOURCES')
         self.sources = sources.start()
         self.addCleanup(sources.stop)
@@ -129,9 +132,30 @@ class FinanceMonitorTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 'credentials_missing')
 
     def test_monitor_reuses_sync_proxy_setting(self):
-        with patch.dict(monitor.os.environ, {'HAKO_MARKET_USE_PROXY': '1'}, clear=True), patch.object(monitor, 'ProxyHandler') as handler:
+        with patch.dict(monitor.os.environ, {'HAKO_MARKET_USE_PROXY': '1', 'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'}, clear=True), patch.object(monitor, 'ProxyHandler') as handler:
             monitor.HTTP()
         handler.assert_called_once_with()
+
+
+    def test_monitor_sends_shared_user_agent_and_keeps_auth_headers(self):
+        with patch.dict(monitor.os.environ, {'HAKO_MARKET_USER_AGENT': 'Custom-Qinglong/3.0'}, clear=True):
+            http = monitor.HTTP()
+        requests = []
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self, limit): return b'{}'
+        class Opener:
+            def open(self, request, timeout):
+                requests.append(request)
+                return Response()
+        http.opener = Opener()
+        http.call('https://fixture.invalid', headers={'Authorization': 'Bearer fixture'})
+        self.assertEqual(requests[0].get_header('User-agent'), 'Custom-Qinglong/3.0')
+        self.assertEqual(requests[0].get_header('Authorization'), 'Bearer fixture')
+        with patch.dict(monitor.os.environ, {}, clear=True):
+            with self.assertRaises(monitor.MonitorError) as error: monitor.HTTP()
+            self.assertEqual(error.exception.code, 'user_agent_invalid')
 
 
 if __name__ == '__main__':

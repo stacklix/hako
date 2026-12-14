@@ -20,6 +20,7 @@ Hako 服务端需要先部署 **0.9.5 或更新的 0.9.x 版本**。在 Hako「�
 | `HAKO_CLIENT_ID` | Hako 第三方应用 AK，即 `app_...` 应用 ID |
 | `HAKO_CLIENT_SECRET` | 同一 Hako 应用的 SK；这些不是青龙开放平台的 Client ID/Secret |
 | `TUSHARE_TOKEN` | 有 A 股、境内场内 ETF、港股或汇率任务时填写；汇率需要 fx_midrate 权限，历史与实时行情需要对应权限 |
+| `HAKO_MARKET_USER_AGENT` | 两个脚本共用的 HTTP User-Agent，必填；建议 `Hako-Qinglong/1.0` |
 | `TWELVE_DATA_API_KEY` | 有美股或美股 ETF 时填写；没有美股则可不填 |
 
 Hako 不会将手机中保存的行情商凭据返回给脚本；美股需要在青龙另配有效的 Twelve Data Key 和相应行情权限。

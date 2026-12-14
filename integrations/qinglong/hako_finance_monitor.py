@@ -48,6 +48,10 @@ def endpoint(name, suffix=''):
 class HTTP:
     def __init__(self):
         self.opener = build_opener(NoRedirect(), ProxyHandler() if os.getenv('HAKO_MARKET_USE_PROXY') == '1' else ProxyHandler({}))
+        try:
+            self.user_agent = market_sync.market_user_agent()
+        except market_sync.SyncError:
+            raise MonitorError('user_agent_invalid') from None
         self.next_request = {}
 
     def call(self, url, *, body=None, query=None, headers=None, label='hako', deadline=None):
@@ -62,7 +66,7 @@ class HTTP:
             raise MonitorError('slot_expired')
         self.next_request[label] = time.monotonic() + {'hako': 0.3, 'tushare': 1.3, 'twelve': 8, 'bark': 0.3}.get(label, 0.3)
         payload = None if body is None else json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        request = Request(url, data=payload, headers={'Accept': 'application/json', 'Content-Type': 'application/json', **(headers or {})})
+        request = Request(url, data=payload, headers={'Accept': 'application/json', 'Content-Type': 'application/json', **(headers or {}), 'User-Agent': self.user_agent})
         try:
             with self.opener.open(request, timeout=20 if deadline is None else min(20, max(0.1, deadline-time.time()))) as response:
                 raw = response.read(1024 * 1024 + 1)
