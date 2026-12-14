@@ -247,7 +247,7 @@ struct InvestmentReferenceView: View {
     }
     private func delta(_ value: Double?, suffix: String = "%") -> some View {
         Text(ReferenceFormatting.number(value, signed: true) + (value == nil ? "" : suffix)).font(.caption).monospacedDigit()
-            .foregroundStyle(value == nil || value == 0 ? Color.secondary : value! > 0 ? Color.red : Color.green)
+            .foregroundStyle(value == nil || value == 0 ? Color.secondary : value! > 0 ? Color.green : Color.red)
     }
     private func heading(_ text: String) -> some View { Text(text).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6) }
     private func dataRow(_ title: String, value: String) -> some View {
@@ -715,7 +715,7 @@ struct ReferenceHistoryContent: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text(ReferenceFormatting.number(change, signed: true) + (change == nil ? "" : "%"))
                 .font(.title2.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.red : Color.green)
+                .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.green : Color.red)
             Text(selectedDate == nil ? range.rawValue + "涨跌幅" : "选中至最新")
                 .font(.caption).foregroundStyle(.secondary)
             if let start, let latest = latestPoint {
@@ -743,7 +743,7 @@ struct ReferenceHistoryContent: View {
                         Text("最新较该点").font(.caption).foregroundStyle(.secondary)
                         Text(ReferenceFormatting.number(change, signed: true) + (change == nil ? "" : "%"))
                             .font(.title2.weight(.medium)).monospacedDigit().lineLimit(1)
-                            .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.red : Color.green)
+                            .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.green : Color.red)
                     }
                 }
             }

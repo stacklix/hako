@@ -9,7 +9,7 @@ struct ReferenceReturnPeriods: View {
                     Text(period.label).font(.caption2).foregroundStyle(.secondary)
                     Text(ReferenceFormatting.number(period.value, signed: true) + (period.value == nil ? "" : "%"))
                         .font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
-                        .foregroundStyle(period.value == nil || period.value == 0 ? Color.secondary : period.value! > 0 ? Color.red : Color.green)
+                        .foregroundStyle(period.value == nil || period.value == 0 ? Color.secondary : period.value! > 0 ? Color.green : Color.red)
                 }.frame(maxWidth: .infinity)
             }
         }.padding(.horizontal, 2)
