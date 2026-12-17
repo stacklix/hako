@@ -6,20 +6,19 @@ import FoundationNetworking
 @main struct InvestmentReferenceTests {
     private static func watchlistSync() throws {
         let server = ReferenceWatch(id: UUID(), name: "已有", symbol: "TEST", market: "US-ETF", exchange: "XNAS", note: "线上", target: "")
-        let local = ReferenceWatch(id: UUID(), name: "本机", symbol: "TEST", market: "US", exchange: "XNYS", note: "本机", target: "15")
+        let local = ReferenceWatch(id: UUID(), name: "同一标的", symbol: "test", market: "US", exchange: "XNYS")
         let cn = ReferenceWatch(id: UUID(), name: "沪市", symbol: "600000.SH", market: "A", exchange: "SH", note: "观察", target: "12")
         let hk = ReferenceWatch(id: UUID(), name: "港股", symbol: "00700.HK", market: "HK", exchange: "HKEX")
-        let base = ReferenceWatchlist(revision: 7, items: [server])
-        let merged = try base.importingLocalWatches([cn, local, hk])
-        var expected = server
-        expected.target = "15"
-        precondition(merged.items == [expected, cn, hk] && merged.revision == 7)
-        precondition(try! merged.importingLocalWatches([local, cn, hk]) == merged)
-        let decoded = try JSONDecoder().decode(ReferenceWatchlist.self, from: JSONEncoder().encode(merged))
-        precondition(decoded == merged)
-        let duplicate = ReferenceWatch(id: cn.id, name: "冲突", symbol: "OTHER", market: "US", exchange: "XNYS")
-        precondition((try? merged.importingLocalWatches([duplicate])) == nil)
-        print("Watchlist: server priority, first import, order, identity and notes passed")
+        precondition(server.matches(local) && !server.matches(hk))
+        let snapshot = ReferenceWatchlist(revision: 7, items: [server, cn, hk])
+        let cache = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(ReferenceWatchlist.self, from: cache)
+        precondition(decoded == snapshot && decoded.items[1].target == "12")
+        let cleared = try JSONDecoder().decode(ReferenceWatchlist.self, from: Data(#"{"revision":8,"items":[]}"#.utf8))
+        precondition(cleared.revision == 8 && cleared.items.isEmpty)
+        let legacy = try JSONEncoder().encode(snapshot.items)
+        precondition((try? JSONDecoder().decode(ReferenceWatchlist.self, from: legacy)) == nil)
+        print("Watchlist: snapshot revision, order, identity, notes, targets and clearing passed")
     }
 
     static func main() async throws {

@@ -32,8 +32,6 @@ import Foundation
         }
     }
     private var watchKey: String { "investment-reference.synced-watch." + scope }
-    private var pendingImport: [ReferenceWatch]?
-    private var importReadFailed = false
     private var watchOperation: UUID?
     private var cacheURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -418,22 +416,8 @@ import Foundation
     }
 
     private func loadWatchCache() {
-        pendingImport = nil
-        importReadFailed = false
-        if let data = UserDefaults.standard.data(forKey: watchKey) {
-            watch = (try? JSONDecoder().decode(ReferenceWatchlist.self, from: data))?.items ?? []
-            return
-        }
-        // One release only. The first confirmed server snapshot ends the import for this account.
-        if let data = UserDefaults.standard.data(forKey: "investment-reference.watch." + scope) {
-            do {
-                watch = try JSONDecoder().decode([ReferenceWatch].self, from: data)
-                pendingImport = watch
-            } catch {
-                importReadFailed = true
-                watchError = "本机自选读取失败，已保留原记录。"
-            }
-        }
+        guard let data = UserDefaults.standard.data(forKey: watchKey) else { return }
+        watch = (try? JSONDecoder().decode(ReferenceWatchlist.self, from: data))?.items ?? []
     }
 
     func syncWatch() async {
@@ -449,7 +433,6 @@ import Foundation
         await activate()
         guard account == scope, context == auth.requestContext else { throw CancellationError() }
         guard auth.authenticated else { throw HakoError(message: "请登录 Hako 后同步自选。") }
-        guard !importReadFailed else { throw HakoError(message: "本机自选读取失败，已保留原记录。") }
         guard !syncingWatch else {
             if change == nil { return }
             throw HakoError(message: "自选正在同步，请稍后重试。")
@@ -470,11 +453,7 @@ import Foundation
             return try JSONDecoder().decode(ReferenceWatchlist.self, from: data)
         }
         do {
-            var current = try await request()
-            if let pendingImport {
-                let merged = try current.importingLocalWatches(pendingImport)
-                if merged != current { current = try await request(merged) }
-            }
+            let current = try await request()
             try acceptWatch(current)
             if let change {
                 var next = current
@@ -486,7 +465,7 @@ import Foundation
             if let failure = error as? ServerHTTPError {
                 if failure.status == 404 { throw HakoError(message: "服务端尚未支持自选同步，请更新 Sora。本机记录已保留。") }
                 if failure.status == 409 {
-                    if pendingImport == nil { try acceptWatch(try await request()) }
+                    try acceptWatch(try await request())
                     throw HakoError(message: "其他设备已更新自选，本次修改未保存。请下拉刷新后重试。")
                 }
                 if failure.code == "invalid_watchlist" { throw HakoError(message: "自选数据格式有误，未写入服务端。") }
@@ -497,7 +476,6 @@ import Foundation
 
     private func acceptWatch(_ list: ReferenceWatchlist) throws {
         UserDefaults.standard.set(try JSONEncoder().encode(list), forKey: watchKey)
-        pendingImport = nil
         watchError = nil
         if watch != list.items { watch = list.items }
     }

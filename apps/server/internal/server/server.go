@@ -177,7 +177,7 @@ func New(config Config) (*Server, error) {
 		_ = s.Close()
 		return nil, fmt.Errorf("start notifications: %w", err)
 	}
-	if s.finance, err = openFinanceMonitor(config.Database, st.aead); err != nil {
+	if s.finance, err = openFinanceMonitor(config.Database); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("open finance monitor database: %w", err)
 	}

@@ -37,17 +37,72 @@ internal static class WorkshopPairingChecks
     private static string Sign(byte[] key, string nonce, string method, string path, string target, string origin = "") =>
         nonce + "." + Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(
             string.Join("\n", "workshop-v1", nonce, method, path, target, "", origin))));
-    private static byte[] ReadGrant(byte[] codeKey, string nonce, byte[] data)
+    private static byte[] ReadGrant(byte[] codeKey, string nonce, byte[] data, string computer = "PC")
     {
         using var receipt = JsonDocument.Parse(data);
         var wrapped = receipt.RootElement.GetProperty("grant").GetString()!;
-        var proof = Convert.ToHexString(HMACSHA256.HashData(codeKey, Encoding.UTF8.GetBytes("paired\n" + nonce + "\nPC\n" + wrapped)));
+        Require(receipt.RootElement.GetProperty("computerId").GetString() == computer);
+        var proof = Convert.ToHexString(HMACSHA256.HashData(codeKey, Encoding.UTF8.GetBytes("paired\n" + nonce + "\n" + computer + "\n" + wrapped)));
         Require(receipt.RootElement.GetProperty("proof").GetString() == proof);
-        var grant = AgentLanEndpoint.Open(codeKey, Convert.FromHexString(wrapped), "workshop-pair:" + nonce + ":PC");
+        var grant = AgentLanEndpoint.Open(codeKey, Convert.FromHexString(wrapped), "workshop-pair:" + nonce + ":" + computer);
         Require(grant.Length == 32 && !CryptographicOperations.FixedTimeEquals(grant, codeKey));
         return grant;
     }
     private static string Nonce() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "." + Guid.NewGuid();
+
+    // Issue a real phone grant in the isolated test profile. The packaged agent
+    // and its replacement both authenticate this client from the same profile.
+    internal static byte[] PairTestPhone(string directory, string computer)
+    {
+        var pairing = new WorkshopPairing(directory);
+        var seed = Key(pairing.Begin(false));
+        var nonce = Nonce();
+        var headers = new Dictionary<string, string>
+        {
+            [WorkshopPairing.Header] = Sign(seed, nonce, "POST", WorkshopPairing.PairPath, "")
+        };
+        var receipt = pairing.Authorize("POST", WorkshopPairing.PairPath, headers, computer)?.Receipt;
+        return ReadGrant(seed, nonce, receipt ?? throw new Exception("Test phone pairing failed"), computer);
+    }
+
+    private const string CallPath = "/workshop/v1/call";
+    private static async Task<HttpResponseMessage> PostCall(HttpClient http, string computer, byte[] phone,
+        string nonce, byte[] bytes, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, CallPath);
+        request.Headers.Add(WorkshopPairing.Header, Sign(phone, nonce, "POST", CallPath, computer));
+        request.Headers.Add("X-Workshop-Computer-Id", computer);
+        request.Content = new ByteArrayContent(bytes);
+        request.Content.Headers.ContentType = new("application/octet-stream");
+        return await http.SendAsync(request, token);
+    }
+
+    internal static async Task<JsonElement> CallAsync(HttpClient http, string computer, byte[] phone,
+        string method, object args, CancellationToken token, bool checkReplay = false)
+    {
+        var nonce = Nonce();
+        var id = Guid.NewGuid().ToString();
+        var prefix = "workshop-call:" + nonce + ":" + computer + ":";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { id, method, @params = args });
+        var sealedBody = AgentLanEndpoint.Seal(phone, bytes, prefix + "client");
+        using var response = await PostCall(http, computer, phone, nonce, sealedBody, token);
+        response.EnsureSuccessStatusCode();
+        var encrypted = await response.Content.ReadAsByteArrayAsync(token);
+        using var data = JsonDocument.Parse(AgentLanEndpoint.Open(phone, encrypted, prefix + "server"));
+        Require(data.RootElement.GetProperty("id").GetString() == id);
+        if (checkReplay)
+        {
+            using var replay = await PostCall(http, computer, phone, nonce, sealedBody, token);
+            Require(replay.StatusCode == HttpStatusCode.Unauthorized);
+            using var substituted = await PostCall(http, computer, phone, Nonce(), sealedBody, token);
+            Require(substituted.StatusCode == HttpStatusCode.BadRequest);
+            using var plain = await PostCall(http, computer, phone, Nonce(), bytes, token);
+            Require(plain.StatusCode == HttpStatusCode.BadRequest);
+            try { AgentLanEndpoint.Open(phone, encrypted, prefix + "client"); Require(false); }
+            catch (AuthenticationTagMismatchException) { }
+        }
+        return data.RootElement.GetProperty("result").Clone();
+    }
 
     internal static async Task RunAsync(WorkshopDispatcher dispatcher, string directory, string operationId)
     {
@@ -110,40 +165,8 @@ internal static class WorkshopPairingChecks
         Require(Encoding.UTF8.GetString(AgentLanEndpoint.Open(phone, buffer[..frame.Count], context + "server:1")).Contains("unsupported_method"));
         var headers = new Dictionary<string,string> { [WorkshopPairing.Header] = signature, ["X-Workshop-Computer-Id"] = "PC" };
         Require(pairing.Authorize("GET", ws, headers, "PC") == null);
-        const string callPath = "/workshop/v1/call";
-        async Task<HttpResponseMessage> Post(string nonce, byte[] bytes)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, callPath);
-            request.Headers.Add(WorkshopPairing.Header, Sign(phone, nonce, "POST", callPath, "PC"));
-            request.Headers.Add("X-Workshop-Computer-Id", "PC");
-            request.Content = new ByteArrayContent(bytes);
-            request.Content.Headers.ContentType = new("application/octet-stream");
-            return await http.SendAsync(request, timeout.Token);
-        }
-        async Task<JsonElement> Manage(string method, object args, int index)
-        {
-            var nonce = Nonce();
-            var prefix = "workshop-call:" + nonce + ":PC:";
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { id = "call" + index, method, @params = args });
-            var sealedBody = AgentLanEndpoint.Seal(phone, bytes, prefix + "client");
-            using var response = await Post(nonce, sealedBody);
-            Require(response.IsSuccessStatusCode);
-            var encrypted = await response.Content.ReadAsByteArrayAsync();
-            using var data = JsonDocument.Parse(AgentLanEndpoint.Open(phone, encrypted, prefix + "server"));
-            Require(data.RootElement.GetProperty("id").GetString() == "call" + index);
-            if (index == 0)
-            {
-                using var replay = await Post(nonce, sealedBody);
-                Require(replay.StatusCode == HttpStatusCode.Unauthorized);
-                using var substituted = await Post(Nonce(), sealedBody);
-                Require(substituted.StatusCode == HttpStatusCode.BadRequest);
-                using var plain = await Post(Nonce(), bytes);
-                Require(plain.StatusCode == HttpStatusCode.BadRequest);
-                try { AgentLanEndpoint.Open(phone, encrypted, prefix + "client"); Require(false); }
-                catch (AuthenticationTagMismatchException) { }
-            }
-            return data.RootElement.GetProperty("result").Clone();
-        }
+        Task<JsonElement> Manage(string method, object args, int index) =>
+            CallAsync(http, "PC", phone, method, args, timeout.Token, checkReplay: index == 0);
         var watch = JsonSerializer.SerializeToUtf8Bytes(new { kind = "watch", id = "push", operationId, cursor = 0 });
         await socket.SendAsync(AgentLanEndpoint.Seal(phone, watch, context + "client:1"), WebSocketMessageType.Binary, true, timeout.Token);
         var burst = await Task.WhenAll(System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, 8),

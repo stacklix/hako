@@ -454,6 +454,13 @@ import Foundation
             precondition(WorkshopConnectionState.connected.afterFailure(failure) != .disconnected || code == "computer_offline",
                 "A local read failure must not label the computer offline")
         }
+        for code in ["query_timeout", "workshop_timeout"] {
+            let timeout = WorkshopFailure(code: code, message: "会话数据超时，请勿重复发送原消息")
+            let message = WorkshopReadIssue.worktreeMessage(for: timeout)!
+            precondition(message.contains("工作区") && !message.contains("会话") && !message.contains("发送"))
+        }
+        precondition(WorkshopReadIssue.worktreeMessage(for: CancellationError()) == nil)
+        precondition(WorkshopReadIssue.worktreeMessage(for: WorkshopFailure(code: "worktree_git_failed", message: "Git 错误")) == "Git 错误")
         precondition(WorkshopReadIssue.message(for: WorkshopFailure(code: "query_timeout", message: ""))!.contains("不表示任务失败"))
         precondition(WorkshopReadIssue.message(for: WorkshopFailure(code: "process_unavailable", message: ""))!.contains("恢复后确认"))
         precondition(WorkshopReadIssue.message(for: URLError(.timedOut))!.contains("手机与服务器"))

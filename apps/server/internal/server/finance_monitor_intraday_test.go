@@ -139,7 +139,7 @@ func TestFinanceIntradayDeeperThresholdsDeduplicateAcrossSlotsAndRestart(t *test
 	if err := f.s.finance.close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := openFinanceMonitor(f.s.config.Database, f.s.store.aead)
+	reopened, err := openFinanceMonitor(f.s.config.Database)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,14 +19,30 @@ import Combine
     func matches(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) -> Bool {
         context == Self.key(store: store, agent: agent, application: application)
     }
-    func load(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, preferCache: Bool = false) async {
+    // The catalog already contains the worktrees needed to filter sessions.
+    // Branches and dirty counts are only requested by the worktree editor.
+    func useCatalog(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) {
         let key = Self.key(store: store, agent: agent, application: application)
         if context != key {
             loadRequest = UUID()
-            let cached = store.cachedSessionApplications(for: agent).first { $0.id == application.id }
-            context = key; selectedID = nil; values = cached?.worktrees ?? application.worktrees ?? []; branches = []
+            context = key; selectedID = nil; branches = []
             error = nil; pendingCreate = nil; loading = false; mutating = false
+            values = application.worktrees ?? store.cachedSessionApplications(for: agent).first { $0.id == application.id }?.worktrees ?? []
+        } else if !busy, let trees = application.worktrees, trees != values {
+            updateValues(trees)
         }
+    }
+
+    private func updateValues(_ trees: [WorkshopWorktree]) {
+        values = trees
+        if let selectedID, !trees.contains(where: { $0.id == selectedID && !$0.missing }) { self.selectedID = nil }
+    }
+
+    func load(store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication, preferCache: Bool = false) async {
+        if !matches(store: store, agent: agent, application: application) {
+            useCatalog(store: store, agent: agent, application: application)
+        }
+        let key = context
         guard !busy else { return }
         if preferCache, error == nil, WorkshopWorktree.defaultWorkspace(selectedID: selectedID, in: values) != nil { return }
         let request = UUID()
@@ -38,11 +54,12 @@ import Combine
             let reply: Listing = try await store.call(agent, "worktrees.list", ["applicationId": application.id])
             try Task.checkCancellation()
             guard context == key, loadRequest == request else { return }
-            values = reply.worktrees; branches = reply.branches; error = nil
+            updateValues(reply.worktrees); branches = reply.branches; error = nil
             store.cacheSessionWorktrees(values, agent: agent, application: application)
-            if let selectedID, !values.contains(where: { $0.id == selectedID && !$0.missing }) { self.selectedID = nil }
-        } catch is CancellationError { }
-        catch { if context == key, loadRequest == request { self.error = error.localizedDescription } }
+        } catch {
+            guard !Task.isCancelled, context == key, loadRequest == request else { return }
+            self.error = WorkshopReadIssue.worktreeMessage(for: error)
+        }
     }
     func create(branch: String, base: String, store: WorkshopStore, agent: WorkshopAgent, application: WorkshopApplication) async -> WorkshopWorktree? {
         guard !busy, matches(store: store, agent: agent, application: application) else { return nil }
@@ -147,7 +164,7 @@ struct WorkshopWorktreesSheet: View {
                 }
                 if let error = model.error {
                     Section {
-                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Text(error).font(.footnote).foregroundStyle(.red).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
                         Button("刷新工作区") { Task { await model.load(store: store, agent: agent, application: application) } }
                             .disabled(model.busy)
                     }
@@ -255,7 +272,7 @@ private struct WorkshopCreateWorktreeSheet: View {
                 Section {
                     Button("新建工作区", action: save).buttonStyle(HakoActionButtonStyle()).disabled(!valid)
                 } footer: { Text("从选定分支创建新分支和独立工作区，之后可为它创建会话。") }
-                if let error = model.error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+                if let error = model.error { Section { Text(error).font(.footnote).foregroundStyle(.red).lineLimit(nil).fixedSize(horizontal: false, vertical: true) } }
             }
             .task {
                 await model.load(store: store, agent: agent, application: application)

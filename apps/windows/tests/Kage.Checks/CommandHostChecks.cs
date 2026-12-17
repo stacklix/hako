@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
@@ -26,6 +27,7 @@ internal static class CommandHostChecks
     private static async Task<ClientWebSocket> Open(int port, string? token = null)
     {
         var socket = new ClientWebSocket();
+        socket.Options.Proxy = null;
         if (token != null) socket.Options.SetRequestHeader("X-Hako-Command", token);
         try { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)); await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/workshop/v1"), timeout.Token); return socket; }
         catch { socket.Dispose(); throw; }
@@ -75,16 +77,26 @@ internal static class CommandHostChecks
         Process? host = null; Process? restarted = null; Process? nextHost = null;
         try
         {
-            Check((await Ready(profile)).GetProperty("direct").GetProperty("listening").GetBoolean(), "Test Agent direct connection unavailable");
+            var initial = await Ready(profile);
+            Check(initial.GetProperty("direct").GetProperty("listening").GetBoolean(), "Test Agent direct connection unavailable");
             Console.WriteLine("PASS: isolated Agent started");
-            using var bootstrap = await Open(port); var computer = CodexJson.Text(await Receive(bootstrap), "computerId");
-            var endpoint = await Call(bootstrap, computer, "commands.open", new { });
+            var computer = initial.GetProperty("workshop").GetProperty("computerId").GetString()!;
+            using var http = new HttpClient(new HttpClientHandler { UseProxy = false })
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(20)
+            };
+            using (var denied = await http.GetAsync("/workshop/v1"))
+                Check(denied.StatusCode == HttpStatusCode.Unauthorized, "Unpaired workshop connection accepted");
+            var phone = WorkshopPairingChecks.PairTestPhone(profile.Store.DirectoryPath, computer);
+            Task<JsonElement> OpenCommands() =>
+                WorkshopPairingChecks.CallAsync(http, computer, phone, "commands.open", new { }, CancellationToken.None);
+            var endpoint = await OpenCommands();
             host = Process.GetProcessById(endpoint.GetProperty("processId").GetInt32());
             var guardianExecutable = Path.Combine(Path.GetDirectoryName(target)!, "guardian", "Kage.Guardian.exe");
             Check(string.Equals(host.MainModule!.FileName, guardianExecutable, StringComparison.OrdinalIgnoreCase), "Commands did not run inside the guardian");
             var guardianStatus = AgentGuardianControl.Read<JsonElementBox>(AgentGuardianControl.FileFor(profile.Store.DirectoryPath, "status.json"));
             Check(guardianStatus?.ProcessId == host.Id, "Command endpoint PID differs from guardian PID");
-            Check((await Call(bootstrap, computer, "commands.open", new { })).GetProperty("processId").GetInt32() == host.Id,
+            Check((await OpenCommands()).GetProperty("processId").GetInt32() == host.Id,
                 "Opening commands started another guardian");
             Check(!Directory.Exists(Path.Combine(profile.Store.DirectoryPath, "command-runners")), "A separate command runner was created");
             Console.WriteLine("PASS: packaged command host shares the guardian PID and reuses it");
@@ -157,8 +169,7 @@ internal static class CommandHostChecks
             Check(File.ReadAllText(Path.Combine(taskDirectory, "output.log")).Contains("drained successfully"), "Guardian drain lost output");
             // A stopped guardian image can be replaced before the next command open.
             File.Copy(executable, guardianExecutable, true);
-            using var freshBootstrap = await Open(port); var freshComputer = CodexJson.Text(await Receive(freshBootstrap), "computerId");
-            var reopened = await Call(freshBootstrap, freshComputer, "commands.open", new { });
+            var reopened = await OpenCommands();
             nextHost = Process.GetProcessById(reopened.GetProperty("processId").GetInt32());
             Check(nextHost.Id != host.Id && !restarted.HasExited, "Guardian could not restart independently after replacement");
             using var freshCommands = await Open(reopened.GetProperty("port").GetInt32(), CodexJson.Text(reopened, "token"));

@@ -872,22 +872,6 @@ enum ReferenceCatalog {
 struct ReferenceWatchlist: Codable, Equatable, Sendable {
     let revision: Int64
     var items: [ReferenceWatch]
-
-    // Remove this one-time import next iteration. Normal refresh always replaces the cache.
-    func importingLocalWatches(_ local: [ReferenceWatch]) throws -> Self {
-        var merged = self
-        var ids = Set(items.map(\.id))
-        for item in local {
-            if let index = merged.items.firstIndex(where: { $0.matches(item) }) {
-                if merged.items[index].note.isEmpty { merged.items[index].note = item.note }
-                if merged.items[index].target.isEmpty { merged.items[index].target = item.target }
-            } else {
-                guard ids.insert(item.id).inserted else { throw ReferenceFailure.invalid("自选记录标识冲突，本机数据已保留。") }
-                merged.items.append(item)
-            }
-        }
-        return merged
-    }
 }
 
 struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {

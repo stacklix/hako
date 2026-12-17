@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -16,21 +14,8 @@ import (
 	"hako/server/internal/dbschema"
 )
 
-func financeSchemaTestCipher(t *testing.T) cipher.AEAD {
-	t.Helper()
-	block, err := aes.NewCipher(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return aead
-}
-
 func TestFinanceDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testing.T) {
-	for _, version := range []int{1, 2, financeMonitorSchemaVersion + 1} {
+	for _, version := range []int{1, 2, 3, financeMonitorSchemaVersion + 1} {
 		t.Run(fmt.Sprintf("schema_%d", version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "main.sqlite")
 			db, err := sql.Open("sqlite", path+".finance.sqlite")
@@ -46,7 +31,7 @@ func TestFinanceDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			opened, err := openFinanceMonitor(path, financeSchemaTestCipher(t))
+			opened, err := openFinanceMonitor(path)
 			if opened != nil {
 				opened.db.Close()
 				t.Fatal("unsupported finance database was opened")
@@ -68,8 +53,7 @@ func TestFinanceDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testin
 
 func TestFinanceCurrentSchemaReopensWithoutChangingHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "main.sqlite")
-	aead := financeSchemaTestCipher(t)
-	f, err := openFinanceMonitor(path, aead)
+	f, err := openFinanceMonitor(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +67,13 @@ func TestFinanceCurrentSchemaReopensWithoutChangingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.Exec(`INSERT INTO finance_monitor_instruments VALUES('instrument',x'0102');
-		INSERT INTO finance_monitor_rules VALUES('rule','instrument',1,'lt',35000000,0,x'0304');
-		INSERT INTO finance_monitor_checks VALUES('check','instrument','2026-12-11',0,0,'completed','worker','',101,2,x'0506');
+	if _, err := f.db.Exec(`INSERT INTO finance_watchlists VALUES('test',2,'[{"symbol":"TEST","target":"35"}]');
+		INSERT INTO finance_monitor_instruments VALUES('instrument','{"symbol":"TEST"}');
+		INSERT INTO finance_monitor_rules VALUES('rule','instrument',1,'lt',35000000,0,'{}');
+		INSERT INTO finance_monitor_checks VALUES('check','instrument','2026-12-11',0,0,'completed','worker','',101,2,'{}');
 		INSERT INTO finance_monitor_events VALUES('event','check',102,103,?);
-		INSERT INTO finance_monitor_event_rules VALUES('event','rule',7,'',x'0708');
-		INSERT INTO finance_notification_deliveries VALUES('delivery','event','bark','accepted',2,104,105,'worker','',x'090a');
+		INSERT INTO finance_monitor_event_rules VALUES('event','rule',7,'','{}');
+		INSERT INTO finance_notification_deliveries VALUES('delivery','event','bark','accepted',2,104,105,'worker','','{}');
 		INSERT INTO finance_monitor_workers VALUES('worker',106,'2.0.0');
 		INSERT INTO finance_monitor_thresholds VALUES('instrument','2026-12-11','lt',35000000,'event');`, payload); err != nil {
 		t.Fatal(err)
@@ -135,7 +120,7 @@ func TestFinanceCurrentSchemaReopensWithoutChangingHistory(t *testing.T) {
 		if err := f.db.Close(); err != nil {
 			t.Fatal(err)
 		}
-		f, err = openFinanceMonitor(path, aead)
+		f, err = openFinanceMonitor(path)
 		if err != nil {
 			t.Fatal(err)
 		}

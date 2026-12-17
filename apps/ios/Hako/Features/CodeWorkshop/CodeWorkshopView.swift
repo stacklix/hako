@@ -75,6 +75,12 @@ struct CodeWorkshopView: View {
         return worktrees.values
     }
 
+    private func updateWorktrees() {
+        if let application = store.selectedApplication, let agent = store.selectedAgent {
+            worktrees.useCatalog(store: store, agent: agent, application: application)
+        }
+    }
+
     private var quotaRefreshID: String {
         store.scope + "|" + store.selectedAgentID + "|\(quotaVisit)|\(quotaPageVisible && store.authenticated && conversation == nil && !creating && !settingsPresented)"
     }
@@ -168,6 +174,22 @@ struct CodeWorkshopView: View {
                                             .frame(minHeight: 44).disabled(store.selectedApplication == nil || !agent.online)
                                     }
                                 }
+                                if let application = store.selectedApplication,
+                                   worktrees.matches(store: store, agent: agent, application: application),
+                                   let error = worktrees.error {
+                                    Button { worktreesPresented = true } label: {
+                                        HStack(spacing: 8) {
+                                            Text(error)
+                                                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                            Image(systemName: "chevron.right").accessibilityHidden(true)
+                                        }
+                                        .font(.footnote).foregroundStyle(.red)
+                                        .padding(12)
+                                        .background(.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                    .accessibilityHint("打开工作区管理并刷新")
+                                }
                             }
                         }
                     } else {
@@ -179,20 +201,6 @@ struct CodeWorkshopView: View {
                 .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-            }
-            if store.authenticated, let agent = store.selectedAgent, agent.supported,
-               let application = store.selectedApplication,
-               worktrees.matches(store: store, agent: agent, application: application), let error = worktrees.error {
-                Section {
-                    Text(error)
-                        .font(.footnote).foregroundStyle(.red)
-                        .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
             }
             if store.authenticated, let agent = store.selectedAgent, agent.supported {
                 sessionList(agent, items: items)
@@ -259,12 +267,7 @@ struct CodeWorkshopView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         }
-        .refreshable {
-            await store.refresh()
-            if let application = store.selectedApplication, let agent = store.selectedAgent {
-                await worktrees.load(store: store, agent: agent, application: application)
-            }
-        }
+        .refreshable { await store.refresh() }
         .sheet(isPresented: $settingsPresented) { WorkshopSettingsView(store: store) }
         .sheet(isPresented: $usagePresented) {
             if let agent = store.selectedAgent {
@@ -291,11 +294,10 @@ struct CodeWorkshopView: View {
                     }, create: { tree in pendingNewWorktreeID = tree.id; worktreesPresented = false })
             }
         }
-        .task(id: store.scope + "|" + store.selectedAgentID + "|" + store.selectedApplicationID) {
-            if let application = store.selectedApplication, let agent = store.selectedAgent {
-                await worktrees.load(store: store, agent: agent, application: application)
-            }
+        .onChange(of: store.scope + "|" + store.selectedAgentID + "|" + store.selectedApplicationID, initial: true) {
+            updateWorktrees()
         }
+        .onChange(of: store.selectedApplication) { updateWorktrees() }
         .navigationDestination(isPresented: Binding(get: { conversation != nil }, set: { if !$0 { conversation = nil } })) {
             if let conversation {
                 WorkshopConversationView(conversation: conversation).id(conversation.id)

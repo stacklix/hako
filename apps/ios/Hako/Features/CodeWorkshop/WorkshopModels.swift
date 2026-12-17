@@ -100,6 +100,14 @@ enum WorkshopReadIssue {
         (error as? WorkshopFailure)?.code == "codex_operation_missing"
     }
 
+    static func worktreeMessage(for error: Error) -> String? {
+        guard !isCancellation(error) else { return nil }
+        if let failure = error as? WorkshopFailure, ["query_timeout", "workshop_timeout"].contains(failure.code) {
+            return "读取工作区超时，请稍后刷新工作区。"
+        }
+        return error.localizedDescription
+    }
+
     static func message(for error: Error) -> String? {
         guard !isCancellation(error) else { return nil }
         if let failure = error as? WorkshopFailure {

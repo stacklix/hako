@@ -17,6 +17,7 @@ typealias ConsoleWebLoginView = BuildCenterSettingsDestination
 typealias ConsoleApplicationsView = BuildCenterSettingsDestination
 typealias GitHubSettingsSheet = BuildCenterSettingsDestination
 typealias LanguageModelSettingsSheet = BuildCenterSettingsDestination
+typealias WebSearchSettingsSheet = BuildCenterSettingsDestination
 typealias HakoTokensView = BuildCenterSettingsDestination
 typealias HakoRouteTokensView = BuildCenterSettingsDestination
 typealias HakoStorageView = BuildCenterSettingsDestination

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/cipher"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -18,9 +17,8 @@ import (
 // Finance monitoring evolves independently of ledger schemas and device caches.
 const financeMonitorSchemaVersion = 4
 
-const financeWatchSchema = `CREATE TABLE finance_watchlists(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, items TEXT NOT NULL CHECK(json_valid(items) AND json_type(items)='array'));`
-
 const financeMonitorSchema = `
+CREATE TABLE finance_watchlists(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, items TEXT NOT NULL CHECK(json_valid(items) AND json_type(items)='array'));
 CREATE TABLE finance_monitor_instruments(id TEXT PRIMARY KEY, payload TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE finance_monitor_rules(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), enabled INTEGER NOT NULL, condition TEXT NOT NULL, threshold INTEGER NOT NULL, deleted_at INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}');
 CREATE UNIQUE INDEX finance_monitor_rule_price ON finance_monitor_rules(instrument_id,condition,threshold) WHERE deleted_at=0;
@@ -124,7 +122,7 @@ func (f *financeMonitorStore) close() error {
 	return f.closeError
 }
 
-func openFinanceMonitor(path string, aead cipher.AEAD) (*financeMonitorStore, error) {
+func openFinanceMonitor(path string) (*financeMonitorStore, error) {
 	if path != "" && path != ":memory:" {
 		path += ".finance.sqlite"
 	} else {
@@ -138,7 +136,10 @@ func openFinanceMonitor(path string, aead cipher.AEAD) (*financeMonitorStore, er
 	f := &financeMonitorStore{db: db, stop: make(chan struct{}), done: make(chan struct{}), now: time.Now}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000`)
 	if err == nil {
-		err = initializeFinanceSchema(db, aead)
+		err = dbschema.InitializeVersion(db, financeMonitorSchemaVersion, func(tx *sql.Tx) error {
+			_, err := tx.Exec(financeMonitorSchema)
+			return err
+		})
 	}
 	if err != nil {
 		db.Close()
@@ -147,34 +148,6 @@ func openFinanceMonitor(path string, aead cipher.AEAD) (*financeMonitorStore, er
 	return f, nil
 }
 
-func initializeFinanceSchema(db *sql.DB, aead cipher.AEAD) error {
-	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version != 3 {
-		return dbschema.InitializeVersion(db, financeMonitorSchemaVersion, func(tx *sql.Tx) error {
-			_, err := tx.Exec(financeMonitorSchema + financeWatchSchema)
-			return err
-		})
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Confirm the v3 intraday tables before advancing the database version.
-	if _, err := tx.Exec("SELECT slot_at,expires_at FROM finance_monitor_checks LIMIT 0; SELECT event_id FROM finance_monitor_thresholds LIMIT 0"); err != nil {
-		return err
-	}
-	if err := migrateFinancePayloads(tx, aead); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(financeWatchSchema + "PRAGMA user_version=4"); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 func financeJSON(value any) (string, error) {
 	data, err := json.Marshal(value)
 	return string(data), err
