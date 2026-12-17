@@ -94,6 +94,7 @@ struct LanguageModelPreset: Identifiable {
         let sameEndpoint = provider.endpoints.contains { $0.url == configuration.baseURL }
         if !sameEndpoint {
             configuration.token = ""
+            configuration.imageModel = nil
         }
         configuration.format = format
         if !sameEndpoint { configuration.baseURL = provider.baseURL }

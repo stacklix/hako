@@ -19,16 +19,24 @@ struct InvestmentChannelDefinition: Identifiable, Sendable {
     var title: String { provider.title }
     var credentialKey: String? {
         switch provider {
+        case .longbridge: "longbridge.app-key"
         case .tushare: "tushare.token"
         case .twelveData: "twelve-data.api-key"
         default: nil
         }
     }
-    var credentialName: String { provider == .tushare ? "API Token" : "API Key" }
+    var credentialName: String { provider == .longbridge ? "模拟账户凭据" : provider == .tushare ? "API Token" : "API Key" }
 }
 
 enum InvestmentChannelCatalog {
     static let all: [InvestmentChannelDefinition] = [
+        .init(provider: .longbridge, summary: "A 股、港股、美股、ETF", host: LongbridgeEndpoint.mainland?.host ?? "未配置大陆入口",
+              coverage: "通过长桥大陆入口读取模拟账户可用的股票和 ETF 行情。",
+              policy: "本机直接请求长桥。投资账本使用实际价格，金融数据股价走势和区间涨跌幅使用前复权日线。",
+              endpoints: [
+                .init(name: "/v1/quote/quotes", purpose: "最新报价与凭据验证", detail: "核对证券代码及报价时间。", method: "POST"),
+                .init(name: "/v1/quote/history-candlesticks", purpose: "历史日线", detail: "按交易日分段查询并区分复权口径。", method: "POST")
+              ]),
         .init(provider: .tushare, summary: "A 股、境内 ETF、港股通、汇率、比较基准", host: "api.tushare.pro",
               coverage: "提供 A 股、境内 ETF、港股通行情与人民币汇率中间价，以及沪深 300、标普 500 两个指数比较基准；国内期货、期权历史行情可用于补查。",
               policy: "股票、ETF、港股通和指数接口需具备相应权限。A 股 ETF 仅使用正式收盘价，不查询实时日线。A 股及境内 ETF 正式日线在实际收盘一小时后允许查询，港股通当天日线在北京时间18:00起查询，取得确认数据后计算快照。指数基准只使用已发布日线，按所属市场的次日查询；标普 500 的美东交易日按北京时间归属。基准按区间起点归零，不含分红与汇率。",
@@ -55,7 +63,7 @@ enum InvestmentChannelCatalog {
               ]),
         .init(provider: .eastmoney, summary: "标的搜索、元数据、国内衍生品行情", host: "searchapi.eastmoney.com 等",
               coverage: "用于境内及港股通标的搜索、核对标的元数据，以及适用国内期货、期权的历史行情。比较基准已统一由 Tushare Pro 提供。",
-              policy: "公开接口也可能出现网络、限流或响应格式错误。A 股、境内 ETF 和港股通主行情仍使用 Tushare Pro。",
+              policy: "公开接口也可能出现网络、限流或响应格式错误。股票和 ETF 的行情按提供商设置获取。",
               endpoints: [
                 .init(name: "/api/suggest/get", purpose: "标的搜索", detail: "通过 searchapi.eastmoney.com 搜索股票、ETF、基金和衍生品，取得候选代码及市场信息。", method: "GET"),
                 .init(name: "/api/qt/stock/get", purpose: "元数据核对", detail: "通过 push2.eastmoney.com 核对代码、市场和报价标识，避免将同名或跨市场标的混淆。", method: "GET"),

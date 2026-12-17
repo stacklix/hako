@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 )
@@ -28,7 +29,7 @@ func (s *Server) financeEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err == nil {
-		err = f.open(id, data, &event)
+		err = json.Unmarshal(data, &event)
 	}
 	if err != nil {
 		reject(w, 503, "finance_storage_unavailable")
@@ -46,7 +47,7 @@ func (s *Server) financeEvent(w http.ResponseWriter, r *http.Request) {
 		var attempt int
 		var d financeDelivery
 		if err = rows.Scan(&deliveryID, &status, &attempt, &data); err == nil {
-			err = f.open(deliveryID, data, &d)
+			err = json.Unmarshal(data, &d)
 		}
 		if err != nil {
 			break

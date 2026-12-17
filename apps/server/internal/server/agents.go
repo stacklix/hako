@@ -156,7 +156,7 @@ func (s *Server) agentItems(includeKey bool) []map[string]any {
 		if online {
 			modules = c.Modules()
 		}
-		item := map[string]any{"id": a.ID, "name": a.Name, "online": online, "lastSeen": lastSeen, "capabilities": capabilities, "modules": modules, "dataQueryEnabled": a.DataQueryEnabled}
+		item := map[string]any{"id": a.ID, "name": a.Name, "online": online, "lastSeen": lastSeen, "capabilities": capabilities, "modules": modules}
 		if includeKey {
 			item["keyId"] = a.keyID
 			item["publicKeyPem"] = a.PublicKeyPEM

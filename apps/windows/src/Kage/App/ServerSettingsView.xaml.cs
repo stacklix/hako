@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Kage.Core;
 using Kage.Platform;
 using Microsoft.Win32;
@@ -12,19 +13,55 @@ namespace Kage.Shell;
 
 public partial class ServerSettingsView : UserControl
 {
-    private readonly Func<AgentSettings, Task> apply;
+    private readonly Func<string, string, int, Task> apply;
     private readonly Func<Task> clear;
     private readonly Func<string, Task> saveKey;
     private readonly AgentStartup startup;
-    private readonly Func<int, int, string, Task> saveDirect;
+    private readonly Func<int, Task> saveDevice;
     private bool loadingStartup = true;
     private string privateKey = "";
-    public ServerSettingsView(Func<AgentSettings, Task> apply, Func<Task> clear, Func<string, Task> saveKey, AgentStartup startup, Func<int, int, string, Task> saveDirect)
+    public ServerSettingsView(Func<string, string, int, Task> apply, Func<Task> clear, Func<string, Task> saveKey, AgentStartup startup, Func<int, Task> saveDevice)
     {
-        this.startup = startup; this.saveDirect = saveDirect;
+        this.startup = startup; this.saveDevice = saveDevice;
         InitializeComponent(); this.apply = apply; this.clear = clear; this.saveKey = saveKey;
-        Loaded += (_, _) => RefreshStartup();
+        Loaded += (_, _) => { RefreshStartup(); RefreshPairing(); };
     }
+
+    internal AgentRuntime? Runtime { get; set; }
+    private void RefreshPairing()
+    {
+        RevokePhone.IsEnabled = Runtime?.Pairing.Paired == true;
+        PairStatus.Text = RevokePhone.IsEnabled ? "已配对一台手机 · 清除服务器凭据不会撤销配对" : "尚未配对手机";
+    }
+
+    private void PairClick(object sender, RoutedEventArgs e)
+    {
+        if (Runtime is not { DevicePort: > 0 } runtime || DevicePort.Text.Trim() != runtime.DevicePort.ToString())
+        { PairStatus.Text = "请先设置并保存非零设备端口。"; return; }
+        var addresses = AgentLanEndpoint.Addresses();
+        string deviceId;
+        try { deviceId = runtime.Pairing.DeviceId; }
+        catch (Exception) { PairStatus.Text = "无法读取设备 ID，请检查配置目录。"; return; }
+        var owner = Window.GetWindow(this);
+        if (MessageBox.Show(owner, "配对后，手机可通过内网或已配置的公网入口管理本机，包括文件、服务、Android 设备和密钥。新配对成功将替换之前的手机。是否生成一次性配对码？",
+            "允许手机管理本机", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var code = runtime.Pairing.Begin();
+        try
+        {
+            MessageBox.Show(owner, $"在 Hako 的「设备管理 → 编辑设备 → 直连配对」中填写，或选择「添加 Agent → 直连配对」。\n\n设备 ID    {deviceId}\nApp ID    device-{deviceId}\n内网地址    {(addresses.Length == 0 ? "无" : string.Join("、", addresses))}\n设备端口    {runtime.DevicePort}\n配对码    {code}\n\n仅限本人使用，3 分钟内有效。配对成功后再关闭此窗口，关闭即失效。",
+                "配对手机", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        finally { runtime.Pairing.Cancel(); RefreshPairing(); }
+    }
+
+    private void RevokeClick(object sender, RoutedEventArgs e)
+    {
+        if (Runtime == null || MessageBox.Show(Window.GetWindow(this), "撤销后，手机需要重新配对才能直连。", "撤销手机配对",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        try { Runtime.Pairing.Revoke(); RefreshPairing(); }
+        catch (Exception) { PairStatus.Text = "撤销失败，请检查本机配置目录权限。"; }
+    }
+    private void InputRowMouseUp(object sender, MouseButtonEventArgs e) => FormInput.FocusRow(sender, e);
     private void RefreshStartup()
     {
         loadingStartup = true;
@@ -47,16 +84,14 @@ public partial class ServerSettingsView : UserControl
             StartupMessage.Text = "自动启动设置失败：" + error.Message;
         }
     }
-    public void Load(AgentSettings settings) { ServerUrl.Text = settings.Url; Username.Text = settings.Username; DirectPort.Text = settings.DirectPort.ToString(); DevicePort.Text = settings.DevicePort.ToString(); WorkshopOrigins.Text = settings.WorkshopOrigins; privateKey = settings.PrivateKey; UpdateKey(); }
-    private async void SaveDirectClick(object sender, RoutedEventArgs e)
+    public void Load(AgentSettings settings) { ServerUrl.Text = settings.Url; Username.Text = settings.Username; DevicePort.Text = settings.DevicePort.ToString(); privateKey = settings.PrivateKey; UpdateKey(); }
+    private async void SaveDeviceClick(object sender, RoutedEventArgs e)
     {
         IsEnabled = false;
-        try { await saveDirect(ParseDirectPort(), ParseDevicePort(), WorkshopOrigins.Text.Trim()); Message.Text = "局域网直连配置已保存。"; }
+        try { await saveDevice(ParseDevicePort()); Message.Text = "设备端口已保存。"; }
         catch (Exception error) { Message.Text = error.Message; }
         finally { IsEnabled = true; }
     }
-    private int ParseDirectPort() => int.TryParse(DirectPort.Text, out var port) && port is >= 0 and <= 65535
-        ? port : throw new ArgumentException("直连端口必须为 0–65535 的整数。");
     private int ParseDevicePort() => int.TryParse(DevicePort.Text, out var port) && port is >= 0 and <= 65535
         ? port : throw new ArgumentException("设备端口必须为 0–65535 的整数。");
     private void UpdateKey()
@@ -112,7 +147,7 @@ public partial class ServerSettingsView : UserControl
     private async void SaveClick(object sender, RoutedEventArgs e)
     {
         IsEnabled = false;
-        try { await apply(new AgentSettings(ServerUrl.Text.Trim().TrimEnd('/'), Username.Text.Trim(), privateKey, ParseDirectPort(), ParseDevicePort(), WorkshopOrigins.Text.Trim())); Message.Text = "已加密保存，正在连接。"; }
+        try { await apply(ServerUrl.Text.Trim().TrimEnd('/'), Username.Text.Trim(), ParseDevicePort()); Message.Text = "已加密保存，正在连接。"; }
         catch (Exception error) { Message.Text = error.Message; }
         finally { IsEnabled = true; }
     }

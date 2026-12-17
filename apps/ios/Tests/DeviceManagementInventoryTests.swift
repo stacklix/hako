@@ -1,7 +1,22 @@
 import Foundation
 
 @main struct DeviceManagementInventoryTests {
-    static func main() throws {
+    @MainActor static func main() async throws {
+        try await testQueryRouting()
+        let fixture = Data("ABCD1234".utf8)
+        precondition(KagePairingCode.decode("ABCD-1234") == fixture)
+        precondition(KagePairingCode.decode(" abcd1234\n") == fixture)
+        precondition(KagePairingCode.decode("abcd") == nil)
+        precondition(KagePairingCode.decode(String(repeating: "z", count: 32)) == nil)
+        precondition(KagePairingCode.decode("ABCD_1234") == nil)
+        precondition(KagePairingCode.decode("ABCD-１２３４") == nil)
+        precondition(KagePairingCode.format("abcd", previous: "ABC") == "ABCD-")
+        precondition(KagePairingCode.format("ABCD-1", previous: "ABCD-") == "ABCD-1")
+        precondition(KagePairingCode.format("ABCD", previous: "ABCD-") == "ABC")
+        precondition(KagePairingCode.format("ABCD-", previous: "ABCD-1") == "ABCD-")
+        precondition(KagePairingCode.format("abcd1234", previous: "") == "ABCD-1234")
+        precondition(KagePairingCode.format("ABCD-12345", previous: "ABCD-1234") == "ABCD-1234")
+        precondition(KagePairingCode.format("", previous: "ABCD-1234").isEmpty)
         var history = Data()
         let alice = "https://one.example\nalice", bob = "https://one.example\nbob"
         precondition(DeviceAgentHistory.agentID(in: history, scope: alice) == nil)
@@ -14,7 +29,7 @@ import Foundation
         precondition(DeviceAgentHistory.agentID(in: history, scope: alice) == nil)
         precondition(DeviceAgentHistory.agentID(in: history, scope: bob) == "B5678")
         precondition(DeviceAgentHistory.agentID(in: history, scope: "https://two.example\nbob") == nil)
-        let first = ConsoleAgent(dataQueryEnabled: true, modules: .init(workshop: .init(version: 1, lan: nil)), id: "A1234", name: "工作电脑", online: true,
+        let first = ConsoleAgent(modules: .init(workshop: .init(version: 1, lan: nil)), id: "A1234", name: "工作电脑", online: true,
                                  lastSeen: "2026-11-14T06:00:00Z",
                                  capabilities: [.init(name: "query.system.metrics", version: 1)])
         let second = ConsoleAgent(id: "B5678", name: "备用电脑", online: true, lastSeen: "", capabilities: nil)
@@ -42,7 +57,7 @@ import Foundation
         inventory.markOffline()
         let disconnected = inventory.selectedAgent(id: first.id)!
         precondition(!disconnected.online && disconnected.name == first.name
-                     && disconnected.dataQueryEnabled == true
+                     && disconnected.modules?.workshop?.version == 1
                      && disconnected.lastSeen == first.lastSeen
                      && disconnected.capabilities?.first?.name == "query.system.metrics",
                      "Connection failure must retain the device's identity and capabilities")
@@ -63,8 +78,8 @@ import Foundation
         let reopened = storage.load()
         precondition(reopened.agents.count == 2 && !reopened.hasFetched)
         precondition(reopened.selectedAgent(id: first.id)?.name == first.name)
-        precondition(reopened.selectedAgent(id: first.id)?.dataQueryEnabled == true,
-                     "Offline/cache round trips must preserve the server permission state")
+        precondition(reopened.selectedAgent(id: first.id)?.modules?.workshop?.version == 1,
+                     "Offline/cache round trips must preserve the device module metadata")
         precondition(reopened.agents.allSatisfy { !$0.online },
                      "Relaunching offline must not reuse a cached online badge")
         precondition(reopened.connectionState(for: first.id) == .unknown,
@@ -96,5 +111,40 @@ import Foundation
             precondition(DeviceManagementFailure.message(for: URLError(code)).contains("无法连接服务器"))
         }
         print("Device management offline, recovery, removal, cache isolation and error message tests passed")
+    }
+
+    @MainActor private static func testQueryRouting() async throws {
+        try RouteTokenFixture.install()
+        var value = KageProfile(id: "4Ab2X", name: "Desktop", localAddress: "http://desktop.example:12345",
+                                grant: Data(repeating: 1, count: 64))
+        precondition(value.paired && value.identity.appID == "device-4Ab2X")
+        precondition((try? value.selectedEndpoint(trusted: false)) == nil)
+        let local = try value.selectedEndpoint(trusted: true).request("/agent/v1/paired")
+        precondition(local.url?.host == "desktop.example" && local.url?.port == 12345)
+        precondition(local.value(forHTTPHeaderField: "X-App-Token") == nil)
+        precondition(local.value(forHTTPHeaderField: "X-App-Id") == nil)
+        value.publicEnabled = true
+        precondition((try? value.selectedEndpoint(trusted: false)) == nil, "Missing route token")
+        try HakoRouteTokens.shared.registerChild(owner: value.owner, applications: [try value.identity.definition()])
+        try RouteTokenFixture.rotate(["device-4Ab2X": "test-device-route"])
+        let endpoint = try value.selectedEndpoint(trusted: false)
+        let socket = try endpoint.request("/agent/v1/terminal/session", socket: true)
+        precondition(socket.url?.scheme == "wss" && socket.url?.host == "gateway.example")
+        precondition(socket.value(forHTTPHeaderField: "X-App-Id") == "device-4Ab2X")
+        precondition(socket.value(forHTTPHeaderField: "X-App-Token") == "test-device-route")
+        try RouteTokenFixture.rotate(["device-4Ab2X": "changed-route"])
+        let pinned = try endpoint.request("/agent/v1/paired")
+        precondition(pinned.value(forHTTPHeaderField: "X-App-Token") == "test-device-route")
+        precondition(try! value.selectedEndpoint(trusted: true).local)
+        value.localAddress = "http://invalid.example?query"
+        precondition((try? value.selectedEndpoint(trusted: true)) == nil, "Invalid internal URL must not switch routes")
+        value.localAddress = ""
+        precondition(try! value.selectedEndpoint(trusted: true).base.value(forHTTPHeaderField: "X-App-Token") == "changed-route")
+        var second = value
+        second.id = "ABCDE"
+        second.direct = false
+        let saved = KageConnections(profiles: [value, second], selectedID: value.id)
+        let decoded = try JSONDecoder().decode(KageConnections.self, from: JSONEncoder().encode(saved))
+        precondition(decoded.selectedID == value.id && decoded.profiles == [value, second])
     }
 }

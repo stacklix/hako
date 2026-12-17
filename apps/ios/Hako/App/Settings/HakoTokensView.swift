@@ -14,7 +14,7 @@ struct HakoTokensView: View {
         SettingsSheet(title: "金融 API Token") {
             Form {
                 Section {
-                    Text("由主应用统一保存，按子应用 JSON 声明加载，并显示密钥 key 与使用子应用。")
+                    Text("金融 API Token 由主应用统一保存。多项凭据可以分次填写，填齐后即可验证和使用。")
                 }
                 ForEach(definitions) { definition in
                     Section {
@@ -94,19 +94,41 @@ private struct HakoTokenEditor: View {
     @State private var validationRequest = UUID()
     @State private var result: HakoCredentialValidationResult?
     @State private var revealedKeys: Set<String> = []
+    @State private var focusedKey: String?
     @Environment(\.scenePhase) private var scenePhase
 
     private var hasChanges: Bool { original.map { $0 != values } ?? false }
+    private var editable: Bool { original != nil && !validating }
+    private var missingFields: [String] {
+        definition.fields.filter {
+            (values[$0.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.map(\.title)
+    }
+    private var validationHint: String {
+        if !missingFields.isEmpty {
+            return "验证前请填写并保存 " + missingFields.joined(separator: "、") + "。"
+        }
+        return hasChanges ? "请先保存修改，再验证。" : "验证通过仅代表本次检测接口可用。"
+    }
+
+    private func focus(_ key: String) -> Binding<Bool> {
+        Binding(get: { focusedKey == key }, set: { active in
+            if active && editable { focusedKey = key }
+            else if focusedKey == key { focusedKey = nil }
+        })
+    }
     var body: some View {
         SettingsSheet(title: definition.title, hasChanges: hasChanges, saveEnabled: hasChanges && !validating, onSave: save) {
             Form {
                 Section {
                     ForEach(definition.fields) { field in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(alignment: .top, spacing: 0) {
                                 Text(field.key).font(.subheadline.monospaced()).foregroundStyle(.secondary)
                                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 8)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                    .simultaneousGesture(TapGesture().onEnded { if editable { focusedKey = field.key } })
                                 Button {
                                     if !revealedKeys.insert(field.key).inserted { revealedKeys.remove(field.key) }
                                 } label: {
@@ -119,8 +141,11 @@ private struct HakoTokenEditor: View {
                             }
                             HakoSecureTextEditor(
                                 text: Binding(get: { values[field.key] ?? "" }, set: { values[field.key] = $0 }),
-                                isSecure: !revealedKeys.contains(field.key), label: field.title + "，key: " + field.key)
+                                isSecure: !revealedKeys.contains(field.key), label: field.title + "，key: " + field.key,
+                                isFocused: focus(field.key))
                                 .frame(minHeight: 88, alignment: .topLeading)
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(TapGesture().onEnded { if editable { focusedKey = field.key } })
                                 .privacySensitive()
                                 .overlay(alignment: .topLeading) {
                                     if (values[field.key] ?? "").isEmpty {
@@ -135,7 +160,9 @@ private struct HakoTokenEditor: View {
                         .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                     }
                 } footer: {
-                    Text("使用子应用：" + definition.applications.joined(separator: "、") + "。保存后由这些子应用读取同一组凭据。全部留空并保存可清除凭据。")
+                    Text("使用子应用：" + definition.applications.joined(separator: "、") + "。"
+                         + (definition.fields.count > 1 ? "可以分次保存，填齐后即可验证和使用。" : "")
+                         + "留空并保存可清除对应字段。")
                 }
                 .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(original == nil || validating)
                 VStack(alignment: .leading, spacing: 12) {
@@ -149,8 +176,8 @@ private struct HakoTokenEditor: View {
                         }
                     }
                     .buttonStyle(HakoActionButtonStyle(primary: false, outlined: true))
-                    .disabled(original == nil || hasChanges || values.values.contains(where: { $0.isEmpty }))
-                    Text(hasChanges ? "请先保存修改，再验证。" : "仅运行子应用提供的只读验证；验证通过只代表本次检测接口可用。")
+                    .disabled(original == nil || hasChanges || !missingFields.isEmpty)
+                    Text(validationHint)
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -186,6 +213,7 @@ private struct HakoTokenEditor: View {
     private func save() {
         do {
             try HakoTokens.shared.save(values, for: definition.id)
+            focusedKey = nil
             invalidateValidation()
             load()
             onSave()

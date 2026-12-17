@@ -5,10 +5,9 @@ enum AppServices {
     @MainActor static func dataBackup() -> any HakoDataBackupAccess { HakoBackupService.shared }
     // Resolve configuration in the host. Token access remains private to the service,
     // and is deferred so child apps can still save local data while unconfigured.
-    static func gitHub() -> any GitHubRepositoryAccess {
-        GitHubService(settings: .load(), tokenProvider: { try TokenStore.read() })
-    }
-    static func privateGitHub() -> any GitHubRepositoryAccess {
-        PrivateGitHubRepository(settings: .loadPrivate())
+    @MainActor static func gitHub(for target: GitHubTarget, slot: UUID? = nil) -> any GitHubRemoteRepository {
+        let profile = GitHubCatalog.selected(target, slot: slot)
+        return GitHubService(settings: profile?.settings ?? GitHubSettings(), tokenProvider: { try TokenStore.read() },
+                             configuredOption: profile?.option)
     }
 }

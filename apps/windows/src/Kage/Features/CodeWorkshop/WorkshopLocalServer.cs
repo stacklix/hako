@@ -26,6 +26,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
     private readonly string? accessToken;
     private readonly AgentLanEndpoint? lan;
     private readonly bool deviceOnly;
+    private readonly WorkshopPairing? pairing;
     private readonly string? legacyComputerId;
     private readonly Func<string?>? browserOrigin;
     private readonly TcpListener listener;
@@ -37,9 +38,12 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
     private readonly Task accepting;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
-    internal WorkshopLocalServer(IWorkshopDispatcher dispatcher, int port, Func<string?> computerId, string identity, string? accessToken = null, AgentLanEndpoint? lan = null, IPAddress? bindAddress = null, bool deviceOnly = false, string? legacyComputerId = null, string? profileDirectory = null, Func<string?>? browserOrigin = null)
+    internal WorkshopLocalServer(IWorkshopDispatcher dispatcher, int port, Func<string?> computerId, string identity, string? accessToken = null, AgentLanEndpoint? lan = null, IPAddress? bindAddress = null, bool deviceOnly = false, string? legacyComputerId = null, string? profileDirectory = null, Func<string?>? browserOrigin = null, WorkshopPairing? pairing = null, bool isolatedFixture = false)
     {
         this.browserOrigin = browserOrigin;
+        this.pairing = pairing;
+        if (!deviceOnly && accessToken == null && pairing == null && !(isolatedFixture && port == 0))
+            throw new ArgumentException("Workshop listener requires independent pairing.");
         this.legacyComputerId = legacyComputerId;
         this.deviceOnly = deviceOnly;
         if (deviceOnly && lan is null) throw new ArgumentException("Device listener requires its dispatcher.");
@@ -127,7 +131,11 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                 using var handshake = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 handshake.CancelAfter(TimeSpan.FromSeconds(15));
                 trace.Stage = "headers";
-                var path = await AcceptRequestAsync(stream, handshake, accessToken, trace);
+                DevicePairing.TerminalTicket? terminal = null;
+                WorkshopPairing.Access? access = null;
+                var path = await AcceptRequestAsync(stream, handshake, accessToken, trace, ticket => terminal = ticket,
+                    grant => access = grant);
+                using var revocation = access?.Revoked.Register(lifetime.Cancel);
                 if (path is null)
                 {
                     // A rejected HTTP upload may still have bytes in flight.
@@ -151,6 +159,12 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                 }
                 trace.Stage = "websocket";
                 using var socket = WebSocket.CreateFromStream(stream, true, null, TimeSpan.FromSeconds(15));
+                if (terminal != null)
+                {
+                    trace.Stage = "terminal";
+                    await lan!.Pairing!.RunTerminalAsync(terminal, socket, lifetime.Token);
+                    return;
+                }
                 if (path.StartsWith("/agent/v1/streams/", StringComparison.Ordinal) && lan?.OpenStream is not null)
                 {
                     var id = path["/agent/v1/streams/".Length..];
@@ -166,7 +180,11 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(5));
                     await writing.WaitAsync(timeout.Token);
-                    try { await socket.SendAsync(bytes, WebSocketMessageType.Text, true, timeout.Token); }
+                    try
+                    {
+                        if (access == null) await socket.SendAsync(bytes, WebSocketMessageType.Text, true, timeout.Token);
+                        else await socket.SendAsync(access.Seal(bytes), WebSocketMessageType.Binary, true, timeout.Token);
+                    }
                     finally { writing.Release(); }
                 }
                 trace.Stage = "welcome";
@@ -175,7 +193,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                 trace.Write("ready");
                 var workers = new List<Task>();
                 var subscriptions = new Dictionary<string, (CancellationTokenSource Lifetime, Task Worker)>();
-                var reading = ReadAsync(socket, lifetime.Token);
+                var reading = WorkshopSocketMessage.ReadAsync(socket, lifetime.Token, access);
                 try
                 {
                     if (path.StartsWith("/workshop/v1/events/", StringComparison.Ordinal))
@@ -205,7 +223,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                     {
                         using var message = await reading;
                         var command = message.RootElement.Clone();
-                        reading = ReadAsync(socket, lifetime.Token);
+                        reading = WorkshopSocketMessage.ReadAsync(socket, lifetime.Token, access);
                         var id = command.GetProperty("id").GetString()!;
                         if (id.Length is 0 or > 80) throw new InvalidDataException("Invalid request ID.");
                         var kind = CodexJson.Text(command, "kind");
@@ -240,6 +258,12 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                             subscriptions[id] = (watching, worker);
                             continue;
                         }
+                        // Paired clients reserve this channel for push subscriptions.
+                        if (access != null)
+                        {
+                            await Send(new { kind = "failure", id, error = new WorkshopError("unsupported_method", "请更新至 Hako 0.17.0 或更高版本，通过 HTTP 发送工坊请求。") });
+                            continue;
+                        }
                         workers.RemoveAll(value => value.IsCompleted);
                         if (workers.Count >= WorkshopProtocol.RequestLimit)
                         {
@@ -252,17 +276,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
                             {
                                 if (CodexJson.Text(command, "kind") != "call") throw new WorkshopException("invalid_request", "无效的代码工坊请求。");
                                 var method = command.GetProperty("method").GetString()!;
-                                if (method == "computers.list")
-                                {
-                                    await Send(new { kind = "result", id, result = new { computers = new[] {
-                                        new { id = computerId() ?? localId, name = Environment.MachineName, online = true, protocolVersion = 1,
-                                            lan = new { addresses = WorkshopRegistration.Snapshot(Port).Addresses, port = Port } }
-                                    } } });
-                                    return;
-                                }
-                                if (command.TryGetProperty("computerId", out var target) && target.GetString() is { Length: > 0 } requested && requested != (computerId() ?? localId))
-                                    throw new WorkshopException("computer_changed", "局域网地址对应的电脑已改变，请返回列表重新选择电脑。");
-                                var result = await dispatcher.CallAsync(method, command.GetProperty("params"), lifetime.Token);
+                                var result = await DispatchCallAsync(command, method, null, lifetime.Token);
                                 await Send(new { kind = "result", id, result });
                             }
                             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -294,12 +308,75 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         }
     }
 
-    private static async Task<JsonDocument> ReadAsync(WebSocket socket, CancellationToken token)
+    private async Task<object?> DispatchCallAsync(JsonElement command, string method, WorkshopPairing.Access? access, CancellationToken token)
     {
-        return await WorkshopSocketMessage.ReadAsync(socket, token);
+        var computer = computerId() ?? localId;
+        if (command.TryGetProperty("computerId", out var target) && target.GetString() is { Length: > 0 } requested && requested != computer)
+            throw new WorkshopException("computer_changed", "工坊地址对应的电脑已改变，请重新选择电脑。");
+        if (method == "connection.open" && access != null)
+            return new { computerId = computer, legacyComputerId, protocol = WorkshopProtocol.Name };
+        if (method == "computers.list")
+            return new { computers = new[] {
+                new { id = computer, name = Environment.MachineName, online = true, protocolVersion = 1,
+                    lan = new { addresses = WorkshopRegistration.Snapshot(Port).Addresses, port = Port } }
+            } };
+        var parameters = command.GetProperty("params");
+        return method.StartsWith("pairing.browser.", StringComparison.Ordinal) && pairing != null && access != null
+            ? pairing.Manage(access, method, parameters)
+            : await dispatcher.CallAsync(method, parameters, token);
     }
 
-    private async Task<string?> AcceptRequestAsync(NetworkStream stream, CancellationTokenSource timeout, string? accessToken, WorkshopLocalConnectionLog.Connection trace)
+    private async Task ServeCallAsync(NetworkStream stream, string method, Dictionary<string, string> headers,
+        WorkshopPairing.Access access, CancellationToken token, WorkshopLocalConnectionLog.Connection trace)
+    {
+        async Task Reply(int status, byte[] data)
+        {
+            var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : "Bad Request")}\r\nContent-Type: application/octet-stream\r\nContent-Length: {data.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(head), token);
+            await stream.WriteAsync(data, token);
+            trace.Status = status;
+            trace.Write(status == 200 ? "http_completed" : "rejected");
+        }
+        if (method != "POST" || headers.ContainsKey("Transfer-Encoding") || headers.ContainsKey("Upgrade")
+            || headers.GetValueOrDefault("Content-Type") != "application/octet-stream"
+            || !int.TryParse(headers.GetValueOrDefault("Content-Length"), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var length) || length is < 30 or > 17 * 1024 + 28)
+        { await Reply(400, []); return; }
+
+        // The signed nonce is unique per HTTP exchange. Never share a counter
+        // with any other request or with the WebSocket push stream.
+        var context = "workshop-call:" + access.Nonce + ":" + headers["X-Workshop-Computer-Id"] + ":";
+        var body = new byte[length];
+        await stream.ReadExactlyAsync(body, token);
+        string id, name;
+        JsonElement call;
+        try
+        {
+            using var document = JsonDocument.Parse(AgentLanEndpoint.Open(access.Key, body, context + "client"));
+            call = document.RootElement.Clone();
+            id = CodexJson.Text(call, "id");
+            name = CodexJson.Text(call, "method");
+            if (id.Length is 0 or > 80 || name.Length == 0 || call.GetProperty("params").ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException();
+        }
+        catch (Exception e) when (e is CryptographicException or JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException)
+        { await Reply(400, []); return; }
+        byte[] response;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var result = await DispatchCallAsync(call, name, access, token);
+            response = JsonSerializer.SerializeToUtf8Bytes(new { kind = "result", id, result }, WorkshopProtocol.Json);
+            if (response.Length > 64 * 1024) throw new WorkshopException("response_too_large", "工坊响应过大。");
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            response = JsonSerializer.SerializeToUtf8Bytes(new { kind = "failure", id, error = WorkshopProtocol.Failure(e) }, WorkshopProtocol.Json);
+        }
+        await Reply(200, AgentLanEndpoint.Seal(access.Key, response, context + "server"));
+    }
+
+    private async Task<string?> AcceptRequestAsync(NetworkStream stream, CancellationTokenSource timeout, string? accessToken, WorkshopLocalConnectionLog.Connection trace, Action<DevicePairing.TerminalTicket> authorizeTerminal, Action<WorkshopPairing.Access> setAccess)
     {
         var token = timeout.Token;
         var bytes = new List<byte>();
@@ -317,10 +394,11 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         trace.Method = request[0] is "GET" or "POST" or "HEAD" or "OPTIONS" or "PUT" or "PATCH" or "DELETE" ? request[0] : "other";
         trace.Version = request.Length == 3 && request[2] is "HTTP/1.0" or "HTTP/1.1" or "HTTP/2.0" ? request[2] : "other";
         trace.Endpoint = request.Length < 2 ? "other" : request[1] switch {
-            "/health" => "health", "/workshop/v1" => "workshop", "/agent/v1/query" => "agent_query", AgentLanEndpoint.SecretPath => "agent_secrets",
+            "/health" => "health", "/workshop/v1/call" => "workshop_call", "/workshop/v1" => "workshop", "/agent/v1/query" => "agent_query", AgentLanEndpoint.SecretPath => "agent_secrets", DevicePairing.PathName => "agent_paired",
             var path when path.StartsWith("/workshop/v1/images/", StringComparison.Ordinal) => "image_upload",
             var path when path.StartsWith("/workshop/v1/artifacts/", StringComparison.Ordinal) => "artifact",
             var path when path.StartsWith("/workshop/v1/events/", StringComparison.Ordinal) => "events",
+            var path when path.StartsWith(DevicePairing.TerminalPrefix, StringComparison.Ordinal) => "agent_terminal",
             var path when path.StartsWith("/agent/v1/streams/", StringComparison.Ordinal) => "agent_stream",
             _ => "other"
         };
@@ -352,7 +430,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         if (headers.TryGetValue("Origin", out var origin))
         {
             if (deviceOnly || accessToken is not null || !WorkshopOriginRules.Allows(origin, browserOrigin?.Invoke()) ||
-                headers.ContainsKey("Upgrade") || !(request[0] == "POST" && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events") ||
+                headers.ContainsKey("Upgrade") || !(request[0] == "POST" && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events" || request[1] == WorkshopPairing.PairPath) ||
                 request[0] == "PUT" && request[1].StartsWith("/workshop/v1/images/", StringComparison.Ordinal) ||
                 request[0] == "GET" && request[1].StartsWith("/workshop/v1/artifacts/", StringComparison.Ordinal))) throw trace.Reject("origin_not_allowed");
         }
@@ -364,7 +442,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
             trace.Status = 404; trace.Reason = "endpoint_mismatch"; trace.Write("rejected");
             return null;
         }
-        if (request[0] == "POST" && request[1] is "/agent/v1/query" or AgentLanEndpoint.SecretPath && deviceOnly && lan is not null && accessToken is null)
+        if (request[0] == "POST" && request[1] is "/agent/v1/query" or AgentLanEndpoint.SecretPath or DevicePairing.PathName && deviceOnly && lan is not null && accessToken is null)
         {
             if (headers.ContainsKey("Transfer-Encoding") || !headers.TryGetValue("Content-Length", out var lengthText)
                 || !int.TryParse(lengthText, out var length) || length is < 1 or > 96 * 1024)
@@ -372,13 +450,46 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
             var body = new byte[length];
             await stream.ReadExactlyAsync(body, token);
             byte[] result;
-            try { result = await lan.HandleAsync(body, token, secretChannel: request[1] == AgentLanEndpoint.SecretPath); }
+            try
+            {
+                if (request[1] == DevicePairing.PathName)
+                {
+                    if (lan.Pairing == null) throw new InvalidDataException();
+                    result = await lan.Pairing.HandleAsync(body, headers.GetValueOrDefault("Authorization"), token);
+                }
+                else result = await lan.HandleAsync(body, token, secretChannel: request[1] == AgentLanEndpoint.SecretPath);
+            }
             catch (Exception error) when (error is CryptographicException or JsonException or InvalidDataException or FormatException or KeyNotFoundException or InvalidOperationException)
             { throw trace.Reject("invalid_lan_request"); }
             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + result.Length
                 + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"), token);
             await stream.WriteAsync(result, token);
             trace.Status = 200; trace.Write("http_completed");
+            return null;
+        }
+        WorkshopPairing.Access? authorized = null;
+        if (pairing != null && request[1].StartsWith("/workshop/", StringComparison.Ordinal))
+        {
+            var grant = pairing.Authorize(request[0], request[1], headers, computerId() ?? localId);
+            if (grant == null || grant.Receipt != null)
+            {
+                var data = grant?.Receipt ?? [];
+                var status = grant == null ? "401 Unauthorized" : "200 OK";
+                var head = $"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n" + BrowserCors(headers) + "\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(head), token);
+                await stream.WriteAsync(data, token);
+                trace.Status = grant == null ? 401 : 200;
+                trace.Write(grant == null ? "rejected" : "http_completed");
+                return null;
+            }
+            setAccess(grant);
+            authorized = grant;
+        }
+        using var revoked = authorized?.Revoked.Register(timeout.Cancel);
+        if (request[1] == "/workshop/v1/call" && authorized is not null && !headers.ContainsKey("Origin"))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            await ServeCallAsync(stream, request[0], headers, authorized, token, trace);
             return null;
         }
         if (!deviceOnly && accessToken is null && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events"))
@@ -417,7 +528,10 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         if (!headers.TryGetValue("Sec-WebSocket-Key", out var key)) throw trace.Reject("websocket_key_missing");
         try { if (Convert.FromBase64String(key).Length != 16) throw trace.Reject("websocket_key_invalid"); }
         catch (FormatException) { throw trace.Reject("websocket_key_invalid"); }
-        if (deviceOnly
+        if (deviceOnly && accessToken == null && lan?.Pairing is { } devicePairing &&
+            request[1].StartsWith(DevicePairing.TerminalPrefix, StringComparison.Ordinal))
+            authorizeTerminal(devicePairing.TakeTerminal(request[1], headers.GetValueOrDefault("Authorization")));
+        else if (deviceOnly
                 ? !(lan?.OpenStream is not null && request[1].StartsWith("/agent/v1/streams/", StringComparison.Ordinal))
                 : request[1] != "/workshop/v1" && !request[1].StartsWith("/workshop/v1/events/", StringComparison.Ordinal))
             throw trace.Reject("websocket_endpoint_invalid");

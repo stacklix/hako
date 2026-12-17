@@ -192,10 +192,10 @@ func TestFinanceClaimsAndReceiptsAreAtomicAndIdempotent(t *testing.T) {
 	if status != 409 {
 		t.Fatal("completed check was retryable")
 	}
-	var encrypted []byte
-	_ = f.s.finance.db.QueryRow(`SELECT payload FROM finance_monitor_events LIMIT 1`).Scan(&encrypted)
-	if strings.Contains(string(encrypted), "招商银行") {
-		t.Fatal("finance payload not encrypted")
+	var payload string
+	if err = f.s.finance.db.QueryRow(`SELECT payload FROM finance_monitor_events WHERE typeof(payload)='text' LIMIT 1`).Scan(&payload); err != nil ||
+		!json.Valid([]byte(payload)) || !strings.Contains(payload, "招商银行") || strings.Contains(payload, "claimToken") {
+		t.Fatalf("expected readable event JSON without worker credentials: %v", err)
 	}
 	if err = f.s.finance.close(); err != nil {
 		t.Fatal(err)

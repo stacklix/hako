@@ -4,43 +4,43 @@ import Foundation
     // LAN sockets follow the system HTTP/PAC policy, like the other child apps.
     private static let session = HTTPTransport.makeSession(requestTimeout: 8)
 
+    private static let http = HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 30, delegate: WorkshopNoRedirect())
+
+    static func post(_ data: Data, profile: WorkshopConnectionProfile, local: Bool) async throws -> Data {
+        let request = try profile.request(path: WorkshopCipher.callPath, local: local)
+        return try await WorkshopCipher.post(data, request: request, computerID: profile.computerID, session: http)
+    }
+
+    static func paired(_ id: String) -> Bool { WorkshopCipher.paired(id) }
+
+    static func pair(_ profile: WorkshopConnectionProfile, local: Bool, code: String) async throws -> String {
+        var request = try profile.request(path: ["workshop", "v1", "pair"], local: local)
+        let cipher = try WorkshopCipher.sign(&request, method: "POST", path: "/workshop/v1/pair",
+            computerID: profile.computerID, pairingKey: WorkshopCipher.pairingKey(code))
+        let (data, response) = try await session.data(for: HakoHTTPUserAgent.applying(to: request))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw HakoShareError("工坊配对失败，请检查手机配对码是否有效、电脑地址和两端时间。")
+        }
+        return try cipher.accept(data, expected: profile.computerID)
+    }
+
     static func open(_ profile: WorkshopConnectionProfile, local: Bool) async throws -> (any WorkshopSocketConnection, Data) {
         var request = try profile.request(path: ["workshop", "v1"], local: local)
         var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
         components.scheme = components.scheme == "https" ? "wss" : "ws"
         guard let url = components.url else { throw URLError(.badURL) }
         request.url = url
-        let result = try await open(request, local: local)
+        let cipher = try WorkshopCipher.sign(&request, method: "GET", path: "/workshop/v1", computerID: profile.computerID)
+        let result = try await open(request, local: local, cipher: cipher)
         do {
             if !profile.computerID.isEmpty { try WorkshopNetworkConfiguration.requireComputer(result.1, agentID: profile.computerID) }
             return result
         } catch { result.0.closeWorkshop(); throw error }
     }
 
-    static func open(_ endpoints: [LocalNetworkEndpoint], computerID: String) async throws -> (any WorkshopSocketConnection, Data) {
-        var failure: Error = URLError(.cannotConnectToHost)
-        for endpoint in endpoints {
-            try Task.checkCancellation()
-            do {
-                let (connection, hello) = try await open(endpoint, path: "/workshop/v1")
-                do { try WorkshopNetworkConfiguration.requireComputer(hello, agentID: computerID) }
-                catch { connection.closeWorkshop(); throw error }
-                return (connection, hello)
-            } catch is CancellationError { throw CancellationError() }
-            catch { failure = error }
-        }
-        throw failure
-    }
-
-    static func open(_ endpoint: LocalNetworkEndpoint, path: String, commandToken: String? = nil) async throws -> (any WorkshopSocketConnection, Data) {
-        guard endpoint.isValid, let url = endpoint.url(scheme: "ws", path: path) else { throw CocoaError(.coderReadCorrupt) }
-        var request = URLRequest(url: url)
-        if let commandToken { request.setValue(commandToken, forHTTPHeaderField: "X-Hako-Command") }
-        return try await open(request, local: true)
-    }
-
-    private static func open(_ request: URLRequest, local: Bool) async throws -> (any WorkshopSocketConnection, Data) {
+    private static func open(_ request: URLRequest, local: Bool, cipher: WorkshopCipher) async throws -> (any WorkshopSocketConnection, Data) {
         let socket = session.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
+        let channel = PairedWorkshopSocket(socket: socket, cipher: cipher)
         let started = ContinuousClock.now
         var stage = "welcome"
         socket.resume()
@@ -54,12 +54,12 @@ import Foundation
         return try await withTaskCancellationHandler {
             do {
                 try Task.checkCancellation()
-                let hello = try await socket.receiveWorkshopData()
+                let hello = try await channel.receiveWorkshopData()
                 try Task.checkCancellation()
                 stage = "protocol"
                 try WorkshopSocketFrame.requireWelcome(hello)
                 HakoLog.record(.codeWorkshop, "局域网连接握手成功", detail: "route=direct; proxyPolicy=system")
-                return (socket, hello)
+                return (channel, hello)
             } catch {
                 socket.closeWorkshop()
                 let failure: Error = timedOut ? URLError(.timedOut) : error
@@ -76,5 +76,27 @@ import Foundation
                 throw failure
             }
         } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
+    }
+}
+
+@MainActor private final class PairedWorkshopSocket: WorkshopSocketConnection {
+    let socket: URLSessionWebSocketTask
+    let cipher: WorkshopCipher
+    init(socket: URLSessionWebSocketTask, cipher: WorkshopCipher) { self.socket = socket; self.cipher = cipher }
+    var workshopUsable: Bool { socket.workshopUsable }
+    var workshopCloseCode: Int? { socket.workshopCloseCode }
+    func closeWorkshop() { socket.closeWorkshop() }
+    func sendWorkshop(_ message: URLSessionWebSocketTask.Message) async throws {
+        let bytes: Data
+        switch message {
+        case .data(let data): bytes = data
+        case .string(let text): bytes = Data(text.utf8)
+        @unknown default: throw URLError(.badServerResponse)
+        }
+        try await socket.send(.data(try cipher.encode(bytes)))
+    }
+    func receiveWorkshopData() async throws -> Data {
+        guard case .data(let data) = try await socket.receive() else { throw URLError(.badServerResponse) }
+        return try cipher.decode(data)
     }
 }

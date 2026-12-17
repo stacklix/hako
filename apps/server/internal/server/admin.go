@@ -100,7 +100,6 @@ func (s *Server) adminRoutes() {
 	s.mux.HandleFunc("GET /consilium/api/agents", s.admin(s.adminAgents))
 	s.mux.HandleFunc("GET /consilium/api/agents/{id}/terminal", s.admin(s.adminTerminal))
 	s.mux.HandleFunc("POST /consilium/api/agents", s.admin(s.registerAgent))
-	s.mux.HandleFunc("PATCH /consilium/api/agents/{id}/data-query", s.admin(s.adminAgentDataPermission))
 	s.mux.HandleFunc("DELETE /consilium/api/agents/{id}", s.admin(s.adminDeleteAgent))
 	s.mux.HandleFunc("POST /consilium/api/agents/{id}/requests", s.admin(s.forwardAgentRequest))
 	s.mux.HandleFunc("POST /consilium/api/agents/{id}/modules/open", s.admin(func(w http.ResponseWriter, r *http.Request) {

@@ -45,22 +45,21 @@
     </div>
     <div id="landing-grid" class="landing-grid" hidden>
       <section class="landing-intro" aria-labelledby="landing-title">
-        <p class="landing-eyebrow"><span></span> A PERSONAL SPACE FOR YOUR TOOLS</p>
-        <h1 id="landing-title">你的设备，<br>连接<span>同一片天空。</span></h1>
-        <p class="landing-description">设备、服务和应用，在同一处相遇。<br>用 Sora 把分散的工具连接起来，<br class="desktop-break">让每一次查看与操作，都有一个熟悉的入口。</p>
-        <div class="tool-scene" aria-label="Sora 连接手机、设备和应用的示意图">
+        <p class="landing-eyebrow"><span></span> SORA · PERSONAL CONSOLE</p>
+        <h1 id="landing-title">连接你的设备，<br><span>继续手头的工作。</span></h1>
+        <p class="landing-description">在 Sora 查看设备状态，管理三方应用的访问权限。<br>打开代码工坊，回到上次的项目和会话。</p>
+        <div class="tool-scene" role="group" aria-label="Sora 控制台的常用功能">
           <div class="scene-orbit"></div><div class="scene-line"></div>
-          <div class="scene-device scene-phone"><span class="scene-icon" aria-hidden="true">↗</span><div><strong>在手机上确认</strong><small>Hako · iOS</small></div><span class="scene-status"></span></div>
-          <div class="scene-center"><span><img class="sora-logo" src="/consilium/sora-logo.svg" alt="Sora"></span><small>让工具彼此连接</small></div>
-          <div class="scene-device scene-agent"><span class="scene-icon" aria-hidden="true">⌘</span><div><strong>你的设备</strong><small>设备监控与远程调用</small></div></div>
-          <div class="scene-device scene-app"><span class="scene-icon" aria-hidden="true">▦</span><div><strong>你的应用</strong><small>扫码授权，轻松进入</small></div><span aria-hidden="true">↗</span></div>
-          <span class="scene-caption">YOUR DEVICES. YOUR SPACE.</span>
+          <div class="scene-device scene-phone"><span class="scene-icon" aria-hidden="true">↗</span><div><strong>通知网关</strong><small>追踪消息投递状态</small></div><span class="scene-status"></span></div>
+          <div class="scene-center"><span><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><small>Sora 控制台</small></div>
+          <div class="scene-device scene-agent"><span class="scene-icon" aria-hidden="true">⌘</span><div><strong>终端</strong><small>在浏览器中运行命令</small></div></div>
+          <div class="scene-device scene-app"><span class="scene-icon" aria-hidden="true">▦</span><div><strong>投资记账</strong><small>查看账户与资产负债</small></div><span aria-hidden="true">↗</span></div>
         </div>
       </section>
       <section id="login-panel" class="card login">
         <div class="login-heading"><span class="login-symbol" aria-hidden="true"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span><span class="login-private"><span></span> 你的专属空间</span></div>
         <p class="landing-eyebrow login-eyebrow">WELCOME TO SORA</p>
-        <h2>从一次扫码开始。</h2><p class="login-description">打开 Hako，确认是你，即可进入工作空间。</p>
+        <h2>扫码登录 Sora</h2><p class="login-description">用 Hako 扫码，核对确认码后在手机上批准登录。</p>
         <div class="qr-box">
           <div class="qr-image">
             <img id="login-qr" alt="使用 Hako 手机客户端扫码登录" width="220" height="220" hidden>
@@ -75,7 +74,7 @@
         <div class="qr-actions"><p id="qr-expiry"></p><button id="refresh-qr" class="quiet" type="button">刷新二维码 <span aria-hidden="true">↻</span></button></div>
         <div class="login-instructions"><span>1</span> 打开 Hako <i>→</i> 设置 <i>→</i> 扫码登录</div>
         <div class="qr-copy"><button id="copy-login" class="quiet" type="button" disabled title="在手机扫码页粘贴登录请求，核对确认码后批准">无法扫码？复制登录请求</button></div>
-        <p class="login-footnote">只确认你正在使用的浏览器。每次登录，都由你掌握。</p>
+        <p class="login-footnote">只批准你本人发起的登录请求。</p>
         <nav class="login-legal-links" aria-label="Hako 应用信息"><a href="/">应用首页</a><a href="/privacy">隐私政策</a><a href="/terms">服务条款</a></nav>
       </section>
     </div>
@@ -260,6 +259,8 @@
       <label><input type="checkbox" id="application-calendar-write">更新交易日历</label>
       <label><input type="checkbox" id="application-market-write">写入行情与汇率</label>
       <label><input type="checkbox" id="application-finance-monitor">执行金融监控</label>
+      <label><input type="checkbox" id="application-database-read">Sora 数据库只读查询</label>
+      <p class="muted">数据库查询默认关闭。开启后，此应用后端可凭 Client ID / Secret 读取主库、投资记账、金融监控和通知网关的表结构及数据；不授予写入或解密权限。</p>
     </fieldset>
     <p class="muted">行情和交易日历可直接读取。金融监控允许应用领取检查、上报结果和处理通知投递任务，不限定执行程序，不授予账户、流水或手动估值权限。</p>
     <p class="muted" id="application-revoke-warning" hidden>保存修改会撤销该应用已有的待授权请求和 Hako 授权。</p>
@@ -319,6 +320,8 @@
     <div class="workshop-connection-field"><label for="workshop-connection-address">工坊公网地址</label><input id="workshop-connection-address" type="url" required placeholder="填写 HTTPS 连接地址" spellcheck="false" autocomplete="off" aria-describedby="workshop-connection-help"></div>
     <div class="workshop-connection-field"><label for="workshop-connection-app">App ID</label><input id="workshop-connection-app" required maxlength="128" placeholder="code-实例ID" spellcheck="false" autocomplete="off"></div>
     <div class="workshop-connection-field"><label for="workshop-connection-token">App Token</label><div class="workshop-token-input"><input id="workshop-connection-token" type="password" required maxlength="4096" autocomplete="off" spellcheck="false"><button id="workshop-connection-reveal" type="button" class="quiet">显示</button></div></div>
+    <div class="workshop-connection-field"><label for="workshop-connection-pair">工坊网页配对码</label><input id="workshop-connection-pair" type="password" autocomplete="off" maxlength="64" spellcheck="false" placeholder="ABCD-1234（已配对可留空）"></div>
+    <small>在已配对手机或 Kage「代码工坊」页生成网页配对码，按两段各 4 位显示，3 分钟内有效，配对成功后作废。每个浏览器单独授权。授权仅保存在此浏览器中，不随连接备份。</small>
     <p id="workshop-connection-help" class="workshop-connection-note muted">使用 Kage 中配置的地址、App ID 和 Token，并在 Kage 与 Caddy 中允许当前网页来源。</p>
     <p id="workshop-connection-status" class="muted" role="status"></p>
     <div class="workshop-connection-actions"><button id="workshop-connection-forget" type="button" class="quiet danger">删除此连接</button><button id="workshop-connection-test" type="button" class="quiet">测试连接</button><button id="workshop-connection-save" type="submit" class="primary">保存并连接</button></div>

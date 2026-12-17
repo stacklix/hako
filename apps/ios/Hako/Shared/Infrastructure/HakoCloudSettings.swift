@@ -183,7 +183,10 @@ import UIKit
             guard let data = object as? Data else { malformed = true; continue }
             guard data.count <= CloudPreferenceState.maximumRecordBytes,
                   let record = try? JSONDecoder().decode(CloudPreferenceRecord.self, from: data),
-                  CloudPreferenceState.valid(record), slot == Self.slot(record) else { malformed = true; continue }
+                  slot == Self.slot(record) else { malformed = true; continue }
+            // An unsupported preference must not block sync of known keys.
+            guard CloudPreferenceState.allowedKeys.contains(record.key) else { continue }
+            guard CloudPreferenceState.valid(record) else { malformed = true; continue }
             if let previous = remote[record.key], previous.modifiedAt > record.modifiedAt
                 || (previous.modifiedAt == record.modifiedAt && previous.writer >= record.writer) { continue }
             remote[record.key] = record

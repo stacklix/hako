@@ -7,6 +7,8 @@ import Foundation
     @Published private(set) var errors: [String: String] = [:]
     @Published private(set) var loading = Set<String>()
     @Published private(set) var watch: [ReferenceWatch] = []
+    @Published private(set) var syncingWatch = false
+    @Published private(set) var watchError: String?
     @Published private(set) var storageError: String?
     @Published private(set) var managingCache = false
     @Published private(set) var cacheVersion = 0
@@ -29,7 +31,10 @@ import Foundation
             Task { @MainActor in await self?.activate() }
         }
     }
-    private var watchKey: String { "investment-reference.watch." + scope }
+    private var watchKey: String { "investment-reference.synced-watch." + scope }
+    private var pendingImport: [ReferenceWatch]?
+    private var importReadFailed = false
+    private var watchOperation: UUID?
     private var cacheURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("investment-reference", isDirectory: true).appendingPathComponent(scope + ".json")
@@ -38,7 +43,7 @@ import Foundation
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("investment-reference", isDirectory: true).appendingPathComponent(scope + "-status.json")
     }
-    var isLoading: Bool { !loading.isEmpty }
+    var isLoading: Bool { !loading.isEmpty || syncingWatch }
     var scopeKey: String { (AuthenticatedServerService.shared.serverURL + "\n" + AuthenticatedServerService.shared.username).consoleDigest }
 
     func activate() async {
@@ -51,10 +56,8 @@ import Foundation
             statusEntries = [:]
             indexReturns = [:]; indexReturnVersions = [:]
             stockReturns = [:]; stockReturnVersions = [:]
-            if let data = UserDefaults.standard.data(forKey: watchKey) {
-                do { watch = try JSONDecoder().decode([ReferenceWatch].self, from: data) }
-                catch { storageError = "自选记录读取失败，原文件已保留。" }
-            }
+            syncingWatch = false; watchOperation = nil; watchError = nil
+            loadWatchCache()
             busyScope = false
         }
         if !loaded {
@@ -70,6 +73,10 @@ import Foundation
                 if !loaded {
                     statusEntries = cached.statuses
                     snapshots.merge(cached.history.merging(cached.statuses.mapValues(\.snapshot)) { history, _ in history }) { current, _ in current }
+                    // An unadjusted archive must never supply a forward-adjusted return.
+                    for id in Array(snapshots.keys) where id.hasPrefix("history-watch-") {
+                        if snapshots[id]?.source.hasSuffix(" · 前复权") != true { snapshots[id] = nil }
+                    }
                     if cached.statusReadFailed { storageError = "短期状态缓存读取失败，将重新获取；历史缓存已保留。" }
                     cacheVersion += 1
                 }
@@ -94,15 +101,16 @@ import Foundation
             await refresh(calendarQueries)
             guard current == generation, !Task.isCancelled else { return }
         }
-        if queries.contains(where: { $0.vendor == .tushare && $0.endpoint == "hk_daily" }) {
-            await refreshHongKong(queries, generation: current, force: force)
+        let equities = queries.compactMap(\.equityWatch)
+        if !equities.isEmpty {
+            await refreshEquities(equities, generation: current, force: force)
             guard current == generation, !Task.isCancelled else { return }
         }
         // Finish history updates first so their latest daily observation can
         // supply the summary without a second call to the same daily endpoint.
         for historyFirst in [true, false] {
           await withTaskGroup(of: Void.self) { group in
-            for query in queries where (query.incremental != nil) == historyFirst && !(query.vendor == .tushare && query.endpoint == "hk_daily") {
+            for query in queries where (query.incremental != nil) == historyFirst && query.equityWatch == nil {
                 // Search tasks change while the shared stock directory is loading.
                 // Wait for that load instead of returning a false empty result.
                 while loading.contains(query.id), current == generation, !Task.isCancelled {
@@ -209,90 +217,54 @@ import Foundation
         }
     }
 
-    private func refreshHongKong(_ queries: [ReferenceRequest], generation current: UUID, force: Bool) async {
-        let lock = "hk-daily-refresh"
-        while loading.contains(lock), current == generation, !Task.isCancelled {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        }
-        guard current == generation, !Task.isCancelled else { return }
-        var stocks = watch.filter { $0.marketGroup == "HK" }
-        // A notification can open a stock which has been removed from watch.
-        for query in queries where query.endpoint == "hk_daily" {
-            guard let symbol = query.params["ts_code"], !stocks.contains(where: { $0.symbol == symbol }) else { continue }
-            let id = query.id.hasPrefix("history-") ? String(query.id.dropFirst("history-".count)) : query.id
-            guard id.hasPrefix("watch-"), let uuid = UUID(uuidString: String(id.dropFirst("watch-".count))) else { continue }
-            stocks.append(.init(id: uuid, name: query.title, symbol: symbol, market: "HK", exchange: "HKEX"))
-        }
-        guard !stocks.isEmpty else { return }
-        let ids = Set(stocks.flatMap { [$0.quoteID, $0.history.id] } + [lock])
-        loading.formUnion(ids)
-        defer { if current == generation { loading.subtract(ids) } }
-        do {
-            let calendar = snapshots[ReferenceTradingMarket.hongKong.calendarID]
-            let day = try ReferenceTradingMarket.hongKong.publishedDay(in: calendar).period
-            for stock in stocks {
-                if let quote = stock.quote.dailyStatus(cached: snapshots[stock.quoteID], archive: snapshots[stock.history.id]) {
-                    snapshots[stock.quoteID] = quote
+    private func refreshEquities(_ stocks: [ReferenceWatch], generation current: UUID, force: Bool) async {
+        let client = EquityClient(source: .investmentReference)
+        let settings = EquitySettings()
+        var handled = Set<UUID>()
+        for stock in stocks where handled.insert(stock.id).inserted {
+            guard generation == current, scopeKey == scope, !Task.isCancelled else { return }
+            let query = stock.history
+            guard !loading.contains(query.id), let market = query.dailyMarket else { continue }
+            loading.formUnion([query.id, stock.quoteID])
+            defer { if generation == current { loading.subtract([query.id, stock.quoteID]) } }
+            do {
+                let provider: any ForwardDailyProvider
+                switch settings.provider(EquityInstrument(stock)) {
+                case "longbridge": provider = client
+                case "tushare": provider = RegionalDailyProvider(vendor: .tushare)
+                case "twelve": provider = RegionalDailyProvider(vendor: .twelve)
+                default: throw ReferenceFailure.configuration
                 }
-            }
-            let needsQuotes = try stocks.contains { stock in
-                try ReferenceTradingMarket.hongKong.request(stock.quote, cached: snapshots[stock.quoteID], calendar: calendar, force: force) != nil
-            }
-            let needsDailyHistory = try stocks.contains { stock in
-                try ReferenceHongKongBatch.appendRequest(stock: stock, cached: snapshots[stock.history.id], calendar: calendar) != nil
-            }
-            var batch = snapshots[ReferenceHongKongBatch.id]
-            if batch?.dataDate != day { batch = nil }
-            if needsQuotes || needsDailyHistory, batch == nil {
-                let query = ReferenceHongKongBatch.request(day: day)
-                loading.insert(query.id)
-                await fetch(query, generation: current, force: force)
-                guard current == generation, !Task.isCancelled else { return }
-                batch = snapshots[query.id].flatMap { $0.dataDate == day ? $0 : nil }
-                if batch == nil, let issue = errors[query.id] {
-                    for stock in stocks { errors[stock.quoteID] = issue }
-                    return
-                }
-            }
-            if let batch {
-                try ReferenceHongKongBatch.validate(batch, day: day)
-                for stock in stocks {
-                    let summary = ReferenceHongKongBatch.summary(batch, stock: stock, cached: snapshots[stock.quoteID])
-                    if !summary.rows.isEmpty {
-                        snapshots[stock.quoteID] = summary
-                        statusEntries[stock.quoteID] = .init(summary, request: stock.quote)
-                        errors[stock.quoteID] = nil
-                    }
-                    if let archive = try ReferenceHongKongBatch.append(batch, stock: stock, cached: snapshots[stock.history.id], calendar: calendar) {
-                        snapshots[stock.history.id] = archive; errors[stock.history.id] = nil
+                let target = try market.publishedDay(in: snapshots[market.calendarID])
+                let from = (query.params["start_date"] ?? "").replacingOccurrences(of: "-", with: "")
+                guard from.count == 8 else { throw ReferenceFailure.configuration }
+                let value: ReferenceSnapshot
+                if !force, let cached = snapshots[query.id], cached.source == provider.source,
+                   cached.fetchedAt >= target.release,
+                   cached.dataDate?.replacingOccurrences(of: "-", with: "") == target.period {
+                    value = cached
+                } else {
+                    let prices = try await provider.prices(stock, from: from, through: target.period)
+                    try Task.checkCancellation()
+                    guard current == generation, scope == scopeKey else { return }
+                    value = try ForwardDailySeries.build(prices, watch: stock, source: provider.source,
+                                                         from: from, through: target.period)
+                    if let previous = snapshots[query.id], (previous.dataDate ?? "") > (value.dataDate ?? "") {
+                        throw ReferenceFailure.invalid("新行情早于已缓存交易日。")
                     }
                 }
+                let summary = value.currentStatus(for: stock.quote)
+                snapshots[query.id] = value
+                snapshots[stock.quoteID] = summary
+                statusEntries[stock.quoteID] = .init(summary, request: stock.quote)
+                errors[query.id] = nil
+                errors[stock.quoteID] = nil
                 cacheVersion += 1
+            } catch {
+                guard current == generation, !HTTPTransport.isTaskCancellation(error) else { return }
+                errors[query.id] = error.localizedDescription
+                errors[stock.quoteID] = error.localizedDescription
             }
-            // Initial multi-year histories and older gaps are serialized behind
-            // the daily batch, sharing its persisted budget. At most one is
-            // sent per refresh; later visits continue with the next stock.
-            for stock in stocks {
-                if try ReferenceTradingMarket.hongKong.request(stock.history, cached: snapshots[stock.history.id], calendar: calendar, force: force) == nil {
-                    errors[stock.history.id] = nil
-                    continue
-                }
-                let query = stock.history
-                let backoff = statusEntries[ReferenceRequestBackoff.id(query)]
-                if backoff?.isValid(now: .now) == true {
-                    errors[query.id] = "历史数据等待港股接口额度，稍后查看时继续补齐。"
-                    continue
-                }
-                await fetch(query, generation: current, force: force)
-                guard current == generation, !Task.isCancelled else { return }
-                if let summary = stock.quote.dailyStatus(cached: snapshots[stock.quoteID], archive: snapshots[query.id]) {
-                    snapshots[stock.quoteID] = summary
-                    statusEntries[stock.quoteID] = .init(summary, request: stock.quote)
-                }
-            }
-        } catch {
-            guard current == generation, !HTTPTransport.isTaskCancellation(error) else { return }
-            for stock in stocks { errors[stock.quoteID] = error.localizedDescription }
         }
     }
 
@@ -445,23 +417,116 @@ import Foundation
         return results
     }
 
-    func add(_ candidate: ReferenceCandidate) throws {
-        guard !watch.contains(where: { $0.market == candidate.market && $0.symbol == candidate.symbol }) else { return }
+    private func loadWatchCache() {
+        pendingImport = nil
+        importReadFailed = false
+        if let data = UserDefaults.standard.data(forKey: watchKey) {
+            watch = (try? JSONDecoder().decode(ReferenceWatchlist.self, from: data))?.items ?? []
+            return
+        }
+        // One release only. The first confirmed server snapshot ends the import for this account.
+        if let data = UserDefaults.standard.data(forKey: "investment-reference.watch." + scope) {
+            do {
+                watch = try JSONDecoder().decode([ReferenceWatch].self, from: data)
+                pendingImport = watch
+            } catch {
+                importReadFailed = true
+                watchError = "本机自选读取失败，已保留原记录。"
+            }
+        }
+    }
+
+    func syncWatch() async {
+        do { try await updateWatch() }
+        catch is CancellationError { }
+        catch { watchError = error.localizedDescription }
+    }
+
+    private func updateWatch(_ change: ((inout [ReferenceWatch]) throws -> Void)? = nil) async throws {
+        let auth = AuthenticatedServerService.shared
+        let context = auth.requestContext
+        let account = scopeKey
+        await activate()
+        guard account == scope, context == auth.requestContext else { throw CancellationError() }
+        guard auth.authenticated else { throw HakoError(message: "请登录 Hako 后同步自选。") }
+        guard !importReadFailed else { throw HakoError(message: "本机自选读取失败，已保留原记录。") }
+        guard !syncingWatch else {
+            if change == nil { return }
+            throw HakoError(message: "自选正在同步，请稍后重试。")
+        }
+        let operation = UUID()
+        watchOperation = operation
+        syncingWatch = true
+        defer { if watchOperation == operation { syncingWatch = false; watchOperation = nil } }
+        func checkAccount() throws {
+            guard account == scopeKey, context == auth.requestContext, watchOperation == operation else { throw CancellationError() }
+        }
+        func request(_ list: ReferenceWatchlist? = nil) async throws -> ReferenceWatchlist {
+            try checkAccount()
+            let body = try list.map { ["revision": $0.revision, "items": try JSONSerialization.jsonObject(with: JSONEncoder().encode($0.items))] as [String: Any] }
+            let data = try await auth.send("/api/v1/finance/watchlist", method: list == nil ? "GET" : "PUT",
+                                           body: body, logSource: .investmentReference)
+            try checkAccount()
+            return try JSONDecoder().decode(ReferenceWatchlist.self, from: data)
+        }
+        do {
+            var current = try await request()
+            if let pendingImport {
+                let merged = try current.importingLocalWatches(pendingImport)
+                if merged != current { current = try await request(merged) }
+            }
+            try acceptWatch(current)
+            if let change {
+                var next = current
+                try change(&next.items)
+                if next != current { try acceptWatch(try await request(next)) }
+            }
+        } catch {
+            try checkAccount()
+            if let failure = error as? ServerHTTPError {
+                if failure.status == 404 { throw HakoError(message: "服务端尚未支持自选同步，请更新 Sora。本机记录已保留。") }
+                if failure.status == 409 {
+                    if pendingImport == nil { try acceptWatch(try await request()) }
+                    throw HakoError(message: "其他设备已更新自选，本次修改未保存。请下拉刷新后重试。")
+                }
+                if failure.code == "invalid_watchlist" { throw HakoError(message: "自选数据格式有误，未写入服务端。") }
+            }
+            throw error
+        }
+    }
+
+    private func acceptWatch(_ list: ReferenceWatchlist) throws {
+        UserDefaults.standard.set(try JSONEncoder().encode(list), forKey: watchKey)
+        pendingImport = nil
+        watchError = nil
+        if watch != list.items { watch = list.items }
+    }
+
+    func add(_ candidate: ReferenceCandidate) async throws {
         let item = ReferenceWatch(id: UUID(), name: candidate.name, symbol: candidate.symbol, market: candidate.market, exchange: candidate.exchange)
-        try saveWatch(watch + [item])
+        try await updateWatch { items in
+            if let existing = items.first(where: { $0.matches(item) }) {
+                guard existing.isETF == item.isETF else { throw ReferenceFailure.invalid("该代码已按另一种标的类型添加。") }
+                return
+            }
+            items.append(item)
+        }
     }
-    func remove(_ id: UUID) throws { try saveWatch(watch.filter { $0.id != id }) }
-    func observe(_ id: UUID, note: String, target: String) throws {
+    func remove(_ item: ReferenceWatch) async throws {
+        try await updateWatch { items in
+            guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+            guard items[index] == item else { throw ReferenceFailure.invalid("自选已更新，请重新打开后再移除。") }
+            items.remove(at: index)
+        }
+    }
+    func observe(_ id: UUID, note: String, target: String) async throws {
         guard target.isEmpty || (Double(target).map { $0.isFinite && $0 > 0 } == true) else { throw ReferenceFailure.invalid("观察价须为大于零的数字。") }
-        var items = watch
-        guard let index = items.firstIndex(where: { $0.id == id }) else { throw ReferenceFailure.invalid("该股票已移出自选。") }
-        items[index].note = note; items[index].target = target
-        try saveWatch(items)
-    }
-    private func saveWatch(_ items: [ReferenceWatch]) throws {
-        let data = try JSONEncoder().encode(items)
-        UserDefaults.standard.set(data, forKey: watchKey)
-        watch = items
+        let original = watch.first { $0.id == id }
+        try await updateWatch { items in
+            guard let index = items.firstIndex(where: { $0.id == id }) else { throw ReferenceFailure.invalid("该股票已移出自选。") }
+            guard items[index] == original else { throw ReferenceFailure.invalid("自选已更新，请重新打开后再编辑。") }
+            items[index].note = note; items[index].target = target
+        }
     }
 
     private func persistCaches(writeHistory: Bool = true) async throws {

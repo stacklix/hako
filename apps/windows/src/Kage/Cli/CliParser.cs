@@ -18,7 +18,6 @@ public static class CliParser
         ["notifications import"] = ["config"],
         ["metrics"] = [], ["exit"] = [], ["show"] = [], ["pbcopy"] = ["trim", "encoding"],
         ["install"] = ["directory"], ["install-status"] = ["id"],
-        ["server schema"] = [], ["server query"] = ["sql", "sql-file", "limit", "offset"],
         ["secret add"] = ["key", "description", "stdin"], ["secret get"] = ["key"], ["secret list"] = [],
     };
     public static CliInvocation Parse(string[] args)
@@ -51,7 +50,7 @@ public static class CliParser
             CliHelp.Get(topic);
             return new CliInvocation(profile, new AgentCommand("help", new() { ["topic"] = topic }), json, false);
         }
-        int wordCount = tokens[0] is "key" or "config" or "server" or "notifications" or "workshop" or "secret" ? 2 : 1;
+        int wordCount = tokens[0] is "key" or "config" or "notifications" or "workshop" or "secret" ? 2 : 1;
         if (tokens.Count < wordCount) throw new CliUsageException("子命令不完整，请运行 Kage.exe help。");
         var command = string.Join(" ", tokens.Take(wordCount));
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -94,15 +93,6 @@ public static class CliParser
             throw new CliUsageException("secret add 需要 --stdin，从标准输入读取密钥值。");
         if (request.Command == "install-status" && (!request.Options.TryGetValue("id", out var id) || !Guid.TryParseExact(id, "N", out _)))
             throw new CliUsageException("install-status 需要 --id <升级任务标识>。");
-        if (request.Command == "server query")
-        {
-            if (request.Options.ContainsKey("sql") == request.Options.ContainsKey("sql-file"))
-                throw new CliUsageException("server query 必须且只能指定 --sql 或 --sql-file。");
-            if (request.Options.TryGetValue("limit", out var limit) && (!int.TryParse(limit, out var rows) || rows < 1 || rows > 200))
-                throw new CliUsageException("--limit 必须为 1–200 的整数。");
-            if (request.Options.TryGetValue("offset", out var offset) && (!int.TryParse(offset, out var skip) || skip < 0 || skip > 1000000))
-                throw new CliUsageException("--offset 必须为 0–1000000 的整数。");
-        }
         if (request.Options.Any(p => string.IsNullOrWhiteSpace(p.Value))) throw new CliUsageException("选项值不能为空。");
         if (request.Options.TryGetValue("force", out var force) && force != "true") throw new CliUsageException("--force 不接受参数值。");
         if (request.Options.TryGetValue("trim", out var trim) && trim != "true") throw new CliUsageException("--trim 不接受参数值。");

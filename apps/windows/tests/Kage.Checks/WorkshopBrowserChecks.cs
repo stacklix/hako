@@ -45,7 +45,7 @@ internal static class WorkshopBrowserChecks
         Check(!WorkshopOriginRules.Allows("https://console." + root + ":444", rules), "Wildcard accepted an unspecified port");
         var dispatcher = new Dispatcher();
         const string allowed = "https://console.example.test";
-        await using var server = new WorkshopLocalServer(dispatcher, 0, () => "fixture-computer", "fixture", browserOrigin: () => allowed);
+        await using var server = new WorkshopLocalServer(dispatcher, 0, () => "fixture-computer", "fixture", isolatedFixture: true, browserOrigin: () => allowed);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         var endpoint = $"http://127.0.0.1:{server.Port}/workshop/v1/browser";
         HttpRequestMessage Request(string body, string origin = allowed, string path = "")

@@ -57,17 +57,24 @@ internal sealed partial class SecretStore(string directory)
         }, token);
     }
 
-    internal Task<SecretSummary> UpdateAsync(string key, string description, string? value, CancellationToken token)
+    internal Task<SecretSummary> UpdateAsync(string key, string newKey, string description, string? value, CancellationToken token)
     {
         ValidateKey(key);
+        ValidateKey(newKey);
         ValidateEntry(description, value);
         return AccessAsync(vault =>
         {
             var data = Existing(vault);
             var old = Find(data.Entries, key);
-            data.Entries[key] = new Entry(description, value ?? old.Value);
+            if (newKey != key)
+            {
+                if (data.Entries.ContainsKey(newKey))
+                    throw new AgentActionException("secret_exists", "此 Key 已存在，请使用其他 Key。");
+                data.Entries.Remove(key);
+            }
+            data.Entries[newKey] = new Entry(description, value ?? old.Value);
             Commit(data, token);
-            return new SecretSummary(key, description);
+            return new SecretSummary(newKey, description);
         }, token);
     }
 

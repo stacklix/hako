@@ -47,13 +47,14 @@ test('application creation sends the three independent login choices', async () 
     assert.equal(request.body.calendarWriteEnabled, false);
     assert.equal(request.body.marketWriteEnabled, false);
     assert.equal(request.body.financeMonitorEnabled, false);
+    assert.equal(request.body.databaseReadEnabled, false);
     assert.equal('marketReadEnabled' in request.body, false);
   }
 });
 
 test('editing a native-only application does not require or enable OIDC', async () => {
   const application = {id: 'app_cerno', name: 'Cerno', origin: 'https://cerno.example.com', enabled: true,
-    qrEnabled: false, nativeEnabled: true, calendarWriteEnabled:false, marketWriteEnabled:false, financeMonitorEnabled:true, createdAt: ''};
+    qrEnabled: false, nativeEnabled: true, calendarWriteEnabled:false, marketWriteEnabled:false, financeMonitorEnabled:true, databaseReadEnabled: true, createdAt: ''};
   const {$, context, calls} = page(application);
   await vm.runInContext('refreshApplications()', context);
   const buttons = $('application-list').children[0].children[1];
@@ -62,10 +63,11 @@ test('editing a native-only application does not require or enable OIDC', async 
   assert.equal($('application-native').checked, true);
   assert.equal($('application-oidc').checked, false);
   assert.equal($('application-finance-monitor').checked, true);
+  assert.equal($('application-database-read').checked, true);
   $('application-native').checked = false; $('application-qr').checked = true;
   await $('application-form').events.submit({preventDefault() {}});
   const request = calls.find(call => call.method === 'PATCH');
-  assert.deepEqual(request.body, {qrEnabled: true, nativeEnabled: false, calendarWriteEnabled: false, marketWriteEnabled: false, financeMonitorEnabled: true});
+  assert.deepEqual(request.body, {qrEnabled: true, nativeEnabled: false, calendarWriteEnabled: false, marketWriteEnabled: false, financeMonitorEnabled: true, databaseReadEnabled: true});
 });
 
 test('financial monitoring permission can be enabled and revoked independently', async () => {
@@ -74,6 +76,19 @@ test('financial monitoring permission can be enabled and revoked independently',
     $('application-finance-monitor').checked = enabled;
     await $('application-form').events.submit({preventDefault() {}});
     assert.equal(calls[0].body.financeMonitorEnabled, enabled);
+    assert.equal(calls[0].body.marketWriteEnabled, false);
+    assert.equal(calls[0].body.calendarWriteEnabled, false);
+  }
+});
+
+
+test('database read permission is independent and can be granted or revoked', async () => {
+  for (const enabled of [false, true]) {
+    const {$, calls} = page();
+    $('application-database-read').checked = enabled;
+    await $('application-form').events.submit({preventDefault() {}});
+    assert.equal(calls[0].body.databaseReadEnabled, enabled);
+    assert.equal(calls[0].body.financeMonitorEnabled, false);
     assert.equal(calls[0].body.marketWriteEnabled, false);
     assert.equal(calls[0].body.calendarWriteEnabled, false);
   }

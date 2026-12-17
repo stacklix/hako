@@ -79,6 +79,7 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     close() { this.closed = true; }
   };
   context.window.hakoWorkshopConnection = {
+    async pair() {}, async browserID() { return '12345678'; },
     connect:async () => [{id:pc,name:'Windows',online:true}], close() {}, select() {}, load:() => null,
     list:() => [{id:pc,name:'Windows',address:'https://workshop.example.test/'}],
     upload:async (computer, file) => { uploads.push(file); return file.id; },
@@ -2379,6 +2380,32 @@ test('Chrome notification permission can be granted on sending and denial never 
   assert.equal(denied.el('workshop-notifications').textContent,'Chrome 通知被阻止');
   assert.ok(!denied.sources.some(source => source.url.startsWith('/notifications/')));
   assert.ok(!denied.calls.some(call => call.method === 'notifications.register'));
+});
+
+test('authorization failure closes streams and prevents periodic and visibility retries until manual refresh', async () => {
+  const w = await workshop(undefined, [], new Map(), {notificationPermission:'granted'});
+  await w.send('运行');
+  const client = w.context.window.hakoWorkshopConnection, connect = client.connect;
+  let attempts = 0;
+  client.connect = () => { attempts++; return connect(); };
+  client.close = () => { client.authFailure = null; };
+  const count = w.sources.length, timers = w.timers.length;
+  assert.ok(count >= 2);
+  client.authFailure = new Error('工坊认证失败（HTTP 403）');
+  client.onAuthFailure('PC', client.authFailure);
+  assert.ok(w.sources.every(source => source.closed));
+  for (const source of w.sources) source.onerror();
+  for (const interval of w.intervals) interval.callback();
+  w.documentEvents.visibilitychange();
+  await tick();
+  assert.equal(w.sources.length, count);
+  assert.equal(w.timers.length, timers);
+  assert.equal(attempts, 0);
+  assert.match(w.el('workshop-catalog-status').textContent, /403.*停止自动重连/);
+  await w.el('workshop-refresh').events.click();
+  assert.equal(attempts, 1);
+  assert.equal(w.sources.filter(source => source.url === '/notifications/PC').length, 2);
+  assert.equal(w.calls.filter(call => call.method === 'turn.start').length, 1);
 });
 
 test('Chrome notification stream reconnects after interruption without resending messages', async () => {

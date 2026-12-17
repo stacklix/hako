@@ -29,7 +29,8 @@ internal sealed class SecretCommands(SecretStore store)
         {
             List => [],
             Get or Delete => ["key"],
-            Add or Update => ["key", "description", "value"],
+            Add => ["key", "description", "value"],
+            Update => ["key", "newKey", "description", "value"],
             _ => throw new AgentActionException("unsupported_method", "设备不支持此密钥命令。")
         });
         switch (method)
@@ -38,7 +39,9 @@ internal sealed class SecretCommands(SecretStore store)
             case Get: return await store.GetAsync(Text(parameters, "key"), token);
             case Add: return await store.AddAsync(Text(parameters, "key"), Text(parameters, "description"), Text(parameters, "value"), token);
             case Update:
-                return await store.UpdateAsync(Text(parameters, "key"), Text(parameters, "description"),
+                var key = Text(parameters, "key");
+                return await store.UpdateAsync(key, parameters.TryGetProperty("newKey", out _) ? Text(parameters, "newKey") : key,
+                    Text(parameters, "description"),
                     parameters.TryGetProperty("value", out _) ? Text(parameters, "value") : null, token);
             case Delete: return new { deleted = await store.DeleteAsync(Text(parameters, "key"), token) };
             default: throw new AgentActionException("unsupported_method", "设备不支持此密钥命令。");

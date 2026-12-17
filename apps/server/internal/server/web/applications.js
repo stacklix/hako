@@ -39,6 +39,7 @@ function configureApplication(app) {
   $('application-calendar-write').checked = app.calendarWriteEnabled;
   $('application-market-write').checked = app.marketWriteEnabled;
   $('application-finance-monitor').checked = app.financeMonitorEnabled;
+  $('application-database-read').checked = app.databaseReadEnabled;
   $('application-oidc').checked = !!app.oidc?.enabled;
   $('application-redirects').value = app.oidc?.redirectURIs.join('\n') || '';
   $('application-profile').checked = app.oidc?.scopes.includes('profile') ?? true;
@@ -54,7 +55,7 @@ function applicationConfiguration(app, issuer) {
     'Issuer: ' + issuer, 'Client ID: ' + app.id,
     'QR Login: ' + app.qrEnabled, 'Native Authorization: ' + app.nativeEnabled,
     'Calendar Write: ' + app.calendarWriteEnabled, 'Market Write: ' + app.marketWriteEnabled,
-    'Finance Monitor: ' + app.financeMonitorEnabled
+    'Finance Monitor: ' + app.financeMonitorEnabled, 'Database Read: ' + app.databaseReadEnabled
   ];
   if (app.oidc) {
     lines.push('OIDC: ' + app.oidc.enabled, 'Redirect URIs: ' + app.oidc.redirectURIs.join(', '),
@@ -88,7 +89,7 @@ function applicationCard(app, issuer) {
       [app.qrEnabled, '扫码登录'], [app.nativeEnabled, '原生授权'], [app.oidc?.enabled, 'OIDC']
     ], '未开启'),
     node('dt', '数据权限'), permissionTags([
-      [app.calendarWriteEnabled, '更新交易日历'], [app.marketWriteEnabled, '写入行情与汇率'], [app.financeMonitorEnabled, '金融监控']
+      [app.calendarWriteEnabled, '更新交易日历'], [app.marketWriteEnabled, '写入行情与汇率'], [app.financeMonitorEnabled, '金融监控'], [app.databaseReadEnabled, 'Sora 数据库只读查询']
     ], '默认读取')
   );
   info.append(heading, facts);
@@ -164,7 +165,7 @@ $('application-form').addEventListener('submit', async event => {
   button.disabled = true; $('application-error').hidden = true;
   try {
     const oidc = { enabled: $('application-oidc').checked, redirectURIs: $('application-redirects').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean), scopes: $('application-profile').checked ? ['openid','profile'] : ['openid'], requirePKCE: $('application-pkce').checked, authMethod: $('application-auth').value };
-    const methods = { qrEnabled: $('application-qr').checked, nativeEnabled: $('application-native').checked, calendarWriteEnabled: $('application-calendar-write').checked, marketWriteEnabled: $('application-market-write').checked, financeMonitorEnabled: $('application-finance-monitor').checked, ...((oidc.enabled || oidc.redirectURIs.length) ? { oidc } : {}) };
+    const methods = { qrEnabled: $('application-qr').checked, nativeEnabled: $('application-native').checked, calendarWriteEnabled: $('application-calendar-write').checked, marketWriteEnabled: $('application-market-write').checked, financeMonitorEnabled: $('application-finance-monitor').checked, databaseReadEnabled: $('application-database-read').checked, ...((oidc.enabled || oidc.redirectURIs.length) ? { oidc } : {}) };
     const result = editingApplication
       ? await api('applications/' + encodeURIComponent(editingApplication), 'PATCH', methods)
       : await api('applications', 'POST', { name: $('application-name').value, origin: $('application-origin').value, ...methods });

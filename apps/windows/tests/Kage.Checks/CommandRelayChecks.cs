@@ -43,7 +43,7 @@ internal static class CommandRelayChecks
                 new CommandHostEndpoint(host.Port, secret, self.Id, self.StartTime.ToUniversalTime().Ticks,
                     CommandHost.Scope(new AgentSettingsStore(directory))), WorkshopProtocol.Json)));
             await using var dispatcher = new WorkshopDispatcher(directory);
-            await using var front = new WorkshopLocalServer(dispatcher, 0, () => "relay-fixture", directory, bindAddress: System.Net.IPAddress.Loopback);
+            await using var front = new WorkshopLocalServer(dispatcher, 0, () => "relay-fixture", directory, isolatedFixture: true, bindAddress: System.Net.IPAddress.Loopback);
             using var client = new ClientWebSocket();
             client.Options.Proxy = null;
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));

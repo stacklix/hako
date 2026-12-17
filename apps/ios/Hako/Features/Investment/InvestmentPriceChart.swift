@@ -57,7 +57,7 @@ struct InvestmentPriceChart: View {
                     Divider()
                     ForEach(selectedTrades) { trade in tradeDetail(trade) }
                 }
-                Text(asset.kind == .fund ? "价格线为单位净值，圆点为实际成交净值。" : "价格线为日线收盘价，圆点为实际成交价。")
+                Text(asset.kind == .fund ? "价格线为单位净值，圆点为实际成交净值。" : "价格线为未复权的日线收盘价，圆点为实际成交价。")
                     .font(.caption2).foregroundStyle(.secondary)
                 if asset.usesUSEquityClose {
                     Text("美股行情按收盘对应的北京时间日期显示。")

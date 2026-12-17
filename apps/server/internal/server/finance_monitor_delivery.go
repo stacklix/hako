@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/hmac"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -52,7 +53,7 @@ func (s *Server) flushFinanceAPNs(notifications *notify.Service) {
 		var id, eventID string
 		var data []byte
 		var event financeEvent
-		if rows.Scan(&id, &eventID, &data) != nil || f.open(eventID, data, &event) != nil {
+		if rows.Scan(&id, &eventID, &data) != nil || json.Unmarshal(data, &event) != nil {
 			rows.Close()
 			return
 		}
@@ -82,7 +83,7 @@ func (s *Server) flushFinanceAPNs(notifications *notify.Service) {
 			status = "processing"
 		}
 		d := financeDelivery{ID: item.id, EventID: item.event.ID, Channel: "hako", Status: status, UpdatedAt: time.Now().UnixMilli(), Error: detail}
-		data, e := f.seal(d.ID, d)
+		data, e := financeJSON(d)
 		if e == nil {
 			_, _ = f.db.Exec(`UPDATE finance_notification_deliveries SET status=?,payload=? WHERE id=?`, d.Status, data, d.ID)
 		}
@@ -132,10 +133,10 @@ func (s *Server) financeClaimBark(w http.ResponseWriter, r *http.Request) {
 		var d financeDelivery
 		var event financeEvent
 		if err = rows.Scan(&id, &attempt, &data, &eventID, &eventData); err == nil {
-			err = f.open(id, data, &d)
+			err = json.Unmarshal(data, &d)
 		}
 		if err == nil {
-			err = f.open(eventID, eventData, &event)
+			err = json.Unmarshal(eventData, &event)
 		}
 		if err != nil {
 			break
@@ -214,7 +215,7 @@ func (s *Server) financeBarkResult(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "finance_claim_invalid")
 		return
 	}
-	if f.open(r.PathValue("id"), data, &d) != nil {
+	if json.Unmarshal(data, &d) != nil {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
@@ -230,9 +231,9 @@ func (s *Server) financeBarkResult(w http.ResponseWriter, r *http.Request) {
 	d.Error = input.Error
 	d.Attempt = attempt
 	d.UpdatedAt = time.Now().UnixMilli()
-	data, err = f.seal(d.ID, d)
+	content, err := financeJSON(d)
 	if err == nil {
-		_, err = tx.Exec(`UPDATE finance_notification_deliveries SET status=?,next_attempt=?,payload=? WHERE id=?`, d.Status, d.UpdatedAt+5*60_000, data, d.ID)
+		_, err = tx.Exec(`UPDATE finance_notification_deliveries SET status=?,next_attempt=?,payload=? WHERE id=?`, d.Status, d.UpdatedAt+5*60_000, content, d.ID)
 	}
 	if err == nil {
 		err = tx.Commit()

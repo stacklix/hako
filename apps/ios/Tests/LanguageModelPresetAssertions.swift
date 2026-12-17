@@ -4,7 +4,47 @@ import FoundationNetworking
 #endif
 
 extension InvestmentAgentTests {
+    static func modelDiscoveryAndImages() throws {
+        let root = "https://fixture.invalid/gateway/v1"
+        var config = LanguageModelConfiguration(format: .responses, baseURL: root + "/responses", token: "fixture")
+        let discovery = try LanguageModelMedia(configuration: config).modelsRequest()
+        precondition(discovery.url?.absoluteString == root + "/models" && discovery.httpMethod == "GET")
+        precondition(discovery.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
+        let list = try LanguageModelMedia.modelIDs(Data(#"{"data":[{"id":"text"},{"id":"art"},{"id":"text"},{"id":" "}]}"#.utf8))
+        precondition(list == ["art", "text"])
+        precondition((try? LanguageModelMedia.modelIDs(Data("{}".utf8))) == nil)
+        precondition((try? LanguageModelMedia(configuration: config).imageRequest(prompt: "sun")) == nil)
+        config.model = "chat"
+        config.format = .openAI
+        config.baseURL = root + "/chat/completions"
+        config.imageModel = "art"
+        let saved = try JSONDecoder().decode(LanguageModelConfiguration.self, from: JSONEncoder().encode(config))
+        precondition(saved == config)
+        let client = LanguageModelMedia(configuration: saved)
+        let chat = try config.endpoint()
+        precondition(chat.absoluteString == config.baseURL)
+        for test in [true, false] {
+            let request = try client.imageRequest(prompt: "sun", test: test)
+            precondition(request.url?.absoluteString == root + "/images/generations" && request.httpMethod == "POST")
+            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            precondition(json["model"] as? String == "art" && json["prompt"] as? String == "sun")
+            precondition(json["n"] as? Int == 1 && json["size"] as? String == "1024x1024")
+            precondition(json["quality"] as? String == (test ? "low" : nil))
+            precondition(json["token"] == nil && json["messages"] == nil)
+        }
+        precondition((try? client.imageRequest(prompt: " ")) == nil)
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        let image = try LanguageModelMedia.imageData(JSONSerialization.data(withJSONObject: ["data": [["b64_json": png]]]))
+        precondition(image == Data(base64Encoded: png))
+        precondition((try? LanguageModelMedia.imageData(Data(#"{"data":[{"b64_json":"!"}]}"#.utf8))) == nil)
+        config.format = .anthropic
+        precondition(config.generationModel == nil)
+        config.baseURL = "http://fixture.invalid"
+        precondition((try? LanguageModelMedia(configuration: config).modelsRequest()) == nil)
+    }
+
     static func modelPresetsConfigureOnlySupportedParameters() throws {
+        try modelDiscoveryAndImages()
         precondition(Set(LanguageModelPreset.all.map(\.provider)) == Set(LanguageModelProvider.allCases))
         precondition(Set(LanguageModelPreset.all.map(\.id)).count == LanguageModelPreset.all.count)
         for preset in LanguageModelPreset.all {
@@ -18,6 +58,31 @@ extension InvestmentAgentTests {
                     let client = LanguageModelClient(configuration: configuration)
                     let request = try client.request(system: "Test", messages: [client.userMessage("Hello")], tools: [])
                     let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                    precondition(body["tools"] == nil)
+                    if preset.provider == .openAI || preset.provider == .claude {
+                        var search = client
+                        search.requestsWebSearch = true
+                        let lookup = try search.request(system: "Test", messages: [client.userMessage("Query")], tools: [])
+                        let json = try JSONSerialization.jsonObject(with: lookup.httpBody!) as! [String: Any]
+                        let tools = json["tools"] as! [[String: Any]]
+                        precondition(tools.count == 1)
+                        precondition(tools[0]["type"] as? String == (preset.provider == .openAI ? "web_search" : "web_search_20250305"))
+                        precondition(lookup.url == request.url)
+                    }
+                    precondition((body["reasoning"] as? [String: String])?["summary"] == nil)
+                    var summarizing = client
+                    summarizing.requestsReasoningSummary = true
+                    let summaryRequest = try summarizing.request(system: "Test", messages: [client.userMessage("Hello")], tools: [])
+                    let summaryBody = try JSONSerialization.jsonObject(with: summaryRequest.httpBody!) as! [String: Any]
+                    var expected = body
+                    if preset.provider == .openAI && effort != "none" {
+                        var reasoning = ["summary": "auto"]
+                        reasoning["effort"] = effort
+                        expected["reasoning"] = reasoning
+                    }
+                    let actualJSON = try JSONSerialization.data(withJSONObject: summaryBody, options: .sortedKeys)
+                    let expectedJSON = try JSONSerialization.data(withJSONObject: expected, options: .sortedKeys)
+                    precondition(actualJSON == expectedJSON, "Unexpected parameters for \(preset.model)")
                     switch preset.provider {
                     case .openAI:
                         precondition(request.url?.path == "/v1/responses" && body["messages"] == nil)

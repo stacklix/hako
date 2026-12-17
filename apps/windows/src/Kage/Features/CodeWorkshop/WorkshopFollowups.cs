@@ -173,7 +173,7 @@ internal sealed partial class CodeWorkshop
                 });
                 return FollowupSummary(job);
             }
-            if (action == "steer" && (!current.Active || current.State is "starting" or "finishing" || current.StopRequested || current.TurnId is null))
+            if (action == "steer" && (current.IsCompaction || !current.Active || current.State is "starting" or "finishing" || current.StopRequested || current.TurnId is null))
                 throw new WorkshopException("codex_turn_finished", "当前任务已结束或正在收尾，消息仍保留在队列中。");
             if (action == "steer" && EffectiveCollaborationMode(job) != EffectiveCollaborationMode(current))
                 throw new WorkshopException("codex_mode_conflict", "计划模式与当前任务不同，消息已保留在队列中，不能插入当前任务。请等待执行或停止当前任务后再发送。");

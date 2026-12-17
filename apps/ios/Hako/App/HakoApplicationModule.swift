@@ -9,13 +9,14 @@ struct HakoApplicationModule {
     var icon: HakoApplicationIconSource? = nil
     var applicationID: String? = nil
     var credentials: [HakoCredentialDefinition] = []
+    var gitHub: GitHubTarget? = nil
     var destination: (@MainActor () -> AnyView)? = nil
     var register: @MainActor (HakoApplicationRegistration) -> Void = { _ in }
 }
 
 @MainActor final class HakoApplicationRegistration {
     var foregroundActions: [@MainActor () async -> Void] = []
-    enum Setting: Hashable { case agents, webhooks }
+    enum Setting: Hashable { case webhooks }
     var shortcuts: [@MainActor (HakoShortcutRegistry) -> Void] = []
     var notifications: [@MainActor (ApplicationNotificationRegistry<WorkshopPushNotice, AnyView>) -> Void] = []
     var remoteNotifications: [@MainActor (ApplicationRemoteNotificationRegistry) -> Void] = []

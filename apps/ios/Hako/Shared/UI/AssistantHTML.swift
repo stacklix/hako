@@ -67,13 +67,19 @@ struct AssistantHTML: Codable {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func containsHTML(_ source: String) -> Bool {
+        guard source.contains("<"), !source.hasPrefix("```") else { return false }
+        return tokens.matches(in: source, range: NSRange(source.startIndex..., in: source)).contains { token in
+            guard let name = Range(token.range(at: 1), in: source) else { return false }
+            let tag = source[name].lowercased()
+            return allowed.contains(tag) || hiddenContent.contains(tag)
+        }
+    }
+
     init?(_ response: String) {
         guard response.utf8.count <= 128_000 else { return nil }
         let unwrapped = Self.unwrap(response)
-        let hasHTML = !unwrapped.hasPrefix("```") && Self.tokens.matches(in: unwrapped, range: NSRange(unwrapped.startIndex..<unwrapped.endIndex, in: unwrapped)).contains { token in
-            guard let name = Range(token.range(at: 1), in: unwrapped) else { return false }
-            return Self.allowed.contains(unwrapped[name].lowercased()) || Self.hiddenContent.contains(unwrapped[name].lowercased())
-        }
+        let hasHTML = Self.containsHTML(unwrapped)
         let source = hasHTML ? unwrapped : AssistantMarkdown.render(unwrapped)
         var cursor = source.startIndex
         var output = ""

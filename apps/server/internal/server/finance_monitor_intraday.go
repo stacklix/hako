@@ -7,24 +7,6 @@ import (
 
 const financeCheckInterval = 5 * time.Minute
 
-func financeClosingOnly(instrument financeInstrument) bool {
-	return instrument.Market == "CN_A" && instrument.AssetType == "etf"
-}
-
-func financeClosingWindow(calendars []tradingCalendar, now time.Time) (time.Time, time.Time, bool) {
-	local := now.In(calendarLocation("CN_A"))
-	sessions, known := calendarSessions(calendars, "CN_A", local)
-	if !known || len(sessions) == 0 {
-		return time.Time{}, time.Time{}, known
-	}
-	closed := calendarTime(local, sessions[len(sessions)-1].Close)
-	available := closed.Add(time.Hour)
-	if now.Before(available) {
-		return time.Time{}, time.Time{}, true
-	}
-	return available, time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, local.Location()), true
-}
-
 // Each exchange session has its own slots; lunch breaks and early closes are
 // taken from the shared calendar instead of treating the whole day as open.
 func financeCheckWindow(calendars []tradingCalendar, market string, now time.Time) (time.Time, time.Time, bool) {

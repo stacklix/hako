@@ -158,6 +158,9 @@ private struct ConsoleApplicationDetailView: View {
                     LabeledContent("写入行情与汇率", value: application.marketWriteEnabled ? "已开启" : "未开启").hakoFormRow()
                     LabeledContent("执行金融监控", value: application.financeMonitorEnabled ? "已开启" : "未开启").hakoFormRow()
                 }
+                Section("数据库权限") {
+                    LabeledContent("Sora 数据库只读查询", value: application.databaseReadEnabled ? "已开启" : "未开启").hakoFormRow()
+                }
                 if let oidc = application.oidc, oidc.enabled {
                     Section("OIDC 接入信息") {
                         HakoLabeledValue(label: "Issuer", value: client.serverURL, monospaced: true)

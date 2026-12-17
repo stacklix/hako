@@ -25,8 +25,6 @@ public static class CliHelp
         new("pbcopy", "从管道读取文本并通过 OSC 52 复制到终端客户端剪贴板；默认 UTF-8，--trim 去除首尾空白。无需后台实例，不支持 --json。", "<文本命令> | Kage.exe pbcopy [--trim] [--encoding <编码>]"),
         new("install", "运行独立候选程序并等待守护进程完成安装；可指定首次安装目录，已有守护的目录保持固定。", "Kage.exe install [--directory <安装目录>] [--json]"),
         new("install-status", "查询持久化的候选升级状态，不启动或修改设备实例。", "Kage.exe install-status --id <升级任务标识> [--json]"),
-        new("server schema", "读取线上投资账本表结构；需要管理员在后台为本 Agent 开启数据查询权限。", "Kage.exe server schema [--json]"),
-        new("server query", "只读查询线上投资数据库，支持单条 SELECT/WITH；默认每页 100 行，最多 200 行。权限默认关闭。", "Kage.exe server query (--sql <SQL> | --sql-file <UTF-8文件>) [--limit 100] [--offset 0] [--json]"),
         new("exit", "退出当前配置对应的 Kage 实例，保留已保存的配置和密钥。", "Kage.exe exit [--json]")
     ];
     public static Entry[] Get(string topic)

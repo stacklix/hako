@@ -275,6 +275,21 @@ private final class ArcaneMockProtocol: URLProtocol, @unchecked Sendable {
         precondition(imageUpdates.forContainer("old").hasUpdate == false && imageUpdates.forContainer("other").hasUpdate == true,
                      "Checking a shared image must retain each container's update policy")
         precondition(imageUpdates.forContainer("fallback").hasUpdate == true)
+        precondition(update.errorDetail(apiKey: connection.apiKey) == nil)
+        precondition(summary.update?.errorDetail(apiKey: connection.apiKey) == nil)
+        ArcaneMockProtocol.respond { _ in
+            (200, bytes(#"{"success":true,"data":{"error":"no basic auth credentials","containerUpdates":{"old":{"error":"  registry returned 429\nToo many requests  "},"other":{"error":"Get https://user:pass@example.test/v2/?token=secret Authorization: Basic YWJj test-key"}}}}"#))
+        }
+        let failed = try await client.checkImageUpdates("0", image: "example.test/team/app:latest")
+        let specific = failed.forContainer("old")
+        precondition(specific.text == "检查失败")
+        precondition(specific.errorDetail(apiKey: connection.apiKey) == "registry returned 429\nToo many requests")
+        precondition(failed.forContainer("fallback").errorDetail(apiKey: connection.apiKey) == "no basic auth credentials")
+        let masked = failed.forContainer("other").errorDetail(apiKey: connection.apiKey)!
+        precondition(masked.contains("example.test/v2/") && !["user:pass", "secret", "YWJj", "test-key"].contains(where: masked.contains))
+        ArcaneMockProtocol.respond { _ in (200, bytes(#"{"success":true,"data":{"hasUpdate":false}}"#)) }
+        let retried = try await client.checkUpdate("0", image: "example.test/team/app:latest", containerID: "old")
+        precondition(retried.text == "未发现更新" && retried.errorDetail(apiKey: connection.apiKey) == nil)
         precondition(client.redacted("example test-key output") == "example [已隐藏] output")
 
         let isolated = HTTPTransport.makeSession(requestTimeout: 30, resourceTimeout: 960)

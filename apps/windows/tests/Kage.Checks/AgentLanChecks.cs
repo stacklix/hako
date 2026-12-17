@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,6 +14,13 @@ using Kage.Platform;
 
 internal static class AgentLanChecks
 {
+    private sealed class PairingClock : TimeProvider
+    {
+        private long timestamp;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => timestamp;
+        internal void Advance(TimeSpan elapsed) => timestamp += (long)elapsed.TotalMilliseconds;
+    }
     internal static async Task RunInstalledAsync(string profile)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -43,12 +51,189 @@ internal static class AgentLanChecks
     private sealed class Dispatcher : IAgentDispatcher
     {
         public int Calls;
-        public System.Collections.Generic.IReadOnlyList<AgentCapability> Capabilities => [new("query.fixture", 1)];
+        public System.Collections.Generic.IReadOnlyList<AgentCapability> Capabilities => [new("query.fixture", 1), new("action.fixture", 1)];
         public Task<object?> InvokeAsync(string method, int version, JsonElement parameters, CancellationToken token)
         { Calls++; return Task.FromResult<object?>(new { value = "局域网数据", method }); }
         public Task RunTelemetryAsync(Func<string, CapabilityData, Task> publish, CancellationToken token) => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+    internal static async Task CheckTerminalFixtureAsync(AgentSshLogin login)
+    {
+        var directory = Directory.CreateTempSubdirectory("paired-terminal-");
+        try
+        {
+            await using var workshop = new WorkshopDispatcher(directory.FullName);
+            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
+            await CheckPairingAsync(directory.FullName, workshop, http, login);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private static async Task CheckPairingAsync(string directory, WorkshopDispatcher workshop, HttpClient http, AgentSshLogin? login = null)
+    {
+        var dispatcher = new Dispatcher();
+        var clock = new PairingClock();
+        var pairing = new DevicePairing(directory, dispatcher, clock);
+        var lan = new AgentLanEndpoint(dispatcher) { Pairing = pairing };
+        await using var listener = new WorkshopLocalServer(workshop, 0, () => null, directory, lan: lan,
+            deviceOnly: true, bindAddress: System.Net.IPAddress.IPv6Any);
+        var url = $"http://{System.Net.IPAddress.Loopback}:{listener.Port}{DevicePairing.PathName}";
+        byte[] Code()
+        {
+            var code = pairing.Begin();
+            var raw = code.Replace("-", "");
+            if (code.Length != 9 || code[4] != '-' || raw.Length != 8 ||
+                !raw.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c)) ||
+                !raw.Any(char.IsAsciiLetterUpper) || !raw.Any(char.IsAsciiDigit))
+                throw new Exception("Device pairing code must use eight uppercase letters/digits in two groups.");
+            return SHA512.HashData(Encoding.UTF8.GetBytes(raw));
+        }
+        var standalone = pairing.DeviceId;
+        if (new DevicePairing(directory, dispatcher).DeviceId != standalone) throw new Exception("Offline device ID changed.");
+        pairing.Registered("Pc4A8");
+        byte[] Request(byte[] grant, string method, Guid session = default, string? target = null) =>
+            JsonSerializer.SerializeToUtf8Bytes(new { version = 1, pair = method == "pair", payload = AgentLanEndpoint.Seal(grant[..32],
+                JsonSerializer.SerializeToUtf8Bytes(new { id = Guid.NewGuid(), timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    method, version = 1, session, @params = target == null ? (object)new { } : new { deviceId = target } }), method == "pair" ? "pair:request" : "paired:request") });
+        string Proof(byte[] grant, byte[] body) => "Bearer " + Convert.ToBase64String(HMACSHA256.HashData(grant[32..], body));
+        async Task<JsonElement> Send(byte[] grant, byte[] body, string? header, bool enroll = false, bool reject = false)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(body) };
+            if (header != null) request.Headers.Add("Authorization", header);
+            HttpResponseMessage response;
+            try { response = await http.SendAsync(request); }
+            catch (HttpRequestException) when (reject) { return default; }
+            using (response)
+            {
+                if (reject && !response.IsSuccessStatusCode) return default;
+                if (reject) throw new Exception("Invalid paired request accepted.");
+                response.EnsureSuccessStatusCode();
+                using var envelope = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+                var bytes = AgentLanEndpoint.Open(grant[..32], envelope.RootElement.GetProperty("payload").GetBytesFromBase64(),
+                    enroll ? "pair:response" : "paired:response");
+                using var reply = JsonDocument.Parse(bytes);
+                return reply.RootElement.GetProperty("result").Clone();
+            }
+        }
+        var code = Code();
+        var body = Request(code, "pair");
+        pairing.Cancel();
+        await Send(code, body, Proof(code, body), reject: true);
+        code = Code();
+        body = Request(code, "pair");
+        clock.Advance(TimeSpan.FromMinutes(3));
+        await Send(code, body, Proof(code, body), reject: true);
+        code = Code();
+        body = Request(code, "pair");
+        _ = Code();
+        await Send(code, body, Proof(code, body), reject: true);
+        code = Code();
+        body = Request(code, "pair");
+        await Send(code, body, null, reject: true);
+        var wrongTarget = Request(code, "pair", target: "other");
+        await Send(code, wrongTarget, Proof(code, wrongTarget), reject: true);
+        body = Request(code, "pair", target: "Pc4A8");
+        clock.Advance(TimeSpan.FromMinutes(3) - TimeSpan.FromMilliseconds(1));
+        var hello = await Send(code, body, Proof(code, body), enroll: true);
+        if (hello.GetProperty("deviceId").GetString() != "Pc4A8") throw new Exception("Device identity not bound.");
+        await Send(code, body, Proof(code, body), reject: true);
+        var grant = hello.GetProperty("grant").GetBytesFromBase64();
+        var session = hello.GetProperty("session").GetGuid();
+        var query = Request(grant, "query.fixture", session);
+        await Send(grant, query, null, reject: true);
+        await Send(grant, query, Proof(code, query), reject: true);
+        await Send(grant, query, Proof(grant, body), reject: true);
+        await Send(grant, query, Proof(grant, query));
+        await Send(grant, query, Proof(grant, query), reject: true);
+        var action = Request(grant, "action.fixture", session);
+        await Send(grant, action, Proof(grant, action));
+        await Send(grant, action, Proof(grant, action), reject: true);
+        var wrongKey = (byte[])grant.Clone();
+        wrongKey[0] ^= 1;
+        var invalid = Request(wrongKey, "action.fixture", session);
+        await Send(grant, invalid, Proof(grant, invalid), reject: true);
+        var restarted = new DevicePairing(directory, dispatcher);
+        if (restarted.DeviceId != "Pc4A8") throw new Exception("Registered device ID changed.");
+        var greeting = Request(grant, "hello", target: "Pc4A8");
+        await restarted.HandleAsync(greeting, Proof(grant, greeting), CancellationToken.None);
+        try { await restarted.HandleAsync(query, Proof(grant, query), CancellationToken.None); throw new Exception("Prior session accepted."); }
+        catch (InvalidDataException) { }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        var open = Request(grant, DevicePairing.TerminalCommand, session);
+        var ticket = await Send(grant, open, Proof(grant, open));
+        var id = ticket.GetProperty("id").GetString();
+        var streamKey = ticket.GetProperty("key").GetBytesFromBase64();
+        var path = DevicePairing.TerminalPrefix + id;
+        var endpoint = new Uri($"ws://{System.Net.IPAddress.Loopback}:{listener.Port}{path}");
+        var proof = Proof(grant, Encoding.UTF8.GetBytes("GET " + path));
+        async Task Reject(string? authorization)
+        {
+            using var invalidSocket = new ClientWebSocket();
+            invalidSocket.Options.Proxy = null;
+            if (authorization != null) invalidSocket.Options.SetRequestHeader("Authorization", authorization);
+            try { await invalidSocket.ConnectAsync(endpoint, token); throw new Exception("Invalid terminal upgrade accepted"); }
+            catch (WebSocketException) { }
+        }
+        await Reject(null);
+        await Reject(Proof(grant, open));
+        using var socket = new ClientWebSocket();
+        socket.Options.Proxy = null;
+        socket.Options.SetRequestHeader("Authorization", proof);
+        await socket.ConnectAsync(endpoint, token);
+        await Reject(proof);
+        var sent = 0;
+        var received = 0;
+        async Task Write(byte kind, byte[] value)
+        {
+            var bytes = AgentLanEndpoint.Seal(streamKey, [kind, .. value], $"terminal:{id}:client:{sent++}");
+            await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Binary, true, token);
+        }
+        async Task<string> Read(byte kind)
+        {
+            var data = new byte[65564];
+            var count = 0;
+            while (true)
+            {
+                var message = await socket.ReceiveAsync(data.AsMemory(count), token);
+                if (message.MessageType != WebSocketMessageType.Binary) throw new Exception("Unencrypted terminal data");
+                count += message.Count;
+                if (message.EndOfMessage) break;
+            }
+            var plain = AgentLanEndpoint.Open(streamKey, data[..count], $"terminal:{id}:server:{received++}");
+            if (plain[0] != kind) throw new Exception("Unexpected terminal kind");
+            return Encoding.UTF8.GetString(plain, 1, plain.Length - 1);
+        }
+        if (await Read(1) != "terminal_transport_ready") throw new Exception("Terminal handshake failed");
+        if (login == null)
+        {
+            await Write(1, "{}"u8.ToArray());
+            if (await Read(1) != "ssh_invalid_login") throw new Exception("Invalid terminal login accepted");
+        }
+        else
+        {
+            await Write(1, JsonSerializer.SerializeToUtf8Bytes(login, AgentConnection.Json));
+            if (await Read(1) != "ssh_ready") throw new Exception("Paired terminal login failed");
+            await Write(1, JsonSerializer.SerializeToUtf8Bytes(new { columns = 95, rows = 30 }));
+            await Write(2, "paired-session\r"u8.ToArray());
+            var output = "";
+            while (!output.Contains("paired-session", StringComparison.Ordinal)) output += await Read(2);
+        }
+        pairing.Revoke();
+        if (login != null)
+        {
+            try
+            {
+                while ((await socket.ReceiveAsync(new byte[4096].AsMemory(), token)).MessageType != WebSocketMessageType.Close) { }
+            }
+            catch (WebSocketException) { }
+            Console.WriteLine("PASS: paired encrypted terminal login, resize, input/output and live revocation");
+        }
+        await Send(grant, greeting, Proof(grant, greeting), reject: true);
+        if (dispatcher.Calls != 2) throw new Exception("Pairing did not isolate requests.");
+        Console.WriteLine("Offline pairing, header authentication, restart, replay and revocation checks passed.");
+    }
+
     internal static async Task RunAsync()
     {
         var vector = Convert.FromBase64String("AAECAwQFBgcICQoLC0OYO6aXrWj+bOfn0J0eAvG7p0CVCCsC7CiLRe9PkYVIZxJY51fa");
@@ -102,6 +287,7 @@ internal static class AgentLanChecks
             catch (CryptographicException) { }
             Console.WriteLine("LAN query roundtrip, authentication, action boundary, expiry and tamper checks passed.");
             await CheckSecretsAsync(directory, lan, store, http);
+            await CheckPairingAsync(directory, workshop, http);
         }
         finally
         {
@@ -118,7 +304,7 @@ internal static class AgentLanChecks
         var file = Path.Combine(directory, "secrets.dat");
         if ((await store.ListAsync(token)).Length != 0) throw new Exception("A new vault should return an empty list.");
         await ExpectError(() => store.GetAsync(entry, token), "secret_not_found");
-        await ExpectError(() => store.UpdateAsync(entry, description, fixture, token), "secret_not_found");
+        await ExpectError(() => store.UpdateAsync(entry, entry, description, fixture, token), "secret_not_found");
         await ExpectError(() => store.DeleteAsync(entry, token), "secret_not_found");
         if (File.Exists(file)) throw new Exception("A read or edit initialized a new vault.");
 
@@ -170,7 +356,7 @@ internal static class AgentLanChecks
         var before = await File.ReadAllTextAsync(file, token);
         if (before.Contains(entry) || before.Contains(description) || before.Contains("secret test fixture"))
             throw new Exception("The vault exposed plaintext.");
-        await restartedStore.UpdateAsync(entry, "updated", null, token);
+        await restartedStore.UpdateAsync(entry, entry, "updated", null, token);
         var after = await File.ReadAllTextAsync(file, token);
         using var beforeEnvelope = JsonDocument.Parse(before);
         using var afterEnvelope = JsonDocument.Parse(after);
@@ -254,7 +440,22 @@ internal static class AgentLanChecks
         await Call(SecretCommands.Update, new { key, description = "updated" });
         if ((await Call(SecretCommands.Get, new { key })).GetProperty("value").GetString() != value)
             throw new Exception("Remote metadata update changed the value.");
-        await Call(SecretCommands.Update, new { key, description = "updated", value = "replacement" });
+        const string newKey = "relay.Renamed-1";
+        await ExpectError(() => Call(SecretCommands.Update, new { key, newKey = ".bad", description = "" }), "invalid_secret_key");
+        await ExpectError(() => Call(SecretCommands.Add, new { key, newKey, description = "", value }), "invalid_params");
+        var renamed = await Call(SecretCommands.Update, new { key, newKey, description = "updated" });
+        if (renamed.GetProperty("key").GetString() != newKey || renamed.TryGetProperty("value", out _) ||
+            (await Call(SecretCommands.Get, new { key = newKey })).GetProperty("value").GetString() != value)
+            throw new Exception("Remote rename did not preserve the secret or exposed its value.");
+        await ExpectError(() => Call(SecretCommands.Get, new { key }), "secret_not_found");
+        await Call(SecretCommands.Add, new { key, description = "other", value = "other fixture" });
+        await ExpectError(() => Call(SecretCommands.Update, new { key = newKey, newKey = key, description = "changed", value = "replacement" }), "secret_exists");
+        if ((await Call(SecretCommands.Get, new { key })).GetProperty("value").GetString() != "other fixture" ||
+            (await Call(SecretCommands.Get, new { key = newKey })).GetProperty("value").GetString() != value)
+            throw new Exception("A conflicting rename changed a secret.");
+        await Call(SecretCommands.Delete, new { key });
+        await Call(SecretCommands.Update, new { key = newKey, newKey = key, description = "changed", value = "replacement" });
+        await ExpectError(() => Call(SecretCommands.Get, new { key = newKey }), "secret_not_found");
         if ((await Call(SecretCommands.Get, new { key })).GetProperty("value").GetString() != "replacement")
             throw new Exception("Remote value update failed.");
         await ExpectError(() => Call(SecretCommands.Get, new { key }, 2), "unsupported_method");

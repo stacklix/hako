@@ -18,20 +18,30 @@ struct CloudServersView: View { var body: some View { EmptyView() } }
 struct ContainersView: View { var body: some View { EmptyView() } }
 struct DeviceManagementView: View { var body: some View { EmptyView() } }
 struct CodeWorkshopView: View { var body: some View { EmptyView() } }
-struct SwissArmyKnifeView: View { var body: some View { EmptyView() } }
+struct HandyToolsView: View { var body: some View { EmptyView() } }
+struct HandyToolsRandomStringView: View { var body: some View { EmptyView() } }
+struct HandyToolsQRScannerView: View { var body: some View { EmptyView() } }
+struct HandyToolView: View {
+    let tool: HandyTool
+    var body: some View { tool.content() }
+}
 struct SportsView: View { var body: some View { EmptyView() } }
+struct NotebookView: View { var body: some View { EmptyView() } }
 struct UsageEntry: View { var body: some View { EmptyView() } }
 struct InvestmentView: View { var body: some View { EmptyView() } }
 struct InvestmentReferenceView: View { var body: some View { EmptyView() } }
 struct CryptoView: View { var body: some View { EmptyView() } }
 struct StockTradeView: View { var body: some View { EmptyView() } }
-struct AgentSettingsSheet: View { var body: some View { EmptyView() } }
 struct NotificationManagementView: View { var body: some View { EmptyView() } }
 
 @MainActor final class HakoShortcutRegistry { var calls: [String] = [] }
-struct HakoPinnedPage {}
 @MainActor final class HakoPinRegistry {
     var calls: [String] = []
+    private(set) var routes: [String: [String]] = [:]
+    func register(applicationID: String, route: String, icon: ((HakoPinnedPage) -> AnyView)? = nil,
+                  content: @escaping (HakoPinnedPage) -> AnyView) {
+        routes[applicationID, default: []].append(route)
+    }
     private(set) var collectionIDs: [String] = []
     func registerCollection(id: String, title: String,
                             content: @escaping (@escaping (HakoPinnedPage) -> Void) -> AnyView) {
@@ -82,4 +92,11 @@ enum HTTPTransport {
                      logBody: Bool, logErrorBody: Bool = false) async throws -> (Data, URLResponse) {
         preconditionFailure("Composition tests must not call the network")
     }
+}
+
+enum LongbridgeEndpoint { static let mainland = URL(string: "https://quotes.invalid") }
+
+@MainActor final class HakoDiagnosticStore {
+    static let shared = HakoDiagnosticStore()
+    func breadcrumb(_ message: String, detail: String = "") {}
 }

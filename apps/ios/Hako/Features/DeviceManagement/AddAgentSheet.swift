@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct AddAgentSheet: View {
-    @ObservedObject private var client = DeviceManagementClient.shared
+    let onAdded: (String) -> Void
+    @ObservedObject private var client = DeviceManagementClient.serverOnly
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var publicKeyPEM = ""
@@ -24,20 +25,13 @@ struct AddAgentSheet: View {
                     LabeledContent("账号", value: client.username)
                 }
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("设备名称").font(.subheadline).foregroundStyle(.secondary)
-                        TextField("例如我的设备", text: $name)
-                            .accessibilityLabel("设备名称")
-                    }
+                    HakoFormTextInput(title: "设备名称", placeholder: "输入设备名称", text: $name, lineLimit: 1...1)
                 } header: { Text("设备信息") }
                 Section {
-                    TextEditor(text: $publicKeyPEM)
-                        .font(.caption.monospaced()).frame(minHeight: 180)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .accessibilityLabel("Agent PEM 公钥")
+                    AgentKeyInput(text: $publicKeyPEM)
                     Button { importingKey = true } label: { Label("导入公钥文件", systemImage: "doc") }
                         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                } header: { Text("RSA 公钥 · PEM") } footer: {
+                } footer: {
                     Text("粘贴或导入 Agent 导出的 PEM 公钥（RSA 2048–8192 位），保留完整的 BEGIN 和 END 标记。")
                 }
                 if let errorMessage {
@@ -60,8 +54,9 @@ struct AddAgentSheet: View {
         submitting = true; errorMessage = nil
         defer { submitting = false }
         do {
-            try await client.addAgent(name: name, publicKeyPEM: publicKeyPEM)
+            let id = try await client.addAgent(name: name, publicKeyPEM: publicKeyPEM)
             dismiss()
+            if let id, !id.isEmpty { onAdded(id) }
         } catch is CancellationError {
             errorMessage = "请求已取消，登记结果尚未确认。请刷新设备列表，确认后再重试。"
         } catch {
@@ -87,5 +82,24 @@ struct AddAgentSheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+struct AgentKeyInput: View {
+    @Binding var text: String
+    @Environment(\.isEnabled) private var enabled
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("RSA 公钥 · PEM").font(.subheadline).foregroundStyle(.secondary)
+            TextEditor(text: $text)
+                .font(.caption.monospaced()).frame(minHeight: 180)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityLabel("Agent PEM 公钥").focused($focused)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { if enabled { focused = true } })
+        .hakoFormRow()
     }
 }

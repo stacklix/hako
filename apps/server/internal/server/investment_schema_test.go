@@ -15,7 +15,7 @@ import (
 )
 
 func TestInvestmentDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testing.T) {
-	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15} {
+	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15} {
 		t.Run(fmt.Sprintf("schema_%d", version), func(t *testing.T) {
 			testInvestmentDatabaseRejectsSchema(t, version)
 		})
@@ -161,46 +161,6 @@ func TestInvestmentCurrentSchemaReopensWithoutChangingLedger(t *testing.T) {
 	var days string
 	if err := db.QueryRow("SELECT trading_days FROM market_trading_calendars WHERE market='CN_A' AND year=2026").Scan(&days); err != nil || days != strings.Repeat("1", 365) || contents() != before {
 		t.Fatalf("reopening changed calendars or ledger: %q (%v)", days, err)
-	}
-}
-
-func TestInvestmentRetiresWatchlistWithoutChangingOtherTables(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.sqlite")
-	db, err := openInvestmentDB(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`
-		INSERT INTO investment_books(owner_id,id,generation,revision) VALUES('owner','book',7,3);
-		INSERT INTO investment_accounts(book_id,id,name,account_type,currency,sort_order)
-		VALUES('book','account','保留账户','securities','CNY',0);
-		CREATE TABLE investment_watchlist(book_id TEXT,asset_id TEXT,instrument_id TEXT,sort_order INTEGER);
-		INSERT INTO investment_watchlist VALUES('book','watch','instrument',0);
-		PRAGMA user_version=13;`); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	db.Close()
-	for range 2 {
-		db, err = openInvestmentDB(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var count, version, generation, revision int
-		var name string
-		if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE name='investment_watchlist'").Scan(&count); err != nil || count != 0 {
-			t.Fatalf("retired watchlist still present: %d (%v)", count, err)
-		}
-		if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != investmentSchemaVersion {
-			t.Fatalf("schema version = %d (%v)", version, err)
-		}
-		if err := db.QueryRow("SELECT generation,revision FROM investment_books WHERE id='book'").Scan(&generation, &revision); err != nil || generation != 7 || revision != 3 {
-			t.Fatalf("ledger metadata changed: %d %d (%v)", generation, revision, err)
-		}
-		if err := db.QueryRow("SELECT name FROM investment_accounts WHERE id='account'").Scan(&name); err != nil || name != "保留账户" {
-			t.Fatalf("account changed: %s (%v)", name, err)
-		}
-		db.Close()
 	}
 }
 

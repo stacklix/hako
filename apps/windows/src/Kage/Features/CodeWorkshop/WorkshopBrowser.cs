@@ -39,6 +39,9 @@ internal sealed partial class WorkshopLocalServer
             reading.CancelAfter(TimeSpan.FromSeconds(15));
             await stream.ReadExactlyAsync(bytes, reading.Token);
         }
+        if (pairing != null && !string.Equals(headers.GetValueOrDefault("X-Content-SHA256"),
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Invalid workshop body digest.");
         using var request = JsonDocument.Parse(bytes);
         var data = request.RootElement;
         if (path.EndsWith("/events", StringComparison.Ordinal))

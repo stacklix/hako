@@ -23,6 +23,7 @@ internal sealed class AgentLanEndpoint(IAgentDispatcher dispatcher, SecretComman
     private sealed record SecretTicket(byte[] Key, long Expires);
     private readonly byte[] key = RandomNumberGenerator.GetBytes(32);
     private readonly Dictionary<Guid, SecretTicket> tickets = new();
+    internal DevicePairing? Pairing { get; init; }
     internal int Port { get; set; }
     internal Func<string, WebSocket, CancellationToken, Task>? OpenStream { get; set; }
     internal object Snapshot() => new { enabled = Port > 0, protocol = "hako-agent-lan-v1", port = Port,

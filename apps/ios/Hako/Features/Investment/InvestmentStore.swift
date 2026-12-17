@@ -355,8 +355,7 @@ final class InvestmentStore: ObservableObject {
                         }
                     }
                 } else {
-                    let deletesHistory = proposal.actions.contains { $0.kind == .removeAccount || $0.kind == .removePosition }
-                    try await update(scheduleSnapshots: deletesHistory) { draft in
+                    try await update { draft in
                         draft = try proposal.merging(into: agentSnapshot())
                     }
                 }
@@ -795,6 +794,52 @@ final class InvestmentStore: ObservableObject {
         try HakoTokens.read(source.credentialKey)
     }
 
+    // A refresh pins a single selection. A failed lookup never implies permission
+    // to try the other service. nil explicitly selects the existing local adapter.
+    private func marketProvider() -> InvestmentQuoteProvider {
+        var provider = InvestmentQuoteProvider(calendars: quoteCalendars)
+        let client = EquityClient(source: .investment)
+        let settings = EquitySettings()
+        provider.equityReader = { asset, start, end, now in
+            guard let market = InvestmentTradingCalendar.market(for: asset) else { return nil }
+            let code = InvestmentQuoteSymbol(asset)
+            guard let symbol = market == "US" ? code.twelveSymbol : code.tushareSymbol else {
+                throw InvestmentError.invalid("股票或 ETF 的代码与交易所不匹配。")
+            }
+            let exchange: String
+            switch market {
+            case "CN_A": exchange = String(symbol.split(separator: ".").last ?? "")
+            case "HK": exchange = "HK"
+            default: exchange = asset.market.isEmpty ? "US" : asset.market.uppercased()
+            }
+            let instrument = EquityInstrument(market: market, symbol: symbol, exchange: exchange,
+                                              currency: asset.currency.rawValue, assetType: asset.kind == .etf ? "etf" : "stock")
+            try Task.checkCancellation()
+            guard settings.provider(instrument) == "longbridge" else { return nil }
+            let format = InvestmentBook.snapshotDateFormatter()
+            let latest = start == nil
+            let bars = try await client.longbridge(instrument, kind: latest ? .latest : .dailyClose,
+                from: start.map { format.string(from: $0) } ?? "", through: end.map { format.string(from: $0) } ?? "")
+            return try bars.map { bar in
+                guard let day = format.date(from: bar.date), format.string(from: day) == bar.date,
+                      let price = Decimal(string: bar.price, locale: Locale(identifier: "en_US_POSIX")),
+                      !price.isNaN, price > 0 else { throw InvestmentError.invalid("长桥报价日期或价格无效。") }
+                if latest {
+                    let local = InvestmentTradingCalendar.formatter(market: market)
+                    guard let stamp = bar.observedAt, let time = ISO8601DateFormatter().date(from: stamp),
+                          local.string(from: time) == bar.date, bar.date == local.string(from: now),
+                          time <= now.addingTimeInterval(120) else {
+                        throw InvestmentError.noMarketData("长桥尚无当前交易日的有效报价。")
+                    }
+                } else if let start, let end, !(start...end).contains(day) {
+                    throw InvestmentError.invalid("长桥返回了区间外的日线。")
+                }
+                return InvestmentQuote(day: day, price: price, source: "长桥", isDailyClose: false)
+            }
+        }
+        return provider
+    }
+
     private func keys() -> [InvestmentQuoteSource: String] {
         var result: [InvestmentQuoteSource: String] = [:]
         for source in InvestmentQuoteSource.allCases {
@@ -868,7 +913,7 @@ final class InvestmentStore: ObservableObject {
         guard lastServerReadSucceeded else { throw InvestmentError.invalid("请先恢复服务端连接，再保存新持仓。") }
         var quotes: [InvestmentQuote] = []
         var rates: [InvestmentCurrency: [InvestmentQuote]] = [:]
-        let today = InvestmentBook.day(), provider = InvestmentQuoteProvider(calendars: quoteCalendars)
+        let today = InvestmentBook.day(), provider = marketProvider()
         if needsQuote {
             let key = InvestmentDiskCache.latestKey(target)
             if let saved = try await diskCache.marketQuotes(scope: scope, key: key).last(where: { $0.day <= today && $0.price > 0 }) {
@@ -1183,7 +1228,7 @@ final class InvestmentStore: ObservableObject {
         await load(force: true)
         guard loaded, scope == dataCacheScope, ledgerRevision == revision else { throw CancellationError() }
         guard lastServerReadSucceeded else { throw InvestmentError.invalid("无法确认服务端历史数据，请恢复连接后重试。") }
-        let provider = InvestmentQuoteProvider(calendars: quoteCalendars)
+        let provider = marketProvider()
         var result = InvestmentBook.merge(saved, book.quotes[assetID] ?? []).filter {
             $0.isDailyClose == true && $0.source != "手动录入"
         }
@@ -1355,7 +1400,7 @@ final class InvestmentStore: ObservableObject {
             let start = min(yearStart, book.earliest ?? yearStart)
             let ids = snapshotRequests.map { Set($0.assets.keys) }
                 ?? Set(book.accounts.flatMap(\.events).compactMap(\.assetID) + book.plans.compactMap(\.assetID))
-            let provider = InvestmentQuoteProvider(calendars: quoteCalendars)
+            let provider = marketProvider()
             let sourceBook = book
             var successfulLatestRequests = 0
             let diskCache = self.diskCache

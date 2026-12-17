@@ -510,7 +510,15 @@ struct ArcaneContainerView: View {
                 LabeledContent("可用摘要", value: String(digest.prefix(24)) + "…").arcaneRowSeparators()
             }
             if let time = update?.checkTime { Text("上次检查 \(formattedCheckTime(time))").font(.caption).foregroundStyle(.secondary).arcaneRowSeparators() }
-            if update?.error?.isEmpty == false { Text("镜像检查失败，请在 Arcane 中核对镜像仓库凭据及更新策略。").font(.footnote).foregroundStyle(.orange).arcaneRowSeparators() }
+            if let connection = store.connection, let reason = update?.errorDetail(apiKey: connection.apiKey) {
+                Text(verbatim: reason)
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .arcaneRowSeparators()
+            }
             VStack(alignment: .leading, spacing: 12) {
                 if update?.hasUpdate != true || update?.error?.isEmpty == false {
                     Button {

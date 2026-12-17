@@ -78,13 +78,47 @@ internal sealed partial class CodeWorkshop
                     Cwd = cwd, ThreadId = threadId, IsCompaction = true, Permission = permission,
                     NotificationChannel = channel,
                     SessionName = NotificationText(CodexJson.Text(thread, "name"), 120), QueueOrder = DateTime.UtcNow.Ticks };
-                Persist(job);
-                jobs.Add(id, job);
-                Append(job, new("notice", id, "正在压缩上下文…"));
-                job.Worker = Task.Run(() => ExecuteAsync(job, "", "", "", permission, [], ""));
+                StartCompaction(job, "正在压缩上下文…");
                 return Summary(job);
             }
         }
         finally { lock (gate) changingArchive.Remove(threadId); }
+    }
+
+    // Called under gate as the completed turn releases its writer. Reserve the
+    // thread in the same critical section, before accepting another start.
+    private Task? TryStartAutoCompaction(WorkshopJob source)
+    {
+        if (source.IsCompaction || source.State != "completed" || source.StopRequested || source.UserStopped ||
+            !source.HasTurnUsage || source.ContextUsage?.ShouldCompact != true || source.ThreadId is not { } threadId ||
+            stopping.IsCancellationRequested || changingArchive.Contains(threadId) ||
+            jobs.Values.Any(other => (other.ThreadId == threadId || other.RootId == (source.RootId ?? source.Id)) &&
+                (other.Active || other.State is "queued" or "paused" or "steering"))) return null;
+
+        try
+        {
+            var job = new WorkshopJob {
+                Id = Guid.NewGuid().ToString("D"), IsCompaction = true, QueueOrder = DateTime.UtcNow.Ticks,
+                ApplicationId = source.ApplicationId, Cwd = source.Cwd, ThreadId = threadId, SessionName = source.SessionName,
+                Permission = source.Permission, Model = source.Model, ServiceTier = source.ServiceTier,
+                ReasoningEffort = source.ReasoningEffort, CollaborationMode = source.CollaborationMode,
+                NotificationAcknowledged = true
+            };
+            return StartCompaction(job, "上下文剩余不超过 20%，正在自动压缩…");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // A maintenance failure must not change the user's completed result.
+            queryLog.Write("thread/compact/auto", 0, 0, error.GetType().Name);
+            return null;
+        }
+    }
+
+    private Task StartCompaction(WorkshopJob job, string notice)
+    {
+        Append(job, new("notice", job.Id, notice));
+        Persist(job);
+        jobs.Add(job.Id, job);
+        return job.Worker = Task.Run(() => ExecuteAsync(job, "", "", job.Model, job.Permission, [], job.ServiceTier));
     }
 }

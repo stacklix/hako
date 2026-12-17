@@ -22,20 +22,21 @@ struct GitHubSettings: Codable, Equatable {
         }
         return (owner, name)
     }
-    static func load() -> Self {
-        guard let data = UserDefaults.standard.data(forKey: "github.settings"), let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return value
+    static func named(_ name: String, branch: String) -> Self {
+        Self(repositoryURL: "https://github.com/" + name, branch: branch)
     }
-    func save() throws { UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: "github.settings") }
-    static func loadPrivate() -> Self {
-        guard let data = UserDefaults.standard.data(forKey: "github.private.settings"),
-              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return value
+    var fullName: String {
+        guard let parts = try? repository() else { return "" }
+        return parts.owner + "/" + parts.name
     }
-    func savePrivate() throws {
-        UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: "github.private.settings")
+    var storageScope: String {
+        repositoryURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: #"\.git/?$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "|" + branch
     }
+
     func validate() throws {
+        guard !repositoryURL.isEmpty else { throw HakoError(message: "请在当前应用的设置中选择 GitHub 仓库。") }
         _ = try repository()
         guard !branch.isEmpty, !branch.contains(where: { $0.isWhitespace || $0.isNewline }) else {
             throw HakoError(message: "请填写分支名称，且不要包含空格。")

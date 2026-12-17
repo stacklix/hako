@@ -2,7 +2,7 @@ import Foundation
 
 // Host configuration is not used: tests inject an in-memory repository and temporary cache.
 enum AppServices {
-    static func privateGitHub() -> any GitHubRepositoryAccess { fatalError("Inject test repository") }
+    static func gitHub(for target: GitHubTarget) -> any GitHubRemoteRepository { fatalError("Inject test repository") }
 }
 
 private final class AssetMockProtocol: URLProtocol, @unchecked Sendable {

@@ -4,8 +4,8 @@ import CryptoKit
 @main struct HakoApplicationRegistrationTests {
     @MainActor static func main() async throws {
         let expected: [[HakoApplications.Application]] = [
-            [.codeWorkshop, .swissArmyKnife, .globalProxy], [.headplane, .router, .qinglong, .mihomo, .victoriaLogs, .cloudServers, .containers, .devices],
-            [.investment, .investmentReference, .crypto, .stockTrade], [.sports, .usage]
+            [.codeWorkshop, .handyTools, .globalProxy], [.headplane, .router, .qinglong, .mihomo, .victoriaLogs, .cloudServers, .containers, .devices],
+            [.investment, .investmentReference, .crypto, .stockTrade], [.sports, .usage, .notebook]
         ]
         for (category, applications) in zip(HakoApplications.Category.allCases, expected) {
             precondition(category.applications == applications, "Existing home categories/order must remain stable")
@@ -15,13 +15,35 @@ import CryptoKit
             }
         }
         let visible = HakoApplications.modules.compactMap(\.application)
-        precondition(visible.count == 17 && Set(visible).count == 17)
+        precondition(visible.count == 18 && Set(visible).count == 18)
         precondition(HakoApplications.Application.qinglong.icon == .asset("QinglongIcon"))
+        let gitHubTargets = HakoApplications.gitHubTargets
+        precondition(Set(gitHubTargets) == [.sports, .usage, .crypto, .notebook])
+        let shared = GitHubRepositoryOption(id: "one", fullName: "example/logs", branch: "main", isPrivate: false)
+        let archive = GitHubRepositoryOption(id: "two", fullName: "example/archive", branch: "main", isPrivate: true)
+        let selectors: [GitHubSelection] = [.usage, .sports, .crypto, .notebook]
+        precondition(Set(selectors.map(\.target)) == Set(gitHubTargets))
+        precondition(selectors.allSatisfy { $0.accepts(archive) })
+        precondition(Set(selectors.filter { $0.accepts(shared) }.map(\.target)) == [.sports, .usage])
+        precondition(GitHubSelection.crypto.selectableRepositories([shared, archive]) == [archive])
         let shortcuts = HakoShortcutRegistry()
         HakoApplications.registerShortcuts(in: shortcuts)
         precondition(shortcuts.calls == ["investment", "crypto", "usage"])
         precondition(HakoApplications.pins.calls == ["workshop", "arcane"])
         precondition(HakoApplications.pins.calls.count == 2, "Cached registrations must not run twice")
+        let tools = HandyTool.all.map(\.page)
+        let owner = HakoApplications.Application.handyTools
+        precondition(owner.rawValue == "随手工具" && owner.title == owner.rawValue)
+        precondition(owner.icon == .asset("HandyToolsIcon"))
+        precondition(HakoApplications.pins.routes[owner.rawValue] == tools.map(\.route))
+        precondition(Set(tools.map(\.route)).isSuperset(of: ["randomString", "qrScanner"]))
+        precondition(tools.allSatisfy { $0.applicationID == owner.rawValue && $0.parameters.isEmpty })
+        var pins = HakoPinnedPages()
+        for page in tools { pins.pin(page); pins.pin(page) }
+        let restored = HakoPinnedPages(data: try pins.encoded())
+        precondition(restored.pages == Array(tools.reversed()))
+        pins.remove([tools[0].id])
+        precondition(pins.pages == Array(tools.dropFirst().reversed()))
         precondition(!HakoApplications.pins.collectionIDs.contains("clipboard"), "Clipboard history must not appear in quick access")
         let notice = WorkshopPushNotice(["type": "workshop_terminal", "notificationId": "fixture-notice",
             "computerId": "fixture-computer", "operationId": UUID().uuidString])!
@@ -43,14 +65,31 @@ import CryptoKit
         let cloud = HakoCloudSettings()
         HakoApplications.registerBackupScopes(in: cloud)
         precondition(cloud.scopes == ["workshop", "qinglong", "investment"])
-        _ = HakoApplications.agentSettings(); _ = HakoApplications.webhookSettings()
+        _ = HakoApplications.webhookSettings()
         let definitions = try HakoTokenMetadata.load(declarations: HakoApplications.credentialDeclarations)
         try verifyExistingRecords(definitions)
-        precondition(definitions.count == 6)
+        try verifyIndividualFields(definitions)
+        precondition(definitions.count == 7)
         for definition in definitions { precondition(HakoApplications.credentialValidators.supports(definition), definition.id) }
-        precondition(HakoApplications.credentialValidators.identifiers.count == 6)
+        precondition(HakoApplications.credentialValidators.identifiers.count == 7)
         try await providers()
-        print("Application composition: 17 pages, order/icons, capabilities, credential declarations and saved values with refreshed associations passed")
+        print("Application composition: 18 pages, order/icons, capabilities, credential declarations and saved values with refreshed associations passed")
+    }
+
+    private static func verifyIndividualFields(_ definitions: [HakoTokenDefinition]) throws {
+        let storage = ExistingTokenStorage()
+        let vault = HakoTokenVault(storage: storage, definitions: { definitions })
+        for definition in definitions {
+            let empty = try vault.read(definition.id).values
+            for field in definition.fields {
+                var values = empty
+                values[field.key] = "fixture"
+                try vault.save(values, for: definition.id)
+                precondition(try! vault.read(definition.id).values == values)
+                try vault.saveKey(field.key, value: "")
+                precondition(try! vault.read(definition.id).values == empty)
+            }
+        }
     }
 
     private static func verifyExistingRecords(_ definitions: [HakoTokenDefinition]) throws {
@@ -60,7 +99,12 @@ import CryptoKit
         for record in records { storage.items[record.id] = try JSONEncoder().encode(record) }
         let before = storage.items
         let vault = HakoTokenVault(storage: storage, definitions: { definitions })
-        precondition(definitions.count == records.count)
+        precondition(definitions.count == records.count + 1)
+        let longbridge = try vault.definition(containing: "longbridge.app-key")
+        precondition(Set(longbridge.fields.map(\.key)) == LongbridgeRequest.keys)
+        precondition(Set(longbridge.applicationIDs) == ["investment", "investment-reference"])
+        let empty = try vault.read(longbridge.id)
+        precondition(empty.values.values.allSatisfy(\.isEmpty) && storage.items == before)
         var changed = Set<String>()
         for record in records {
             let definition = definitions.first { $0.id == record.id }!
@@ -90,6 +134,14 @@ import CryptoKit
 
     private static func providers() async throws {
         let now = Date(timeIntervalSince1970: 0)
+        let credentials = Dictionary(uniqueKeysWithValues: LongbridgeRequest.keys.map { ($0, "fixture") })
+        let bridge = try await LongbridgeCredentialValidator.check(credentials) { request, _, _ in
+            precondition(request.httpMethod == "POST" && request.url?.path == "/v1/quote/quotes")
+            precondition(request.value(forHTTPHeaderField: "X-Papertrading") == "true")
+            precondition(request.value(forHTTPHeaderField: "X-Api-Signature")?.hasPrefix("HMAC-SHA256 ") == true)
+            return .init(status: 200, body: ["code": 0, "data": ["secu_quote": [["symbol": "700.HK"]]]])
+        }
+        precondition(bridge.status == .passed)
         let tushare = try await TushareCredentialValidator.check(["tushare.token": "fixture-token"], now: now) { request, values, _ in
             precondition(request.httpMethod == "POST" && request.url?.host == "api.tushare.pro")
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]

@@ -4,7 +4,9 @@ import Foundation
 import SwiftUI
 
 enum HakoLogSource { case investmentReference }
-enum HakoTokens { static func read(_ key: String) throws -> String { "fixture" } }
+enum HakoTokens {
+    static func readGroup(containing key: String) throws -> [String: String] { [:] }
+    static func read(_ key: String) throws -> String { "fixture" } }
 enum HakoTokenVault { static let didSave = Notification.Name("reference-fixture-credentials") }
 enum MarketAPIRequestContext { @TaskLocal static var reason: String? }
 enum HTTPTransport {
@@ -38,3 +40,5 @@ struct HakoTokensView: View { var body: some View { EmptyView() } }
     static let shared = HakoDiagnosticStore()
     func breadcrumb(_ message: String, detail: String = "") {}
 }
+
+enum LongbridgeEndpoint { static let mainland = URL(string: "https://quotes.invalid") }

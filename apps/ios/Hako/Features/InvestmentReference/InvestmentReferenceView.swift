@@ -59,22 +59,32 @@ struct InvestmentReferenceView: View {
         }
         .sheet(isPresented: $showsSettings) { ReferenceSettingsView(store: store) }
         .sheet(isPresented: $monitor.openNotifications) { FinanceNotificationCenter(monitor: monitor) }
-        .sheet(isPresented: $showsAdd) { ReferenceAddStockView(store: store) }
+        .sheet(isPresented: $showsAdd, onDismiss: {
+            Task { await store.refreshWatch() }
+        }) { ReferenceAddStockView(store: store) }
         .sheet(item: $selected) { ReferenceStockDetail(store: store, item: $0) }
         .sheet(item: $history) { ReferenceHistoryDetail(store: store, item: $0) }
-        .task(id: "\(tab.rawValue)|\(market)|\(scenePhase == .active)|\(store.scopeKey)") {
+        .task(id: "\(tab.rawValue)|\(market)|\(scenePhase == .active)|\(monitor.scopeKey)") {
             if scenePhase == .active { await refresh(); await monitor.refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .equityProvidersChanged)) { _ in
+            store.credentialsChanged()
+            Task { await store.refreshWatch() }
         }
         .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in
             store.credentialsChanged(); Task { await refresh(force: true) }
         }
-        .onChange(of: store.watch) { _, _ in
-            Task { if tab == .watch { await store.refreshWatch() }; if tab == .calendar { await store.refreshCalendar() } }
+        .onChange(of: store.scopeKey) { _, _ in
+            showsAdd = false; selected = nil; history = nil
         }
         .alert("操作未完成", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("好") { error = nil } } message: { Text(error ?? "") }
     }
 
     private func refresh(force: Bool = false) async {
+        if tab == .watch || tab == .calendar {
+            await store.syncWatch()
+            guard !Task.isCancelled else { return }
+        }
         switch tab {
         case .home: await store.refreshHome(force: force)
         case .market: await store.refreshMarket(market, force: force)
@@ -320,9 +330,13 @@ struct InvestmentReferenceView: View {
             HStack {
                 Picker("自选分组", selection: $watchMarket) { Text("全部").tag("全部"); Text("A 股").tag("A"); Text("港股通").tag("HK"); Text("美股").tag("US") }.pickerStyle(.segmented)
                 Button { showsAdd = true } label: { Image(systemName: "plus") }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("添加自选股票")
+                    .disabled(store.syncingWatch)
+            }
+            if let issue = store.watchError {
+                Text(issue).font(.caption).foregroundStyle(.red)
             }
             let items = store.watch.filter { watchMarket == "全部" || $0.marketGroup == watchMarket }
-            if items.isEmpty { ContentUnavailableView("还没有自选股票", systemImage: "star", description: Text("从 A 股或美股目录搜索，添加你想关注的公司。")) }
+            if items.isEmpty && !store.syncingWatch && store.watchError == nil { ContentUnavailableView("还没有自选股票", systemImage: "star", description: Text("从 A 股、港股通或美股目录添加股票和 ETF。")) }
             ForEach(items) { item in
                 Button { selected = item } label: {
                     ReferenceCard {
@@ -340,7 +354,7 @@ struct InvestmentReferenceView: View {
                     }
                 }.buttonStyle(.plain)
             }
-            Text("自选与观察笔记保存在本机，按当前 Hako 账号隔离；报价共用金融 API Token。")
+            Text("自选按 Hako 账号同步，下拉可刷新。行情提供商和凭据由 App 管理。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -381,10 +395,12 @@ struct ReferenceSettingsView: View {
                     Button { caches = true } label: {
                         HStack { Label("缓存管理", systemImage: "internaldrive"); Spacer(); Text("\(store.snapshots.count)项").foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
                     }.hakoFormRow()
-                    Text("单项行情只缓存最新一条，按有效期更新。历史走势独立长期保存，只补充新增日期。")
+                    Text("单项行情只缓存最新一条，按有效期更新。股票和 ETF 的前复权历史独立缓存，新交易日重新校准。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                 }
+                Section("行情来源") { EquitySettingsButton() }
                 Section("行情凭据") {
+                    LabeledContent("长桥") { HakoCredentialStatus(key: "longbridge.app-key") }.hakoFormRow()
                     LabeledContent("Tushare Pro") { HakoCredentialStatus(key: "tushare.token") }.hakoFormRow()
                     LabeledContent("Twelve Data") { HakoCredentialStatus(key: "twelve-data.api-key") }.hakoFormRow()
                     Button("管理金融 API Token") { credentials = true }.hakoFormRow()
@@ -433,7 +449,7 @@ private struct ReferenceCacheManagementView: View {
                 Section {
                     LabeledContent("全部缓存", value: "\(entries.count)项 · \(entries.reduce(0) { $0 + $1.count })条").hakoFormRow()
                     LabeledContent("数据大小", value: ByteCountFormatter.string(fromByteCount: Int64(entries.reduce(0) { $0 + $1.bytes }), countStyle: .file)).hakoFormRow()
-                    Text("仅管理当前账号在本机的缓存。状态只保留最新值或当前批次，短期有效；重启时不读取已过期状态。历史走势长期保存并增量更新。清理后再次查看会重新下载。")
+                    Text("仅管理当前账号在本机的缓存。状态只保留最新值或当前批次，短期有效；重启时不读取已过期状态。历史走势长期保存，股票和 ETF 的前复权价格按交易日重新校准。清理后再次查看会重新下载。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                     if let issue = store.storageError { Text(issue).foregroundStyle(.orange).hakoFormRow() }
                 }
@@ -487,7 +503,7 @@ private struct ReferenceCacheRecordsView: View {
         List {
             Section("缓存信息") {
                 LabeledContent("记录数", value: "\(rows.count)条").hakoFormRow()
-                LabeledContent("保存方式", value: ReferenceCacheIdentity.isHistory(id) ? "长期历史 · 增量更新" : "短期状态 · 覆盖更新").hakoFormRow()
+                LabeledContent("保存方式", value: ReferenceCacheIdentity.isHistory(id) ? (id.hasPrefix("history-watch-") ? "前复权 · 按交易日校准" : "长期历史 · 增量更新") : "短期状态 · 覆盖更新").hakoFormRow()
                 if let expiry = store.cacheExpiry(id) {
                     LabeledContent("有效至", value: expiry.formatted(date: .numeric, time: .shortened)).hakoFormRow()
                 }
@@ -535,23 +551,38 @@ struct ReferenceAddStockView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var market = "A"
+    @State private var hongKongETF = false
     @State private var results: [ReferenceCandidate] = []
     @State private var searching = false
     @State private var error: String?
     var body: some View {
-        SettingsSheet(title: "添加自选") {
+        SettingsSheet(title: "添加自选", isBusy: store.syncingWatch) {
             Form {
                 Section {
                     Picker("市场", selection: $market) { Text("A 股").tag("A"); Text("港股通").tag("HK"); Text("美股").tag("US") }.hakoFormRow()
+                    if market == "HK" {
+                        Picker("标的类型", selection: $hongKongETF) {
+                            Text("股票").tag(false)
+                            Text("ETF").tag(true)
+                        }.hakoFormRow()
+                    }
                     ReferenceField("名称或代码", text: $query)
                 }
                 Section("搜索结果") {
                     if searching { ProgressView("正在查询目录…").hakoFormRow() }
                     if let error { Text(error).foregroundStyle(.red).hakoFormRow() }
-                    ForEach(results) { asset in
+                    ForEach(results) { result in
+                        let asset = result.market == "HK" && hongKongETF
+                            ? ReferenceCandidate(name: result.name, symbol: result.symbol, market: "HK-ETF", exchange: result.exchange)
+                            : result
                         Button {
-                            do { try store.add(asset); dismiss() } catch { self.error = error.localizedDescription }
-                        } label: { ReferenceTitle(asset.name, subtitle: asset.symbol + " · " + asset.marketLabel) }.hakoFormRow()
+                            Task {
+                                do { try await store.add(asset); dismiss() }
+                                catch is CancellationError { }
+                                catch { self.error = error.localizedDescription }
+                            }
+                        } label: { ReferenceTitle(asset.name, subtitle: asset.symbol + " · " + asset.marketLabel) }
+                        .disabled(store.syncingWatch).hakoFormRow()
                     }
                     if !query.isEmpty && !searching && results.isEmpty && error == nil { Text("未找到对应名称或代码").foregroundStyle(.secondary).hakoFormRow() }
                 }
@@ -1043,12 +1074,13 @@ struct ReferenceStockDetail: View {
     @State private var removing = false
     @State private var monitorSheet: FinanceMonitorStockSheet?
     var body: some View {
-        SettingsSheet(title: item.displayName, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
+        SettingsSheet(title: item.displayName, isBusy: store.syncingWatch, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
             Form {
                 Section {
                     Text(ReferenceFormatting.number(store.value(item.quoteID, "close"))).font(.largeTitle.weight(.semibold)).monospacedDigit().hakoFormRow()
                     ReferenceReturnPeriods(values: store.stockReturns[item.quoteID]).hakoFormRow()
-                    Text(store.status(item.quoteID, timeZone: item.quoteZone)).font(.caption).foregroundStyle(.secondary).hakoFormRow()
+                    Text("股价走势及区间涨跌幅使用前复权日线。").font(.caption).foregroundStyle(.secondary).hakoFormRow()
+                    Text(store.status(item.quoteID, timeZone: item.quoteZone, showsSource: true)).font(.caption).foregroundStyle(.secondary).hakoFormRow()
                     if let percent = store.value(item.quoteID, item.usesTushare ? "pct_chg" : "percent_change") {
                         LabeledContent("涨跌幅", value: ReferenceFormatting.number(percent, signed: true) + "%").hakoFormRow()
                     }
@@ -1068,11 +1100,14 @@ struct ReferenceStockDetail: View {
                     Section { Text("ETF 不使用个股 PE 口径，支持查看价格历史。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
                 } else {
-                    Section { Text(item.market == "HK" ? "港股通支持查看报价与价格历史，暂未接入估值与业绩数据。" : "当前渠道未开放通用美股基本面权限，先展示报价与历史走势。")
+                    Section { Text(item.marketGroup == "HK" ? "港股通支持查看报价与价格历史，暂未接入估值与业绩数据。" : "当前渠道未开放通用美股基本面权限，先展示报价与历史走势。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
                 }
                 FinanceMonitorStockSections(watch: item, monitor: monitor, sheet: $monitorSheet)
-                Section { Button("移出自选", role: .destructive) { removing = true }.hakoFormRow() }
+                if store.watch.contains(where: { $0.id == item.id }) {
+                    Section { Button("移出自选", role: .destructive) { removing = true }.disabled(store.syncingWatch).hakoFormRow() }
+                }
+                if let error { Section { Text(error).foregroundStyle(.red).hakoFormRow() } }
             }.refreshable { await store.refreshDetail(item, force: true); await monitor.refresh(force: true) }
             .investmentTrendMenuOverlay()
         }
@@ -1085,7 +1120,13 @@ struct ReferenceStockDetail: View {
             }
         }
         .confirmationDialog("将\(item.displayName)移出自选？", isPresented: $removing, titleVisibility: .visible) {
-            Button("移出自选", role: .destructive) { do { try store.remove(item.id); dismiss() } catch { self.error = error.localizedDescription } }
+            Button("移出自选", role: .destructive) {
+                Task {
+                    do { try await store.remove(item); dismiss() }
+                    catch is CancellationError { }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
         } message: {
             if !monitor.rules(for: item).isEmpty { Text("已设置的价格监控仍会继续，可在金融数据设置的监控管理中管理。") }
         }

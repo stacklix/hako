@@ -4,11 +4,12 @@ import UniformTypeIdentifiers
 struct DeviceKageAndroidView: View {
     let agent: ConsoleAgent
     let entry: ConsoleCapabilityData?
+    let refreshID: UUID
     @StateObject private var store: KageAndroidStore
     @State private var selected: KageAndroidDevice?
     @State private var adding = false
-    init(agent: ConsoleAgent, entry: ConsoleCapabilityData?) {
-        self.agent = agent; self.entry = entry
+    init(agent: ConsoleAgent, entry: ConsoleCapabilityData?, refreshID: UUID) {
+        self.agent = agent; self.entry = entry; self.refreshID = refreshID
         _store = StateObject(wrappedValue: KageAndroidStore.session(agent))
     }
     private var snapshot: KageAndroidInventory? {
@@ -63,7 +64,10 @@ struct DeviceKageAndroidView: View {
                 Text(store.loading ? "正在刷新…" : "刷新设备列表").frame(maxWidth: .infinity)
             }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(store.loading || !store.computerOnline)
         }
-        .task { store.accept(snapshot); await store.refresh() }
+        .task(id: agent.online ? refreshID : nil) {
+            store.accept(snapshot)
+            if agent.online { await store.refresh() }
+        }
         .onChange(of: snapshot?.sampledAt) { _, _ in store.accept(snapshot) }
         .sheet(item: $selected) { device in
             SettingsSheet(title: device.name) { KageAndroidDeviceSheet(store: store, original: device) }

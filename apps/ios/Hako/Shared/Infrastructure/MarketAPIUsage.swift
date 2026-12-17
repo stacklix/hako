@@ -3,16 +3,29 @@ import Foundation
 import FoundationNetworking
 #endif
 
+enum LongbridgeEndpoint {
+    static let mainland: URL? = {
+        struct Configuration: Decodable { let longbridgeCN: URL }
+        guard let file = Bundle.main.url(forResource: "InvestmentReferenceEndpoints", withExtension: "json"),
+              let data = try? Data(contentsOf: file),
+              let url = try? JSONDecoder().decode(Configuration.self, from: data).longbridgeCN,
+              url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
+              url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil else { return nil }
+        return url
+    }()
+}
+
 enum MarketAPIRequestContext {
     @TaskLocal static var reason: String?
 }
 
 // Transport channels coordinate requests independently of the usage settings catalogue.
 enum MarketAPIChannel: String, Sendable {
-    case twelveData, tushare, eastmoney, binance, coinbase, ecb
+    case longbridge, twelveData, tushare, eastmoney, binance, coinbase, ecb
 
     static func matching(_ host: String?) -> Self? {
         guard let host = host?.lowercased() else { return nil }
+        if host == LongbridgeEndpoint.mainland?.host?.lowercased() { return .longbridge }
         if host == "api.twelvedata.com" { return .twelveData }
         if host == "api.tushare.pro" { return .tushare }
         if host == "eastmoney.com" || host.hasSuffix(".eastmoney.com") { return .eastmoney }
@@ -190,10 +203,11 @@ actor MarketAPIRequestGate {
 }
 
 enum MarketAPIProvider: String, Codable, CaseIterable, Sendable {
-    case tushare, twelveData, eastmoney, tiantianFund, binance
+    case longbridge, tushare, twelveData, eastmoney, tiantianFund, binance
 
     var title: String {
         switch self {
+        case .longbridge: "长桥"
         case .tushare: "Tushare Pro"
         case .twelveData: "Twelve Data"
         case .eastmoney: "东方财富"
@@ -204,6 +218,7 @@ enum MarketAPIProvider: String, Codable, CaseIterable, Sendable {
 
     static func matching(_ host: String?) -> Self? {
         guard let host = host?.lowercased() else { return nil }
+        if host == LongbridgeEndpoint.mainland?.host?.lowercased() { return .longbridge }
         if host == "api.tushare.pro" { return .tushare }
         if host == "api.twelvedata.com" { return .twelveData }
         if host == "api.fund.eastmoney.com" { return .tiantianFund }
@@ -426,7 +441,7 @@ actor MarketAPIUsage {
               let json = try? JSONSerialization.jsonObject(with: data) else { return .failed }
         let object = json as? [String: Any] ?? [:]
         switch provider {
-        case .tushare:
+        case .tushare, .longbridge:
             return (object["code"] as? NSNumber)?.intValue == 0 && object["data"] is [String: Any] ? .succeeded : .failed
         case .twelveData:
             if (object["status"] as? String)?.lowercased() == "error" { return .failed }

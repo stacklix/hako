@@ -58,8 +58,12 @@ internal static class CliChecks
     }
     public static async Task RunAsync()
     {
+        foreach (var retired in new[] { new[] { "server", "schema", "--json" }, new[] { "server", "query", "--database", "finance", "--sql", "SELECT 1" } })
+        {
+            try { CliParser.Parse(retired); throw new Exception("Retired database query command accepted"); }
+            catch (CliUsageException) { }
+        }
         await CheckClipboardAsync();
-        await AgentDataQueryChecks.RunAsync();
         foreach (var args in new[] { new[] { "help" }, new[] { "--help" }, new[] { "-h" }, new[] { "config", "set", "--help" }, new[] { "help", "key" } })
             Check(CliParser.Parse(args).Request?.Command == "help", "Help aliases or subcommand help failed");
         try { CliParser.Parse(["status", "--wrong", "value"]); throw new Exception("Unknown CLI option accepted"); }

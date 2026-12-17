@@ -16,7 +16,6 @@ struct FinanceMonitorInstrument: Codable, Equatable, Sendable {
         if market == "HK" { exchange = "HK" }
         name = watch.name; currency = watch.currency; assetType = watch.isETF ? "etf" : "stock"
     }
-    var usesClosingPrice: Bool { market == "CN_A" && assetType == "etf" }
 
     func matches(_ watch: ReferenceWatch) -> Bool {
         let other = Self(watch)

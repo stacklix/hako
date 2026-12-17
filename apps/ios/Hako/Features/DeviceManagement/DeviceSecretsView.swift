@@ -171,12 +171,17 @@ private struct DeviceSecretEditorView: View {
     @State private var savedValue: String?
     @State private var revealingDraft = false
     @State private var revealError: String?
+    @State private var copyingSavedValue = false
+    @State private var copied = false
 
     init(agent: ConsoleAgent, editor: DeviceSecretEditor, onChanged: @escaping () -> Void) {
         self.agent = agent
         self.editor = editor
         self.onChanged = onChanged
-        if case .edit(let secret) = editor { _description = State(initialValue: secret.description) }
+        if case .edit(let secret) = editor {
+            _key = State(initialValue: secret.key)
+            _description = State(initialValue: secret.description)
+        }
     }
 
     private var online: Bool { client.agents.first(where: { $0.id == agent.id })?.online ?? agent.online }
@@ -184,16 +189,18 @@ private struct DeviceSecretEditorView: View {
     private var hasChanges: Bool {
         switch editor {
         case .add: return !key.isEmpty || !description.isEmpty || !value.isEmpty
-        case .edit(let secret): return description != secret.description || !value.isEmpty
+        case .edit(let secret): return key != secret.key || description != secret.description || !value.isEmpty
         }
     }
 
+    private var validKey: Bool {
+        key.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"#, options: .regularExpression) == key.startIndex..<key.endIndex
+    }
+
     private var canSave: Bool {
-        guard inputsEnabled, hasChanges else { return false }
+        guard inputsEnabled, hasChanges, validKey else { return false }
         guard description.utf16.count <= 240, value.utf8.count <= 4096 else { return false }
-        if case .add = editor {
-            return !value.isEmpty && key.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"#, options: .regularExpression) == key.startIndex..<key.endIndex
-        }
+        if case .add = editor { return !value.isEmpty }
         return true
     }
 
@@ -205,33 +212,39 @@ private struct DeviceSecretEditorView: View {
                 switch editor {
                 case .add:
                     Section {
-                        HakoFormTextInput(title: "Key", placeholder: "例如 backup.api.token", text: $key, keyboard: .asciiCapable, lineLimit: 1...1)
+                        keyField
                         descriptionField
                         secretInput(text: $value)
+                        copyButton
                     } footer: {
-                        Text("Key 须以英文字母或数字开头，可包含 . _ -。")
+                        keyHint
                     }
                     .disabled(!inputsEnabled)
                 case .edit(let secret):
                     Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Key").font(.subheadline).foregroundStyle(.secondary)
-                            Text(secret.key).font(.body.monospaced()).textSelection(.enabled)
-                        }
-                        .hakoFormRow()
+                        keyField
                         descriptionField
                         secretInput(text: editableSecret, visibility: secretVisibility, maskedPlaceholder: "••••••••")
+                        copyButton
                         if let revealError {
                             Text(revealError).font(.footnote).foregroundStyle(.red).hakoFormRow()
                         }
                     } footer: {
-                        Text("输入新值可替换已保存的密钥。")
+                        if !validKey {
+                            keyHint
+                        } else if key != secret.key {
+                            Text("保存后旧 Key 将失效，请同步更新调用方。密钥值留空时保留原值。")
+                        } else {
+                            Text("输入新值可替换已保存的密钥。")
+                        }
                     }
                     .disabled(!inputsEnabled)
                     Section {
                         Button("删除密钥", role: .destructive) { deleting = true }
                             .buttonStyle(HakoActionButtonStyle(destructive: true))
                             .disabled(!inputsEnabled)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 8)
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
@@ -264,6 +277,13 @@ private struct DeviceSecretEditorView: View {
             if !online { hideSavedValue() }
         }
         .onChange(of: client.requestContext) { _, _ in hideSavedValue() }
+        .onChange(of: key) { _, _ in error = nil }
+        .onChange(of: value) { _, _ in copied = false }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            copied = false
+        }
         .onDisappear(perform: hideSavedValue)
     }
 
@@ -275,6 +295,7 @@ private struct DeviceSecretEditorView: View {
             value = edited
             savedValue = nil
             revealRequest = nil
+            copyingSavedValue = false
             revealError = nil
         }
     }
@@ -298,7 +319,12 @@ private struct DeviceSecretEditorView: View {
     }
 
     private func revealSavedValue(for key: String, request: UUID) async {
-        defer { if revealRequest == request { revealRequest = nil } }
+        defer {
+            if revealRequest == request {
+                revealRequest = nil
+                copyingSavedValue = false
+            }
+        }
         guard !Task.isCancelled, revealRequest == request, inputsEnabled, scenePhase == .active else { return }
         do {
             let reply = try await client.invokeAgent(agent, method: DeviceSecretCommand.get, version: 1,
@@ -309,7 +335,12 @@ private struct DeviceSecretEditorView: View {
                 revealError = "设备返回了其他密钥，请重试。"
                 return
             }
-            savedValue = reply.value
+            if copyingSavedValue {
+                copyValue(reply.value)
+                copyingSavedValue = false
+            } else {
+                savedValue = reply.value
+            }
         } catch is CancellationError {
         } catch {
             if revealRequest == request, !Task.isCancelled { revealError = error.localizedDescription }
@@ -321,6 +352,50 @@ private struct DeviceSecretEditorView: View {
         savedValue = nil
         revealingDraft = false
         revealError = nil
+        copyingSavedValue = false
+        copied = false
+    }
+
+    private var copyButton: some View {
+        Button(action: copySecret) {
+            HStack {
+                Label(copied ? "已复制" : "复制密钥", systemImage: copied ? "checkmark" : "doc.on.doc")
+                Spacer()
+                if copyingSavedValue, revealRequest != nil { ProgressView() }
+            }
+        }
+        .disabled(!canCopy)
+        .hakoFormRow()
+    }
+
+    private var canCopy: Bool {
+        guard inputsEnabled, revealRequest == nil else { return false }
+        if case .add = editor { return !value.isEmpty }
+        return true
+    }
+
+    private func copySecret() {
+        guard inputsEnabled, scenePhase == .active, revealRequest == nil else { return }
+        revealError = nil
+        if let text = savedValue ?? (value.isEmpty ? nil : value) {
+            copyValue(text)
+        } else if case .edit = editor {
+            copyingSavedValue = true
+            revealRequest = UUID()
+        }
+    }
+
+    private func copyValue(_ text: String) {
+        HakoClipboard.copy(text, localOnly: true, expirationDate: Date.now.addingTimeInterval(120))
+        copied = true
+    }
+
+    private var keyField: some View {
+        HakoFormTextInput(title: "Key", placeholder: "例如 backup.api.token", text: $key, keyboard: .asciiCapable, lineLimit: 1...1)
+    }
+
+    private var keyHint: some View {
+        Text("Key 须以英文字母或数字开头，可包含 . _ -，最多 120 个字符。")
     }
 
     private var descriptionField: some View {
@@ -345,6 +420,7 @@ private struct DeviceSecretEditorView: View {
             perform(DeviceSecretCommand.add, params: ["key": key, "description": description, "value": value])
         case .edit(let secret):
             var params = ["key": secret.key, "description": description]
+            if key != secret.key { params["newKey"] = key }
             if !value.isEmpty { params["value"] = value }
             perform(DeviceSecretCommand.update, params: params)
         }

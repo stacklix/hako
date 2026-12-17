@@ -71,6 +71,11 @@ internal sealed class AgentSshTunnel : IAsyncDisposable
     public bool IsCompleted => running.IsCompleted;
 
     public AgentSshTunnel(string id, Func<object, CancellationToken, Task> send, CancellationToken connection)
+        : this(id, (kind, data, token) => kind == 0
+            ? send(new { type = "ssh_closed", id }, token)
+            : send(new { type = "ssh_data", id, kind, data }, token), connection) { }
+
+    internal AgentSshTunnel(string id, Func<int, byte[], CancellationToken, Task> send, CancellationToken connection)
     {
         Id = id;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(connection);
@@ -86,9 +91,9 @@ internal sealed class AgentSshTunnel : IAsyncDisposable
         finally { lifetime.Dispose(); }
     }
 
-    private async Task RunAsync(Func<object, CancellationToken, Task> send, CancellationToken token)
+    private async Task RunAsync(Func<int, byte[], CancellationToken, Task> send, CancellationToken token)
     {
-        Task Text(string text) => send(new { type = "ssh_data", id = Id, kind = 1, data = Encoding.UTF8.GetBytes(text) }, token);
+        Task Text(string text) => send(1, Encoding.UTF8.GetBytes(text), token);
         SshClient? client = null;
         ShellStream? shell = null;
         using var cancellation = token.Register(() => { shell?.Dispose(); client?.Dispose(); });
@@ -149,18 +154,18 @@ internal sealed class AgentSshTunnel : IAsyncDisposable
         {
             input.Writer.TryComplete();
             shell?.Dispose(); client?.Dispose();
-            if (!token.IsCancellationRequested) await send(new { type = "ssh_closed", id = Id }, token);
+            if (!token.IsCancellationRequested) await send(0, [], token);
         }
     }
 
-    private async Task RelayOutputAsync(ShellStream shell, Func<object, CancellationToken, Task> send, CancellationToken token)
+    private async Task RelayOutputAsync(ShellStream shell, Func<int, byte[], CancellationToken, Task> send, CancellationToken token)
     {
         var buffer = new byte[4096];
         while (true)
         {
             var count = await shell.ReadAsync(buffer.AsMemory(), token);
             if (count == 0) return;
-            await send(new { type = "ssh_data", id = Id, kind = 2, data = buffer.AsSpan(0, count).ToArray() }, token);
+            await send(2, buffer.AsSpan(0, count).ToArray(), token);
         }
     }
 

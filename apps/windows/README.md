@@ -4,9 +4,9 @@ Kage 是 Hako 的 Windows Agent，使用 C# / WPF / .NET 10，管理工具入口
 
 ## 使用
 
-局域网代码工坊也可独立使用：在「服务器设置」填写「局域网直连端口」，点击「保存局域网配置」。`0` 表示关闭，启用后无需服务器登录或密钥认证。iOS 在主应用「设置 → 网络 → 网络配置」登记当前内网 Wi-Fi，再填写代码工坊的电脑 IP 与相同端口。匹配 Wi-Fi 时直连，其他网络沿用服务器连接。
+局域网代码工坊可以脱离服务器使用。在独立的「代码工坊」页启用工坊直连端口，分别为手机和网页生成独立配对码。配对码由 8 位大写字母和数字组成，显示为两段各 4 位；3 分钟后、配对成功或重新生成后失效。在客户端的工坊连接设置中填写地址和配对码，3 分钟内完成配对。最多配对一台手机，可配对多个网页浏览器。已配对手机可生成网页配对码、查看和撤销单个授权。撤销后该授权的现有连接会断开，不影响设备管理和 SSH。外网入口仍需应用路由凭据。配对码只用于一次配对；成功后，客户端保存独立生成的随机授权凭据，原配对码既不能再次配对，也不能用于后续连接。手机与网页分别授权，撤销后独立凭据失效。
 
-CLI 配置：`Kage.exe config set --direct-port <端口> --json`；查看 `Kage.exe status --json` 中的 `direct.listening` 和 `direct.port`。直连仅接受本机与本地网段客户端。代码工坊与加密设备查询复用监听端口，使用独立协议。设备查询通过 `query.network.lan` 上报当前地址及会话凭据，iOS 在同一 Wi-Fi 子网优先直连，失败时回到服务器转发。详细协议见 [Agent 局域网数据查询](../../docs/agent-lan.md)。
+CLI 配置：`Kage.exe config set --direct-port <端口> --json`；查看 `Kage.exe status --json` 中的 `direct.listening` 和 `direct.port`。直连仅接受本机与本地网段客户端。加密设备查询使用单独的设备直连端口，可通过 `Kage.exe config set --device-port <端口> --json` 配置。设备端口启用后，可在「服务器设置 → 配对手机」生成一次性配对码。手机单独配对后可直接管理电脑，服务器离线时也能使用。在电脑端点「撤销手机配对」可取消授权。服务器模式下，iOS 经已认证的 `query.network.lan` 获取设备地址和会话凭据。同一 Wi-Fi 子网的普通查询直接发送到启用直连的设备，慢查询不会转交服务器重试。详细协议见 [Agent 局域网数据查询](../../docs/agent-lan.md)。
 
 通过环境变量 `KAGE_DIRECT_BIND_ADDRESS` 指定直连监听 IP，重启 Agent 后生效；Windows 也读取用户级环境变量。未设置时监听 IPv4/IPv6 全网卡；指定 IP 后只上报该地址，非法值会阻止直连监听启动。
 
@@ -79,19 +79,7 @@ Agent 在当前配置目录的 `logs/` 保存 `agent-lifecycle.jsonl` 和 `agent
 
 ## 命令行
 
-### 线上投资数据查询
-
-管理员可在 Web 后台「设备代理」为指定设备开启「线上投资数据查询」，也可在手机「设备管理 → 设置」选择设备后开启「允许查询投资账本」。权限默认关闭，持久保存，修改后下一次请求立即生效；设备离线时也可配置。Agent 不能自行开启权限。
-
-```powershell
-Kage.exe server schema --json
-Kage.exe server query --sql "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name" --json
-Kage.exe server query --sql-file query.sql --limit 100 --offset 0 --json
-```
-
-CLI 直接使用当前配置中已加密保存的 Agent 密钥签名 HTTP 请求，不替换或断开现有设备连接。签名绑定服务端、账号、密钥指纹及完整查询内容，包含短时有效时间戳和一次性随机数；服务端校验权限并持久防重放。拒绝重定向，不把密钥、签名或查询内容写入诊断日志。查询仅限 `investment` 数据库，不能读取认证、通知或访问日志库。
-
-仅支持单条 SELECT/WITH，写入、PRAGMA、ATTACH 和多语句由服务端拒绝；最多 5 秒、每页 1–200 行，默认 100 行，使用 `--offset` 分页。JSON 结果含 `columns`、`rows`、`hasMore`、`clipped` 等字段，长字段可能按服务端规则截断。`server schema` 返回表结构和数据库版本。SQL 文件须使用 UTF-8，查询最多 20000 字节。需要包含此接口的新版服务端，未升级或权限未开启会返回明确错误。
+Sora 数据库查询由第三方应用的 Client ID / Secret 和独立数据库只读权限控制。Kage 不再提供数据库查询命令或 Agent 权限开关，接入方法见 [Sora 第三方应用数据库查询](../server/README.md#第三方应用数据库只读查询)。
 
 同一个 `Kage.exe` 支持 GUI 和 CLI。不带命令时打开窗口；CLI 复用当前用户已运行的实例，配置和连接状态与界面同步。没有实例时，查询和配置命令直接执行，`connect` 自动启动独立后台进程。
 
@@ -143,7 +131,7 @@ CLI 直接使用当前配置中已加密保存的 Agent 密钥签名 HTTP 请求
 ## 源码目录
 
 - `src/Kage/App/` 放主窗口、托盘和服务器设置界面。WPF 应用入口 `App.xaml` 位于项目根目录。
-- `src/Kage/Core/` 管理 Agent 生命周期和能力分发。`Connection/` 放 WebSocket、版本检查和 SSH 会话，`Configuration/` 放配置和密钥。Kage 通过 SSH.NET 为设备终端建立最多 8 个独立 Shell，支持本机、WSL、自定义端口和远程主机，以及密码或设备私钥认证；协议和信任流程见 [Kage SSH 终端](../../docs/device-monitoring.md#kage-ssh-终端)。
+- `src/Kage/Core/` 管理 Agent 生命周期和能力分发。`Connection/` 放 WebSocket、版本检查和 SSH 会话，`Configuration/` 放配置和密钥。Kage 在[配对直连](../../docs/agent-lan.md)和服务器模式下均支持 SSH 终端。配对直连复用设备端口，不需要额外配置监听端口。Kage 通过 SSH.NET 为设备终端建立最多 8 个独立 Shell，支持本机、WSL、自定义端口和远程主机，以及密码或设备私钥认证；协议和信任流程见 [Kage SSH 终端](../../docs/device-monitoring.md#kage-ssh-终端)。
 - `src/Kage/Cli/` 放命令解析、帮助、本地消息格式和命名管道。
 - `src/Kage/Features/` 按功能组织系统监控、网络诊断、Git 仓库和 Codex 用量。
 - `src/Kage/Platform/` 放 Windows 系统适配，例如加密存储、开机启动、控制台和进程检查。

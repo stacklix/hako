@@ -70,6 +70,27 @@ import Foundation
     }
 
     static func conclusionDrafts() {
+        let introduction = "确定采用 **ECharts + Mermaid**，可以将以下需求发回主会话执行。"
+        let requirements = """
+        为 AI 笔记本的 HTML 富文本阅读器内置 ECharts 和 Mermaid。
+
+        - 两个库随 App 打包，支持完全离线使用。
+        - 阅读器提供全局 `echarts` 和 `mermaid` 对象。
+          - 保留 Markdown 编辑和 HTML 只读机制。
+        """
+        let quote = requirements.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+        let handoff = "\(introduction)\n\n\(quote)\n\n当前侧聊为只读模式，尚未修改代码。"
+        precondition(WorkshopSidechatConclusion.draft(from: handoff) == requirements)
+        precondition(WorkshopSidechatConclusion.draft(from: "可以把下面的内容发送到主会话：\n> 第一段\n>\n> 第二段\n说明") == "第一段\n\n第二段")
+        for unchanged in [
+            "\(introduction)\n\n普通说明。\n> 另一个例子",
+            "不可以将以下需求发回主会话执行。\n> 不要发送",
+            "> \(introduction)\n> 这段是引用的聊天记录",
+            "```text\n\(introduction)\n> 示例\n```",
+            "\(handoff)\n\n给主会话的指令：\n> 另一条指令"
+        ] {
+            precondition(WorkshopSidechatConclusion.draft(from: unchanged) == unchanged)
+        }
         let instruction = "请补齐重新部署入口。\n\n默认不拉取新镜像，执行前确认影响范围。"
         let reply = "这里是设计分析和解释。\n\n可发回主会话：\n\n> 请补齐重新部署入口。\n>\n> 默认不拉取新镜像，执行前确认影响范围。\n\n这段是额外说明。"
         precondition(WorkshopSidechatConclusion.draft(from: reply) == instruction)

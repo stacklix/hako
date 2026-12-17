@@ -219,6 +219,7 @@ private struct CryptoWatchlist: View {
 struct CryptoView: View {
     private enum Tab: String, CaseIterable { case overview="概览",htx="HTX",binance="Binance",chain="链上资产" }
     private enum SyncPhase { case idle, syncing, succeeded, failed }
+    @AppStorage(GitHubCatalog.storageKey) private var repositoryData: Data?
     @StateObject private var store = CryptoStore.shared
     @State private var tab = Tab.overview
     @State private var trends=false
@@ -299,7 +300,7 @@ struct CryptoView: View {
                     CryptoChainAssetsView(store:store)
                 }
                 if store.portfolio.isEmpty && store.contracts.isEmpty && store.currentContract == nil {
-                    Text("还没有采集数据。请先配置交易所只读 API、观察地址及主应用私有仓库。")
+                    Text("还没有采集数据。请先配置交易所只读 API、观察地址，并在加密资产设置中选择私有仓库。")
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical,18)
                 }
             }.padding(20)
@@ -311,6 +312,11 @@ struct CryptoView: View {
                 .accessibilityLabel("加密资产连接与地址设置")
         } }
         .onAppear { collecting=true;store.loadCachedData() }
+        .onChange(of: repositoryData) {
+            syncMessage = nil
+            syncPhase = .idle
+            store.loadCachedData()
+        }
         .onChange(of: showingHTXAssets) { _, visible in
             if visible && scenePhase == .active && !collecting && store.htxDetailsNeedRetry {
                 Task { await collect() }
@@ -364,10 +370,14 @@ struct CryptoView: View {
         syncMessage=succeeded ? nil : result
     }
     private var header: some View {
-        HStack(alignment:.center,spacing:12) {
+        let bound = GitHubCatalog.selected(.crypto)?.option
+        let available = bound.map(GitHubSelection.crypto.accepts) ?? false
+        return HStack(alignment:.center,spacing:12) {
             VStack(alignment:.leading,spacing:7) {
                 Text("加密资产").font(.system(size:28,weight:.semibold))
-                if collecting || (store.busy && syncPhase != .syncing) {
+                if bound != nil && !available {
+                    Text("同步已暂停，请重新选择私有仓库").font(.caption).foregroundStyle(.orange)
+                } else if collecting || (store.busy && syncPhase != .syncing) {
                     HStack(spacing:6) {
                         ProgressView().controlSize(.small)
                         Text("更新中…")
@@ -399,6 +409,7 @@ struct CryptoView: View {
                 }.frame(minWidth:88)
             }
             .buttonStyle(HakoActionButtonStyle()).fixedSize(horizontal:true,vertical:false)
+            .disabled(!available)
             .allowsHitTesting(syncPhase != .syncing && syncPhase != .succeeded)
             .accessibilityLabel(syncPhase == .syncing ? "资产同步中" : syncPhase == .succeeded ? "资产已同步" : "同步资产")
             .accessibilityHint(syncRequested ? "等待数据加载完成后同步" : syncPhase == .syncing ? "请等待同步完成" : syncPhase == .succeeded ? "同步已完成，按钮即将恢复" : "将本机缓存同步到 GitHub，数据加载中点击会等待加载完成")

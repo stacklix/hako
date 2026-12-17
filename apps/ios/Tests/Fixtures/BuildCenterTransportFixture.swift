@@ -12,7 +12,9 @@ enum HakoRouteTokens {
 
 enum HTTPTransport {
     static let shared = URLSession.shared
+    nonisolated(unsafe) static var beforeRequest: (@Sendable (URLRequest) async throws -> Void)?
     static func data(for request: URLRequest, using session: URLSession = .shared, secrets: [String] = []) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        try await beforeRequest?(request)
+        return try await session.data(for: request)
     }
 }

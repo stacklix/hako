@@ -219,7 +219,8 @@ internal static class AgentDirectChecks
         try
         {
             await using var dispatcher = new WorkshopDispatcher(directory);
-            await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, bindAddress: IPAddress.IPv6Any, profileDirectory: directory);
+            await WorkshopPairingChecks.RunAsync(dispatcher, directory, id);
+            await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, isolatedFixture: true, bindAddress: IPAddress.IPv6Any, profileDirectory: directory);
             using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
             await using var deviceDispatcher = new AgentDispatcher(new SystemMetrics());
             var endpoint = new AgentLanEndpoint(deviceDispatcher);
@@ -233,7 +234,7 @@ internal static class AgentDirectChecks
             }
             try { new AgentSettings(DirectPort: 8005, DevicePort: 8005).ValidateDirectPort(); throw new Exception("Shared device/workshop port accepted"); }
             catch (ArgumentException) { }
-            await using (var ipv4 = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, bindAddress: IPAddress.Loopback))
+            await using (var ipv4 = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, isolatedFixture: true, bindAddress: IPAddress.Loopback))
             {
                 await CheckHealth(http, $"http://127.0.0.1:{ipv4.Port}");
                 try { using var response = await http.GetAsync($"http://[::1]:{ipv4.Port}/health"); throw new Exception("IPv4-only listener accepted IPv6"); }

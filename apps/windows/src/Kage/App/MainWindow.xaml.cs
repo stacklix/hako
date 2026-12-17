@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly AgentRuntime runtime;
     private readonly MonitorView monitor;
     private readonly ServerSettingsView settings;
+    private readonly CodeWorkshopView workshop;
     private AndroidManagementView? android;
     private readonly Forms.NotifyIcon tray;
     private readonly System.Drawing.Icon trayIcon;
@@ -27,7 +28,9 @@ public partial class MainWindow : Window
         UpdateVersionNotice();
         monitor = new MonitorView(runtime.Metrics, runtime.Connection);
         settings = new ServerSettingsView(ApplyAsync, ClearAsync, SaveKeyAsync, AgentStartup.ForCurrentProcess(runtime.Store.DirectoryPath),
-            (port, devicePort, origins) => runtime.UpdateConfigurationAsync(null, null, connect: false, directPort: port, devicePort: devicePort, workshopOrigins: origins));
+            devicePort => runtime.UpdateConfigurationAsync(null, null, connect: false, devicePort: devicePort));
+        workshop = new CodeWorkshopView(runtime);
+        settings.Runtime = runtime;
         runtime.StatusChanged += StatusChanged;
         runtime.MetricsReceived += MetricsReceived;
         runtime.SettingsChanged += SettingsChanged;
@@ -47,6 +50,7 @@ public partial class MainWindow : Window
             {
                 var saved = runtime.Store.Load();
                 settings.Load(saved);
+                workshop.Load(saved);
                 ConnectionStatus.Text = runtime.Connection.Status.Message;
                 UpdateVersionNotice();
             }
@@ -54,7 +58,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private Task ApplyAsync(AgentSettings value) => runtime.UpdateConfigurationAsync(value.Url, value.Username, connect: true, directPort: value.DirectPort, devicePort: value.DevicePort, workshopOrigins: value.WorkshopOrigins);
+    private Task ApplyAsync(string url, string account, int devicePort) => runtime.UpdateConfigurationAsync(url, account, connect: true, devicePort: devicePort);
     private async Task SaveKeyAsync(string privateKey)
     {
         await runtime.UpdatePrivateKeyAsync(privateKey, reloadForm: false);
@@ -73,7 +77,7 @@ public partial class MainWindow : Window
         VersionNoticeText.Text = warning is null ? "" : warning + "\n\n仅版本提示，不影响继续连接和使用。";
     }
     private void MetricsReceived(Metrics result) => Dispatcher.InvokeAsync(() => monitor.Display(result));
-    private void SettingsChanged(AgentSettings value, bool reloadForm) { if (reloadForm) Dispatcher.InvokeAsync(() => settings.Load(value)); }
+    private void SettingsChanged(AgentSettings value, bool reloadForm) { if (reloadForm) Dispatcher.InvokeAsync(() => { settings.Load(value); workshop.Load(value); }); }
     public void ShowWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void OnClosing(object? sender, CancelEventArgs e) { if (!exiting) { e.Cancel = true; Hide(); } }
     public void DisposeForExit()
@@ -89,6 +93,7 @@ public partial class MainWindow : Window
         catch (Exception) { ConnectionStatus.Text = "Android 管理数据读取失败，请检查当前用户的 Kage 数据目录。"; }
     }
     private void SettingsClick(object sender, RoutedEventArgs e) => Page.Content = settings;
+    private void WorkshopClick(object sender, RoutedEventArgs e) => Page.Content = workshop;
     private void Home()
     {
         var panel = new StackPanel();

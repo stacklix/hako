@@ -16,12 +16,14 @@ struct DeviceManagementView: View {
     @State private var sheet: Sheet?
 
     private var scope: String { client.serverURL + "\n" + client.username }
-    private var managedAgents: [ConsoleAgent] { client.agents.filter(\.supportsCommands) }
     private var lastAgentID: String? { DeviceAgentHistory.agentID(in: savedLastAgents, scope: scope) }
     private var requestedAgentID: String? {
         switch selection {
-        case .automatic: lastAgentID
-        case .device(let id): id
+        case .automatic:
+            if let profile = client.profile { return profile.id }
+            guard let lastAgentID, client.connection(lastAgentID)?.direct != true else { return nil }
+            return lastAgentID
+        case .device(let id): return id
         }
     }
     private var selectedAgent: ConsoleAgent? {
@@ -31,7 +33,7 @@ struct DeviceManagementView: View {
     }
     private var awaitingEntry: Bool {
         resolvedEntryScope != scope && !client.serverURL.isEmpty && !client.logoutPending
-            && (requestedAgentID != nil || client.agents.isEmpty)
+            && requestedAgentID != nil
     }
     private func pageOrderStorage(for agent: ConsoleAgent) -> DeviceCardOrder.Storage {
         DeviceCardOrder.Storage(server: client.serverURL, account: client.username, agent: agent.id)
@@ -55,23 +57,20 @@ struct DeviceManagementView: View {
         .navigationTitle(showsDetail ? "设备详情" : "设备管理")
         .navigationBarTitleDisplayMode(showsDetail ? .inline : .automatic)
         .toolbar {
-            if client.authenticated, !client.logoutPending {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if let agent = selectedAgent, DeviceCardOrder.supportsTerminal(capabilities: agent.managementPages.map(\.name)) {
-                        DeviceSSHTerminalLauncher(agent: agent, store: DeviceSSHTerminalRegistry.shared.store(agentID: agent.id,
-                            account: DeviceCardOrder.storageKey(server: client.serverURL, account: client.username,
-                                agent: agent.id, group: "ssh")))
-                    }
-                    Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel("设备管理设置")
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let agent = selectedAgent, DeviceCardOrder.supportsTerminal(capabilities: agent.managementPages.map(\.name)) {
+                    DeviceSSHTerminalLauncher(agent: agent, store: DeviceSSHTerminalRegistry.shared.store(agentID: agent.id,
+                        account: DeviceCardOrder.storageKey(server: client.serverURL, account: client.username,
+                            agent: agent.id, group: "ssh")))
                 }
+                Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3") }
+                    .accessibilityLabel("设备管理设置")
             }
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .settings:
                 settings
-                    .task { await refreshDevices() }
             }
         }
         .onChange(of: scope) { _, _ in
@@ -91,38 +90,7 @@ struct DeviceManagementView: View {
     }
 
     private var deviceList: some View {
-        List {
-            if client.serverURL.isEmpty {
-                Section {
-                    ContentUnavailableView("尚未配置服务器", systemImage: "server.rack", description: Text("请前往 Hako 首页的「设置 → 服务器与登录」，导出本机公钥并填写连接信息。"))
-                }
-            } else if (client.authenticated || client.hasSavedSession), !client.logoutPending {
-                Section {
-                    if managedAgents.isEmpty {
-                        if client.hasFetchedAgents {
-                            Text("暂无登记的设备，请前往主应用“设置 → Agent 管理”添加。").foregroundStyle(.secondary)
-                        } else {
-                            ContentUnavailableView("暂时无法获取设备", systemImage: "wifi.slash",
-                                description: Text("请检查网络后重试，连接失败不会移除已登记的设备。"))
-                            Button("重新连接") { Task { await refreshDevices() } }
-                                .buttonStyle(HakoActionButtonStyle())
-                                .disabled(client.busy)
-                        }
-                    }
-                    ForEach(managedAgents) { agent in
-                        Button { openAgent(agent.id) } label: {
-                            deviceRow(agent, current: false)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } header: { Text("设备") }
-            } else {
-                Section("服务器连接") {
-                    LabeledContent("账号", value: client.username)
-                    Text(client.logoutPending ? "本机已退出，等待联网后撤销服务端会话。可在 Hako 首页的「设置 → 服务器与登录」中重试。" : "请前往 Hako 首页的「设置 → 服务器与登录」，导出本机公钥并在服务端登记后登录。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
+        DeviceAgentList(selectedID: requestedAgentID, onSelect: openAgent) {
             if let message = client.message { Section { Text(message).font(.footnote).foregroundStyle(.secondary) } }
         }
         .refreshable { await refreshDevices() }
@@ -130,24 +98,7 @@ struct DeviceManagementView: View {
 
     private var settings: some View {
         SettingsSheet(title: "设备管理设置") {
-            List {
-                Section {
-                    if managedAgents.isEmpty {
-                        Text(client.hasFetchedAgents ? "暂无登记的设备" : "暂时无法获取设备列表").foregroundStyle(.secondary)
-                    }
-                    ForEach(managedAgents) { agent in
-                        Button { openAgent(agent.id); sheet = nil } label: {
-                            deviceRow(agent, current: agent.id == selectedAgent?.id)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("切换到 " + agent.name)
-                        .accessibilityAddTraits(agent.id == selectedAgent?.id ? .isSelected : [])
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-                    }
-                } header: { Text("切换 Agent") } footer: {
-                    Text("添加和修改 Agent 请前往主应用“设置 → Agent 管理”。")
-                }
+            DeviceAgentList(selectedID: selectedAgent?.id ?? requestedAgentID, onSelect: openAgent) {
                 if let agent = selectedAgent {
                     let order = pageOrderStorage(for: agent)
                     DevicePageOrderSection(agent: agent, capabilities: agent.managementPages, order: order)
@@ -182,28 +133,11 @@ struct DeviceManagementView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func deviceRow(_ agent: ConsoleAgent, current: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "desktopcomputer").accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(agent.name)
-                Text("设备 ID · " + agent.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(client.connectionState(for: agent.id).title).font(.caption)
-                .foregroundStyle(agent.online ? Color.green : Color.secondary)
-            if current { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
-        }
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-        .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
-    }
-
     private func openAgent(_ id: String) {
         savedLastAgents = DeviceAgentHistory.remember(id, scope: scope, in: savedLastAgents)
         selection = .device(id)
+        sheet = nil
+        Task { await refreshDevices() }
     }
 
     @MainActor private func refreshDevices() async {
@@ -229,7 +163,7 @@ struct DeviceMetricsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var liveContext: String?
     @State private var liveStatus: String?
-    @State private var historyRefreshID = UUID()
+    @State private var detailRefreshID = UUID()
     @State private var listenerTab: ConsoleListenerGroup = .user
     private var currentAgent: ConsoleAgent { client.agents.first { $0.id == agent.id } ?? agent }
     private var connectionState: DeviceManagementInventory.ConnectionState { client.connectionState(for: agent.id) }
@@ -264,7 +198,7 @@ struct DeviceMetricsView: View {
                 DeviceServicesView(agent: currentAgent, entry: state.entries[capability.name], loaded: state.loaded)
                     .id(client.requestContext)
             } else if capability.name == KageAndroidCommand.list, capability.version == 1 {
-                DeviceKageAndroidView(agent: currentAgent, entry: state.entries[capability.name])
+                DeviceKageAndroidView(agent: currentAgent, entry: state.entries[capability.name], refreshID: detailRefreshID)
                     .id(client.requestContext + currentAgent.id)
             } else if capability.version == 1, AndroidDeviceCommand.names.contains(capability.name) {
                 androidContent(capability)
@@ -291,7 +225,7 @@ struct DeviceMetricsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(currentAgent.name).font(.title2.bold())
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("设备 ID · \(currentAgent.id)").font(.caption.monospaced())
+                    Text("设备 ID · " + (client.isPairedMode ? String(currentAgent.id.prefix(12)) : currentAgent.id)).font(.caption.monospaced())
                         .foregroundStyle(.secondary).textSelection(.enabled)
                     Text(client.transportLabel(currentAgent)).font(.caption).foregroundStyle(.secondary)
                 }
@@ -343,7 +277,7 @@ struct DeviceMetricsView: View {
         if let refreshed = client.agents.first(where: { $0.id == agent.id }), refreshed.online {
             await client.query(refreshed)
             guard !Task.isCancelled, context == client.requestContext else { return }
-            historyRefreshID = UUID()
+            detailRefreshID = UUID()
         }
     }
 
@@ -562,7 +496,7 @@ struct DeviceMetricsView: View {
             }
             .devicePagePanel()
             if currentAgent.capabilities?.contains(where: { $0.name == DeviceResourceHistoryCommand.name && $0.version == 1 }) == true {
-                DeviceResourceHistoryView(agent: currentAgent, liveRefresh: liveTaskContext != nil, refreshID: historyRefreshID,
+                DeviceResourceHistoryView(agent: currentAgent, liveRefresh: liveTaskContext != nil, refreshID: detailRefreshID,
                     liveSample: metrics.flatMap { DeviceResourceHistorySample(sampledAt: $0.sampledAt,
                         cpu: $0.cpuUsagePercent, memory: $0.memoryUsagePercent) })
                     .id(client.requestContext + currentAgent.id)
@@ -683,6 +617,7 @@ private extension ConsoleAgent {
                 && $0.name != DeviceServiceCommand.stop
                 && $0.name != DeviceAgentVersions.command
                 && $0.name != AgentLanDescriptor.command
+                && $0.name != PairedTerminalTicket.command
                 && $0.name != DeviceResourceHistoryCommand.name
                 && !KageAndroidCommand.supporting.contains($0.name)
                 && !DeviceFilesCommand.supporting.contains($0.name)

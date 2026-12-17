@@ -5,7 +5,7 @@ enum HakoApplications {
     static let modules: [HakoApplicationModule] = {
         let modules: [HakoApplicationModule] = [
             CodeWorkshopApplicationModule.module,
-            SwissArmyKnifeApplicationModule.module,
+            HandyToolsApplicationModule.module,
             GlobalProxyApplicationModule.module,
             HeadplaneApplicationModule.module,
             RouterApplicationModule.module,
@@ -21,6 +21,7 @@ enum HakoApplications {
             StockTradeApplicationModule.module,
             SportsApplicationModule.module,
             UsageApplicationModule.module,
+            NotebookApplicationModule.module,
             NotificationManagementApplicationModule.module
         ]
         let applications = modules.compactMap(\.application)
@@ -29,6 +30,12 @@ enum HakoApplications {
         precondition(modules.allSatisfy { $0.application == nil || ($0.category != nil && $0.destination != nil) },
                      "Visible applications must provide a category and page")
         return modules
+    }()
+
+    static let gitHubTargets: [GitHubTarget] = {
+        let targets = modules.compactMap(\.gitHub)
+        precondition(Set(targets.map(\.key)).count == targets.count, "Duplicate GitHub application identifier")
+        return targets
     }()
 
     static var credentialDeclarations: [HakoCredentialDeclaration] {
@@ -55,7 +62,6 @@ enum HakoApplications {
     @MainActor static func processShareReceipts() async {
         for receive in registration.shareReceipts { await receive() }
     }
-    @MainActor static func agentSettings() -> some View { registration.setting(.agents) }
     @MainActor static func webhookSettings() -> some View { registration.setting(.webhooks) }
 
     enum Category: String, CaseIterable {
@@ -77,12 +83,13 @@ enum HakoApplications {
         case codeWorkshop = "代码工坊"
         case globalProxy = "全局代理"
         case router = "路由器"
-        case swissArmyKnife = "瑞士军刀"
+        case handyTools = "随手工具"
         case mihomo = "Mihomo 管理"
         case victoriaLogs = "日志"
+        case notebook = "AI 笔记本"
 
         var id: Self { self }
-        var title: String { self == .swissArmyKnife ? "随手工具" : rawValue }
+        var title: String { rawValue }
         private var module: HakoApplicationModule {
             guard let module = HakoApplications.modules.first(where: { $0.application == self }) else {
                 preconditionFailure("Application entry is not registered")

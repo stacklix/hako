@@ -99,7 +99,7 @@ import UIKit
         observers[session.id] = session.terminal.objectWillChange
             .debounce(for: .milliseconds(15), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.revision &+= 1 }
-        session.terminal.connect(agentID: agentID, credentials: connection.credentials, authentication: AuthenticatedServerService.shared)
+        session.terminal.connect(agentID: agentID, credentials: connection.credentials)
         return session
     }
 
@@ -111,7 +111,7 @@ import UIKit
         }
         session.terminal.disconnect()
         session.setFingerprint(credentials.fingerprint)
-        session.terminal.connect(agentID: agentID, credentials: credentials, authentication: AuthenticatedServerService.shared)
+        session.terminal.connect(agentID: agentID, credentials: credentials)
     }
 
     func trust(_ fingerprint: String, session: DeviceSSHSession) throws {
@@ -185,12 +185,12 @@ import UIKit
 
 // Keep sessions independently of the workspace's presentation lifetime, including
 // returning to the device, switching devices or briefly backgrounding the app.
-// Account/server changes still close every session.
+// A paired session follows the local profile independently of server logins.
 @MainActor final class DeviceSSHTerminalRegistry {
     static let shared = DeviceSSHTerminalRegistry()
     private var stores: [String: DeviceSSHTerminalStore] = [:]
     private var subscriptions: Set<AnyCancellable> = []
-    private var context = AuthenticatedServerService.shared.requestContext
+    private var context = DeviceManagementClient.shared.requestContext
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private init() {
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification).sink { [weak self] _ in
@@ -203,10 +203,10 @@ import UIKit
                 self.stores.values.flatMap(\.liveSessions).forEach { $0.terminal.checkConnection() }
             }
         }.store(in: &subscriptions)
-        AuthenticatedServerService.shared.changes.sink { [weak self] _ in
+        DeviceManagementClient.shared.objectWillChange.sink { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                let next = AuthenticatedServerService.shared.requestContext
+                let next = DeviceManagementClient.shared.requestContext
                 if self.context != next { self.disconnectAll(); self.stores.removeAll(); self.context = next }
             }
         }.store(in: &subscriptions)

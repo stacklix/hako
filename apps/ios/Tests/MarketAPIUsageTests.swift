@@ -232,7 +232,7 @@ private final class UsageMockProtocol: URLProtocol, @unchecked Sendable {
         precondition(InvestmentChannelCatalog.all.map(\.provider) == MarketAPIProvider.allCases,
                      "Every recorded channel must have exactly one settings entry")
         precondition(InvestmentChannelCatalog.all.allSatisfy { !$0.endpoints.isEmpty && !$0.coverage.isEmpty })
-        precondition(InvestmentChannelCatalog.all.filter { $0.credentialKey != nil }.map(\.provider) == [.tushare, .twelveData])
+        precondition(InvestmentChannelCatalog.all.filter { $0.credentialKey != nil }.map(\.provider) == [.longbridge, .tushare, .twelveData])
         let catalogue = InvestmentChannelCatalog.all.first { $0.provider == .tushare }!
         precondition(catalogue.endpoints.contains { $0.name == "index_daily" && $0.detail.contains("000300.SH") })
         precondition(catalogue.endpoints.contains { $0.name == "index_global" && $0.detail.contains("SPX") })

@@ -1,11 +1,24 @@
 import Foundation
 import Combine
+import CryptoKit
 
 @MainActor final class DeviceManagementClient: ObservableObject {
-    static let shared = DeviceManagementClient()
+    static let shared = DeviceManagementClient(usePairing: true)
+    static let serverOnly = DeviceManagementClient()
+    @Published private(set) var connections = KageConnections()
+    private(set) var activeEndpoint: DeviceEndpoint?
+    private var networkSubscription: AnyCancellable?
+    private var routeSubscriptions = Set<AnyCancellable>()
+    var profile: KageProfile? { activeProfile }
+    func connection(_ id: String) -> KageProfile? { connections.profiles.first { $0.id == id } }
+    @Published private var profileReadFailed = false
+    private var pairedSession: UUID?
+    private var generation = UUID()
+    private var activeProfile: KageProfile? { connections.selectedID.flatMap { connection($0) } }
+    var isPairedMode: Bool { activeProfile != nil }
     private let authentication: any AuthenticatedServerAccess
     private let socket: AgentRequestSocket
-    private let usesHostCatalog: Bool
+    private let usesSharedCatalog: Bool
     private let defaults: UserDefaults
     private let lan = AgentLanTransport()
     private var subscription: AnyCancellable?
@@ -14,33 +27,128 @@ import Combine
         var inventory = DeviceManagementInventory()
         var deviceData: [String: ConsoleDeviceData] = [:]
         var message: String?
-        var routes: [String: String] = [:]
     }
     @Published private var state = State()
     @Published private var working = false
-    init(authentication: (any AuthenticatedServerAccess)? = nil, defaults: UserDefaults = .standard) {
-        let hostCatalog = authentication == nil
-        usesHostCatalog = hostCatalog
+    init(authentication: (any AuthenticatedServerAccess)? = nil, defaults: UserDefaults = .standard, usePairing: Bool = false) {
+        let sharedCatalog = authentication == nil
+        usesSharedCatalog = sharedCatalog
         let authentication = authentication ?? AuthenticatedServerService.shared
         self.authentication = authentication
         self.defaults = defaults
-        self.socket = hostCatalog ? HakoAgents.controlSocket : AgentRequestSocket(authentication: authentication, logSource: .devices)
+        self.socket = sharedCatalog ? HakoAgents.controlSocket : AgentRequestSocket(authentication: authentication, logSource: .devices)
+        if usePairing {
+            do { connections = try KageConnections.load() }
+            catch { profileReadFailed = true }
+            networkSubscription = LocalNetworkService.shared.changes.sink { [weak self] in
+                Task { @MainActor in self?.checkNetwork() }
+            }
+            for notification in [HakoRouteTokenVault.didSave, HakoPublicConnectionVault.didSave] {
+                NotificationCenter.default.publisher(for: notification).sink { [weak self] _ in
+                    Task { @MainActor in self?.checkNetwork() }
+                }.store(in: &routeSubscriptions)
+            }
+        }
         subscription = authentication.changes.sink { [weak self] _ in
+            guard self?.isPairedMode == false else { return }
             self?.objectWillChange.send()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.socket.resetIfContextChanged()
-                self.lan.reset(context: self.requestContext)
             }
         }
     }
-    var serverURL: String { authentication.serverURL }
-    var username: String { authentication.username }
-    var authenticated: Bool { authentication.authenticated }
-    var hasSavedSession: Bool { authentication.hasSavedSession }
-    var logoutPending: Bool { authentication.logoutPending }
-    var busy: Bool { working || authentication.busy }
-    var requestContext: String { authentication.requestContext }
+    var serverURL: String { isPairedMode ? "kage-local" : authentication.serverURL }
+    var username: String { activeProfile?.id ?? authentication.username }
+    var authenticated: Bool { !profileReadFailed && (isPairedMode || authentication.authenticated) }
+    var hasSavedSession: Bool { !profileReadFailed && (isPairedMode || authentication.hasSavedSession) }
+    var logoutPending: Bool { !isPairedMode && authentication.logoutPending }
+    var busy: Bool { working || (!isPairedMode && authentication.busy) }
+    var requestContext: String { generation.uuidString + (activeProfile?.id ?? authentication.requestContext) }
+
+    func openTerminal(agentID: String) async throws -> (DeviceTerminalChannel, Data) {
+        guard authenticated, !logoutPending else { throw HakoError(message: "请先连接设备。") }
+        if let local = activeProfile {
+            guard local.id == agentID, let endpoint = activeEndpoint, let agent = agents.first(where: { $0.id == agentID }),
+                  agent.capabilities?.contains(where: { $0.name == PairedTerminalTicket.command && $0.version == 1 }) == true
+            else { throw HakoError(message: "请刷新设备并确认 Kage 支持直连终端。") }
+            let ticket = try await invokeAgent(agent, method: PairedTerminalTicket.command, version: 1, as: PairedTerminalTicket.self)
+            return try await lan.terminal(profile: local, endpoint: endpoint, ticket: ticket)
+        }
+        let (socket, hello) = try await authentication.openWebSocket("/ws/console/agents/terminal/" + agentID, logSource: .devices)
+        return (DeviceTerminalChannel(socket), hello)
+    }
+
+    /// A network or credential change invalidates the session. A request that
+    /// already started keeps its original endpoint and is never replayed.
+    private func checkNetwork() {
+        guard let local = activeProfile, activeEndpoint != nil || !working else { return }
+        let next = try? local.selectedEndpoint(trusted: LocalNetworkService.shared.isLocal)
+        guard next?.base.url != activeEndpoint?.base.url || next?.local != activeEndpoint?.local ||
+              next?.base.allHTTPHeaderFields != activeEndpoint?.base.allHTTPHeaderFields else { return }
+        invalidateConnection()
+    }
+
+    func testDirect(_ value: KageProfile, local: Bool, code: String) async throws -> KageProfile {
+        var next = value
+        let material: Data
+        if !code.isEmpty {
+            guard let bytes = KagePairingCode.decode(code) else { throw HakoError(message: "请输入 8 位大写字母和数字组成的设备管理配对码，如 ABCD-1234。") }
+            material = Data(SHA512.hash(data: bytes))
+        } else {
+            guard value.paired else { throw HakoError(message: "请先填写设备管理配对码。") }
+            material = value.grant
+        }
+        let endpoint = try value.endpoint(local: local)
+        let hello = try await lan.greet(endpoint: endpoint, deviceID: value.id, grant: material, pair: !code.isEmpty)
+        next.id = hello.deviceId
+        if next.name.isEmpty { next.name = hello.name }
+        _ = try next.identity.validated()
+        if !code.isEmpty {
+            guard let grant = hello.grant, grant.count == 64 else { throw URLError(.badServerResponse) }
+            next.grant = grant
+        }
+        return next
+    }
+
+    func registerRoute(_ value: KageProfile) throws {
+        try HakoRouteTokens.shared.registerChild(owner: value.owner, applications: [try value.identity.definition(iconAsset: "DevicesIcon")])
+    }
+
+    func configure(_ value: KageProfile, select: Bool) throws {
+        guard !profileReadFailed else { throw HakoError(message: "请解锁手机后重新进入设备管理。") }
+        var next = connections
+        next.profiles.removeAll { $0.id == value.id }
+        if value.paired {
+            if !value.localAddress.isEmpty { _ = try value.endpoint(local: true) }
+            if value.direct && value.localAddress.isEmpty && !value.publicEnabled { throw HakoError(message: "请配置直连地址。") }
+            next.profiles.append(value)
+        } else if value.direct { throw HakoError(message: "请先完成直连配对。") }
+        if select || next.selectedID == value.id { next.selectedID = value.direct ? value.id : nil }
+        let applications = value.paired ? [try value.identity.definition(iconAsset: "DevicesIcon")] : []
+        try HakoRouteTokens.shared.registerChild(owner: value.owner, applications: applications) { try next.save() }
+        let changedSelection = next.selectedID != connections.selectedID
+        connections = next
+        if select || changedSelection || next.selectedID == value.id { invalidateConnection() }
+    }
+
+    func selectDevice(_ id: String) throws {
+        guard !profileReadFailed else { throw HakoError(message: "请解锁后重试。") }
+        var next = connections
+        next.selectedID = connection(id)?.direct == true ? id : nil
+        guard next.selectedID != connections.selectedID else { return }
+        try next.save()
+        connections = next
+        invalidateConnection()
+    }
+
+    private func invalidateConnection() {
+        activeEndpoint = nil
+        pairedSession = nil
+        generation = UUID()
+        working = false
+        state = State()
+    }
     private var inventoryStorage: DeviceManagementInventory.Storage {
         .init(server: serverURL, account: username, defaults: defaults)
     }
@@ -57,7 +165,11 @@ import Combine
         current.inventory.connectionState(for: id)
     }
     func transportLabel(_ agent: ConsoleAgent) -> String {
-        current.routes[agent.id].map { "局域网直连 · " + $0 } ?? "服务器转发"
+        if isPairedMode {
+            guard let endpoint = activeEndpoint else { return "直连未连接" }
+            return endpoint.local ? "内网直连" : "公网直连"
+        }
+        return agent.online ? "服务器转发" : "设备未连接"
     }
     func selectedAgent(id: String?) -> ConsoleAgent? { current.inventory.selectedAgent(id: id) }
     private func markOffline(agentID: String? = nil) {
@@ -74,13 +186,24 @@ import Combine
     }
     var message: String? {
         get {
-            current.message ?? (hasSavedSession && !authenticated
+            if profileReadFailed { return "无法读取手机配对，请解锁后重新进入设备管理。" }
+            if isPairedMode { return current.message }
+            return current.message ?? (hasSavedSession && !authenticated
                 ? "暂时无法验证服务器连接，请检查网络后重试。" : authentication.message)
         }
         set { prepareContext(); state.message = newValue }
     }
-    func restore() async { await authentication.restore() }
+    func restore() async {
+        if profileReadFailed {
+            do {
+                connections = try KageConnections.load()
+                profileReadFailed = false
+            } catch { return }
+        }
+        if !isPairedMode { await authentication.restore() }
+    }
     private func authorized(_ type: String, agentID: String? = nil, body: [String: Any]? = nil) async throws -> Data {
+        guard !isPairedMode, !profileReadFailed else { throw CancellationError() }
         let context = requestContext
         do {
             let data = try await socket.send(type, agentID: agentID, body: body)
@@ -117,7 +240,8 @@ import Combine
         guard !busy else { return }
         let context = requestContext
         working = true; message = nil
-        defer { working = false }
+        let operation = generation
+        defer { if operation == generation { working = false } }
         do { try await action() }
         catch is CancellationError { }
         catch {
@@ -135,7 +259,7 @@ import Combine
         return fetched
     }
 
-    func addAgent(name: String, publicKeyPEM: String) async throws {
+    @discardableResult func addAgent(name: String, publicKeyPEM: String) async throws -> String? {
         guard !busy else { throw HakoError(message: "正在处理其他请求，请稍后重试。") }
         guard authenticated, !logoutPending else { throw HakoError(message: "请先登录 Hako 服务器。") }
         let registration = try ConsoleAgentRegistration(name: name, publicKeyPEM: publicKeyPEM)
@@ -149,8 +273,8 @@ import Combine
         }
         // Registration has succeeded. Keep it visible even if the follow-up GET fails;
         // presenting another submit would encourage duplicate registration.
-        if let registered = try? JSONDecoder().decode(ConsoleAgentRegistrationReply.self, from: response),
-           !registered.id.isEmpty, !agents.contains(where: { $0.id == registered.id }) {
+        let registered = try? JSONDecoder().decode(ConsoleAgentRegistrationReply.self, from: response)
+        if let registered, !registered.id.isEmpty, !agents.contains(where: { $0.id == registered.id }) {
             agents.append(ConsoleAgent(id: registered.id, name: registration.name, online: false, lastSeen: "", capabilities: nil))
         }
         do {
@@ -159,23 +283,7 @@ import Combine
         } catch {
             message = "Agent 已添加，但设备列表刷新失败：\(error.localizedDescription) 请刷新列表查看最新状态。"
         }
-    }
-
-    func setDataQueryPermission(agentID: String, enabled: Bool) async throws {
-        guard !busy else { throw HakoError(message: "正在处理其他请求，请稍后重试。") }
-        guard authenticated, !logoutPending else { throw HakoError(message: "请先登录 Hako 服务器。") }
-        let context = requestContext
-        working = true
-        defer { working = false }
-        struct Reply: Decodable { let dataQueryEnabled: Bool }
-        let data = try await authorized("data_query_permission", agentID: agentID, body: ["enabled": enabled])
-        let reply = try JSONDecoder().decode(Reply.self, from: data)
-        guard context == requestContext else { throw CancellationError() }
-        var updated = agents
-        if let index = updated.firstIndex(where: { $0.id == agentID }) {
-            updated[index].dataQueryEnabled = reply.dataQueryEnabled
-            agents = updated
-        }
+        return registered?.id
     }
 
     func agentDetails(agentID: String) async throws -> ConsoleAgentDetails {
@@ -203,13 +311,11 @@ import Combine
         let keyChanged = saved.publicKeyPEM != original.publicKeyPEM
         if let index = agents.firstIndex(where: { $0.id == saved.id }) {
             let previous = agents[index]
-            agents[index] = ConsoleAgent(dataQueryEnabled: previous.dataQueryEnabled,
-                id: previous.id, name: saved.name, online: keyChanged ? false : previous.online,
+            agents[index] = ConsoleAgent(modules: previous.modules, id: previous.id, name: saved.name, online: keyChanged ? false : previous.online,
                 lastSeen: previous.lastSeen, capabilities: keyChanged ? nil : previous.capabilities)
         }
         if keyChanged {
             deviceData[original.id] = nil
-            lan.reset(context: requestContext)
         }
         do {
             try await fetchAgentsInternal()
@@ -223,13 +329,34 @@ import Combine
     private func fetchAgentsInternal() async throws {
         struct List: Decodable { let agents: [ConsoleAgent] }
         let agents: [ConsoleAgent]
-        if usesHostCatalog { agents = try await HakoAgents.list(refresh: true) }
+        guard !profileReadFailed else { throw CancellationError() }
+        let scope = requestContext
+        if let local = activeProfile {
+            let greeting: KageGreeting
+            do {
+                await LocalNetworkService.shared.refresh()
+                guard scope == requestContext else { throw CancellationError() }
+                let endpoint = try local.selectedEndpoint(trusted: LocalNetworkService.shared.isLocal)
+                greeting = try await lan.greet(endpoint: endpoint, deviceID: local.id, grant: local.grant, pair: false)
+                guard scope == requestContext else { throw CancellationError() }
+                activeEndpoint = endpoint
+                checkNetwork()
+            } catch {
+                if scope == requestContext { pairedSession = nil; activeEndpoint = nil }
+                throw error
+            }
+            guard scope == requestContext else { throw CancellationError() }
+            pairedSession = greeting.session
+            agents = [ConsoleAgent(id: local.id, name: local.name.isEmpty ? greeting.name : local.name, online: true,
+                                   lastSeen: "", capabilities: greeting.capabilities)]
+        } else if usesSharedCatalog { agents = try await HakoAgents.list(refresh: true) }
         else {
             let context = requestContext
             let data = try await authentication.send("/api/v1/agents", method: "GET", body: nil, logSource: .devices)
             guard context == requestContext else { throw CancellationError() }
             agents = try JSONDecoder().decode(List.self, from: data).agents
         }
+        guard scope == requestContext else { throw CancellationError() }
         prepareContext()
         state.inventory.receive(agents)
         inventoryStorage.save(state.inventory)
@@ -254,7 +381,7 @@ import Combine
                !capabilities.contains(where: { androidState.contains($0.name) }) {
                 // Fetch only the monitoring pages shown in device management.
                 let initial = Set(["query.system.metrics", DeviceProcessCommand.status,
-                                   "query.network.listeners", KageAndroidCommand.list])
+                                   "query.network.listeners"])
                 for capability in capabilities where initial.contains(capability.name) {
                     group.addTask {
                         await self.refreshQuery(agent, capability: capability, context: context, revisions: liveUpdates)
@@ -298,7 +425,7 @@ import Combine
             guard context == requestContext else { return }
             if let index = agents.firstIndex(where: { $0.id == agent.id }) {
                 let old = agents[index]
-                agents[index] = ConsoleAgent(dataQueryEnabled: old.dataQueryEnabled, id: old.id, name: old.name, online: true,
+                agents[index] = ConsoleAgent(modules: old.modules, id: old.id, name: old.name, online: true,
                                             lastSeen: old.lastSeen, capabilities: old.capabilities)
             }
             if var state = deviceData[agent.id] {
@@ -317,26 +444,23 @@ import Combine
             let method: String
         }
         let context = requestContext
-        if agent.capabilities?.contains(where: { $0.name == AgentLanDescriptor.command && $0.version == 1 }) == true {
-            // Poll state over LAN when available. History remains on-demand and is never aggregated.
-            if let data = try await lanData(agent, method: "query.all", version: 1, params: [:]) {
-                try mergeLanState(data, agent: agent, context: context)
-                onSubscribed()
-                while true {
-                    try await Task.sleep(for: .seconds(2))
-                    guard context == requestContext else { throw CancellationError() }
-                    guard let data = try await lanData(agent, method: "query.all", version: 1, params: [:]) else { break }
-                    try mergeLanState(data, agent: agent, context: context)
-                }
+        if let local = activeProfile {
+            guard agent.id == local.id else { throw CancellationError() }
+            onSubscribed()
+            while context == requestContext {
+                try Task.checkCancellation()
+                await query(agent)
+                try await Task.sleep(for: .seconds(2))
             }
+            throw CancellationError()
         }
+        guard context == requestContext, !isPairedMode else { throw CancellationError() }
         let (socket, hello) = try await authentication.openWebSocket(AgentRequestSocket.path + "/live/" + agent.id, logSource: .devices)
         defer { socket.cancel(with: .goingAway, reason: nil) }
         try AgentSocketFrame.requireReady(hello)
         let decoder = JSONDecoder()
         try await withTaskCancellationHandler {
             var subscribed = false
-            var nextLanProbe = Date().addingTimeInterval(15)
             while true {
                 let data = try await socket.receiveData()
                 try Task.checkCancellation()
@@ -355,14 +479,6 @@ import Combine
                     state.liveUpdates[update.method] = UUID()
                     state.loaded = true
                     deviceData[agent.id] = state
-                    if Date() >= nextLanProbe {
-                        nextLanProbe = Date().addingTimeInterval(15)
-                        if let local = try await lanData(agent, method: "query.all", version: 1, params: [:]) {
-                            try mergeLanState(local, agent: agent, context: context)
-                            // The view restarts its live loop and selects LAN polling.
-                            return
-                        }
-                    }
                 case "error":
                     _ = try frame.replyData()
                     throw CocoaError(.coderReadCorrupt)
@@ -397,7 +513,11 @@ import Combine
         guard authenticated, !logoutPending else { throw HakoError(message: "请先登录 Hako 服务器。") }
         let context = requestContext
         let data: Data
-        if let direct = try await lanData(agent, method: method, version: version, params: params) { data = direct }
+        if let local = activeProfile {
+            guard agent.id == local.id, let endpoint = activeEndpoint, let pairedSession else { throw HakoError(message: "请先刷新直连设备。") }
+            data = try await lan.pairedRequest(endpoint: endpoint, grant: local.grant,
+                                               sessionID: pairedSession, method: method, version: version, params: params)
+        }
         else { data = try await authorized("request", agentID: agent.id, body: ["method": method, "version": version, "params": params]) }
         guard context == requestContext else { throw CancellationError() }
         try Task.checkCancellation()
@@ -405,35 +525,6 @@ import Combine
         switch reply {
         case .failure(let error): throw error
         case .result(let result): return result
-        }
-    }
-    private func lanData(_ agent: ConsoleAgent, method: String, version: Int, params: [String: Any]) async throws -> Data? {
-        guard authenticated, !logoutPending, method.hasPrefix("query."), method != AgentLanDescriptor.command,
-              !DeviceSecretCommand.isSecret(method),
-              agent.capabilities?.contains(where: { $0.name == AgentLanDescriptor.command && $0.version == 1 }) == true else { return nil }
-        let context = requestContext
-        let data = try await lan.invoke(agentID: agent.id, context: context, method: method, version: version, params: params) { [weak self] in
-            guard let self, self.requestContext == context else { throw CancellationError() }
-            return try await self.authorized("request", agentID: agent.id,
-                body: ["method": AgentLanDescriptor.command, "version": 1, "params": [String: Any]()])
-        }
-        guard context == requestContext else { throw CancellationError() }
-        prepareContext(); state.routes = lan.routes
-        return data
-    }
-    private func mergeLanState(_ data: Data, agent: ConsoleAgent, context: String) throws {
-        guard context == requestContext else { throw CancellationError() }
-        let reply = try JSONDecoder().decode(ConsoleAgentReply<ConsoleQueryResult>.self, from: data)
-        switch reply {
-        case .failure(let error): throw error
-        case .result(let result):
-            var value = deviceData[agent.id] ?? ConsoleDeviceData()
-            for (method, entry) in result.data where method.hasPrefix("query.") {
-                value.entries[method] = entry
-                value.liveUpdates[method] = UUID()
-            }
-            value.loaded = true
-            deviceData[agent.id] = value
         }
     }
 }

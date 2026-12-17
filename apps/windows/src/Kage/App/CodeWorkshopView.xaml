@@ -1,0 +1,35 @@
+<UserControl x:Class="Kage.Shell.CodeWorkshopView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <StackPanel>
+   <TextBlock Text="代码工坊" FontSize="26" FontWeight="Bold" Margin="0,12,0,12"/>
+   <TextBlock Text="配置手机和网页连接本机工坊的方式，管理各自的配对授权。" TextWrapping="Wrap" Foreground="#526175" Margin="0,0,0,20"/>
+   <Border Background="Transparent" Tag="{Binding ElementName=DirectPort}" MouseLeftButtonUp="InputRowMouseUp">
+    <StackPanel><Label Target="{Binding ElementName=DirectPort}" Content="工坊端口" Padding="0"/><TextBox x:Name="DirectPort"/></StackPanel>
+   </Border>
+   <Border Background="Transparent" Tag="{Binding ElementName=WorkshopOrigins}" MouseLeftButtonUp="InputRowMouseUp">
+    <StackPanel><Label Target="{Binding ElementName=WorkshopOrigins}" Content="允许的工坊网页来源" Padding="0"/><TextBox x:Name="WorkshopOrigins" ToolTip="支持 HTTPS 来源和通配子域名，多个来源以逗号分隔"/></StackPanel>
+   </Border>
+   <TextBlock Text="端口设为 0 时关闭工坊连接。网页来源支持 HTTPS 和通配子域名，多个来源以逗号分隔。" TextWrapping="Wrap" Foreground="#526175" Margin="0,0,0,8"/>
+   <Button Content="保存工坊配置" Click="SaveClick" HorizontalAlignment="Left"/>
+   <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,8,0,12"/>
+   <TextBlock Text="连接与配对" FontSize="18" FontWeight="SemiBold" Margin="0,10,0,8"/>
+   <TextBlock x:Name="ListeningStatus" TextWrapping="Wrap" Foreground="#526175" Margin="0,0,0,8"/>
+   <TextBlock x:Name="PairStatus" TextWrapping="Wrap" Margin="0,0,0,8"/>
+   <WrapPanel>
+    <Button Content="生成手机配对码" Tag="phone" Click="PairClick"/>
+    <Button Content="撤销工坊手机" Tag="phone" Click="RevokeClick" x:Name="RevokePhone"/>
+    <Button Content="生成网页配对码" Tag="browser" Click="PairClick"/>
+   </WrapPanel>
+   <TextBlock Text="配对码由 8 位大写字母和数字组成，按两段显示，3 分钟内有效。配对成功后立即作废，重新生成会使前一个码失效。工坊与设备管理分别配对。" TextWrapping="Wrap" Foreground="#526175" Margin="0,8,0,20"/>
+   <TextBlock Text="已授权网页" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+   <ComboBox x:Name="Browsers" DropDownOpened="RefreshBrowsers" ToolTip="来源、授权时间和授权编号" Margin="0,4,0,8"/>
+   <WrapPanel>
+    <Button Content="撤销所选网页" Tag="browser" Click="RevokeClick" x:Name="RevokeBrowser"/>
+    <Button Content="刷新授权状态" Click="RefreshBrowsers"/>
+   </WrapPanel>
+   <TextBlock Text="最多配对一台手机，可分别授权多个网页浏览器。撤销授权会断开对应工坊连接，已运行的任务继续执行。" TextWrapping="Wrap" Foreground="#526175" Margin="0,8,0,20"/>
+  </StackPanel>
+ </ScrollViewer>
+</UserControl>

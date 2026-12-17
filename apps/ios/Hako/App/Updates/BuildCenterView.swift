@@ -45,7 +45,7 @@ struct BuildCenterView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(store.refreshing).accessibilityLabel("刷新构建与更新")
+                    .disabled(store.applications.allSatisfy { app in app.sources.allSatisfy { store.isRefreshing(app, $0) } }).accessibilityLabel("刷新构建与更新")
                 Button { showingManagement = true } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("应用与来源设置")
             }
@@ -57,7 +57,6 @@ struct BuildCenterView: View {
         }
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .modifier(BuildCenterPolling(visible: visible && !showingManagement))
         .task(id: NoticeRouteIdentity(noticeID: notice?.id, connection: store.configuration.connection, refreshID: noticeRefreshID)) {
             guard let notice, handledNoticeID != notice.id else { return }
             BuildPushSubscription.shared.consumeBuildNotice(notice.id)
@@ -85,7 +84,13 @@ struct BuildCenterView: View {
 
     private func refresh() async {
         noticeRefreshID = UUID()
-        await store.refresh()
+        await withTaskGroup(of: Void.self) { group in
+            for app in store.applications {
+                for source in app.sources where !store.isRefreshing(app, source) {
+                    group.addTask { await store.refresh(app, source: source) }
+                }
+            }
+        }
     }
 
     private func applicationCard(_ app: BuildCenterApplication) -> some View {
@@ -110,6 +115,7 @@ struct BuildCenterView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("查看对应来源的构建进度")
+                .modifier(BuildCenterPolling(visible: visible && !showingManagement, application: app, source: source))
             }
         }
         .padding(.horizontal, 16).buildCenterCard()
@@ -141,7 +147,7 @@ struct BuildCenterView: View {
                     }
                 }
             } else {
-                Text(store.refreshing ? "正在读取发布版本…" : "暂无发布版本")
+                Text(app.sources.contains { store.isRefreshing(app, $0) } ? "正在读取发布版本…" : "暂无发布版本")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -159,21 +165,27 @@ enum BuildCenterInstalled {
 
 struct BuildCenterPolling: ViewModifier {
     let visible: Bool
-    var extra: BuildCenterApplication? = nil
+    let application: BuildCenterApplication
+    let source: BuildCenterSource
     @ObservedObject private var store = BuildCenterStore.shared
     @Environment(\.scenePhase) private var phase
     private struct Identity: Hashable {
         let active: Bool
-        let configuration: BuildCenterConfiguration
-        let extra: BuildCenterApplication?
+        let application: BuildCenterApplication
+        let source: BuildCenterSource
+        let connection: BuildServiceConnection?
+        let publicRevision: UUID?
     }
     func body(content: Content) -> some View {
-        content.task(id: Identity(active: visible && phase == .active, configuration: store.configuration, extra: extra)) {
-            guard visible, phase == .active else { return }
-            await AppNetworkService.shared.refresh()
+        let identity = Identity(active: visible && phase == .active, application: application, source: source,
+                                connection: source == .service ? store.configuration.connection : nil,
+                                publicRevision: source == .service ? store.publicRevision : nil)
+        return content.task(id: identity) {
+            guard identity.active else { return }
+            if source == .service { await AppNetworkService.shared.refresh() }
             while !Task.isCancelled {
-                await store.refresh(extra: extra)
-                let active = store.states.values.contains { $0.hasActiveBuilds && $0.buildError == nil }
+                await store.refresh(application, source: source)
+                let active = store.state(application, source).hasActiveBuilds
                 do { try await Task.sleep(for: .seconds(active ? 5 : 30)) }
                 catch { return }
             }

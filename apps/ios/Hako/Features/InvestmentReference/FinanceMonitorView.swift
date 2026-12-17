@@ -113,13 +113,13 @@ struct FinanceMonitorRuleEditor: View {
             Form {
                 Section(initial.instrument.name + " · " + initial.instrument.symbol + " · " + initial.instrument.currency) {
                     Picker("监控类型", selection: Binding(get: { draft.kind }, set: { draft.kind = $0; draft.price = "" })) {
-                        ForEach(FinanceMonitorKind.allCases) { Text(draft.instrument.usesClosingPrice ? ($0 == .price ? "收盘价" : "收盘涨跌幅") : $0.title).tag($0) }
+                        ForEach(FinanceMonitorKind.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.menu).hakoFormRow()
                     Picker("触发条件", selection: $draft.condition) {
                         if draft.kind == .price { Text("小于").tag("lt"); Text("大于").tag("gt") }
                         else { Text("涨幅超过").tag("rise"); Text("跌幅超过").tag("fall") }
                     }.pickerStyle(.menu).hakoFormRow()
-                    ReferenceField(draft.kind == .price ? (draft.instrument.usesClosingPrice ? "监控收盘价 · " : "监控价格 · ") + draft.instrument.currency : "涨跌幅阈值 · %", text: $draft.price, keyboard: .decimalPad)
+                    ReferenceField(draft.kind == .price ? "监控价格 · " + draft.instrument.currency : "涨跌幅阈值 · %", text: $draft.price, keyboard: .decimalPad)
                 }
                 Section {
                     Picker("重要性", selection: $draft.importance) {
@@ -134,7 +134,7 @@ struct FinanceMonitorRuleEditor: View {
                     Text(draft.importance == "critical" ? "每次触发发送 Hako 通知，并额外发送 Bark Critical Alert。" : "每次触发发送 Hako 通知，并保留通知历史。")
                 }
                 Section {
-                    Text(draft.instrument.usesClosingPrice ? "A 股 ETF 仅在收盘后检查正式收盘价；涨跌幅相对上一交易日收盘价计算，不使用实时行情。" : draft.kind == .price ? "交易时段每 5 分钟检查，比较检查时的报价。" : "交易时段每 5 分钟检查，相对上一交易日收盘价计算。")
+                    Text(draft.kind == .price ? "交易时段每 5 分钟检查，比较检查时的报价。" : "交易时段每 5 分钟检查，相对上一交易日收盘价计算。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()
                     Text("同一阈值每个交易日最多触发一次。当前轮次已领取时，修改从下一轮检查生效。")
                         .font(.caption).foregroundStyle(.secondary).hakoFormRow()

@@ -55,6 +55,8 @@ internal sealed partial class WorkshopLocalServer
                 }
                 var image = new byte[length];
                 await stream.ReadExactlyAsync(image, token);
+                if (pairing != null && !CryptographicOperations.FixedTimeEquals(SHA256.HashData(image), Convert.FromHexString(digest)))
+                { await Fail(400, "Bad Request", "invalid_digest", "图片校验失败。"); return; }
                 var result = await files.UploadImageAsync(id.ToString("D"), digest, image, token);
                 await Reply(200, "OK", JsonSerializer.SerializeToUtf8Bytes(result, WorkshopProtocol.Json));
                 return;

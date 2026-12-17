@@ -70,10 +70,15 @@ private final class MemorySecrets: SecretStorage {
         let definition = HakoTokenDefinition(id: "pair", title: "Pair", applications: ["Crypto"],
             fields: [.init(key: "pair.key", title: "Key"), .init(key: "pair.secret", title: "Secret")])
         let vault = HakoTokenVault(storage: host, definitions: { [definition] })
-        try vault.save(["pair.key": "fixture-key", "pair.secret": "fixture-secret"], for: "pair")
+        try vault.save(["pair.key": " ", "pair.secret": "fixture-secret"], for: "pair")
+        precondition(try! vault.read("pair").values == ["pair.key": "", "pair.secret": "fixture-secret"])
+        try vault.saveKey("pair.key", value: "fixture-key")
+        precondition(try! vault.read("pair").values == ["pair.key": "fixture-key", "pair.secret": "fixture-secret"])
+        try vault.saveKey("pair.secret", value: "")
+        precondition(try! vault.read("pair").values == ["pair.key": "fixture-key", "pair.secret": ""])
         let original = host.items
-        expectFailure { try vault.saveKey("pair.key", value: "partial") }
-        expectFailure { try vault.save(["pair.key": "changed", "pair.secret": ""], for: "pair") }
+        expectFailure { try vault.saveKey("unknown", value: "partial") }
+        expectFailure { try vault.save(["pair.key": "changed"], for: "pair") }
         expectFailure { try vault.save(["pair.key": "bad\nvalue", "pair.secret": "value"], for: "pair") }
         precondition(host.items == original)
         host.deniedWrite = true

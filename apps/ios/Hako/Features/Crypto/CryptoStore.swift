@@ -12,14 +12,14 @@ import Combine
     private var runningSyncs = false
     private var runningForced = false
     private var synchronizationResult = "本机缓存已同步到 GitHub。"
-    private let repositoryProvider: () -> any GitHubRepositoryAccess
+    private let repositoryProvider: @MainActor () -> any GitHubRepositoryAccess
     private let client: CryptoClient
     private let loadCredential: (String) throws -> CryptoCredential
     private let loadWallets: () throws -> [CryptoWallet]
     private let cacheDirectory: URL
     private let nowProvider: () -> Date
 
-    init(repositoryProvider: @escaping () -> any GitHubRepositoryAccess = AppServices.privateGitHub,
+    init(repositoryProvider: @escaping @MainActor () -> any GitHubRepositoryAccess = { CryptoGitHubRepository(base: AppServices.gitHub(for: .crypto)) },
          client: CryptoClient = CryptoClient(),
          loadCredential: @escaping (String) throws -> CryptoCredential = CryptoCredential.load,
          loadWallets: @escaping () throws -> [CryptoWallet] = CryptoWallet.load,
@@ -228,7 +228,7 @@ import Combine
                 try await refreshHTXDetails(htx,now:now,force:false)
                 return
             }
-            if cache.archiveLoaded != true || cache.archivedPortfolioDays == nil {
+            if repository.isConfigured, cache.archiveLoaded != true || cache.archivedPortfolioDays == nil {
                 do { try await rebuildArchiveCache(repository) }
                 catch { errors.append("GitHub 历史缓存："+error.localizedDescription) }
             }

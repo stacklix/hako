@@ -263,10 +263,6 @@ public partial class App : Application
                 AgentInstallClient.Sessions(invocation.Profile.Store.DirectoryPath), id + ".status.json"));
             return state is null ? CommandReply.Failure(1, "installation_missing", "升级任务不存在。") : CommandReply.Success(state);
         }
-        // Query results can exceed the control pipe's 64 KiB frame limit. Read directly
-        // with this Windows user's protected Agent identity, without replacing live sockets.
-        if (request.Command.StartsWith("server ", StringComparison.Ordinal))
-            return await AgentDataQuery.ExecuteAsync(invocation.Profile.Store.Load(), request, CancellationToken.None);
         if (request.Command == "secret add")
         {
             using var input = Console.OpenStandardInput();

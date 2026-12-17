@@ -10,6 +10,7 @@ import (
 )
 
 type applicationView struct {
+	DatabaseReadEnabled   bool        `json:"databaseReadEnabled"`
 	FinanceMonitorEnabled bool        `json:"financeMonitorEnabled"`
 	OIDC                  *OIDCClient `json:"oidc,omitempty"`
 	ID                    string      `json:"id"`
@@ -25,7 +26,7 @@ type applicationView struct {
 }
 
 func publicApplication(c AuthClientConfig) applicationView {
-	return applicationView{FinanceMonitorEnabled: c.FinanceMonitorEnabled, OIDC: c.OIDC, ID: c.ID, Name: c.Name, Origin: c.Origin, Enabled: c.Enabled, NativeEnabled: c.NativeEnabled, QREnabled: c.QREnabled, MarketReadEnabled: true, MarketWriteEnabled: c.MarketWriteEnabled, CalendarWriteEnabled: c.CalendarWriteEnabled, CreatedAt: time.Unix(c.CreatedAt, 0).UTC().Format(time.RFC3339)}
+	return applicationView{DatabaseReadEnabled: c.DatabaseReadEnabled, FinanceMonitorEnabled: c.FinanceMonitorEnabled, OIDC: c.OIDC, ID: c.ID, Name: c.Name, Origin: c.Origin, Enabled: c.Enabled, NativeEnabled: c.NativeEnabled, QREnabled: c.QREnabled, MarketReadEnabled: true, MarketWriteEnabled: c.MarketWriteEnabled, CalendarWriteEnabled: c.CalendarWriteEnabled, CreatedAt: time.Unix(c.CreatedAt, 0).UTC().Format(time.RFC3339)}
 }
 
 func (s *Server) applicationManagementRoutes() {
@@ -89,6 +90,7 @@ func (s *Server) applicationSecret(w http.ResponseWriter, c AuthClientConfig, se
 
 func (s *Server) createApplication(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		DatabaseReadEnabled   bool        `json:"databaseReadEnabled"`
 		FinanceMonitorEnabled bool        `json:"financeMonitorEnabled"`
 		Name                  string      `json:"name"`
 		Origin                string      `json:"origin"`
@@ -103,7 +105,7 @@ func (s *Server) createApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := randomToken()
-	c := AuthClientConfig{FinanceMonitorEnabled: body.FinanceMonitorEnabled, OIDC: body.OIDC, NativeEnabled: body.NativeEnabled, QREnabled: body.QREnabled, MarketWriteEnabled: body.MarketWriteEnabled, CalendarWriteEnabled: body.CalendarWriteEnabled, Revision: randomToken(), ID: "app_" + randomToken()[:20], Name: strings.TrimSpace(body.Name), Origin: strings.TrimRight(strings.TrimSpace(body.Origin), "/"), SecretHash: digest(secret), Enabled: true, CreatedAt: time.Now().Unix()}
+	c := AuthClientConfig{DatabaseReadEnabled: body.DatabaseReadEnabled, FinanceMonitorEnabled: body.FinanceMonitorEnabled, OIDC: body.OIDC, NativeEnabled: body.NativeEnabled, QREnabled: body.QREnabled, MarketWriteEnabled: body.MarketWriteEnabled, CalendarWriteEnabled: body.CalendarWriteEnabled, Revision: randomToken(), ID: "app_" + randomToken()[:20], Name: strings.TrimSpace(body.Name), Origin: strings.TrimRight(strings.TrimSpace(body.Origin), "/"), SecretHash: digest(secret), Enabled: true, CreatedAt: time.Now().Unix()}
 	if validateAuthClients([]AuthClientConfig{c}) != nil || s.validateOIDCRegistration(c.OIDC) != nil {
 		reject(w, 400, "invalid_application_details")
 		return
@@ -176,6 +178,7 @@ func (s *Server) deleteApplication(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) updateApplication(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		DatabaseReadEnabled   *bool       `json:"databaseReadEnabled"`
 		FinanceMonitorEnabled *bool       `json:"financeMonitorEnabled"`
 		Enabled               *bool       `json:"enabled"`
 		OIDC                  *OIDCClient `json:"oidc"`
@@ -188,7 +191,7 @@ func (s *Server) updateApplication(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if (body.Enabled == nil && body.OIDC == nil && body.NativeEnabled == nil && body.QREnabled == nil && body.MarketReadEnabled == nil && body.MarketWriteEnabled == nil && body.CalendarWriteEnabled == nil && body.FinanceMonitorEnabled == nil) || s.validateOIDCRegistration(body.OIDC) != nil {
+	if (body.Enabled == nil && body.OIDC == nil && body.NativeEnabled == nil && body.QREnabled == nil && body.MarketReadEnabled == nil && body.MarketWriteEnabled == nil && body.CalendarWriteEnabled == nil && body.FinanceMonitorEnabled == nil && body.DatabaseReadEnabled == nil) || s.validateOIDCRegistration(body.OIDC) != nil {
 		reject(w, 400, "invalid_application_details")
 		return
 	}
@@ -217,6 +220,9 @@ func (s *Server) updateApplication(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.MarketWriteEnabled != nil {
 			result.MarketWriteEnabled = *body.MarketWriteEnabled
+		}
+		if body.DatabaseReadEnabled != nil {
+			result.DatabaseReadEnabled = *body.DatabaseReadEnabled
 		}
 		if body.FinanceMonitorEnabled != nil {
 			result.FinanceMonitorEnabled = *body.FinanceMonitorEnabled

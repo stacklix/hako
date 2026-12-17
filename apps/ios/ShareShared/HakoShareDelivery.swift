@@ -42,8 +42,8 @@ struct HakoShareCachedWorkshopCatalog: Codable, Sendable {
 enum HakoShareConnectionFailure {
     static func message(_ error: Error, route: HakoShareRoute, status: Int? = nil) -> String {
         if let status, status == 401 || status == 403 {
-            return route.local ? "内网入口拒绝工坊连接（HTTP \(status)），请确认地址指向电脑的工坊服务。" :
-                "外网认证未通过（HTTP \(status)），请在 Hako 工坊设置中核对 App ID 和路由 Token。"
+            return route.local ? "内网入口拒绝工坊连接（HTTP \(status)），请在主应用中检查工坊配对和电脑地址。" :
+                "外网认证未通过（HTTP \(status)），请在 Hako 工坊设置中核对工坊配对、App ID 和路由 Token。"
         }
         let failure = error as NSError
         guard failure.domain == NSURLErrorDomain else {

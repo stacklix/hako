@@ -12,6 +12,8 @@ struct HakoRouteIdentity: Codable, Equatable, Sendable {
     var instance: HakoRouteName? = nil
     var includesServiceID = false
     var serviceOrder = 0
+    /// Preserve identifiers assigned by an external service, including their case.
+    var usesAssignedInstanceID: Bool? = nil
 
     var appID: String {
         ([application.id] + (includesServiceID ? [service.id] : []) + (instance.map { [$0.id] } ?? []))
@@ -19,9 +21,16 @@ struct HakoRouteIdentity: Codable, Equatable, Sendable {
     }
 
     func validated() throws -> Self {
-        for value in [application, service] + (instance.map { [$0] } ?? []) {
+        for value in [application, service] {
             guard value.id.range(of: "^[a-z][a-z0-9_-]{0,63}$", options: .regularExpression) == value.id.startIndex..<value.id.endIndex,
                   !value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw HakoRouteTokenError.invalidIdentity
+            }
+        }
+        if let instance {
+            let pattern = usesAssignedInstanceID == true ? "^[A-Za-z0-9_-]+$" : "^[a-z][a-z0-9_-]{0,63}$"
+            guard instance.id.range(of: pattern, options: .regularExpression) == instance.id.startIndex..<instance.id.endIndex,
+                  !instance.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw HakoRouteTokenError.invalidIdentity
             }
         }

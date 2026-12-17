@@ -14,6 +14,13 @@ internal static class WorkshopContextChecks
 
     internal static async Task RunAsync()
     {
+        Check(new WorkshopContextUsage(800, 1000, 0).ShouldCompact &&
+            new WorkshopContextUsage(long.MaxValue, long.MaxValue, 0).ShouldCompact &&
+            !new WorkshopContextUsage(800, 1001, 0).ShouldCompact &&
+            !new WorkshopContextUsage(null, 1000, 0).ShouldCompact &&
+            !new WorkshopContextUsage(800, null, 0).ShouldCompact &&
+            !new WorkshopContextUsage(0, 0, 0).ShouldCompact,
+            "Compaction requires at most 20% remaining in a known context window");
         var directory = Path.Combine(Path.GetTempPath(), "hako-context-" + Guid.NewGuid().ToString("N"));
         var home = Path.Combine(directory, "codex");
         var storage = Path.Combine(directory, "state");

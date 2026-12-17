@@ -73,6 +73,9 @@ internal static class AgentSshChecks
                 using var stats = JsonDocument.Parse((await fixture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)))!);
                 return stats.RootElement.GetProperty("passwordCalls").GetInt32();
             }
+            await AgentLanChecks.CheckTerminalFixtureAsync(Login(port, pin));
+            await AgentLanChecks.CheckTerminalFixtureAsync(Login(port, pin) with
+                { Authentication = "privateKey", Password = "", PrivateKeyPath = keyPath });
             var before = await PasswordCalls();
             await using (var discovery = new StreamProbe("discovery"))
             {

@@ -8,6 +8,8 @@ namespace Kage.Platform;
 internal sealed class WorkshopService : IAsyncDisposable
 {
     internal WorkshopDispatcher Dispatcher { get; }
+    internal WorkshopPairing Pairing { get; }
+    internal int Port => local?.Port ?? 0;
     private readonly string directory;
     private readonly string identityFile;
     private string? computerId;
@@ -18,6 +20,7 @@ internal sealed class WorkshopService : IAsyncDisposable
     internal WorkshopService(string dataDirectory, CodexUsage? usage = null, bool prewarmWorkers = false)
     {
         directory = dataDirectory;
+        Pairing = new WorkshopPairing(directory);
         Directory.CreateDirectory(directory);
         var instanceFile = Path.Combine(directory, "workshop-instance-id.txt");
         if (!File.Exists(instanceFile)) File.WriteAllText(instanceFile, Guid.NewGuid().ToString("D"));
@@ -36,8 +39,9 @@ internal sealed class WorkshopService : IAsyncDisposable
     {
         if (port is < 0 or > 65535) throw new ArgumentException("代码工坊直连端口无效。");
         if ((local?.Port ?? 0) == port) { ConfigurationError = null; return; }
+        Pairing.Cancel();
         if (local != null) { await local.DisposeAsync(); local = null; }
-        if (port != 0) local = new WorkshopLocalServer(Dispatcher, port, () => instanceId, directory, legacyComputerId: computerId, profileDirectory: directory,
+        if (port != 0) local = new WorkshopLocalServer(Dispatcher, port, () => instanceId, directory, pairing: Pairing, legacyComputerId: computerId, profileDirectory: directory,
             browserOrigin: () => {
                 var settings = new AgentSettingsStore(directory).Load();
                 return (Uri.TryCreate(settings.Url, UriKind.Absolute, out var url) && url.Scheme == "https"

@@ -76,32 +76,34 @@ private struct AndroidVideoDescriptor: Decodable {
                 guard generation == ticket, context == client.requestContext, descriptor.sessionId == id, let key = descriptor.secret else { throw CancellationError() }
                 var media: URLSessionWebSocketTask?
                 var initialFrame: Data?
-                if descriptor.port > 0 {
-                    for address in descriptor.addresses.prefix(8) where AgentLanDescriptor.isOnWiFiSubnet(address) {
-                        guard let url = URL(string: "ws://\(address):\(descriptor.port)" + descriptor.path) else { continue }
-                        var request = URLRequest(url: url); request.timeoutInterval = 4
-                        let direct = transport.webSocketTask(with: HakoHTTPUserAgent.applying(to: request)); direct.maximumMessageSize = 65564
-                        self.socket = direct; direct.resume()
-                        do {
-                            let plain = try JSONSerialization.data(withJSONObject: ["sessionId": id, "timestamp": Int64(Date().timeIntervalSince1970 * 1000)])
-                            let sealed = try AES.GCM.seal(plain, using: key, authenticating: Data(("hako-agent-lan-v1:video-client:" + id).utf8))
-                            try await direct.send(.data(sealed.combined!))
-                            // First encrypted frame proves the media channel is usable.
-                            let first = try await receive(direct, timeout: 12)
-                            try Task.checkCancellation()
-                            guard generation == ticket, context == client.requestContext else { direct.cancel(with: .goingAway, reason: nil); return }
-                            _ = try unpack(first, key: key, id: id, sequence: 0)
-                            initialFrame = first
-                            media = direct; route = "局域网直连"; break
-                        } catch {
-                            direct.cancel(with: .goingAway, reason: nil)
-                            try Task.checkCancellation()
-                            // Once a producer has started, never create a second source.
-                            if connected { throw error }
-                        }
+                if client.isPairedMode {
+                    guard let endpoint = client.activeEndpoint, descriptor.path == "/agent/v1/streams/" + id else {
+                        throw HakoError(message: "请刷新设备后重新连接投屏。")
+                    }
+                    var request = try endpoint.request(descriptor.path, socket: true)
+                    request.timeoutInterval = 8
+                    let direct = transport.webSocketTask(with: HakoHTTPUserAgent.applying(to: request)); direct.maximumMessageSize = 65564
+                    self.socket = direct; direct.resume()
+                    do {
+                        let plain = try JSONSerialization.data(withJSONObject: ["sessionId": id, "timestamp": Int64(Date().timeIntervalSince1970 * 1000)])
+                        let sealed = try AES.GCM.seal(plain, using: key, authenticating: Data(("hako-agent-lan-v1:video-client:" + id).utf8))
+                        try await direct.send(.data(sealed.combined!))
+                        // First encrypted frame proves the media channel is usable.
+                        let first = try await receive(direct, timeout: 12)
+                        try Task.checkCancellation()
+                        guard generation == ticket, context == client.requestContext else { direct.cancel(with: .goingAway, reason: nil); return }
+                        _ = try unpack(first, key: key, id: id, sequence: 0)
+                        initialFrame = first
+                        media = direct; route = endpoint.local ? "内网直连" : "公网直连"
+                    } catch {
+                        direct.cancel(with: .goingAway, reason: nil)
+                        throw error
                     }
                 }
                 if media == nil {
+                    guard client.requestContext == context, !client.isPairedMode else {
+                        throw HakoError(message: "无法建立投屏连接，请检查设备连接方式。")
+                    }
                     let auth = AuthenticatedServerService.shared
                     let (relay, hello) = try await auth.openWebSocket("/ws/streams", logSource: .devices)
                     guard generation == ticket, context == client.requestContext, !Task.isCancelled else { relay.cancel(with: .goingAway, reason: nil); return }

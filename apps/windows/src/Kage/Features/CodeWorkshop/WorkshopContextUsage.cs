@@ -11,6 +11,10 @@ namespace Kage.Platform;
 // includes repeated cached input and must never be used as the context size.
 internal sealed record WorkshopContextUsage(long? UsedTokens, long? ModelContextWindow, long UpdatedAt)
 {
+    // Compare the remaining tokens directly, without rounding the displayed percentage.
+    internal bool ShouldCompact => ModelContextWindow is long window && window > 0 &&
+        UsedTokens is long used && used >= window - window / 5;
+
     internal static WorkshopContextUsage FromUsage(JsonElement usage, long at, bool persisted = false)
     {
         var last = CodexJson.Field(usage, persisted ? "last_token_usage" : "last");

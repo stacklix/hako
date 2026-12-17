@@ -5,10 +5,11 @@ cron: 0 */5 * * * *
 new Env('Hako 行情同步');
 
 必填：HAKO_URL、HAKO_CLIENT_ID、HAKO_CLIENT_SECRET
-美股另填：TWELVE_DATA_API_KEY。详细用法见同目录 README.md。
+股票与 ETF 默认使用长桥模拟账户。详细用法见同目录 README.md。
 """
 
 import argparse
+import hmac
 import json
 import os
 import re
@@ -20,7 +21,7 @@ import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
-from hashlib import sha256
+from hashlib import sha1, sha256
 from http.client import HTTPException, RemoteDisconnected
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -32,6 +33,8 @@ UTC = timezone.utc
 BEIJING = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
 BODY_LIMIT = 15_000  # Hako currently limits these request bodies to 16 KiB.
+US_MARKETS = {'US', 'NASDAQ', 'NYSE', 'AMEX', 'XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS',
+              'BATY', 'EDGA', 'EDGX', 'XNGS', 'XNMS', 'XNCM', 'XOTC', 'OTCM', 'IEXG', 'MEMX'}
 PROVIDER_ENDPOINTS = {
     'tushare': 'https://api.tushare.pro/',
     'twelve': 'https://api.twelvedata.com/',
@@ -191,6 +194,119 @@ def bounded_env(name, default, low, high):
     raise SyncError(f'{name} 必须为 {low}–{high} 的整数')
 
 
+def equity_provider():
+    provider = os.getenv('HAKO_EQUITY_PROVIDER', 'longbridge').strip().lower()
+    if provider not in ('longbridge', 'regional'):
+        raise SyncError('HAKO_EQUITY_PROVIDER 仅支持 longbridge 或 regional')
+    return provider
+
+
+class Longbridge:
+    QUOTES = '/v1/quote/quotes'
+    HISTORY = '/v1/quote/history-candlesticks'
+
+    def __init__(self):
+        self.root = os.getenv('LONGBRIDGE_HTTP_URL', '').strip().rstrip('/')
+        try:
+            parts = urlsplit(self.root)
+            valid = (parts.scheme == 'https' and parts.hostname and parts.username is None
+                     and not parts.path and not parts.query and not parts.fragment and parts.port != 0
+                     and not re.search(r'[\s\\?#]', self.root))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise SyncError('请将 LONGBRIDGE_HTTP_URL 配置为长桥大陆入口的 HTTPS 根地址')
+        names = ('LONGBRIDGE_APP_KEY', 'LONGBRIDGE_APP_SECRET', 'LONGBRIDGE_ACCESS_TOKEN')
+        self.key, self.secret, self.token = (os.getenv(name, '').strip() for name in names)
+        for name, value in zip(names, (self.key, self.secret, self.token)):
+            if not re.fullmatch(r'[!-~]+', value):
+                raise SyncError('请配置长桥模拟账户 ' + name)
+
+    def headers(self, path, payload):
+        timestamp = str(int(time.time()))
+        signed = 'authorization;x-api-key;x-timestamp'
+        canonical = (f'POST|{path}||authorization:{self.token}\nx-api-key:{self.key}\n'
+                     f'x-timestamp:{timestamp}\n|{signed}|{sha1(payload).hexdigest()}')
+        message = 'HMAC-SHA256|' + sha1(canonical.encode()).hexdigest()
+        signature = hmac.new(self.secret.encode(), message.encode(), sha256).hexdigest()
+        return {'Authorization': self.token, 'X-Api-Key': self.key, 'X-Timestamp': timestamp,
+                'X-Api-Signature': f'HMAC-SHA256 SignedHeaders={signed}, Signature={signature}',
+                'X-Papertrading': 'true'}
+
+    @staticmethod
+    def instrument(target):
+        raw = target['symbol'].upper()
+        exchange = target.get('exchange', '').upper()
+        currency = target['currency']
+        if target.get('assetType') not in ('stock', 'etf'):
+            raise SyncError('长桥任务需要明确的股票或 ETF 类型')
+        if currency == 'CNY' and target.get('market', 'CN_A') == 'CN_A':
+            code, _, suffix = raw.partition('.')
+            venue = {'SH': 'SH', 'SSE': 'SH', 'XSHG': 'SH', 'SZ': 'SZ', 'SZSE': 'SZ', 'XSHE': 'SZ'}
+            market = venue.get(exchange or suffix)
+            if market and venue.get(suffix or exchange) == market and re.fullmatch(r'[0-9]{6}', code):
+                return code + '.' + market, 'Asia/Shanghai'
+        if currency == 'HKD' and target.get('market', 'HK') == 'HK' and exchange in ('HK_CONNECT', 'XHKG', 'HKEX', 'HK'):
+            code = raw.removesuffix('.HK')
+            if re.fullmatch(r'[0-9]{1,5}', code) and int(code):
+                return str(int(code)) + '.HK', 'Asia/Hong_Kong'
+        if currency == 'USD' and target.get('market', 'US') == 'US' and exchange in US_MARKETS:
+            code = raw.removesuffix('.US')
+            if re.fullmatch(r'[A-Z][A-Z0-9.-]{0,23}', code):
+                return code + '.US', 'America/New_York'
+        raise SyncError('长桥不支持该代码、交易所或报价币种组合')
+
+    @staticmethod
+    def timestamp(value):
+        try:
+            if re.fullmatch(r'[1-9][0-9]{0,10}', str(value)):
+                return datetime.fromtimestamp(int(value), UTC)
+        except (OverflowError, ValueError, OSError):
+            pass
+        raise SyncError('长桥报价时间无效')
+
+    def request(self, send, path, body):
+        response = send(self.root + path, body=body, signer=self)
+        if not isinstance(response, dict) or response.get('code') != 0 or not isinstance(response.get('data'), dict):
+            code = response.get('code') if isinstance(response, dict) else None
+            raise SyncError('长桥响应无效或业务请求失败，代码 ' + (str(code) if type(code) is int else '未知'))
+        return response['data']
+
+    def quote(self, send, symbol):
+        rows = self.request(send, self.QUOTES, {'symbol': [symbol]}).get('secu_quote')
+        if rows == []:
+            return None
+        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                or rows[0].get('symbol') != symbol or type(rows[0].get('trade_status')) is not int):
+            raise SyncError('长桥返回的标的或交易状态不匹配')
+        row = rows[0]
+        if row['trade_status'] != 0:
+            return None
+        return row.get('last_done'), row.get('prev_close'), self.timestamp(row.get('timestamp'))
+
+    def history(self, send, symbol, zone, start, last):
+        if start > last:
+            raise SyncError('长桥日线日期区间无效')
+        result = {}
+        # Keep each range below the provider's 1,000-bar cap, even across DST.
+        while start <= last:
+            end = min(last, start + 899 * DAY)
+            body = {'symbol': symbol, 'period': 1000, 'adjust_type': 0, 'query_type': 2, 'trade_session': 0,
+                    'date_request': {'start_date': start.strftime('%Y%m%d'), 'end_date': end.strftime('%Y%m%d')}}
+            data = self.request(send, self.HISTORY, body)
+            bars = data.get('candlesticks')
+            if data.get('symbol') != symbol or not isinstance(bars, list) or len(bars) > 900:
+                raise SyncError('长桥历史日线标的或记录列表无效')
+            for bar in bars:
+                observed = self.timestamp(bar['timestamp'])
+                day = observed.astimezone(zone).date()
+                if not start <= day <= end or day in result:
+                    raise SyncError('长桥历史日线日期越界或重复')
+                result[day] = observation(day.isoformat(), bar['close'], observed)
+            start = end + DAY
+        return [result[day] for day in sorted(result)], True
+
+
 class HTTP:
     def __init__(self, deadline, timeout=25):
         proxies = ProxyHandler() if os.getenv('HAKO_MARKET_USE_PROXY') == '1' else ProxyHandler({})
@@ -200,7 +316,7 @@ class HTTP:
         self.next_request = {}
         self.blocked_hosts = {}
 
-    def request(self, label, url, *, query=None, body=None, headers=None, json_result=True):
+    def request(self, label, url, *, query=None, body=None, headers=None, json_result=True, signer=None):
         host = urlsplit(url).hostname or ''
         blocked = self.blocked_hosts.get(host, 0) - time.monotonic()
         if blocked > 0:
@@ -221,6 +337,8 @@ class HTTP:
             self.next_request[label] = time.monotonic() + intervals.get(label, 0.5)
             started = time.monotonic()
             try:
+                if signer:
+                    request_headers.update(signer.headers(urlsplit(url).path, payload))
                 request = Request(url, data=payload, headers=request_headers)
                 timeout = max(1, min(self.timeout, self.deadline - time.monotonic()))
                 with self.opener.open(request, timeout=timeout) as response:
@@ -323,18 +441,42 @@ class Providers:
         if target.get('priceType') == 'nav' and symbol.endswith('.OF'):
             return self.fund(target)
         if market in ('HK_CONNECT', 'XHKG', 'HKEX', 'HK'):
-            return self.tushare(target)
+            return self.equity(target, self.tushare)
         if target.get('currency') == 'CNY':
             base, _, suffix = symbol.partition('.')
             if re.fullmatch(r'\d{6}', base) and (suffix or market) in ('SH', 'SZ', 'BJ', 'SSE', 'SZSE', 'BSE', 'XSHG', 'XSHE', 'XBSE'):
-                return self.tushare(target)
+                return self.equity(target, self.tushare)
         if target.get('currency') == 'CNY':
             return self.eastmoney(target)
-        us_markets = {'US', 'NASDAQ', 'NYSE', 'AMEX', 'XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS',
-                      'BATY', 'EDGA', 'EDGX', 'XNGS', 'XNMS', 'XNCM', 'XOTC', 'OTCM', 'IEXG', 'MEMX'}
-        if target.get('currency') == 'USD' and market in us_markets:
-            return self.twelve(target)
+        if target.get('currency') == 'USD' and market in US_MARKETS:
+            return self.equity(target, self.twelve)
         raise SyncError('该标的尚无匹配的行情源，未写入数据')
+
+    def equity(self, target, regional):
+        if equity_provider() == 'regional':
+            return regional(target)
+        bridge = Longbridge()
+        symbol, timezone_name = bridge.instrument(target)
+        zone = ZoneInfo(timezone_name)
+
+        def send(url, **options):
+            return self.http.request('longbridge', url, **options)
+
+        if target['kind'] == 'latest':
+            self.quote_log_source = '长桥 · quotes'
+            self.quote_log_has_actual_time = True
+            quote = bridge.quote(send, symbol)
+            if not quote:
+                return [], False
+            value, _, observed = quote
+            day = observed.astimezone(zone).date().isoformat()
+            if observed > datetime.now(UTC) + timedelta(minutes=2):
+                raise SyncError('长桥报价时间在未来')
+            if not self.within(target, day):
+                return [], False
+            return [observation(day, value, observed)], False
+        self.quote_log_source = '长桥 · history-candlesticks'
+        return bridge.history(send, symbol, zone, date.fromisoformat(target['fromDate']), date.fromisoformat(target['throughDate']))
 
     def tushare(self, target):
         if not self.tushare_token:

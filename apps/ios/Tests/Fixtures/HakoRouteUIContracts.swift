@@ -2,13 +2,32 @@
 // The route vault, clients, connection editors and Caddy implementation stay real.
 import SwiftUI
 
+struct ConsoleAgent { let id: String; let online: Bool }
+enum DeviceSecretCommand {
+    static let list = "query.secrets.list", get = "query.secrets.get"
+    static let add = "action.secrets.add", update = "action.secrets.update", delete = "action.secrets.delete"
+}
+@MainActor final class DeviceManagementClient: ObservableObject {
+    static let shared = DeviceManagementClient()
+    var agents: [ConsoleAgent] = []
+    var requestContext = ""
+    func invokeAgent<T: Decodable>(_ agent: ConsoleAgent, method: String, version: Int,
+                                   params: [String: Any] = [:], as: T.Type) async throws -> T { fatalError() }
+}
+extension View { func devicePagePanel() -> some View { self } }
+
 struct WorkshopAgent { let id: String; let name: String; let online: Bool }
 enum WorkshopLegacyMigration {
     struct Source: Identifiable { let id: String; let title: String }
 }
-struct WorkshopUIConnection { func closeWorkshop() {} }
+actor WorkshopSocketDecoder {
+    static let shared = WorkshopSocketDecoder()
+    func httpResult(_ data: Data, id: String) throws -> Data { fatalError() }
+}
 @MainActor enum WorkshopLocalSocket {
-    static func open(_ profile: WorkshopConnectionProfile, local: Bool) async throws -> (WorkshopUIConnection, Data) { fatalError() }
+    static func paired(_ id: String) -> Bool { false }
+    static func pair(_ profile: WorkshopConnectionProfile, local: Bool, code: String) async throws -> String { fatalError() }
+    static func post(_ data: Data, profile: WorkshopConnectionProfile, local: Bool) async throws -> Data { fatalError() }
 }
 @MainActor final class WorkshopStore: ObservableObject {
     var connectionProfiles: [WorkshopConnectionProfile] = []
@@ -16,6 +35,8 @@ struct WorkshopUIConnection { func closeWorkshop() {} }
     var loading = false
     var connectionConfigurationError: String?
     var migrationSources: [WorkshopLegacyMigration.Source] = []
+    func profile(for agentID: String) -> WorkshopConnectionProfile? { fatalError() }
+    func call<Result: Decodable>(_ agent: WorkshopAgent, _ method: String, _ params: [String: Any]) async throws -> Result { fatalError() }
     func selectAgent(_ id: String) async {}
     func removeConnection(_ id: String) async throws {}
     func importLegacyData(_ source: WorkshopLegacyMigration.Source) async throws {}

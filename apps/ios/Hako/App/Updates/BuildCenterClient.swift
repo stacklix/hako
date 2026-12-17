@@ -192,14 +192,20 @@ struct BuildCenterClient {
         return release
     }
 
+    private enum Response: Sendable {
+        case builds(BuildCenterSourceState)
+        case publication(BuildCenterSourceState)
+    }
+
     func fetch(_ app: BuildCenterApplication, source: BuildCenterSource, previous: BuildCenterSourceState,
-               connection: BuildServiceConnection, preferLocal: Bool) async -> BuildCenterSourceState {
+               connection: BuildServiceConnection, preferLocal: Bool,
+               onPartial: @Sendable (BuildCenterSourceState) async -> Void = { _ in }) async -> BuildCenterSourceState {
         if source == .service && !connection.isConfigured {
             var state = BuildCenterSourceState()
             state.buildError = connection.isEmpty ? "请先在应用与来源中配置构建服务。" : connection.validationMessage
             return state
         }
-        let publicBase = connection.publicBaseURL
+        let publicBase = source == .service ? connection.publicBaseURL : nil
         if source == .service && publicBase == nil && (!preferLocal || connection.appURL(app.serviceAppID, local: true) == nil) {
             var state = BuildCenterSourceState()
             state.buildError = HakoPublicConnectionError.missing.localizedDescription
@@ -207,15 +213,33 @@ struct BuildCenterClient {
             return state
         }
         let releaseBase = source == .service ? publicBase.flatMap { connection.appURL(app.serviceAppID, publicBase: $0) } : app.releaseURL(source, connection: connection)
-        async let builds = fetchBuilds(app, source: source, previous: previous, connection: connection, preferLocal: preferLocal, publicBase: publicBase)
-        async let publication = fetchRelease(releaseBase, previous: previous)
-        var state = await builds
-        let published = await publication
-        state.release = published.release; state.releaseError = published.releaseError
-        state.releaseBaseURL = published.releaseBaseURL
-        if source == .service && publicBase == nil { state.releaseError = HakoPublicConnectionError.missing.localizedDescription }
-        state.releaseCheckedAt = published.releaseCheckedAt; state.checkedAt = .now
-        return state
+        return await withTaskGroup(of: Response.self) { group in
+            group.addTask {
+                .builds(await fetchBuilds(app, source: source, previous: previous, connection: connection,
+                                          preferLocal: preferLocal, publicBase: publicBase))
+            }
+            group.addTask { .publication(await fetchRelease(releaseBase, previous: previous)) }
+            var state = previous
+            for await response in group {
+                guard !Task.isCancelled else { return previous }
+                switch response {
+                case .builds(let builds):
+                    state.local = builds.local
+                    state.githubBuilds = builds.githubBuilds
+                    state.buildError = builds.buildError
+                    state.buildsCheckedAt = builds.buildsCheckedAt
+                case .publication(let published):
+                    state.release = published.release
+                    state.releaseError = published.releaseError
+                    state.releaseBaseURL = published.releaseBaseURL
+                    state.releaseCheckedAt = published.releaseCheckedAt
+                    if source == .service && publicBase == nil { state.releaseError = HakoPublicConnectionError.missing.localizedDescription }
+                }
+                if !group.isEmpty { await onPartial(state) }
+            }
+            state.checkedAt = .now
+            return state
+        }
     }
 
     private func fetchBuilds(_ app: BuildCenterApplication, source: BuildCenterSource,
@@ -274,7 +298,11 @@ struct BuildCenterClient {
             }
             state.buildError = nil; state.buildsCheckedAt = .now
         } catch is CancellationError { return previous }
-        catch { state.buildError = "无法更新构建记录。请检查连接、应用标识或 GitHub 权限。" }
+        catch {
+            state.buildError = source == .service
+                ? "无法更新构建记录。请检查构建服务连接和应用标识。"
+                : "无法更新 GitHub 构建记录。请检查网络或 GitHub 权限。"
+        }
         return state
     }
 

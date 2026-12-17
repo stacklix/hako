@@ -4,18 +4,21 @@ import FamilyControls
 import ManagedSettings
 
 struct UsageEntry: View {
+    @AppStorage(GitHubCatalog.storageKey) private var catalogData: Data?
     var body: some View {
-        switch UsageDatabase.shared {
-        case .success(let container): UsageView().modelContainer(container)
+        let repository = AppServices.gitHub(for: .usage)
+        switch UsageDatabase.shared(for: repository) {
+        case .success(let container): UsageView().modelContainer(container).id(repository.storageScope)
         case .failure(let error):
             ContentUnavailableView("使用时间数据库无法打开", systemImage: "externaldrive.badge.exclamationmark",
                                    description: Text(error.localizedDescription))
-                .navigationTitle("使用时间")
+                .navigationTitle("使用时间").gitHubSettings(.usage, busy: false)
         }
     }
 }
 
 struct UsageView: View {
+    private let connected = GitHubCatalog.selected(.usage) != nil
     private enum Tab: String, CaseIterable { case overview = "概览", trends = "趋势图表", records = "使用记录" }
     @ObservedObject private var authorization = AuthorizationCenter.shared
     @State private var installedApplications: [String: Application] = [:]
@@ -41,6 +44,7 @@ struct UsageView: View {
     }
     private var selectedRecord: DailyUsage? { records.first { $0.day == activeDay } }
     private var syncStatus: String {
+        if !connected { return "尚未选择 GitHub 仓库" }
         if collectionQueued { return "正在合并 · 随后采集同步" }
         if busy { return collecting ? "正在采集并同步…" : "正在自动合并…" }
         if message != nil { return "自动同步失败" }
@@ -88,11 +92,12 @@ struct UsageView: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(UsageStyle.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .gitHubSettings(.usage, busy: busy)
         .sheet(isPresented: $showDatePicker) {
             UsageCalendarSheet(available: Set(records.map(\.day)), selected: activeDay) { selectedDay = $0 }
         }
         .task {
-            guard !entered else { return }
+            guard connected, !entered else { return }
             entered = true
             execute(collect: false)
         }
@@ -120,6 +125,7 @@ struct UsageView: View {
                     .background(UsageStyle.text, in: RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
+            .disabled(!connected)
             .accessibilityLabel("获取 app 使用时间并同步")
             .accessibilityHint("采集最近七个完整自然日，不含今天，并同步到 GitHub。")
         }
@@ -260,7 +266,7 @@ struct UsageView: View {
     }
     private var emptyState: some View {
         ContentUnavailableView("还没有记录", systemImage: "clock",
-                               description: Text("进入页面时自动合并 GitHub 历史记录；点击右上角「采集并同步」获取最近七天的数据。"))
+                               description: Text(connected ? "进入页面时自动合并 GitHub 历史记录，点击「采集并同步」获取最近七天的数据。" : "请先在右上角设置中选择 GitHub 仓库。"))
             .usagePanel()
     }
     private func execute(collect: Bool) {

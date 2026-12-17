@@ -555,7 +555,8 @@ private struct WorkshopSettingsView: View {
     @ObservedObject var store: WorkshopStore
     @State private var editingConnection: WorkshopConnectionProfile?
     @State private var showingGenerationDefaults = false
-    @State private var showingOrigins = false
+    @State private var editingOriginsFor: WorkshopAgent?
+    @State private var authorizingBrowsersFor: WorkshopAgent?
     @State private var editingSystemPrompt = false
     @State private var deliveryError: String?
     var body: some View {
@@ -575,11 +576,9 @@ private struct WorkshopSettingsView: View {
                 }
                 if let agent = store.selectedAgent {
                     Section("执行电脑") {
-                        Button { showingOrigins = true } label: {
-                            HStack { Text("允许的网页来源"); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
-                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                        }.hakoFormRow()
-                    }.sheet(isPresented: $showingOrigins) { WorkshopOriginSettings(store: store, agent: agent) }
+                        computerSetting("允许的网页来源") { editingOriginsFor = agent }
+                        computerSetting("网页授权") { authorizingBrowsersFor = agent }
+                    }
                 }
                 Section("Codex") {
                     if let agent = store.selectedAgent {
@@ -623,11 +622,29 @@ private struct WorkshopSettingsView: View {
             }
             .sheet(isPresented: $editingSystemPrompt) { WorkshopSystemPromptSheet(store: store) }
         }
-        // Form sections expand into changing rows. Present once from the stable
-        // settings container so adding a computer cannot recreate its editor.
+        // Keep editors outside the Form so connection updates cannot remove their presenter.
+        .sheet(item: $editingOriginsFor) { agent in
+            WorkshopOriginSettings(store: store, agent: agent)
+        }
+        .sheet(item: $authorizingBrowsersFor) { agent in
+            WorkshopBrowserGrants(store: store, agent: agent)
+        }
         .sheet(item: $editingConnection) { profile in
             WorkshopConnectionEditor(store: store, initial: profile) { editingConnection = nil }
         }
+    }
+
+    private func computerSetting(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .hakoFormRow()
     }
 }
 

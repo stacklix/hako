@@ -21,6 +21,29 @@ struct AssistantRenderingTests {
         precondition(text.contains("1. 表单确实缺成交价") && text.contains("\n2. 我后面的处理") && text.contains("\n3. 当前状态"))
         precondition(!text.contains("**") && text.contains("36,087.2 TRX"))
 
+        let itinerary = """
+        **优点**：距离近。
+
+        **行程**
+
+        - **Day 1**
+          - 上午：出发
+          - 中午：用餐
+        - **Day 2**
+          - 下午：返程
+
+        **预算参考**（4 人）
+        - 住宿：400 元
+        """
+        let itineraryHTML = AssistantHTML(itinerary)!.fragment
+        precondition(itineraryHTML.contains("<strong>优点</strong>：距离近。") && !itineraryHTML.contains("**"))
+        precondition(itineraryHTML.contains("<strong>Day 1</strong></p>\n<ul><li><p>上午：出发"))
+        precondition(itineraryHTML.contains("<strong>Day 2</strong></p>\n<ul><li><p>下午：返程"))
+        precondition(itineraryHTML.contains("<strong>预算参考</strong>（4 人）</p>\n<ul>"))
+        let preview = AssistantHTML.streamingText(itinerary)
+        precondition(!preview.contains("**") && preview.contains("• Day 1") && preview.contains("\n  • 上午：出发"))
+        precondition(preview.contains("\n• Day 2") && preview.contains("\n  • 下午：返程"))
+
         let nested = AssistantHTML("## 说明\n\n- **账户**\n  - 已核对\n- *标的*\n\n> 请核对。")!.fragment
         precondition(nested.contains("<h2>说明</h2>") && nested.contains("<ul><li><p><strong>账户</strong></p>\n<ul>"))
         precondition(nested.contains("<em>标的</em>") && nested.contains("<blockquote><p>请核对。</p></blockquote>"))
@@ -47,7 +70,7 @@ struct AssistantRenderingTests {
         precondition(inlineCode.contains("&lt; strong&gt;原样&lt;/ strong&gt;"))
         precondition(AssistantHTML("< script>alert('bad')</ script>< p>安全</ p>")?.fragment == "<p>安全</p>")
         precondition(AssistantHTML(String(repeating: "a", count: 128_001)) == nil)
-        for fragment in [html, nested, code, mixed, escaped, links, spaced, spacedCode, inlineCode] {
+        for fragment in [html, itineraryHTML, nested, code, mixed, escaped, links, spaced, spacedCode, inlineCode] {
             precondition(AssistantHTML(fragment)?.fragment == fragment, "Formatting must be stable after saving and reopening")
             let saved = try PropertyListEncoder().encode([AssistantHTML(fragment)!])
             let restored = try PropertyListDecoder().decode([AssistantHTML].self, from: saved)

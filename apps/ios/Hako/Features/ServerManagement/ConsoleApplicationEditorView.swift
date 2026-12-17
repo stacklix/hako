@@ -9,6 +9,7 @@ struct ConsoleApplicationEditorView: View {
     @State private var errorMessage: String?
     @State private var confirmingSave = false
     @State private var submitting = false
+    @FocusState private var redirectsFocused: Bool
     private let initial: ConsoleApplicationDraft
     private let context: String
     init(client: ConsoleApplicationsClient, application: ConsoleApplication?, onCreated: @escaping (ConsoleApplicationCredential) -> Void) {
@@ -59,6 +60,12 @@ struct ConsoleApplicationEditorView: View {
                     Text("各项权限独立控制。执行金融监控允许领取检查、上报结果和处理通知投递任务，不限定执行程序。行情和交易日历读取开放；授权不包含账户、流水或手动估值的访问权限。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section {
+                    Toggle("Sora 数据库只读查询", isOn: $draft.databaseReadEnabled)
+                        .hakoFormRow()
+                } footer: {
+                    Text("默认关闭。允许此应用后端凭 Client ID / Secret 读取主库、投资记账、金融监控及通知网关的表结构和数据，不授予写入或解密权限。保存后下一次请求生效。")
+                }
                 if draft.oidcEnabled {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
@@ -66,7 +73,12 @@ struct ConsoleApplicationEditorView: View {
                             TextEditor(text: $draft.redirects).frame(minHeight: 90)
                                 .font(.footnote.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .accessibilityLabel("精确回调地址，每行一个")
+                                .focused($redirectsFocused)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded { if !submitting { redirectsFocused = true } })
+                        .hakoFormRow()
                     } header: { Text("回调地址") } footer: {
                         Text("每行一个完整 HTTPS 地址，不使用通配符。必须与应用的回调地址完全一致。")
                     }
@@ -119,11 +131,7 @@ struct ConsoleApplicationEditorView: View {
         .onChange(of: client.context) { _, _ in dismiss() }
     }
     private func field(_ label: String, placeholder: String, text: Binding<String>, url: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.subheadline).foregroundStyle(.secondary)
-            TextField(placeholder, text: text).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .keyboardType(url ? .URL : .default).accessibilityLabel(label)
-        }
+        HakoFormTextInput(title: label, placeholder: placeholder, text: text, keyboard: url ? .URL : .default)
     }
     private func requestSave() {
         errorMessage = nil

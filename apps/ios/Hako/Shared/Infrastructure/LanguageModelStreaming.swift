@@ -214,6 +214,10 @@ struct LanguageModelStreamAccumulator {
                 let text = delta["thinking"] as? String ?? ""
                 block["thinking"] = (block["thinking"] as? String ?? "") + text
                 content.thinking += text
+            case "citations_delta":
+                if let citation = delta["citation"] as? [String: Any] {
+                    block["citations"] = (block["citations"] as? [[String: Any]] ?? []) + [citation]
+                }
             case "signature_delta": block["signature"] = (block["signature"] as? String ?? "") + (delta["signature"] as? String ?? "")
             case "input_json_delta": inputs[index, default: ""] += delta["partial_json"] as? String ?? ""
             default: break

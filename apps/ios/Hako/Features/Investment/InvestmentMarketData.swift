@@ -129,6 +129,8 @@ struct InvestmentQuoteSymbol {
 struct InvestmentQuoteProvider {
     @TaskLocal static var allowsTransientRetry = true
     typealias Transport = (URLRequest, [String]) async throws -> (Data, URLResponse)
+    typealias EquityReader = @MainActor (InvestmentAsset, Date?, Date?, Date) async throws -> [InvestmentQuote]?
+    var equityReader: EquityReader?
     let send: Transport
     let calendars: [InvestmentTradingCalendar]
 
@@ -451,6 +453,10 @@ struct InvestmentQuoteProvider {
                 return latest
             }
         }
+        if let quotes = try await equityReader?(asset, nil, nil, now) {
+            guard let quote = quotes.last else { throw InvestmentError.noMarketData("长桥暂无当前交易日的实际报价。") }
+            return quote
+        }
         if asset.usesTushareEquityData {
             return try await tushareLatest(asset: asset, key: Self.tushareEquityKey(keys), now: now)
         }
@@ -507,7 +513,7 @@ struct InvestmentQuoteProvider {
     func needsLatestQuote(for asset: InvestmentAsset, observations: [InvestmentQuote], now: Date) -> Bool {
         if asset.kind == .etf && asset.currency == .cny && !asset.isStockConnect { return false }
         guard let market = InvestmentTradingCalendar.market(for: asset),
-              asset.usesUSEquityClose || (asset.usesTushareEquityData && !asset.isStockConnect) else { return false }
+              asset.usesUSEquityClose || (asset.usesTushareEquityData && (!asset.isStockConnect || equityReader != nil)) else { return false }
         // A missing final bar after close must not cause repeated quote requests.
         // Formal daily series are fetched later by the historical-data stage.
         return InvestmentTradingCalendar.isOpen(calendars, market: market, now: now)
@@ -564,6 +570,9 @@ struct InvestmentQuoteProvider {
             guard let available = asset.availableDailyQuoteDay(at: now, calendars: calendars) else { return [] }
             today = min(today, available)
             guard start <= today else { return [] }
+        }
+        if let quotes = try await equityReader?(asset, start, today, now) {
+            return markDailyCloses(quotes, asset: asset, now: now)
         }
         let symbol = InvestmentQuoteSymbol(asset)
         if asset.usesTushareEquityData {

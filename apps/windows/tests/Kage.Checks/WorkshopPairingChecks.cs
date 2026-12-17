@@ -1,0 +1,199 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Kage.Core;
+using Kage.Platform;
+
+internal static class WorkshopPairingChecks
+{
+    private sealed class PairingClock : TimeProvider
+    {
+        private long timestamp;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => timestamp;
+        internal void Advance(TimeSpan elapsed) => timestamp += (long)elapsed.TotalMilliseconds;
+    }
+    private static void CheckCode(string code)
+    {
+        Require(code.Length == 9 && code[4] == '-');
+        var letters = false; var numbers = false;
+        for (var i = 0; i < code.Length; i++)
+        {
+            if (i == 4) continue;
+            Require(char.IsAsciiLetterUpper(code[i]) || char.IsAsciiDigit(code[i]));
+            letters |= char.IsAsciiLetterUpper(code[i]); numbers |= char.IsAsciiDigit(code[i]);
+        }
+        Require(letters && numbers);
+    }
+    private static void Require(bool ok) { if (!ok) throw new Exception("Workshop pairing check failed"); }
+    private static byte[] Key(string code) => SHA256.HashData(Encoding.UTF8.GetBytes("hako-workshop-v1:" + code.Replace("-", "")));
+    private static string Sign(byte[] key, string nonce, string method, string path, string target, string origin = "") =>
+        nonce + "." + Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(
+            string.Join("\n", "workshop-v1", nonce, method, path, target, "", origin))));
+    private static byte[] ReadGrant(byte[] codeKey, string nonce, byte[] data)
+    {
+        using var receipt = JsonDocument.Parse(data);
+        var wrapped = receipt.RootElement.GetProperty("grant").GetString()!;
+        var proof = Convert.ToHexString(HMACSHA256.HashData(codeKey, Encoding.UTF8.GetBytes("paired\n" + nonce + "\nPC\n" + wrapped)));
+        Require(receipt.RootElement.GetProperty("proof").GetString() == proof);
+        var grant = AgentLanEndpoint.Open(codeKey, Convert.FromHexString(wrapped), "workshop-pair:" + nonce + ":PC");
+        Require(grant.Length == 32 && !CryptographicOperations.FixedTimeEquals(grant, codeKey));
+        return grant;
+    }
+    private static string Nonce() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "." + Guid.NewGuid();
+
+    internal static async Task RunAsync(WorkshopDispatcher dispatcher, string directory, string operationId)
+    {
+        var clock = new PairingClock();
+        var pairing = new WorkshopPairing(directory, clock);
+        await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory,
+            bindAddress: IPAddress.Loopback, pairing: pairing);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
+        foreach (var route in new[] { "/workshop/v1", "/workshop/v1/call", "/workshop/v1/browser", "/workshop/v1/browser/events", "/workshop/v1/artifacts/a/b", "/workshop/v1/images/a" })
+        {
+            using var denied = await http.GetAsync(route, timeout.Token);
+            Require(denied.StatusCode == HttpStatusCode.Unauthorized);
+        }
+        const string pair = WorkshopPairing.PairPath, ws = "/workshop/v1";
+        byte[]? issued = null;
+        async Task<HttpStatusCode> Pair(byte[] key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, pair);
+            var nonce = Nonce();
+            request.Headers.Add(WorkshopPairing.Header, Sign(key, nonce, "POST", pair, ""));
+            using var result = await http.SendAsync(request, timeout.Token);
+            if (result.IsSuccessStatusCode)
+            {
+                issued = ReadGrant(key, nonce, await result.Content.ReadAsByteArrayAsync());
+            }
+            return result.StatusCode;
+        }
+        var expiredCode = pairing.Begin(false); CheckCode(expiredCode);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        Require(await Pair(Key(expiredCode)) == HttpStatusCode.Unauthorized);
+        var replacedCode = pairing.Begin(false); CheckCode(replacedCode);
+        var phoneCode = pairing.Begin(false); CheckCode(phoneCode);
+        Require(phoneCode != replacedCode);
+        pairing.Cancel(false, replacedCode);
+        Require(await Pair(Key(replacedCode)) == HttpStatusCode.Unauthorized);
+        clock.Advance(TimeSpan.FromMinutes(3) - TimeSpan.FromMilliseconds(1));
+        var phoneSeed = Key(phoneCode);
+        Require(await Pair(new byte[32]) == HttpStatusCode.Unauthorized);
+        Require(await Pair(phoneSeed) == HttpStatusCode.OK);
+        var phone = issued!;
+        Require(await Pair(phoneSeed) == HttpStatusCode.Unauthorized);
+        var consumed = new Dictionary<string,string> { [WorkshopPairing.Header] = Sign(phoneSeed, Nonce(), "GET", ws, "PC"), ["X-Workshop-Computer-Id"] = "PC" };
+        Require(pairing.Authorize("GET", ws, consumed, "PC") == null);
+        using var socket = new ClientWebSocket();
+        socket.Options.Proxy = null;
+        var challenge = Nonce();
+        var signature = Sign(phone, challenge, "GET", ws, "PC");
+        socket.Options.SetRequestHeader(WorkshopPairing.Header, signature);
+        socket.Options.SetRequestHeader("X-Workshop-Computer-Id", "PC");
+        await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}{ws}"), timeout.Token);
+        var buffer = new byte[8192];
+        var frame = await socket.ReceiveAsync(buffer, timeout.Token);
+        var context = "workshop:" + challenge + ":" + Convert.ToHexString(buffer[..16]) + ":";
+        Require(frame.MessageType == WebSocketMessageType.Binary &&
+            Encoding.UTF8.GetString(AgentLanEndpoint.Open(phone, buffer[16..frame.Count], context + "server:0")).Contains("welcome"));
+        var call = JsonSerializer.SerializeToUtf8Bytes(new { id = "list", kind = "call", method = "computers.list", @params = new { } });
+        await socket.SendAsync(AgentLanEndpoint.Seal(phone, call, context + "client:0"), WebSocketMessageType.Binary, true, timeout.Token);
+        frame = await socket.ReceiveAsync(buffer, timeout.Token);
+        Require(Encoding.UTF8.GetString(AgentLanEndpoint.Open(phone, buffer[..frame.Count], context + "server:1")).Contains("unsupported_method"));
+        var headers = new Dictionary<string,string> { [WorkshopPairing.Header] = signature, ["X-Workshop-Computer-Id"] = "PC" };
+        Require(pairing.Authorize("GET", ws, headers, "PC") == null);
+        const string callPath = "/workshop/v1/call";
+        async Task<HttpResponseMessage> Post(string nonce, byte[] bytes)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, callPath);
+            request.Headers.Add(WorkshopPairing.Header, Sign(phone, nonce, "POST", callPath, "PC"));
+            request.Headers.Add("X-Workshop-Computer-Id", "PC");
+            request.Content = new ByteArrayContent(bytes);
+            request.Content.Headers.ContentType = new("application/octet-stream");
+            return await http.SendAsync(request, timeout.Token);
+        }
+        async Task<JsonElement> Manage(string method, object args, int index)
+        {
+            var nonce = Nonce();
+            var prefix = "workshop-call:" + nonce + ":PC:";
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { id = "call" + index, method, @params = args });
+            var sealedBody = AgentLanEndpoint.Seal(phone, bytes, prefix + "client");
+            using var response = await Post(nonce, sealedBody);
+            Require(response.IsSuccessStatusCode);
+            var encrypted = await response.Content.ReadAsByteArrayAsync();
+            using var data = JsonDocument.Parse(AgentLanEndpoint.Open(phone, encrypted, prefix + "server"));
+            Require(data.RootElement.GetProperty("id").GetString() == "call" + index);
+            if (index == 0)
+            {
+                using var replay = await Post(nonce, sealedBody);
+                Require(replay.StatusCode == HttpStatusCode.Unauthorized);
+                using var substituted = await Post(Nonce(), sealedBody);
+                Require(substituted.StatusCode == HttpStatusCode.BadRequest);
+                using var plain = await Post(Nonce(), bytes);
+                Require(plain.StatusCode == HttpStatusCode.BadRequest);
+                try { AgentLanEndpoint.Open(phone, encrypted, prefix + "client"); Require(false); }
+                catch (AuthenticationTagMismatchException) { }
+            }
+            return data.RootElement.GetProperty("result").Clone();
+        }
+        var watch = JsonSerializer.SerializeToUtf8Bytes(new { kind = "watch", id = "push", operationId, cursor = 0 });
+        await socket.SendAsync(AgentLanEndpoint.Seal(phone, watch, context + "client:1"), WebSocketMessageType.Binary, true, timeout.Token);
+        var burst = await Task.WhenAll(System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, 8),
+            n => Manage("computers.list", new {}, n)));
+        foreach (var reply in burst)
+            Require(reply.GetProperty("computers")[0].GetProperty("id").GetString() == "PC");
+        Require((await Manage("connection.open", new {}, 9)).GetProperty("computerId").GetString() == "PC");
+        frame = await socket.ReceiveAsync(buffer, timeout.Token);
+        using var pushed = JsonDocument.Parse(AgentLanEndpoint.Open(phone, buffer[..frame.Count], context + "server:2"));
+        Require(pushed.RootElement.GetProperty("kind").GetString() == "event");
+        var page = await Manage("operation.read", new { operationId }, 10);
+        Require(page.GetProperty("cursor").GetInt64() == pushed.RootElement.GetProperty("result").GetProperty("cursor").GetInt64());
+        var stop = JsonSerializer.SerializeToUtf8Bytes(new { kind = "unwatch", id = "push" });
+        await socket.SendAsync(AgentLanEndpoint.Seal(phone, stop, context + "client:2"), WebSocketMessageType.Binary, true, timeout.Token);
+        frame = await socket.ReceiveAsync(buffer, timeout.Token);
+        using var stopped = JsonDocument.Parse(AgentLanEndpoint.Open(phone, buffer[..frame.Count], context + "server:3"));
+        Require(stopped.RootElement.GetProperty("kind").GetString() == "unwatched");
+        var browserCode = (await Manage("pairing.browser.begin", new {}, 1)).GetProperty("code").GetString()!;
+        CheckCode(browserCode);
+        var browserSeed = Key(browserCode);
+        static string Slot(byte[] key) => Convert.ToHexString(SHA256.HashData(key)[..16]);
+        const string origin = "https://fixture.invalid";
+        Require(await Pair(browserSeed) == HttpStatusCode.Unauthorized);
+        var web = new Dictionary<string,string> { ["Origin"] = origin, ["X-Workshop-Grant"] = Slot(browserSeed), [WorkshopPairing.Header] = Sign(browserSeed, Nonce(), "POST", pair, "", origin) };
+        var first = pairing.Authorize("POST", pair, web, "PC")!;
+        Require(first.Receipt != null);
+        var browser = ReadGrant(browserSeed, string.Join(".", web[WorkshopPairing.Header].Split('.')[..2]), first.Receipt!);
+        Require(CryptographicOperations.FixedTimeEquals(browser, first.Key));
+        web["X-Workshop-Grant"] = Slot(browser);
+        var otherSeed = Key(pairing.Begin(true));
+        var extra = new Dictionary<string,string>(web) { ["X-Workshop-Grant"] = Slot(otherSeed),
+            [WorkshopPairing.Header] = Sign(otherSeed, Nonce(), "POST", pair, "", origin) };
+        var second = pairing.Authorize("POST", pair, extra, "PC")!;
+        var other = ReadGrant(otherSeed, string.Join(".", extra[WorkshopPairing.Header].Split('.')[..2]), second.Receipt!);
+        extra["X-Workshop-Grant"] = Slot(other);
+        Require((await Manage("pairing.browser.list", new {}, 2)).GetProperty("browsers").GetArrayLength() == 2);
+        Require((await Manage("pairing.browser.revoke", new { id = Slot(other) }, 3)).GetProperty("browsers").GetArrayLength() == 1);
+        Require(second.Revoked.IsCancellationRequested);
+        extra["X-Workshop-Computer-Id"] = "PC";
+        extra[WorkshopPairing.Header] = Sign(other, Nonce(), "POST", "/workshop/v1/browser", "PC", origin);
+        Require(pairing.Authorize("POST", "/workshop/v1/browser", extra, "PC") == null);
+        pairing.RevokePhone();
+        try { Require((await socket.ReceiveAsync(buffer, timeout.Token)).MessageType == WebSocketMessageType.Close); }
+        catch (WebSocketException) { }
+        headers[WorkshopPairing.Header] = Sign(phone, Nonce(), "GET", ws, "PC");
+        Require(pairing.Authorize("GET", ws, headers, "PC") == null);
+        const string path = "/workshop/v1/browser";
+        web["X-Workshop-Computer-Id"] = "PC";
+        web[WorkshopPairing.Header] = Sign(browser, Nonce(), "POST", path, "PC", origin);
+        Require(pairing.Authorize("POST", path, web, "PC") != null);
+        pairing.RevokeBrowser(Slot(browser));
+    }
+}

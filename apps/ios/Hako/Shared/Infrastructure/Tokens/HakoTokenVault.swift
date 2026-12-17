@@ -16,19 +16,18 @@ struct HakoTokenDefinition: Identifiable {
 }
 
 enum HakoTokenError: LocalizedError {
-    case unknown, invalidDeclaration, invalidRecord, incomplete, invalidValue
+    case unknown, invalidDeclaration, invalidRecord, invalidValue
     var errorDescription: String? {
         switch self {
         case .unknown: "未找到此 API Token 的声明。"
         case .invalidDeclaration: "API Token 声明的标识或 key 重复、缺失。"
         case .invalidRecord: "无法读取主应用保存的 API Token 与关联信息，原数据已保留。"
-        case .incomplete: "请填写这组凭据的全部字段；清除时请将全部字段留空。"
         case .invalidValue: "API Token 只能包含可见 ASCII 字符。"
         }
     }
 }
 
-/// One Keychain item holds a complete credential pair and its associations.
+/// One Keychain item holds all declared fields, including any unfilled ones.
 /// An explicit clear is persisted as an empty record with its associations intact.
 final class HakoTokenVault {
     static let didSave = Notification.Name("hako.financial-tokens.saved")
@@ -108,8 +107,12 @@ final class HakoTokenVault {
     }
 
     func saveKey(_ key: String, value: String) throws {
-        guard let definition = try definitions().first(where: { $0.fields.map(\.key) == [key] }) else { throw HakoTokenError.incomplete }
-        try save([key: value], for: definition.id)
+        lock.lock()
+        defer { lock.unlock() }
+        let id = try definition(containing: key).id
+        var values = try read(id).values
+        values[key] = value
+        try save(values, for: id)
     }
 
     func save(_ values: [String: String], for id: String) throws {
@@ -118,9 +121,6 @@ final class HakoTokenVault {
         let definition = try definition(id)
         guard Set(values.keys) == Set(definition.fields.map(\.key)) else { throw HakoTokenError.invalidDeclaration }
         let cleaned = values.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard cleaned.values.allSatisfy({ $0.isEmpty }) || cleaned.values.allSatisfy({ !$0.isEmpty }) else {
-            throw HakoTokenError.incomplete
-        }
         guard cleaned.values.allSatisfy({ $0.utf8.allSatisfy { (33...126).contains($0) } }) else {
             throw HakoTokenError.invalidValue
         }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -19,7 +20,10 @@ type databaseInfo struct {
 }
 
 func (s *Server) adminDatabaseSchemas(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	respond(w, http.StatusOK, map[string]any{"databases": s.databaseSchemas(r.Context())})
+}
+
+func (s *Server) databaseSchemas(ctx context.Context) []databaseInfo {
 	describe := func(name, file string, schema dbschema.Schema, err error) databaseInfo {
 		info := databaseInfo{Name: name, File: filepath.Base(file), Status: "unreadable", ExpectedVersion: dbschema.CurrentVersion}
 		if err == nil {
@@ -48,9 +52,30 @@ func (s *Server) adminDatabaseSchemas(w http.ResponseWriter, r *http.Request) {
 	}
 	finance.ExpectedVersion = financeMonitorSchemaVersion
 	main.ID, notifications.ID, investment.ID, finance.ID = "main", "notifications", "investment", "finance"
-	respond(w, http.StatusOK, map[string]any{
-		"databases": []databaseInfo{main, notifications, investment, finance},
-	})
+	return []databaseInfo{main, notifications, investment, finance}
+}
+
+var errDatabaseNotFound = errors.New("database_not_found")
+var errDatabaseUnavailable = errors.New("database_unavailable")
+
+func (s *Server) queryDatabase(ctx context.Context, database, sql string, limit, offset int) (dbschema.QueryResult, error) {
+	switch database {
+	case "main":
+		return dbschema.Query(ctx, s.store.db, sql, limit, offset)
+	case "investment":
+		return dbschema.Query(ctx, s.investment, sql, limit, offset)
+	case "finance":
+		if s.finance != nil {
+			return dbschema.Query(ctx, s.finance.db, sql, limit, offset)
+		}
+	case "notifications":
+		if s.notifications != nil {
+			return s.notifications.DatabaseQuery(ctx, sql, limit, offset)
+		}
+	default:
+		return dbschema.QueryResult{}, errDatabaseNotFound
+	}
+	return dbschema.QueryResult{}, errDatabaseUnavailable
 }
 
 func (s *Server) adminDatabaseQuery(w http.ResponseWriter, r *http.Request) {
@@ -67,27 +92,13 @@ func (s *Server) adminDatabaseQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	var result dbschema.QueryResult
-	var err error
-	switch r.PathValue("database") {
-	case "main":
-		result, err = dbschema.Query(ctx, s.store.db, input.SQL, input.Limit, input.Offset)
-	case "investment":
-		result, err = dbschema.Query(ctx, s.investment, input.SQL, input.Limit, input.Offset)
-	case "finance":
-		if s.finance == nil {
-			reject(w, 409, "database_unavailable")
-			return
-		}
-		result, err = dbschema.Query(ctx, s.finance.db, input.SQL, input.Limit, input.Offset)
-	case "notifications":
-		if s.notifications == nil {
-			reject(w, 409, "database_unavailable")
-			return
-		}
-		result, err = s.notifications.DatabaseQuery(ctx, input.SQL, input.Limit, input.Offset)
-	default:
+	result, err := s.queryDatabase(ctx, r.PathValue("database"), input.SQL, input.Limit, input.Offset)
+	if errors.Is(err, errDatabaseNotFound) {
 		reject(w, 404, "database_not_found")
+		return
+	}
+	if errors.Is(err, errDatabaseUnavailable) {
+		reject(w, 409, "database_unavailable")
 		return
 	}
 	if err != nil {

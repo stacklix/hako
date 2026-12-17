@@ -25,6 +25,7 @@ protocol SecretStorage {
         precondition(group.applicationIDs == ["crypto", "investment"] && group.fields.map(\.key) == ["shared.api-key"])
         precondition(definitions.first { $0.title == "Exchange" }?.fields.count == 2)
         try verifyUnifiedPersistence(definitions)
+        try verifyPartialSaves()
 
         // Adding a registered child declaration requires no service-specific host dispatch.
         let third = try document("newFinanceChild", [credential("New service", ["new-service.token"])])
@@ -40,6 +41,38 @@ protocol SecretStorage {
         let stock = try document("stockTrade", [])
         precondition(tryLoad([stock]).isEmpty)
         print("Token declarations: shared keys, atomic groups, new child registration and invalid declarations passed")
+    }
+
+    private static func verifyPartialSaves() throws {
+        let keys = ["quotes.access-token", "quotes.app-key", "quotes.app-secret"]
+        let group = credential("Quotes", keys)
+        let first = try document("investment", [group])
+        let second = try document("reference", [group])
+        let definitions = try HakoTokenMetadata.load(declarations: [first, second])
+        precondition(definitions.count == 1 && definitions[0].applicationIDs == ["investment", "reference"])
+
+        let host = MetadataMemorySecrets()
+        func reopen() -> HakoTokenVault { HakoTokenVault(storage: host, definitions: { definitions }) }
+        let id = definitions[0].id
+        for index in [1, 0, 2] {
+            var fields = try reopen().read(id).values
+            fields[keys[index]] = " fixture-\(index) "
+            try reopen().save(fields, for: id)
+            let saved = try reopen().read(id)
+            precondition(saved.values == fields.mapValues { $0.trimmingCharacters(in: .whitespaces) })
+        }
+        var fields = try reopen().read(id).values
+        precondition(fields.values.allSatisfy { !$0.isEmpty })
+        fields[keys[0]] = ""
+        try reopen().save(fields, for: id)
+        precondition(try! reopen().read(id).values == fields)
+        let partial = host.items
+        expectFailure { try reopen().save([keys[1]: "fixture"], for: id) }
+        fields[keys[2]] = "invalid\nvalue"
+        expectFailure { try reopen().save(fields, for: id) }
+        precondition(host.items == partial)
+        try reopen().save(fields.mapValues { _ in "" }, for: id)
+        precondition(try! reopen().read(id).values.values.allSatisfy(\.isEmpty))
     }
 
     private static func verifyUnifiedPersistence(_ definitions: [HakoTokenDefinition]) throws {

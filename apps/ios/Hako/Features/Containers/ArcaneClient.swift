@@ -3,6 +3,20 @@ import Foundation
 import FoundationNetworking
 #endif
 
+extension ArcaneContainerUpdate {
+    func errorDetail(apiKey: String) -> String? {
+        guard let error, !error.isEmpty else { return nil }
+        // Registry errors may include credentials in URLs or HTTP authorization headers.
+        let message = error
+            .replacingOccurrences(of: #"(?i)(https?://)[^/\s@]+@"#, with: "$1[已隐藏]@", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\bauthorization[ \t]*[:=][ \t]*(?:basic|bearer)[ \t]+\S+"#,
+                                  with: "Authorization=[已隐藏]", options: .regularExpression)
+        let detail = HakoLog.sanitize(message, secrets: [apiKey], limit: .max)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return detail.isEmpty ? "Arcane 未提供具体错误原因。" : detail
+    }
+}
+
 final class ArcaneClient: @unchecked Sendable {
     let connection: ArcaneConnection
     let session: URLSession

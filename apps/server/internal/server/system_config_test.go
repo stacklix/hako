@@ -105,16 +105,16 @@ func TestAdminDatabaseQuery(t *testing.T) {
 	admin.call("POST", "system/databases/access/query", body, 404)
 	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM preview"}, 400)
 	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM investment_accounts"}, 200)
-	sealed, err := f.s.finance.seal("instrument/fixture", map[string]string{"symbol": "private-symbol"})
+	item, err := financeJSON(map[string]string{"symbol": "private-symbol"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.s.finance.db.Exec("INSERT INTO finance_monitor_instruments(id,payload) VALUES (?,?)", "fixture", sealed); err != nil {
+	if _, err = f.s.finance.db.Exec("INSERT INTO finance_monitor_instruments(id,payload) VALUES (?,?)", "fixture", item); err != nil {
 		t.Fatal(err)
 	}
 	financeData := admin.call("POST", "system/databases/finance/query", map[string]any{"sql": "SELECT id,payload FROM finance_monitor_instruments"}, 200)
-	if err = json.Unmarshal(financeData, &result); err != nil || len(result.Rows) != 1 || result.Rows[0][0] != "fixture" || !strings.Contains(string(financeData), "[BLOB:") || strings.Contains(string(financeData), "private-symbol") {
-		t.Fatalf("finance query did not preserve encrypted payload: %s, %v", financeData, err)
+	if err = json.Unmarshal(financeData, &result); err != nil || len(result.Rows) != 1 || result.Rows[0][0] != "fixture" || !strings.Contains(string(financeData), "private-symbol") {
+		t.Fatalf("finance query did not return readable JSON: %s, %v", financeData, err)
 	}
 	for _, query := range []string{"DELETE FROM finance_monitor_instruments", "PRAGMA user_version", "ATTACH DATABASE ':memory:' AS extra", "SELECT 1; DROP TABLE finance_monitor_rules", "SELECT * FROM investment_accounts"} {
 		admin.call("POST", "system/databases/finance/query", map[string]any{"sql": query}, 400)

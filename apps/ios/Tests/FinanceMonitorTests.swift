@@ -7,9 +7,11 @@ import Foundation
         precondition(instrument.market == "CN_A" && instrument.exchange == "SH" && instrument.matches(watch))
         var etfInstrument = instrument
         etfInstrument.assetType = "etf"
-        precondition(etfInstrument.usesClosingPrice && !instrument.usesClosingPrice)
-        etfInstrument.market = "US"
-        precondition(!etfInstrument.usesClosingPrice, "US ETF intraday monitoring must remain available")
+        var etfRule = FinanceMonitorRule(id: "etf", instrument: etfInstrument)
+        etfRule.price = "5"
+        precondition(etfRule.kind == .price && etfRule.summary == "价格小于 5 CNY")
+        etfRule.kind = .change
+        precondition(etfRule.summary.hasPrefix("当日") && etfRule.summary.hasSuffix("5%"))
         var rule = FinanceMonitorRule(id: "new-rule", instrument: instrument)
         for valid in ["38", "0.000001", "35.123456", "999999999.999999"] { rule.price = valid; precondition(rule.validPrice) }
         for invalid in ["", "0", "-35", "NaN", "35.1234567", "1e2", "1,000", "1000000000"] { rule.price = invalid; precondition(!rule.validPrice) }
@@ -33,6 +35,9 @@ import Foundation
         precondition(FinanceMonitorInstrument(etf).assetType == "etf")
         let hk = ReferenceWatch(id: UUID(), name: "腾讯控股", symbol: "00700.HK", market: "HK", exchange: "HK_CONNECT")
         precondition(FinanceMonitorInstrument(hk).exchange == "HK" && FinanceMonitorInstrument(hk).currency == "HKD")
+        let hkFund = ReferenceWatch(id: UUID(), name: "港股 ETF", symbol: "02800.HK", market: "HK-ETF", exchange: "HKEX")
+        precondition(hkFund.isETF && hkFund.marketGroup == "HK" && hkFund.currency == "HKD")
+        precondition(hkFund.history.endpoint == "hk_daily" && FinanceMonitorInstrument(hkFund).assetType == "etf")
         let state = Data(#"{"protocolVersion":2,"rules":[],"checks":[],"notifications":[],"nextCursor":"","unreadCount":0,"workers":[],"calendarRequests":[],"apnsConfigured":false,"deviceRegistered":false,"serverTime":1}"#.utf8)
         let snapshot = try JSONDecoder().decode(FinanceMonitorSnapshot.self, from: state)
         precondition(snapshot.workers.isEmpty && snapshot.rules.isEmpty, "Financial monitoring must not depend on third-party application registration data")

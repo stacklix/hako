@@ -11,6 +11,7 @@ enum CryptoApplicationModule {
             .init(title: "TRONSCAN", fields: [.init(key: "tronscan.api-key", title: "API Token")], validatorID: TronscanCredentialValidator.identifier),
             .init(title: "Moralis", fields: [.init(key: "moralis.api-key", title: "API Token")], validatorID: MoralisCredentialValidator.identifier)
         ],
+        gitHub: .crypto,
         destination: { AnyView(CryptoView()) }, register: { registration in
         registration.shortcuts.append(CryptoShortcutContributor.registerShortcuts)
         registration.credentialValidators.register(HTXCredentialValidator.self)

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum SheetRoute: String, Identifiable {
-        case server, scanner, applications, github, languageModel, cloud, dataBackup, agents, webhooks, tokens, routeTokens, storage, userAgent
+        case server, scanner, applications, github, languageModel, webSearch, cloud, dataBackup, webhooks, tokens, routeTokens, storage, userAgent
         var id: String { rawValue }
     }
     @Environment(\.scenePhase) private var scenePhase
@@ -36,11 +36,6 @@ struct SettingsView: View {
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             }
             Section("Hako 服务") {
-                Button { sheet = .agents } label: {
-                    settingsEntry("Agent 管理", systemImage: "desktopcomputer")
-                }
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 Button { sheet = .server } label: {
                     settingsEntry("服务器与登录", systemImage: "server.rack")
                 }
@@ -87,6 +82,11 @@ struct SettingsView: View {
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
                 Button { sheet = .languageModel } label: {
                     settingsEntry("大模型配置", systemImage: "sparkles")
+                }
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+                Button { sheet = .webSearch } label: {
+                    settingsEntry("网络搜索", systemImage: "globe")
                 }
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
@@ -167,13 +167,13 @@ struct SettingsView: View {
                 case .applications: ConsoleApplicationsView()
                 case .github: GitHubSettingsSheet()
                 case .languageModel: LanguageModelSettingsSheet()
+                case .webSearch: WebSearchSettingsSheet()
                 case .userAgent: UserAgentSettingsView()
                 case .tokens: HakoTokensView()
                 case .routeTokens: HakoRouteTokensView()
                 case .storage: HakoStorageView()
                 case .cloud: HakoCloudSettingsView()
                 case .dataBackup: HakoDataBackupSettings()
-                case .agents: HakoApplications.agentSettings()
                 case .webhooks:
                     SettingsSheet(title: "通知Webhooks") { HakoApplications.webhookSettings() }
                 }

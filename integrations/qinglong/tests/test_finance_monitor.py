@@ -47,7 +47,7 @@ class FinanceMonitorTests(unittest.TestCase):
         class HTTP:
             def call(self, *args, **options):
                 return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close'], 'items': [['00700.HK', '500', '490']]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True):
+        with patch.dict(monitor.os.environ, {'HAKO_EQUITY_PROVIDER': 'regional', 'TUSHARE_TOKEN': 'test'}, clear=True):
             with self.assertRaises(monitor.MonitorError) as error:
                 monitor.fetch_quote(HTTP(), job)
             self.assertEqual(error.exception.code, 'date_unconfirmed')
@@ -82,7 +82,7 @@ class FinanceMonitorTests(unittest.TestCase):
                 requests.append(options)
                 return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_time'],
                         'items': [['600036.SH', '38', '40', datetime.now(monitor.ZoneInfo('Asia/Shanghai')).isoformat()]]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True):
+        with patch.dict(monitor.os.environ, {'HAKO_EQUITY_PROVIDER': 'regional', 'TUSHARE_TOKEN': 'test'}, clear=True):
             result = monitor.fetch_quote(HTTP(), job)
         self.assertEqual(len(requests), 1)
         self.assertEqual(result['price'], '38')
@@ -97,28 +97,42 @@ class FinanceMonitorTests(unittest.TestCase):
                 return {'symbol': 'TLT', 'mic_code': 'XNMS', 'currency': 'USD', 'is_market_open': True,
                         'timestamp': 1000000000, 'last_quote_at': int(datetime.now(timezone.utc).timestamp()),
                         'open': '90', 'close': '81.07', 'previous_close': '82'}
-        with patch.dict(monitor.os.environ, {'TWELVE_DATA_API_KEY': 'test'}, clear=True):
+        with patch.dict(monitor.os.environ, {'HAKO_EQUITY_PROVIDER': 'regional', 'TWELVE_DATA_API_KEY': 'test'}, clear=True):
             result = monitor.fetch_quote(HTTP(), job)
         self.assertEqual(result['price'], '81.07')
         self.assertEqual(result['previousClose'], '82')
 
-    def test_mainland_etf_uses_only_confirmed_daily_close(self):
-        job = self.job(); job['instrument'].update(symbol='510300.SH', assetType='etf')
-        close = datetime(2026, 12, 11, 15, tzinfo=monitor.ZoneInfo('Asia/Shanghai'))
-        job.update(quoteKind='close', tradeDate='2026-12-11', scheduledAt=int((close+timedelta(hours=1)).timestamp()*1000), expiresAt=int((close+timedelta(hours=9)).timestamp()*1000))
+    def test_regional_mainland_etf_uses_intraday_price(self):
+        job = self.job()
+        job['instrument'].update(symbol='510300.SH', assetType='etf')
         requests = []
         class HTTP:
             def call(self, *args, **options):
                 requests.append(options['body'])
-                return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_date'],
-                        'items': [['510300.SH', '4', '3.9', '20261211']]}}
-        with patch.dict(monitor.os.environ, {'TUSHARE_TOKEN': 'test'}, clear=True), patch.object(monitor.time, 'time', return_value=(close+timedelta(hours=2)).timestamp()):
+                return {'code': 0, 'data': {'fields': ['ts_code', 'close', 'pre_close', 'trade_time'],
+                        'items': [['510300.SH', '4', '3.9', datetime.now(timezone.utc).isoformat()]]}}
+        with patch.dict(monitor.os.environ, {'HAKO_EQUITY_PROVIDER': 'regional', 'TUSHARE_TOKEN': 'test'}, clear=True):
             result = monitor.fetch_quote(HTTP(), job)
-            self.assertEqual(requests[0]['api_name'], 'fund_daily')
-            self.assertEqual(result['sourceTime'], close.astimezone(timezone.utc).isoformat(timespec='seconds'))
-            job['quoteKind'] = 'price'
+            self.assertEqual(requests[0]['api_name'], 'rt_etf_k')
+            self.assertEqual(result['previousClose'], '3.9')
+            job['quoteKind'] = 'close'
             with self.assertRaises(monitor.MonitorError): monitor.fetch_quote(HTTP(), job)
-            self.assertEqual(len(requests), 1, 'An old intraday ETF job must not call a realtime provider')
+            self.assertEqual(len(requests), 1)
+
+    def test_multiple_batches_within_one_five_minute_slot(self):
+        batches = [[self.job() for _ in range(20)], [self.job()]]
+        claims = []
+        class Hako:
+            def __init__(self, http): pass
+            def call(self, path, body, **options):
+                if path == 'checks/claim':
+                    claims.append(body)
+                    return {'checks': batches.pop(0)}
+                return {'deliveries': []}
+        with patch.object(monitor, 'Hako', Hako), patch.object(monitor, 'process_check', return_value=True) as check:
+            self.assertEqual(monitor.main(), 0)
+        self.assertEqual(check.call_count, 21)
+        self.assertEqual([c['quoteKinds'] for c in claims], [['price'], ['price']])
 
     def test_stale_quote_and_expired_slot_skip_alert(self):
         with self.assertRaises(monitor.MonitorError) as error:

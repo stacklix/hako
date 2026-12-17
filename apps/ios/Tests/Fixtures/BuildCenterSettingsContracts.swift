@@ -23,7 +23,6 @@ typealias HakoStorageView = BuildCenterSettingsDestination
 typealias HakoCloudSettingsView = BuildCenterSettingsDestination
 typealias HakoDataBackupSettings = BuildCenterSettingsDestination
 enum HakoApplications {
-    static func agentSettings() -> some View { EmptyView() }
     static func webhookSettings() -> some View { EmptyView() }
 }
 struct ServerVersionSection: View {

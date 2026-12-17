@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Hako 价格与涨跌幅盘中监控（Python 3.10+，仅标准库）
-cron: 0 * * * * *
+cron: 0 */5 * * * *
 new Env('Hako 金融监控');
 
 Hako owns rules, calendars, claims and delivery history. No local business DB.
@@ -22,7 +22,8 @@ from zoneinfo import ZoneInfo
 import hako_market_sync as market_sync
 
 UTC = timezone.utc
-VERSION = '2.0.4'
+VERSION = '2.1.0'
+BATCH_SIZE = 20
 
 
 class MonitorError(Exception):
@@ -90,9 +91,9 @@ class HTTP:
             raise MonitorError('user_agent_invalid') from None
         self.next_request = {}
 
-    def call(self, url, *, body=None, query=None, headers=None, label='hako', deadline=None):
-        source = {'hako': 'Hako', 'tushare': 'Tushare', 'twelve': 'Twelve Data', 'bark': 'Bark'}.get(label, '接口')
-        if label == 'tushare' and isinstance(body, dict) and body.get('api_name') in ('rt_k', 'rt_etf_k', 'rt_hk_k', 'fund_daily'):
+    def call(self, url, *, body=None, query=None, headers=None, label='hako', deadline=None, signer=None):
+        source = {'hako': 'Hako', 'tushare': 'Tushare', 'twelve': 'Twelve Data', 'longbridge': '长桥', 'bark': 'Bark'}.get(label, '接口')
+        if label == 'tushare' and isinstance(body, dict) and body.get('api_name') in ('rt_k', 'rt_etf_k', 'rt_hk_k'):
             source += ' ' + body['api_name']
         if label == 'twelve':
             source += ' quote'
@@ -106,7 +107,9 @@ class HTTP:
         if deadline is not None and time.time() >= deadline:
             raise MonitorError('slot_expired')
         self.next_request[label] = time.monotonic() + {'hako': 0.3, 'tushare': 1.3, 'twelve': 8, 'bark': 0.3}.get(label, 0.3)
-        payload = None if body is None else json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        payload = None if body is None else market_sync.encode(body)
+        if signer:
+            headers = signer.headers(urlsplit(url).path, payload)
         request = Request(url, data=payload, headers={'Accept': 'application/json', 'Content-Type': 'application/json', **(headers or {}), 'User-Agent': self.user_agent})
         try:
             with self.opener.open(request, timeout=20 if deadline is None else min(20, max(0.1, deadline-time.time()))) as response:
@@ -214,6 +217,26 @@ def fetch_quote(http, job):
         raise MonitorError('slot_expired')
     instrument = job['instrument']
     symbol, market = instrument['symbol'], instrument['market']
+    if job.get('quoteKind', 'price') != 'price':
+        raise MonitorError('no_data')
+    try:
+        if market_sync.equity_provider() == 'longbridge':
+            bridge = market_sync.Longbridge()
+            symbol, _ = bridge.instrument(instrument)
+
+            def send(url, **options):
+                return http.call(url, label='longbridge', deadline=deadline, **options)
+
+            quote = bridge.quote(send, symbol)
+            if not quote:
+                raise MonitorError('no_data')
+            value, previous, observed = quote
+            confirm_date(job, observed)
+            return {'status': 'completed', 'tradeDate': job['tradeDate'], 'price': price(value),
+                    'previousClose': optional_price(previous), 'source': 'longbridge',
+                    'sourceTime': observed.isoformat(timespec='seconds')}
+    except market_sync.SyncError as error:
+        raise MonitorError('provider_unavailable', str(error)) from None
     if market == 'US':
         key = os.getenv('TWELVE_DATA_API_KEY', '').strip()
         if not key:
@@ -238,31 +261,7 @@ def fetch_quote(http, job):
     token = os.getenv('TUSHARE_TOKEN', '').strip()
     if not token:
         raise MonitorError('credentials_missing', '缺少 TUSHARE_TOKEN')
-    if market == 'CN_A' and instrument['assetType'] == 'etf':
-        if job.get('quoteKind') != 'close':
-            raise MonitorError('no_data')
-        data = http.call(provider_endpoint('tushare'), label='tushare', deadline=deadline,
-                         body={'api_name': 'fund_daily', 'token': token,
-                               'params': {'ts_code': symbol, 'trade_date': job['tradeDate'].replace('-', '')},
-                               'fields': 'ts_code,trade_date,close,pre_close'})
-        if not isinstance(data, dict) or data.get('code') != 0:
-            raise provider_failure(data, 'Tushare')
-        table = data.get('data') or {}
-        fields, items = table.get('fields', []), table.get('items', [])
-        if not items:
-            raise MonitorError('no_data')
-        if len(items) != 1 or len(fields) != len(set(fields)) or len(items[0]) != len(fields):
-            raise MonitorError('provider_unavailable')
-        row = dict(zip(fields, items[0]))
-        if row.get('ts_code') != symbol or row.get('trade_date') != job['tradeDate'].replace('-', ''):
-            raise MonitorError('date_unconfirmed')
-        # The confirmed exchange close is supplied by the server's calendar slot.
-        observed = datetime.fromtimestamp(job['scheduledAt'] / 1000, UTC) - timedelta(hours=1)
-        if observed.astimezone(ZoneInfo('Asia/Shanghai')).date().isoformat() != job['tradeDate'] or time.time() < job['scheduledAt'] / 1000:
-            raise MonitorError('date_unconfirmed')
-        return {'status': 'completed', 'tradeDate': job['tradeDate'], 'price': price(row.get('close')),
-                'previousClose': optional_price(row.get('pre_close')), 'source': 'tushare', 'sourceTime': observed.isoformat(timespec='seconds')}
-    api = 'rt_hk_k' if market == 'HK' else 'rt_k'
+    api = 'rt_hk_k' if market == 'HK' else 'rt_etf_k' if instrument['assetType'] == 'etf' else 'rt_k'
     fields = 'ts_code,close,pre_close' if market == 'HK' else 'ts_code,close,pre_close,trade_time'
     params = {'ts_code': symbol}
     data = http.call(provider_endpoint('tushare'), label='tushare', deadline=deadline,
@@ -324,20 +323,26 @@ def main():
     try:
         http = HTTP()
         hako = Hako(http)
-        result = hako.call('checks/claim', {'version': VERSION, 'protocolVersion': 2, 'quoteKinds': ['price', 'close'], 'maxChecks': 6})
-        if result.get('calendarRequests'):
-            print('部分市场缺少已确认交易日历，请先通过行情同步应用的交易日历接口补齐；未使用周一至周五猜测。')
-        checks = result.get('checks')
-        if not isinstance(checks, list):
-            raise MonitorError('invalid_response', 'Hako 响应缺少 checks 列表', '领取监控检查')
-        failed = 0
-        for job in checks:
-            try:
-                if not process_check(http, hako, job):
+        count = failed = 0
+        slot_end = (int(time.time()) // 300 + 1) * 300
+        while time.time() < slot_end:
+            result = hako.call('checks/claim', {'version': VERSION, 'protocolVersion': 2,
+                                               'quoteKinds': ['price'], 'maxChecks': BATCH_SIZE})
+            if not count and result.get('calendarRequests'):
+                print('部分市场缺少已确认交易日历，请先通过行情同步应用的交易日历接口补齐。')
+            checks = result.get('checks')
+            if not isinstance(checks, list):
+                raise MonitorError('invalid_response', 'Hako 响应缺少 checks 列表', '领取监控检查')
+            count += len(checks)
+            for job in checks:
+                try:
+                    if not process_check(http, hako, job):
+                        failed += 1
+                except MonitorError as error:
                     failed += 1
-            except MonitorError as error:
-                failed += 1
-                print('检查结果回执未确认：' + error.describe() + '；没有重新获取行情。')
+                    print('检查结果回执未确认：' + error.describe() + '；没有重新获取行情。')
+            if len(checks) < BATCH_SIZE:
+                break
         bark_ready = False
         if os.getenv('BARK_DEVICE_KEY', '').strip():
             try:
@@ -355,7 +360,7 @@ def main():
             except MonitorError as error:
                 failed += 1
                 print('Bark 结果回执未确认：' + error.describe() + '；没有重复发送。')
-        print(f'金融监控完成：领取 {len(checks)} 只股票的检查，处理 {len(deliveries)} 条 Bark 推送，失败或结果未确认 {failed} 项。')
+        print(f'金融监控完成：领取 {count} 个标的的检查，处理 {len(deliveries)} 条 Bark 推送，失败或结果未确认 {failed} 项。')
         return 1 if failed else 0
     except (MonitorError, KeyError, TypeError, ValueError) as error:
         detail = error.describe() if isinstance(error, MonitorError) else '响应缺少必要字段或字段类型错误 [invalid_response]'

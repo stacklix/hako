@@ -3,22 +3,63 @@ import Foundation
 import FoundationNetworking
 #endif
 
-struct GitHubService: GitHubRepositoryAccess {
+struct GitHubService: GitHubRemoteRepository {
+    let configuredOption: GitHubRepositoryOption?
     private let settings: GitHubSettings
     private let tokenProvider: () throws -> String
     private let session: URLSession
+    private let apiRoot: URL?
+    private static let bundledRoot: URL? = {
+        struct Endpoint: Decodable { let root: URL }
+        guard let file = Bundle.main.url(forResource: "github-api", withExtension: "json"),
+              let data = try? Data(contentsOf: file),
+              let url = try? JSONDecoder().decode(Endpoint.self, from: data).root,
+              url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else { return nil }
+        return url
+    }()
 
-    init(settings: GitHubSettings, tokenProvider: @escaping () throws -> String, session: URLSession = HTTPTransport.shared) {
+    init(settings: GitHubSettings, tokenProvider: @escaping () throws -> String, session: URLSession = HTTPTransport.shared,
+         configuredOption: GitHubRepositoryOption? = nil, apiRoot: URL? = Self.bundledRoot) {
+        self.apiRoot = apiRoot
+        self.configuredOption = configuredOption
         self.settings = settings; self.tokenProvider = tokenProvider; self.session = session
     }
 
-    var storageScope: String {
-        settings.repositoryURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            .replacingOccurrences(of: #"\.git/?$"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "|" + settings.branch
+    var isConfigured: Bool { !settings.repositoryURL.isEmpty }
+    var storageScope: String { settings.storageScope }
+
+    func remoteIsPrivate() async throws -> Bool {
+        try settings.validate()
+        let repo = try settings.repository()
+        struct Check: Decodable {
+            struct Repository: Decodable {
+                struct Branch: Decodable { let name: String }
+                let isPrivate: Bool
+                let ref: Branch?
+            }
+            let repository: Repository?
+        }
+        let response = try await graphql("""
+            query HakoRepository($owner: String!, $name: String!, $ref: String!) {
+              repository(owner: $owner, name: $name) { isPrivate ref(qualifiedName: $ref) { name } }
+            }
+            """, variables: ["owner": repo.owner, "name": repo.name, "ref": "refs/heads/" + settings.branch], as: Check.self)
+        if let errors = response.errors, !errors.isEmpty { throw failure(errors) }
+        guard let result = response.data?.repository, result.ref != nil else {
+            throw HakoError(message: "找不到仓库或分支，请检查地址和访问权限。")
+        }
+        return result.isPrivate
     }
 
-    private struct APIError: Decodable { let message: String; let type: String? }
+    func checkConnection(isPrivate: Bool) async throws {
+        let actual = try await remoteIsPrivate()
+        guard actual == isPrivate else {
+            throw HakoError(message: actual ? "此仓库为私有，请打开私有仓库开关。" : "此仓库并非私有，请检查仓库可见性。")
+        }
+    }
+
+    private struct APIError: Decodable { let message: String; let type: String?; let path: [String]? }
     private struct Envelope<T: Decodable>: Decodable { let data: T?; let errors: [APIError]? }
     private struct SnapshotData: Decodable {
         struct Repository: Decodable {
@@ -44,6 +85,7 @@ struct GitHubService: GitHubRepositoryAccess {
             let nodes: [Node]
         }
         let oid: String
+        let tree: File.Object?
         let file: File?
         let history: History?
     }
@@ -59,6 +101,16 @@ struct GitHubService: GitHubRepositoryAccess {
         let createCommitOnBranch: Result?
     }
 
+    private static let rootQuery = """
+    query HakoRoot($owner: String!, $name: String!, $ref: String!) {
+      repository(owner: $owner, name: $name) {
+        ref(qualifiedName: $ref) { target { ... on Commit {
+          oid
+          tree { entries { name type } }
+        } } }
+      }
+    }
+    """
     private static let directoryQuery = """
     query HakoDirectory($owner: String!, $name: String!, $ref: String!, $path: String!) {
       repository(owner: $owner, name: $name) {
@@ -118,25 +170,41 @@ struct GitHubService: GitHubRepositoryAccess {
     private func graphql<T: Decodable>(_ query: String, variables: [String: Any], as: T.Type) async throws -> Envelope<T> {
         let token = try tokenProvider()
         guard !token.isEmpty else { throw HakoError(message: "请先在主应用设置中保存 GitHub Token。") }
-        var request = URLRequest(url: URL(string: "https://api.github.com/graphql")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        guard let apiRoot else { throw HakoError(message: "缺少 GitHub API 配置。") }
+        var request = URLRequest(url: apiRoot.appendingPathComponent("graphql"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
-        let (data, response) = try await HTTPTransport.data(for: request, using: session, secrets: [token])
+        let (data, response) = try await HTTPTransport.data(for: request, using: session, secrets: [token], logBody: false)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw HakoError(message: "GitHub 请求失败（HTTP \(status)），请检查网络及主应用的仓库访问权限。") }
         return try JSONDecoder().decode(Envelope<T>.self, from: data)
     }
 
     func listFiles(in directory: String) async throws -> GitHubDirectorySnapshot {
-        let response = try await graphql(Self.directoryQuery, variables: variables(path: directory), as: SnapshotData.self)
-        if let errors = response.errors, !errors.isEmpty { throw failure(errors) }
+        let root = directory == "/"
+        let parameters: [String: Any]
+        if root {
+            try settings.validate()
+            let repo = try settings.repository()
+            parameters = ["owner": repo.owner, "name": repo.name, "ref": "refs/heads/" + settings.branch]
+        } else {
+            parameters = try variables(path: directory)
+        }
+        let response = try await graphql(root ? Self.rootQuery : Self.directoryQuery, variables: parameters, as: SnapshotData.self)
+        if let errors = response.errors, !errors.isEmpty {
+            // A new directory has no tree until the first commit. Never ignore repository or branch errors.
+            guard !root, response.data?.repository?.ref?.target?.file == nil,
+                  errors.allSatisfy({ $0.type == "NOT_FOUND" && $0.path == ["repository", "ref", "target", "file"] })
+            else { throw failure(errors) }
+        }
         guard let head = response.data?.repository?.ref?.target, !head.oid.isEmpty else {
             throw HakoError(message: "找不到 GitHub 仓库或分支，请检查主应用配置。")
         }
-        if head.file != nil && head.file?.object?.entries == nil { throw HakoError(message: "GitHub 指定路径不是可读取的目录。") }
-        let entries = (head.file?.object?.entries ?? []).map { GitHubDirectorySnapshot.Entry(name: $0.name, kind: $0.type) }
+        let listing = root ? head.tree?.entries : head.file?.object?.entries
+        if listing == nil && (root || head.file != nil) { throw HakoError(message: "GitHub 指定路径不是可读取的目录。") }
+        let entries = (listing ?? []).map { GitHubDirectorySnapshot.Entry(name: $0.name, kind: $0.type) }
         return GitHubDirectorySnapshot(head: head.oid, entries: entries)
     }
 
@@ -171,14 +239,35 @@ struct GitHubService: GitHubRepositoryAccess {
         return GitHubFileSnapshot(head: commit.oid, text: text, lastCommitAt: modified)
     }
 
+    func readData(at path: String, revision: String) async throws -> Data {
+        try validate(path: path)
+        guard let apiRoot, !revision.isEmpty else { throw HakoError(message: "缺少 GitHub API 配置或快照标识。") }
+        let repo = try settings.repository()
+        let url = apiRoot.appendingPathComponent("repos/\(repo.owner)/\(repo.name)/contents/" + path)
+            .appending(queryItems: [URLQueryItem(name: "ref", value: revision)])
+        let token = try tokenProvider()
+        guard !token.isEmpty else { throw HakoError(message: "请先在主应用设置中保存 GitHub Token。") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await HTTPTransport.data(for: request, using: session, secrets: [token], logBody: false)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw HakoError(message: "GitHub 文件下载失败（HTTP \(status)）。") }
+        return bytes
+    }
+
     func commit(files: [String: String], expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult {
+        try await commit(data: files.mapValues { Data($0.utf8) }, expectedHead: expectedHead, message: message)
+    }
+
+    func commit(data files: [String: Data], expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult {
         guard !files.isEmpty else { return .unchanged }
         try files.keys.forEach { try validate(path: $0) }
         guard !expectedHead.isEmpty else { throw HakoError(message: "GitHub 提交缺少快照标识。") }
         let repository = try settings.repository()
         var description = ["headline": message.headline]
         if let body = message.body { description["body"] = body }
-        let additions = files.keys.sorted().map { ["path": $0, "contents": Data(files[$0]!.utf8).base64EncodedString()] }
+        let additions = files.keys.sorted().map { ["path": $0, "contents": files[$0]!.base64EncodedString()] }
         let input: [String: Any] = [
             "branch": ["repositoryNameWithOwner": "\(repository.owner)/\(repository.name)", "branchName": settings.branch],
             "expectedHeadOid": expectedHead, "message": description, "fileChanges": ["additions": additions]

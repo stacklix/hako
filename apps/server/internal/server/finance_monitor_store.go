@@ -2,10 +2,8 @@ package server
 
 import (
 	"crypto/cipher"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -18,16 +16,18 @@ import (
 )
 
 // Finance monitoring evolves independently of ledger schemas and device caches.
-const financeMonitorSchemaVersion = 3
+const financeMonitorSchemaVersion = 4
+
+const financeWatchSchema = `CREATE TABLE finance_watchlists(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, items TEXT NOT NULL CHECK(json_valid(items) AND json_type(items)='array'));`
 
 const financeMonitorSchema = `
-CREATE TABLE finance_monitor_instruments(id TEXT PRIMARY KEY, payload BLOB NOT NULL);
-CREATE TABLE finance_monitor_rules(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), enabled INTEGER NOT NULL, condition TEXT NOT NULL, threshold INTEGER NOT NULL, deleted_at INTEGER NOT NULL DEFAULT 0, payload BLOB NOT NULL);
+CREATE TABLE finance_monitor_instruments(id TEXT PRIMARY KEY, payload TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE finance_monitor_rules(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), enabled INTEGER NOT NULL, condition TEXT NOT NULL, threshold INTEGER NOT NULL, deleted_at INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}');
 CREATE UNIQUE INDEX finance_monitor_rule_price ON finance_monitor_rules(instrument_id,condition,threshold) WHERE deleted_at=0;
-CREATE TABLE finance_monitor_checks(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), trade_date TEXT NOT NULL, slot_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL, worker_id TEXT NOT NULL, claim_hash TEXT NOT NULL, claimed_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, payload BLOB NOT NULL, UNIQUE(instrument_id,trade_date,slot_at));
-CREATE TABLE finance_monitor_events(id TEXT PRIMARY KEY, check_id TEXT NOT NULL UNIQUE REFERENCES finance_monitor_checks(id), created_at INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0, payload BLOB NOT NULL);
-CREATE TABLE finance_monitor_event_rules(event_id TEXT NOT NULL REFERENCES finance_monitor_events(id), rule_id TEXT NOT NULL, revision INTEGER NOT NULL, covered_by_rule_id TEXT NOT NULL DEFAULT '', payload BLOB NOT NULL, PRIMARY KEY(event_id,rule_id));
-CREATE TABLE finance_notification_deliveries(id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES finance_monitor_events(id), channel TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0, lease_at INTEGER NOT NULL DEFAULT 0, worker_id TEXT NOT NULL DEFAULT '', claim_hash TEXT NOT NULL DEFAULT '', payload BLOB NOT NULL, UNIQUE(event_id,channel));
+CREATE TABLE finance_monitor_checks(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), trade_date TEXT NOT NULL, slot_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL, worker_id TEXT NOT NULL, claim_hash TEXT NOT NULL, claimed_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, payload TEXT NOT NULL DEFAULT '{}', UNIQUE(instrument_id,trade_date,slot_at));
+CREATE TABLE finance_monitor_events(id TEXT PRIMARY KEY, check_id TEXT NOT NULL UNIQUE REFERENCES finance_monitor_checks(id), created_at INTEGER NOT NULL, read_at INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE finance_monitor_event_rules(event_id TEXT NOT NULL REFERENCES finance_monitor_events(id), rule_id TEXT NOT NULL, revision INTEGER NOT NULL, covered_by_rule_id TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(event_id,rule_id));
+CREATE TABLE finance_notification_deliveries(id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES finance_monitor_events(id), channel TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0, lease_at INTEGER NOT NULL DEFAULT 0, worker_id TEXT NOT NULL DEFAULT '', claim_hash TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '{}', UNIQUE(event_id,channel));
 CREATE TABLE finance_monitor_workers(id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, version TEXT NOT NULL);
 CREATE INDEX finance_monitor_events_date ON finance_monitor_events(created_at DESC,id);
 CREATE INDEX finance_monitor_delivery_pending ON finance_notification_deliveries(channel,status,next_attempt);
@@ -111,7 +111,6 @@ type financeDelivery struct {
 }
 type financeMonitorStore struct {
 	db         *sql.DB
-	aead       cipher.AEAD
 	mu         sync.Mutex
 	stop       chan struct{}
 	done       chan struct{}
@@ -136,12 +135,10 @@ func openFinanceMonitor(path string, aead cipher.AEAD) (*financeMonitorStore, er
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	f := &financeMonitorStore{db: db, aead: aead, stop: make(chan struct{}), done: make(chan struct{}), now: time.Now}
-	if _, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000`); err == nil {
-		err = f.migrateOpeningChecks()
-	}
+	f := &financeMonitorStore{db: db, stop: make(chan struct{}), done: make(chan struct{}), now: time.Now}
+	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000`)
 	if err == nil {
-		err = dbschema.InitializeVersion(db, financeMonitorSchemaVersion, func(tx *sql.Tx) error { _, e := tx.Exec(financeMonitorSchema); return e })
+		err = initializeFinanceSchema(db, aead)
 	}
 	if err != nil {
 		db.Close()
@@ -149,27 +146,38 @@ func openFinanceMonitor(path string, aead cipher.AEAD) (*financeMonitorStore, er
 	}
 	return f, nil
 }
-func (f *financeMonitorStore) seal(key string, value any) ([]byte, error) {
-	plain, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
+
+func initializeFinanceSchema(db *sql.DB, aead cipher.AEAD) error {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
 	}
-	nonce := make([]byte, f.aead.NonceSize())
-	if _, err = rand.Read(nonce); err != nil {
-		return nil, err
+	if version != 3 {
+		return dbschema.InitializeVersion(db, financeMonitorSchemaVersion, func(tx *sql.Tx) error {
+			_, err := tx.Exec(financeMonitorSchema + financeWatchSchema)
+			return err
+		})
 	}
-	return f.aead.Seal(nonce, nonce, plain, []byte("finance-monitor/v1/"+key)), nil
-}
-func (f *financeMonitorStore) open(key string, data []byte, value any) error {
-	n := f.aead.NonceSize()
-	if len(data) < n {
-		return errors.New("invalid finance record")
-	}
-	plain, err := f.aead.Open(nil, data[:n], data[n:], []byte("finance-monitor/v1/"+key))
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(plain, value)
+	defer tx.Rollback()
+	// Confirm the v3 intraday tables before advancing the database version.
+	if _, err := tx.Exec("SELECT slot_at,expires_at FROM finance_monitor_checks LIMIT 0; SELECT event_id FROM finance_monitor_thresholds LIMIT 0"); err != nil {
+		return err
+	}
+	if err := migrateFinancePayloads(tx, aead); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(financeWatchSchema + "PRAGMA user_version=4"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func financeJSON(value any) (string, error) {
+	data, err := json.Marshal(value)
+	return string(data), err
 }
 
 var financeDecimal = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$`)
@@ -214,7 +222,7 @@ func (f *financeMonitorStore) rules(tx *sql.Tx) ([]financeRule, error) {
 		if err = rows.Scan(&id, &data); err != nil {
 			return nil, err
 		}
-		if err = f.open(id, data, &r); err != nil {
+		if err = json.Unmarshal(data, &r); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -222,7 +230,7 @@ func (f *financeMonitorStore) rules(tx *sql.Tx) ([]financeRule, error) {
 	return result, rows.Err()
 }
 func (f *financeMonitorStore) putRule(tx *sql.Tx, r financeRule) error {
-	data, err := f.seal(r.ID, r)
+	data, err := financeJSON(r)
 	if err != nil {
 		return err
 	}
@@ -327,11 +335,7 @@ func financeMessage(i financeInstrument, date, price, change string, hits []fina
 			importance = "critical"
 		}
 	}
-	label := "价格"
-	if financeClosingOnly(i) {
-		label = "收盘价"
-	}
-	context := fmt.Sprintf("%s · %s %s %s", date, label, price, i.Currency)
+	context := fmt.Sprintf("%s · 价格 %s %s", date, price, i.Currency)
 	if change != "" {
 		context += " · 当日 " + change + "%"
 	}

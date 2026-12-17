@@ -125,7 +125,7 @@ struct DeviceSSHConnectionEditor: View {
         let value = normalized
         guard value.isValid else { return }
         error = nil; probe.disconnect(); probed = value.credentials
-        probe.connect(agentID: agent.id, credentials: value.credentials, authentication: AuthenticatedServerService.shared, probe: true)
+        probe.connect(agentID: agent.id, credentials: value.credentials, probe: true)
     }
     private func save() {
         let value = normalized

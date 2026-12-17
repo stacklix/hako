@@ -96,21 +96,21 @@ struct BuildCenterApplicationView: View {
         .navigationTitle(application.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { Task { await store.refresh(extra: application) } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(store.refreshing).accessibilityLabel("刷新应用状态")
+                Button { Task { await store.refresh(application, source: source) } } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(store.isRefreshing(application, source)).accessibilityLabel("刷新应用状态")
                 if !application.isBuiltin {
                     Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel("编辑应用")
                 }
             }
         }
-        .refreshable { await store.refresh(extra: application) }
+        .refreshable { await store.refresh(application, source: source) }
         .sheet(isPresented: $editing) {
             BuildCenterApplicationEditor(application: application, onRemoved: { dismiss() })
         }
         .sheet(isPresented: $submittingBuild) {
             BuildCenterSubmissionEditor(application: application) { _ in
-                Task { await store.refresh(extra: application) }
+                Task { await store.refresh(application, source: .service) }
             }
         }
         .sheet(isPresented: $configuringBuildService, onDismiss: {
@@ -129,7 +129,7 @@ struct BuildCenterApplicationView: View {
         .onAppear { visible = true; if !application.sources.contains(source), let first = application.sources.first { source = first } }
         .onDisappear { visible = false }
         .onChange(of: application.sources) { _, sources in if !sources.contains(source), let first = sources.first { source = first } }
-        .modifier(BuildCenterPolling(visible: visible && !editing && !submittingBuild && !configuringBuildService && selectedTask == nil, extra: temporary ? application : nil))
+        .modifier(BuildCenterPolling(visible: visible && !editing && !submittingBuild && !configuringBuildService && selectedTask == nil, application: application, source: source))
         .task(id: noticeTask?.id) {
             guard let noticeTask, handledNoticeID != noticeTask.id else { return }
             handledNoticeID = noticeTask.id
@@ -199,7 +199,7 @@ struct BuildCenterApplicationView: View {
                     }
                 }
             } else {
-                Text(state.checkedAt == nil ? "正在读取发布版本…" : "暂无发布版本")
+                Text(state.checkedAt == nil && state.releaseError == nil ? "正在读取发布版本…" : "暂无发布版本")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let url = state.releaseBaseURL {
                     Link("打开下载页", destination: url).font(.subheadline)
@@ -423,13 +423,13 @@ struct BuildServiceTaskView: View {
                 }
             }
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await store.refresh(extra: application) } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(store.refreshing).accessibilityLabel("刷新任务状态")
+                Button { Task { await store.refresh(application, source: .service) } } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(store.isRefreshing(application, .service)).accessibilityLabel("刷新任务状态")
             } }
         }
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .modifier(BuildCenterPolling(visible: visible, extra: application))
+        .modifier(BuildCenterPolling(visible: visible, application: application, source: .service))
     }
 }
 

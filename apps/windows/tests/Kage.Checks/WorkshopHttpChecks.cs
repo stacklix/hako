@@ -85,7 +85,7 @@ internal static class WorkshopHttpChecks
         try
         {
             await using var files = new Files(directory);
-            await using var server = new WorkshopLocalServer(files, 0, () => "PC", directory, bindAddress: IPAddress.Loopback);
+            await using var server = new WorkshopLocalServer(files, 0, () => "PC", directory, isolatedFixture: true, bindAddress: IPAddress.Loopback);
             using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
             var origin = $"http://127.0.0.1:{server.Port}";
             await CheckUploadsAsync(http, origin, Path.Combine(directory, "images"));

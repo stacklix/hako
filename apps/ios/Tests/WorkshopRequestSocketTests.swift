@@ -13,7 +13,28 @@ import FoundationNetworking
     var sent: [[String: Any]] = []
     var queued: [Data] = []
     var receiver: CheckedContinuation<Data, Error>?
+    var posts: [[String: Any]] = []
+    var responses: [String: Data] = [:]
+    var writing = false
+    func post(_ data: Data) async throws -> Data {
+        let frame = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let id = frame["id"] as! String
+        precondition(frame["kind"] == nil)
+        posts.append(frame)
+        while true {
+            try Task.checkCancellation()
+            if let response = responses.removeValue(forKey: id) { return response }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+    func respond(_ index: Int, id: String? = nil) throws {
+        let original = posts[index]["id"] as! String
+        responses[original] = try JSONSerialization.data(withJSONObject: ["kind":"result", "id":id ?? original, "result":["answer":index]])
+    }
     func sendWorkshop(_ message: URLSessionWebSocketTask.Message) async throws {
+        precondition(!writing, "A second encrypted frame started before the previous write completed")
+        writing = true
+        defer { writing = false }
         let data: Data
         switch message {
         case .string(let text): data = Data(text.utf8)
@@ -21,7 +42,9 @@ import FoundationNetworking
         @unknown default: preconditionFailure()
         }
         guard let frame = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { preconditionFailure() }
+        precondition(["watch", "unwatch"].contains(frame["kind"] as! String))
         sent.append(frame)
+        await Task.yield()
     }
     func receiveWorkshopData() async throws -> Data {
         if !queued.isEmpty { return queued.removeFirst() }
@@ -57,57 +80,12 @@ import FoundationNetworking
         let welcome = Data(#"{"kind":"welcome","protocol":"hako.workshop/1"}"#.utf8)
         do { try WorkshopSocketFrame.requireWelcome(Data(#"{"type":"ready"}"#.utf8)); preconditionFailure("Device handshake accepted by Workshop") }
         catch { }
-        let transport = WorkshopTestSocket()
-        var opens = 0
-        let client = WorkshopRequestSocket(context: { "workshop-account" }, open: { opens += 1; return (transport, welcome) })
-        let mappedTransport = WorkshopTestSocket()
-        let mapped = WorkshopRequestSocket(context: { "global" }, open: { (mappedTransport, welcome) }, computerIDOverride: "stable-agent-instance")
-        let mappedRequest = Task { try await mapped.send("history.read", computerID: "old-cache-identity") }
-        while mappedTransport.sent.isEmpty { await Task.yield() }
-        precondition(mappedTransport.sent[0]["computerId"] as? String == "stable-agent-instance")
-        try mappedTransport.push(["kind": "result", "id": mappedTransport.sent[0]["id"]!, "result": [:] as [String: String]])
-        _ = try await mappedRequest.value
-        mapped.close()
-        var disconnects = 0
-        client.onDisconnect = { disconnects += 1 }
-        let first = Task { try await client.send("history.read", computerID: "PC", params: ["threadId": "thread"]) }
-        while transport.sent.count < 1 { await Task.yield() }
-        let second = Task { try await client.send("models.list", computerID: "PC") }
-        while transport.sent.count < 2 { await Task.yield() }
-        precondition(opens == 1)
-        for frame in transport.sent {
-            precondition(frame["kind"] as? String == "call" && frame["computerId"] as? String == "PC")
-            precondition(frame["type"] == nil && frame["body"] == nil && frame["version"] == nil)
-        }
-        try transport.push(["kind": "result", "id": transport.sent[1]["id"]!, "result": ["answer": 2]])
-        try transport.push(["kind": "result", "id": transport.sent[0]["id"]!, "result": ["answer": 1]])
-        let firstValue = try await first.value
-        let secondValue = try await second.value
-        let firstReply = try JSONSerialization.jsonObject(with: firstValue) as? [String: Int]
-        let secondReply = try JSONSerialization.jsonObject(with: secondValue) as? [String: Int]
-        precondition(firstReply == ["answer": 1] && secondReply == ["answer": 2])
-        client.close()
-        precondition(!transport.workshopUsable)
-        precondition(disconnects == 0, "Leaving or retiring an idle socket must not claim the computer is offline")
-        let broken = WorkshopTestSocket()
-        var diagnostics: [(String, String)] = []
-        let brokenClient = WorkshopRequestSocket(context: { "workshop-account" }, open: { (broken, welcome) }, diagnostic: { diagnostics.append(($0, $1)) })
-        brokenClient.onDisconnect = { disconnects += 1 }
-        let request = Task { try await brokenClient.send("history.read", computerID: "PC") }
-        while broken.sent.isEmpty { await Task.yield() }
-        while broken.receiver == nil { await Task.yield() }
-        let receiver = broken.receiver; broken.receiver = nil
-        receiver?.resume(throwing: URLError(.networkConnectionLost))
-        do { _ = try await request.value; preconditionFailure("Broken transport unexpectedly replied") }
-        catch { }
-        precondition(disconnects == 1, "A reader failure must immediately update connection presentation")
-        precondition(diagnostics.contains { $0.0 == "connected" })
-        precondition(diagnostics.contains { $0.0 == "disconnected" && $0.1.contains("NSURLErrorDomain/-1005") && $0.1.contains("pending=1") })
+        try await checkHTTP(welcome: welcome)
         let privateError = NSError(domain: NSURLErrorDomain, code: -1005, userInfo: [NSLocalizedDescriptionKey: "secret-token-and-message"])
         precondition(!WorkshopSocketDiagnostics.error(privateError).contains("secret"))
         let multiplex = WorkshopTestSocket()
         var sharedOpens = 0
-        let shared = WorkshopRequestSocket(context: { "account" }, open: { sharedOpens += 1; return (multiplex, welcome) },
+        let shared = WorkshopRequestSocket(context: { "account" }, open: { sharedOpens += 1; return (multiplex, welcome) }, post: multiplex.post,
             requestTimeout: .milliseconds(30), idleTimeout: .milliseconds(10))
         shared.setPersistent(true)
         var eventsA = 0, eventsB = 0
@@ -136,7 +114,7 @@ import FoundationNetworking
         precondition(!multiplex.workshopUsable, "Background transition must release the foreground connection")
         let resumed = WorkshopTestSocket()
         var current = resumed
-        let reconnecting = WorkshopRequestSocket(context: { "account" }, open: { (current, welcome) })
+        let reconnecting = WorkshopRequestSocket(context: { "account" }, open: { (current, welcome) }, post: { try await current.post($0) })
         let interrupted = Task { try await reconnecting.watch(computerID: "PC", operationID: "same-operation", cursor: 11) { _ in true } }
         while resumed.receiver == nil || resumed.sent.isEmpty { await Task.yield() }
         let waiting = resumed.receiver; resumed.receiver = nil
@@ -152,29 +130,7 @@ import FoundationNetworking
         reconnecting.close()
         try await checkEventBatches(welcome: welcome)
         try await checkDownloads()
-        try await checkRequestBudget(welcome: welcome)
-        let fairTransport = WorkshopTestSocket()
-        let fair = WorkshopRequestSocket(context: { "account" }, open: { (fairTransport, welcome) })
-        let images = (0..<4).map { _ in Task { try await fair.send("image.read", computerID: "PC") } }
-        while fairTransport.sent.count < 4 { await Task.yield() }
-        let fifth = Task { try await fair.send("image.read", computerID: "PC") }
-        let sixth = Task { try await fair.send("files.image.read", computerID: "PC") }
-        let ordinary = Task { try await fair.send("models.list", computerID: "PC") }
-        while fairTransport.sent.count < 5 { await Task.yield() }
-        precondition(fairTransport.sent.filter { $0["method"] as? String == "image.read" }.count == 4,
-            "Downloads must share the four-request budget, leaving room for ordinary requests")
-        sixth.cancel(); _ = try? await sixth.value
-        for frame in fairTransport.sent {
-            try fairTransport.push(["kind":"result", "id":frame["id"]!, "result":["ok":true]])
-        }
-        while fairTransport.sent.count < 6 { await Task.yield() }
-        try fairTransport.push(["kind":"result", "id":fairTransport.sent[5]["id"]!, "result":["ok":true]])
-        for image in images { _ = try await image.value }
-        _ = try await fifth.value
-        _ = try await ordinary.value
-        fair.close()
-        print("PASS: shared calls/streams, per-view cancellation, timeout isolation, foreground lifetime and reconnect cursors")
-        print("PASS: Workshop-only handshake, independent call schema, multiplexing and out-of-order reply identity")
+        print("PASS: independent HTTP requests, push subscriptions, cancellation and reconnect cursors")
     }
 
     static func until(_ condition: () -> Bool) async throws {
@@ -185,58 +141,76 @@ import FoundationNetworking
         }
     }
 
-    static func checkRequestBudget(welcome: Data) async throws {
-        let transport = WorkshopTestSocket()
-        var current = transport
-        let client = WorkshopRequestSocket(context: { "account" }, open: { (current, welcome) })
-        let calls = (0..<8).map { n in Task { try await client.send("history.read", params: ["test": n]) } }
-        try await until { transport.sent.count == 8 }
-        let cancelled = Task { try await client.send("history.read", params: ["test": 99]) }
-        let queued = Task { try await client.send("applications.list") }
-        try await Task.sleep(for: .milliseconds(20))
-        precondition(transport.sent.count == 8, "A burst must queue instead of exceeding eight wire requests")
-        cancelled.cancel(); _ = try? await cancelled.value
-        for call in calls { call.cancel() }
-        for call in calls { _ = try? await call.value }
-        try await Task.sleep(for: .milliseconds(10))
-        precondition(transport.sent.count == 8, "Local cancellation must not pretend the computer finished its work")
-        try transport.push(["kind":"result", "id":transport.sent[0]["id"]!, "result":["ok":true]])
-        try await until { transport.sent.count == 9 }
-        precondition(transport.sent[8]["method"] as? String == "applications.list", "A cancelled waiter must never be sent")
-        try transport.push(["kind":"result", "id":transport.sent[8]["id"]!, "result":["ok":true]])
-        _ = try await queued.value
-        for frame in transport.sent[1..<8] {
-            try transport.push(["kind":"failure", "id":frame["id"]!, "error":["code":"query_timeout", "message":"test"]])
-        }
-        // Both successful and failed late replies release their wire reservations.
-        let next = (0..<8).map { _ in Task { try await client.send("history.read") } }
-        try await until { transport.sent.count == 17 }
-        let waiting = Task { try await client.send("history.read") }
-        try await Task.sleep(for: .milliseconds(10))
-        client.close()
-        for task in next { _ = try? await task.value }
-        do { _ = try await waiting.value; preconditionFailure("Closing must fail queued requests") } catch { }
-        current = WorkshopTestSocket()
-        let fresh = Task { try await client.send("models.list") }
-        try await until { current.sent.count == 1 }
-        try current.push(["kind":"result", "id":current.sent[0]["id"]!, "result":["ok":true]])
-        _ = try await fresh.value
-        client.close()
+    static func checkHTTP(welcome: Data) async throws {
+        let wire = WorkshopTestSocket()
+        var opens = 0, disconnects = 0
+        var diagnostics: [String] = []
+        let client = WorkshopRequestSocket(context: { "account" }, open: { opens += 1; return (wire, welcome) },
+            post: wire.post, computerIDOverride: "paired", diagnostic: { event, _ in diagnostics.append(event) })
+        client.onDisconnect = { disconnects += 1 }
+        let first = Task { try await client.send("applications.list", computerID: "cached") }
+        try await until { wire.posts.count == 1 }
+        let second = Task { try await client.send("history.read") }
+        try await until { wire.posts.count == 2 }
+        precondition(opens == 0 && wire.sent.isEmpty && wire.posts[0]["computerId"] as? String == "paired")
+        try wire.respond(1)
+        let answer = try await second.value
+        let result = try JSONDecoder().decode([String:Int].self, from: answer)
+        precondition(result["answer"] == 1)
 
-        let slow = WorkshopTestSocket()
-        let timed = WorkshopRequestSocket(context: { "account" }, open: { (slow, welcome) }, requestTimeout: .milliseconds(40))
+        let watch = Task { try await client.watch(computerID: "PC", operationID: "op", cursor: 0) { _ in true } }
+        try await until { wire.receiver != nil && wire.sent.count == 1 }
+        let reader = wire.receiver
+        wire.receiver = nil
+        reader?.resume(throwing: URLError(.networkConnectionLost))
+        do { try await watch.value; preconditionFailure("watch must fail") } catch {}
+        precondition(disconnects == 1 && diagnostics.contains("connected") && diagnostics.contains("disconnected"))
+        try wire.respond(0)
+        _ = try await first.value
+        let after = Task { try await client.send("history.read") }
+        try await until { wire.posts.count == 3 }
+        try wire.respond(2)
+        _ = try await after.value
+        precondition(opens == 1, "HTTP must work with no push connection")
+        let mismatch = Task { try await client.send("commands.start") }
+        try await until { wire.posts.count == 4 }
+        try wire.respond(3, id: "wrong")
+        do { _ = try await mismatch.value; preconditionFailure("accepted substituted reply") } catch {}
+        precondition(wire.posts.count == 4, "mutations must never replay")
+
+        let images = (0..<5).map { _ in Task { try await client.send("image.read") } }
+        try await until { wire.posts.count == 8 }
+        let calls = (0..<4).map { _ in Task { try await client.send("models.list") } }
+        try await until { wire.posts.count == 12 }
+        precondition(wire.posts.filter { $0["method"] as? String == "image.read" }.count == 4)
+        let waiting = Task { try await client.send("never.send") }
+        try await Task.sleep(for: .milliseconds(20))
+        waiting.cancel()
+        _ = try? await waiting.value
+        precondition(wire.posts.count == 12)
+        for i in 4..<12 { try wire.respond(i) }
+        try await until { wire.posts.count == 13 }
+        try wire.respond(12)
+        for task in images + calls { _ = try await task.value }
+        let active = Task { try await client.send("applications.list") }
+        try await until { wire.posts.count == 14 }
+        client.close()
+        do { _ = try await active.value; preconditionFailure("close must cancel in-flight HTTP") } catch {}
+        precondition(disconnects == 1)
+        let timed = WorkshopRequestSocket(context: { "slow" }, open: { preconditionFailure("unexpected WebSocket") },
+            post: wire.post, requestTimeout: .milliseconds(40))
         let expired = (0..<8).map { _ in Task { try await timed.send("history.read") } }
-        try await until { slow.sent.count == 8 }
-        for task in expired { _ = try? await task.value }
-        do { _ = try await timed.send("history.read"); preconditionFailure("Queue wait must have a deadline") } catch { }
-        precondition(slow.sent.count == 8, "Timeout must not free unanswered requests and flood the computer")
-        try slow.push(["kind":"result", "id":slow.sent[0]["id"]!, "result":["ok":true]])
+        for task in expired {
+            do { _ = try await task.value; preconditionFailure("expected timeout") }
+            catch { precondition((error as? URLError)?.code == .timedOut) }
+        }
+        try await until { wire.posts.count == 22 }
         let recovered = Task { try await timed.send("history.read") }
-        try await until { slow.sent.count == 9 }
-        try slow.push(["kind":"result", "id":slow.sent[8]["id"]!, "result":["ok":true]])
+        try await until { wire.posts.count == 23 }
+        try wire.respond(22)
         _ = try await recovered.value
         timed.close()
-        print("PASS: shared eight-request budget, queued cancellation, late replies, timeout bounds, failure release and clean reconnection")
+        print("PASS: HTTP concurrency, timeout, response binding, no replay and push failure isolation")
     }
 
     static func checkDownloads() async throws {
@@ -288,7 +262,7 @@ import FoundationNetworking
 
     static func checkEventBatches(welcome: Data) async throws {
         let transport = WorkshopTestSocket()
-        let client = WorkshopRequestSocket(context: { "account" }, open: { (transport, welcome) })
+        let client = WorkshopRequestSocket(context: { "account" }, open: { (transport, welcome) }, post: transport.post)
         var batches: [[Int]] = []
         let watcher = Task {
             try await client.watchBatches(computerID: "PC", operationID: "op", cursor: 0, interval: .seconds(60)) { batch in

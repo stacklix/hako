@@ -3,6 +3,27 @@ import Foundation
 import FoundationNetworking
 #endif
 
+struct LongbridgeCredentialValidator: HakoCredentialValidator {
+    static let identifier = "investment.longbridge"
+    static let keys = LongbridgeRequest.keys
+    static func validate(_ credentials: [String: String]) async throws -> HakoCredentialValidationResult {
+        try await check(credentials, send: HakoCredentialValidationHTTP.send)
+    }
+    static func check(_ credentials: [String: String], send: HakoCredentialValidationHTTP.Send) async throws -> HakoCredentialValidationResult {
+        let symbol = "700.HK"
+        let request = try LongbridgeRequest(values: credentials).make(.latest, body: ["symbol": [symbol]])
+        let response = try await send(request, credentials, .investment)
+        if let failure = HakoCredentialValidationHTTP.failure(response) { return failure }
+        guard response.body["code"] as? Int == 0,
+              let data = response.body["data"] as? [String: Any],
+              let quotes = data["secu_quote"] as? [[String: Any]], quotes.count == 1,
+              quotes[0]["symbol"] as? String == symbol else {
+            return .init(status: .unavailable, message: "长桥未返回验证标的，请检查模拟账户凭据和港股行情权限。")
+        }
+        return .init(status: .passed, message: "长桥大陆入口的港股报价验证通过。其他市场和历史日线权限以实际请求为准。")
+    }
+}
+
 struct TushareCredentialValidator: HakoCredentialValidator {
     static let identifier = "investment.tushare"
     static let keys: Set<String> = ["tushare.token"]

@@ -27,6 +27,8 @@ public sealed class AgentRuntime : IAsyncDisposable
     internal AndroidManager Android => dispatcher.Android;
     private readonly LocalRpcServer? rpc;
     private readonly AgentLanEndpoint lan;
+    internal DevicePairing Pairing => lan.Pairing!;
+    internal int DevicePort => lan.Port;
     private readonly SecretStore secrets;
     private WorkshopLocalServer? devices;
 
@@ -39,7 +41,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         dispatcher = new AgentDispatcher(Metrics, codexUsage: codexUsage, dataDirectory: store.DirectoryPath, resourceHistory: history);
         Connection = new GuardianConnection(store.DirectoryPath);
         secrets = dispatcher.Secrets;
-        lan = new AgentLanEndpoint(dispatcher, new SecretCommands(secrets));
+        lan = new AgentLanEndpoint(dispatcher, new SecretCommands(secrets)) { Pairing = new DevicePairing(store.DirectoryPath, dispatcher) };
         dispatcher.StreamOrigin = () => Store.Load().Origin();
         dispatcher.StreamPort = () => lan.Port;
         lan.OpenStream = (id, socket, token) => Android.Video.AcceptAsync(id, socket, token);
@@ -55,7 +57,16 @@ public sealed class AgentRuntime : IAsyncDisposable
             await UpdateConfigurationAsync(null, null, false, token: token, workshopOrigins: origins);
             return new { origins = Store.Load().WorkshopOrigins };
         };
-        Connection.StatusChanged += text => StatusChanged?.Invoke(text);
+        Connection.StatusChanged += text =>
+        {
+            if (Connection.Status is { State: "connected", AgentId: { Length: > 0 } id })
+            {
+                try { Pairing.Registered(id); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { StatusChanged?.Invoke("无法保存设备 ID，请检查配置目录权限。"); return; }
+            }
+            StatusChanged?.Invoke(text);
+        };
         dispatcher.MetricsReceived += value => MetricsReceived?.Invoke(value);
         if (running) rpc = new LocalRpcServer(LocalRpc.MainPipe(store.DirectoryPath), HandleLocalAsync,
             LocalRpcLog.ForProfile(store.DirectoryPath, "main"));
@@ -66,6 +77,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         await Workshop.ConfigureLocalAsync(settings.DirectPort);
         if ((devices?.Port ?? 0) == settings.DevicePort) return;
         lan.Port = 0;
+        Pairing.Cancel();
         lan.ClearSecretTickets();
         if (devices != null) { await devices.DisposeAsync(); devices = null; }
         if (settings.DevicePort != 0)
@@ -160,8 +172,6 @@ public sealed class AgentRuntime : IAsyncDisposable
             if (request.Command == "help") return CliHelp.Reply(request.Options.GetValueOrDefault("topic", ""));
             if (request.Command.StartsWith("secret ", StringComparison.Ordinal))
                 return await SecretCli.ExecuteAsync(secrets, request, token);
-            if (request.Command.StartsWith("server ", StringComparison.Ordinal))
-                return await AgentDataQuery.ExecuteAsync(Store.Load(), request, token);
             if (request.Command == "notifications import")
             {
                 WorkshopPushService.Import(Store.DirectoryPath, request.Options["config"]);

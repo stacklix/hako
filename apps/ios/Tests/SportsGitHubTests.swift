@@ -22,7 +22,7 @@ private final class SportsMockProtocol: URLProtocol {
     static func main() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SportsMockProtocol.self]
-        let client = SportsGitHub(repository: GitHubService(settings: GitHubSettings(repositoryURL: "https://github.com/owner/repo", branch: "master"), tokenProvider: { "test-token" }, session: URLSession(configuration: config)))
+        let client = SportsGitHub(repository: GitHubService(settings: GitHubSettings(repositoryURL: "https://github.com/owner/repo", branch: "master"), tokenProvider: { "test-token" }, session: URLSession(configuration: config), apiRoot: URL(string: "https://fixture.invalid")))
         let record = SportsRecord(id: UUID(), date: "20260101", type: "Swimming", distance: 1.05, duration: 69)
         func json(_ object: [String: Any]) throws -> (Int, Data) { (200, try JSONSerialization.data(withJSONObject: object)) }
         func body(_ request: URLRequest) throws -> [String: Any] {

@@ -11,7 +11,7 @@ import Combine
     @Published private(set) var testSucceeded = false
     @Published var control = false
     let display = HakoTerminalDisplay()
-    private var socket: URLSessionWebSocketTask?
+    private var socket: DeviceTerminalChannel?
     private var reader: Task<Void, Never>?
     private var writer: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -23,12 +23,13 @@ import Combine
     private var lastWindowSize: (columns: Int, rows: Int)?
     private var passwordDetector = DeviceSSHPasswordDetector()
 
-    func connect(agentID: String, credentials: DeviceSSHCredentials, authentication: any AuthenticatedServerAccess, probe: Bool = false) {
+    func connect(agentID: String, credentials: DeviceSSHCredentials, probe: Bool = false) {
         guard !connecting, !connected, credentials.isValid,
               agentID.range(of: #"\A[A-Za-z0-9_-]{1,80}\z"#, options: .regularExpression) != nil else { return }
         let ticket = UUID()
         generation = ticket
-        let context = authentication.requestContext
+        let client = DeviceManagementClient.shared
+        let context = client.requestContext
         display.beginSession()
         message = nil
         pendingHostKey = nil
@@ -43,9 +44,10 @@ import Combine
         }
         reader = Task {
             do {
-                let (socket, hello) = try await authentication.openWebSocket("/ws/console/agents/terminal/" + agentID, logSource: .devices)
-                defer { socket.cancel(with: .goingAway, reason: nil) }
-                guard generation == ticket, authentication.requestContext == context else { return }
+                guard client.requestContext == context else { throw CancellationError() }
+                let (socket, hello) = try await client.openTerminal(agentID: agentID)
+                defer { socket.socket.cancel(with: .goingAway, reason: nil) }
+                guard generation == ticket, client.requestContext == context else { throw CancellationError() }
                 self.socket = socket
                 let greeting = String(decoding: hello, as: UTF8.self)
                 guard greeting == "terminal_transport_ready" else { end(Self.status(greeting)); return }
@@ -60,7 +62,7 @@ import Combine
                 try await socket.send(try Self.json(login))
                 while !Task.isCancelled, generation == ticket {
                     let event = try await socket.receive()
-                    guard !Task.isCancelled, generation == ticket, authentication.requestContext == context else { return }
+                    guard !Task.isCancelled, generation == ticket, client.requestContext == context else { throw CancellationError() }
                     switch event {
                     case .string("ssh_ready") where connecting && !credentials.fingerprint.isEmpty:
                         deadline?.cancel()
@@ -88,6 +90,10 @@ import Combine
                 }
             } catch {
                 guard !Task.isCancelled, generation == ticket else { return }
+                if client.isPairedMode {
+                    end((error as? HakoError)?.localizedDescription ?? "SSH 直连已断开，请检查网络和直连配对状态。")
+                    return
+                }
                 end((error as? ServerHTTPError)?.status == 404
                     ? "Hako 服务端暂不支持 SSH 终端，请先更新服务端。"
                     : "SSH 终端连接已断开。")
@@ -126,7 +132,7 @@ import Combine
     func checkConnection() {
         guard connected, let socket else { return }
         let ticket = generation
-        socket.sendPing { [weak self] error in
+        socket.socket.sendPing { [weak self] error in
             guard error != nil else { return }
             Task { @MainActor in
                 if let self, self.generation == ticket { self.end("SSH 终端连接已断开，请重新连接。") }
@@ -187,7 +193,7 @@ import Combine
         reader?.cancel(); reader = nil
         writer?.cancel(); writer = nil
         input.reset(); windowFrame = nil
-        socket?.cancel(with: .goingAway, reason: nil); socket = nil
+        socket?.socket.cancel(with: .goingAway, reason: nil); socket = nil
         display.blur()
         control = false
         connecting = false

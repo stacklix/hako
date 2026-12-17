@@ -1,0 +1,4 @@
+{
+  "endpoint": "https://commons.wikimedia.org/w/api.php",
+  "mediaHosts": ["thumb.wikimedia.org", "upload.wikimedia.org"]
+}

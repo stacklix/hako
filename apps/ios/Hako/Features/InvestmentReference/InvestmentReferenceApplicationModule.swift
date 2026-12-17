@@ -5,6 +5,11 @@ enum InvestmentReferenceApplicationModule {
         application: .investmentReference, category: .finance, subtitle: "指数 · 利率 · 自选 · 日历", icon: .asset("InvestmentReferenceIcon"),
         applicationID: "investment-reference",
         credentials: [
+            .init(title: "长桥", fields: [
+                .init(key: "longbridge.app-key", title: "App Key"),
+                .init(key: "longbridge.app-secret", title: "App Secret"),
+                .init(key: "longbridge.access-token", title: "模拟账户 Access Token")
+            ], validatorID: "investment.longbridge"),
             .init(title: "Tushare Pro", fields: [.init(key: "tushare.token", title: "API Token")], validatorID: "investment.tushare"),
             .init(title: "Twelve Data", fields: [.init(key: "twelve-data.api-key", title: "API Key")], validatorID: "investment.twelve-data")
         ], destination: { AnyView(InvestmentReferenceView()) }, register: { registration in

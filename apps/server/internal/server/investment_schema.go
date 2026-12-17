@@ -11,27 +11,6 @@ import (
 // Investment is a separate SQLite database with its own schema version.
 const investmentSchemaVersion = 14
 
-// Removing the retired watchlist and advancing the version commit together.
-// Other schemas remain subject to the normal version check.
-func removeInvestmentWatchlist(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version != 13 {
-		return nil
-	}
-	if _, err := tx.Exec("DROP TABLE investment_watchlist; PRAGMA user_version=14"); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 const investmentAccountTypesSQL = "'securities','fund_wealth','futures','deposits','crypto','insurance'"
 
 func finalInvestmentFX(row investmentRow) bool {

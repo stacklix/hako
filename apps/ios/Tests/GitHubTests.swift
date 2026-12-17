@@ -27,7 +27,7 @@ final class MockProtocol: URLProtocol {
         }
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [MockProtocol.self]
         let settings = GitHubSettings(repositoryURL: "https://github.com/owner/repo.git", branch: "data/main")
-        let client = UsageGitHub(repository: GitHubService(settings: settings, tokenProvider: { "test-token" }, session: URLSession(configuration: config)))
+        let client = UsageGitHub(repository: GitHubService(settings: settings, tokenProvider: { "test-token" }, session: URLSession(configuration: config), apiRoot: URL(string: "https://fixture.invalid")))
         func row(_ day: String, _ seconds: String = "120") -> [String] {
             [day, "Asia/Shanghai", seconds] + Array(repeating: "", count: 10)
         }
@@ -44,7 +44,7 @@ final class MockProtocol: URLProtocol {
             try json(["data": ["createCommitOnBranch": ["commit": ["oid": "new-commit", "signature": ["isValid": signed, "wasSignedByGitHub": signed]]]]])
         }
         func body(_ request: URLRequest) throws -> [String: Any] {
-            precondition(request.url!.absoluteString == "https://api.github.com/graphql")
+            precondition(request.url!.absoluteString == "https://fixture.invalid/graphql")
             precondition(request.httpMethod == "POST")
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
             var data = request.httpBody ?? Data()

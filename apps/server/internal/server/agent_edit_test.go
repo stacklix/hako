@@ -17,9 +17,6 @@ func TestConsoleAgentEditPreservesIdentityAndConnection(t *testing.T) {
 	f := newFixture(t, true)
 	f.connectAgent(false)
 	connection, _ := f.s.agentHub.Lookup("PC")
-	if reply := f.s.saveAgentDataPermission("PC", true); reply.Status != 200 {
-		t.Fatal(reply)
-	}
 	before := f.s.registry.Load().Agents[0]
 	ws := openConsoleAgentSocket(t, f, "/ws/console/agents")
 	writeAgentFrame(t, ws, consoleAgentCommand{ID: "detail", Type: "detail", AgentID: "PC"})
@@ -33,8 +30,8 @@ func TestConsoleAgentEditPreservesIdentityAndConnection(t *testing.T) {
 	reply := readAgentFrame[consoleAgentReply](t, ws)
 	after := f.s.registry.Load().Agents[0]
 	if reply.Status != 200 || after.ID != before.ID || after.Name != "新设备名" || after.keyID != before.keyID ||
-		!after.DataQueryEnabled || string(after.Capabilities) != string(before.Capabilities) {
-		t.Fatal("rename changed identity, permission or capabilities", reply)
+		string(after.Capabilities) != string(before.Capabilities) {
+		t.Fatal("rename changed identity or capabilities", reply)
 	}
 	current, _ := f.s.agentHub.Lookup("PC")
 	if current != connection {
@@ -53,7 +50,7 @@ func TestConsoleAgentEditPreservesIdentityAndConnection(t *testing.T) {
 	}
 	defer restarted.Close()
 	stored := restarted.registry.Load().Agents[0]
-	if stored.ID != before.ID || stored.Name != after.Name || stored.keyID != before.keyID || !stored.DataQueryEnabled {
+	if stored.ID != before.ID || stored.Name != after.Name || stored.keyID != before.keyID {
 		t.Fatal("edit not persisted")
 	}
 }

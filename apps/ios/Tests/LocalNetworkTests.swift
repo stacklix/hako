@@ -5,7 +5,7 @@ import Foundation
         try RouteTokenFixture.install(publicAddress: "https://workshop.example.com")
         for status in [401, 403] {
             let local = WorkshopNetworkConfiguration.handshakeFailureMessage(status: status, local: true)!
-            precondition(local.contains("HTTP \(status)") && local.contains("内网无需") && local.contains("8005"))
+            precondition(local.contains("HTTP \(status)") && local.contains("工坊配对"))
             precondition(!local.contains("外网认证未通过") && !local.contains("Caddy"))
             let remote = WorkshopNetworkConfiguration.handshakeFailureMessage(status: status, local: false)!
             precondition(remote.contains("外网认证未通过") && remote.contains("公网路由 Token"))

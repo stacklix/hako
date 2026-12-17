@@ -146,6 +146,8 @@ import CryptoKit
     }
     func removeConnection(_ id: String) async throws {
         let values = connectionProfiles.filter { $0.id != id }
+        if let computer = connectionProfiles.first(where: { $0.id == id })?.computerID, !computer.isEmpty,
+           !values.contains(where: { $0.computerID == computer }) { try WorkshopCipher.forget(computer) }
         try HakoRouteTokens.shared.registerChild(owner: "code-workshop:" + id, applications: []) {
             try connectionStorage.save(JSONEncoder().encode(values), account: "connections", accessibility: .afterFirstUnlock)
         }
@@ -224,6 +226,8 @@ import CryptoKit
             }
             let socket = WorkshopRequestSocket(context: { "direct:" + profile.id + ":" + routeContext }, open: {
                 try await WorkshopLocalSocket.open(profile, local: local)
+            }, post: { data in
+                try await WorkshopLocalSocket.post(data, profile: profile, local: local)
             }, computerIDOverride: profile.computerID)
             socket.onDisconnect = { [weak self] in self?.connections[profile.id] = .reconnecting }
             socket.onDiagnostic = { [weak self] in self?.recordDiagnostic($0, detail: $1) }
@@ -237,6 +241,8 @@ import CryptoKit
     private func requests(for agentID: String) -> WorkshopRequestSocket {
         if let direct = directSockets[agentID] { return direct }
         return WorkshopRequestSocket(context: { "unconfigured" }, open: {
+            throw HakoError(message: "当前网络没有可用的工坊地址，请检查连接设置及可信 Wi-Fi。")
+        }, post: { _ in
             throw HakoError(message: "当前网络没有可用的工坊地址，请检查连接设置及可信 Wi-Fi。")
         })
     }
@@ -1474,7 +1480,8 @@ import CryptoKit
             let data = try Data(contentsOf: file)
             guard !data.isEmpty, data.count <= 2_000_000 else { throw HakoError(message: "图片文件无效，请重新选择。") }
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            let request = try profile.request(path: ["workshop", "v1", "images", id], local: local)
+            var request = try profile.request(path: ["workshop", "v1", "images", id], local: local)
+            try WorkshopCipher.sign(&request, method: "PUT", path: "/workshop/v1/images/" + id, computerID: profile.computerID, digest: hash)
             var confirmed = 0.0
             try await WorkshopHTTPFiles.upload(request: request, file: file, id: id, total: data.count, digest: hash, local: local) { value in
                 guard ticket == self.scope, route == self.transportRevision, !Task.isCancelled else { return }
@@ -1552,10 +1559,6 @@ import CryptoKit
             if tracksConversation { uploadDiagnostics(to: agent) }
             return result
         } catch {
-            if tracksConversation, ticket == scope, route == transportRevision,
-               let failure = error as? WorkshopFailure, ["computer_offline", "workshop_disconnected"].contains(failure.code) {
-                directSockets[agent.id]?.close()
-            }
             if tracksConversation, ticket == scope, route == transportRevision {
                 setConnection((connections[agent.id] ?? .disconnected).afterFailure(error), for: agent.id)
             }
@@ -1573,7 +1576,8 @@ import CryptoKit
         let route = transportRevision
         let (profile, local) = try fileRoute(for: agent.id)
         let key = agent.id + ":" + artifact.threadId + ":" + artifact.id
-        let request = try profile.request(path: ["workshop", "v1", "artifacts", artifact.threadId, artifact.id], local: local)
+        var request = try profile.request(path: ["workshop", "v1", "artifacts", artifact.threadId, artifact.id], local: local)
+        try WorkshopCipher.sign(&request, method: "GET", path: "/workshop/v1/artifacts/" + artifact.threadId + "/" + artifact.id, computerID: profile.computerID)
         let (bytes, revision) = try await WorkshopHTTPFiles.artifact(request: request, cached: artifactCache[key], local: local)
         guard ticket == scope, route == transportRevision else { throw CancellationError() }
         let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()

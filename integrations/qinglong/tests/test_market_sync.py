@@ -39,7 +39,7 @@ class FakeHTTP:
 
 class MarketTests(unittest.TestCase):
     def setUp(self):
-        environment = patch.dict(sync.os.environ, {'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'})
+        environment = patch.dict(sync.os.environ, {'HAKO_EQUITY_PROVIDER': 'regional', 'HAKO_MARKET_USER_AGENT': 'Fixture-Qinglong/1.0'})
         environment.start()
         self.addCleanup(environment.stop)
         sources = patch.dict(sync.PROVIDER_ENDPOINTS, {'tushare': 'https://tushare.invalid/api', 'twelve': 'https://twelve.invalid/api'})

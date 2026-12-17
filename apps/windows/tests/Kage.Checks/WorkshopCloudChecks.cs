@@ -110,7 +110,7 @@ internal static class WorkshopCloudChecks
             await Send(socket,new{kind="terminal_ack",operationId=operation},lifetime.Token);
             var lanProbe = new TcpListener(IPAddress.Loopback, 0); lanProbe.Start();
             var lanPort = ((IPEndPoint)lanProbe.LocalEndpoint).Port; lanProbe.Stop();
-            await using var lanServer=new WorkshopLocalServer(main,lanPort,()=>null,directory);
+            await using var lanServer=new WorkshopLocalServer(main,lanPort,()=>null,directory,pairing:new WorkshopPairing(directory));
             mainRegistration=WorkshopRegistration.Snapshot(lanPort);
             await Send(socket,new{kind="keepalive"},lifetime.Token);
             if (CodexJson.Text(await Read(socket,lifetime.Token),"kind")!="alive") throw new Exception("Workshop heartbeat failed");

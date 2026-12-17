@@ -55,6 +55,7 @@ struct ReferenceRequest: Sendable {
     var dateField = "trade_date"
     var kind: ReferenceResponseKind = .table
     var lifetime: TimeInterval = 1800
+    var equityWatch: ReferenceWatch?
     var incremental: ReferenceHistoryCache?
     var statusPolicy: ReferenceStatusPolicy = .latest
     var macroIndicator: ReferenceMacroIndicator? {
@@ -868,6 +869,27 @@ enum ReferenceCatalog {
     }
 }
 
+struct ReferenceWatchlist: Codable, Equatable, Sendable {
+    let revision: Int64
+    var items: [ReferenceWatch]
+
+    // Remove this one-time import next iteration. Normal refresh always replaces the cache.
+    func importingLocalWatches(_ local: [ReferenceWatch]) throws -> Self {
+        var merged = self
+        var ids = Set(items.map(\.id))
+        for item in local {
+            if let index = merged.items.firstIndex(where: { $0.matches(item) }) {
+                if merged.items[index].note.isEmpty { merged.items[index].note = item.note }
+                if merged.items[index].target.isEmpty { merged.items[index].target = item.target }
+            } else {
+                guard ids.insert(item.id).inserted else { throw ReferenceFailure.invalid("自选记录标识冲突，本机数据已保留。") }
+                merged.items.append(item)
+            }
+        }
+        return merged
+    }
+}
+
 struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     let name: String
@@ -876,17 +898,25 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
     let exchange: String
     var note = ""
     var target = ""
-    var marketGroup: String { market == "A-ETF" ? "A" : market == "US-ETF" ? "US" : market }
+    var marketGroup: String { isETF ? String(market.dropLast(4)) : market }
+    func matches(_ other: ReferenceWatch) -> Bool {
+        marketGroup == other.marketGroup && symbol.uppercased() == other.symbol.uppercased()
+    }
     var displayName: String { marketGroup == "US" ? symbol : name }
     var displaySubtitle: String { marketGroup == "US" ? "" : symbol }
-    var isETF: Bool { market == "A-ETF" || market == "US-ETF" }
+    var isETF: Bool { ["A-ETF", "HK-ETF", "US-ETF"].contains(market) }
     var usesTushare: Bool { marketGroup != "US" }
     var currency: String { marketGroup == "A" ? "CNY" : marketGroup == "HK" ? "HKD" : "USD" }
     var quoteZone: String { marketGroup == "HK" ? "香港交易日 · 收盘" : marketGroup == "A" ? "北京交易日 · 收盘" : "美东交易日 · 收盘" }
     var quoteID: String { "watch-" + id.uuidString }
     var quote: ReferenceRequest {
+        var query = quoteTemplate
+        query.equityWatch = self
+        return query
+    }
+    private var quoteTemplate: ReferenceRequest {
         if usesTushare {
-            return ReferenceCatalog.table(quoteID, name, market == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily",
+            return ReferenceCatalog.table(quoteID, name, marketGroup == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily",
                 fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol])
         }
         return ReferenceCatalog.dailySeries(quoteID, name, symbol: symbol, zone: "America/New_York", exchange: exchange)
@@ -895,11 +925,16 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
         history(now: .now)
     }
     func history(now: Date) -> ReferenceRequest {
+        var query = historyTemplate(now: now)
+        query.equityWatch = self
+        return query
+    }
+    private func historyTemplate(now: Date) -> ReferenceRequest {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let end = ReferenceFormatting.day(now), start = ReferenceFormatting.day(calendar.date(byAdding: .day, value: -14, to: calendar.date(byAdding: .year, value: -5, to: now)!)!)
         if usesTushare {
-            var query = ReferenceCatalog.table("history-" + quoteID, name + "历史走势", market == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily", fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol, "limit": "2000", "start_date": start, "end_date": end])
-            query.incremental = .init(closedDayZone: market == "HK" ? "Asia/Hong_Kong" : "Asia/Shanghai", closeHour: 18)
+            var query = ReferenceCatalog.table("history-" + quoteID, name + "历史走势", marketGroup == "HK" ? "hk_daily" : isETF ? "fund_daily" : "daily", fields: "ts_code,trade_date,close,pct_chg", params: ["ts_code": symbol, "limit": "2000", "start_date": start, "end_date": end])
+            query.incremental = .init(closedDayZone: marketGroup == "HK" ? "Asia/Hong_Kong" : "Asia/Shanghai", closeHour: 18)
             return query
         }
         var params = ["symbol": symbol, "interval": "1day", "outputsize": "2000", "timezone": "America/New_York", "start_date": ReferenceFormatting.date(start), "end_date": ReferenceFormatting.date(end)]
@@ -935,7 +970,7 @@ struct ReferenceCandidate: Identifiable, Sendable {
     let market: String
     let exchange: String
     var id: String { market + "|" + symbol }
-    var marketLabel: String { market == "A-ETF" ? "A 股 ETF" : market == "US-ETF" ? "美股 ETF" : market == "HK" ? "港股通" : market == "A" ? "A 股" : "美股" }
+    var marketLabel: String { market == "HK-ETF" ? "港股通 ETF" : market == "A-ETF" ? "A 股 ETF" : market == "US-ETF" ? "美股 ETF" : market == "HK" ? "港股通" : market == "A" ? "A 股" : "美股" }
 }
 
 enum ReferenceSearch {
@@ -1416,4 +1451,46 @@ struct ReferenceHistory: Identifiable, Sendable {
         return .init(title: id == "marketSH" ? "沪市成交额" : "深市成交额", unit: "亿元", base: base, field: "amount", positiveOnly: true, zone: "北京交易日")
     }
     static let exchangeRate = Self(title: "美元 / 在岸人民币", unit: "人民币/美元", base: ReferenceCatalog.fx("USD/CNY"), field: "close", positiveOnly: true, zone: "日线收盘汇率", digits: 4)
+}
+
+
+// Rebuild a complete window when the anchor date changes. Appending a newly
+// adjusted close to yesterday's factors would corrupt ex-dividend returns.
+enum ForwardDailySeries {
+    static func build(_ values: [(String, Double)], watch: ReferenceWatch, source: String,
+                      from: String, through: String, now: Date = .now) throws -> ReferenceSnapshot {
+        var rows: [ReferenceRow] = []
+        var previous: Double?
+        var last = ""
+        for (day, price) in values.sorted(by: { $0.0 < $1.0 }) {
+            guard day.count == 8, day.allSatisfy(\.isNumber), day >= from, day <= through, day > last,
+                  price.isFinite, price > 0 else { throw ReferenceFailure.malformed(source) }
+            let change: ReferenceValue = previous.map { .number((price / $0 - 1) * 100) } ?? .null
+            let row: ReferenceRow = watch.usesTushare
+                ? ["trade_date": .text(day), "ts_code": .text(watch.symbol), "close": .number(price), "pct_chg": change]
+                : ["datetime": .text(ReferenceFormatting.date(day)), "symbol": .text(watch.symbol), "close": .number(price), "percent_change": change]
+            rows.append(row)
+            previous = price
+            last = day
+        }
+        guard !rows.isEmpty else { throw ReferenceFailure.empty(watch.name) }
+        return .init(rows: rows, fetchedAt: now, source: source, dateField: watch.quote.dateField)
+    }
+
+    static func adjusted(prices: [ReferenceRow], factors: [ReferenceRow], hongKong: Bool) throws -> [(String, Double)] {
+        var index: [String: Double] = [:]
+        for row in factors {
+            guard let day = row["trade_date"]?.text, let factor = row["adj_factor"]?.number, factor > 0,
+                  factor.isFinite, index.updateValue(factor, forKey: day) == nil else { throw ReferenceFailure.malformed("复权因子") }
+        }
+        guard let last = prices.compactMap({ $0["trade_date"]?.text }).max(), let anchor = index[last] else {
+            throw ReferenceFailure.empty("复权因子")
+        }
+        return try prices.map { row in
+            guard let day = row["trade_date"]?.text, let value = row["close"]?.number, let factor = index[day] else {
+                throw ReferenceFailure.invalid("交易日缺少收盘价或复权因子。")
+            }
+            return (day, value * factor / (hongKong ? 1 : anchor))
+        }
+    }
 }

@@ -42,7 +42,8 @@ enum HakoTokenMetadata {
                 if let existing = definitions[id] {
                     guard existing.validatorID == credential.validatorID else { throw HakoTokenError.invalidDeclaration }
                     definitions[id] = HakoTokenDefinition(id: id, title: existing.title, applications: existing.applications + [name],
-                        applicationIDs: existing.applicationIDs + [declaration.application], fields: existing.fields, validatorID: credential.validatorID)
+                        applicationIDs: existing.applicationIDs + [declaration.application], fields: existing.fields,
+                        validatorID: credential.validatorID)
                 } else {
                     definitions[id] = HakoTokenDefinition(id: id, title: credential.title, applications: [name],
                         applicationIDs: [declaration.application], fields: fields, validatorID: credential.validatorID)

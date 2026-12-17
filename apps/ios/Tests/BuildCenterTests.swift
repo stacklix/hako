@@ -17,6 +17,18 @@ private final class BuildCenterMockProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+private actor ResponseGate {
+    private var isOpen = false
+    func open() { isOpen = true }
+    func wait() async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !isOpen {
+            precondition(ContinuousClock.now < deadline, "The first result was not published independently")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
 @main struct BuildCenterTests {
     static func main() async throws {
         let emptyConnection = BuildServiceConnection()
@@ -243,6 +255,30 @@ private final class BuildCenterMockProtocol: URLProtocol {
         let first = await client.fetch(app, source: .service, previous: .init(), connection: connection, preferLocal: false)
         precondition(first.releaseBaseURL?.absoluteString == "https://build.example.com/ios/reader/")
         let publicationHandler = BuildCenterMockProtocol.handler
+        var dualSource = app
+        dualSource.githubEnabled = true
+        dualSource.githubRepository = "example/reader"
+        let recent = snapshot.replacingOccurrences(of: "2026-12-04T06:00:00Z", with: ISO8601DateFormatter().string(from: .now))
+        BuildCenterMockProtocol.handler = { request in
+            precondition(request.url?.host == "build.example.com", "A service refresh must not contact GitHub")
+            if request.url?.lastPathComponent == "build-status.json" { return (200, json(recent)) }
+            return try publicationHandler(request)
+        }
+        for slowPath in ["latest.json", "build-status.json"] {
+            let gate = ResponseGate()
+            HTTPTransport.beforeRequest = { request in
+                if request.url?.lastPathComponent == slowPath { try await gate.wait() }
+            }
+            let combined = await client.fetch(dualSource, source: .service, previous: .init(),
+                                              connection: connection, preferLocal: false) { partial in
+                precondition((partial.local != nil) == (slowPath == "latest.json"))
+                precondition((partial.release != nil) == (slowPath == "build-status.json"))
+                precondition(partial.githubBuilds == nil && partial.checkedAt == nil)
+                await gate.open()
+            }
+            HTTPTransport.beforeRequest = nil
+            precondition(combined.local != nil && combined.release != nil && combined.checkedAt != nil)
+        }
         var capturedHosts: [String] = []
         let capturedRequestsLock = NSLock()
         BuildCenterMockProtocol.handler = { request in
@@ -298,6 +334,7 @@ private final class BuildCenterMockProtocol: URLProtocol {
         BuildCenterMockProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
         let offline = await client.fetch(app, source: .service, previous: first, connection: connection, preferLocal: false)
         precondition(offline.buildError != nil && offline.releaseError != nil)
+        precondition(offline.buildError?.contains("GitHub") == false)
         precondition(offline.release?.version == first.release?.version && offline.local?.history.first?.id == first.local?.history.first?.id)
         precondition(offline.buildsCheckedAt == first.buildsCheckedAt && offline.releaseCheckedAt == first.releaseCheckedAt)
 

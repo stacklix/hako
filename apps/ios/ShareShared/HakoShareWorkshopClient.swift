@@ -19,25 +19,19 @@ enum HakoShareWorkshopCache {
     }
 }
 
-private final class HakoShareNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
-/// Uses the same workshop/1 socket RPC and verified HTTP image upload as the app.
+/// Uses the same encrypted HTTP calls and verified image uploads as the app.
 /// Mutating requests keep the share UUID, even when the acknowledgement is lost.
 @MainActor
 final class HakoShareWorkshopClient {
     let route: HakoShareRoute
     private let session: URLSession
-    private var socket: URLSessionWebSocketTask?
 
     init(route: HakoShareRoute) {
         self.route = route
-        session = HTTPTransport.makeSession(requestTimeout: 30, resourceTimeout: 120, delegate: HakoShareNoRedirect())
+        session = HTTPTransport.makeSession(requestTimeout: 30, resourceTimeout: 120, delegate: WorkshopNoRedirect())
     }
 
-    func close() { socket?.cancel(with: .goingAway, reason: nil); socket = nil; session.invalidateAndCancel() }
+    func close() { session.invalidateAndCancel() }
 
     func catalog(cursor: String? = nil) async throws -> HakoShareWorkshopCatalog {
         var parameters: [String: Any] = [:]
@@ -83,64 +77,22 @@ final class HakoShareWorkshopClient {
         }
     }
 
-    private func connect() async throws -> URLSessionWebSocketTask {
-        if let socket { return socket }
-        var request = try route.request(["workshop", "v1"])
-        guard var parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
-        parts.scheme = parts.scheme == "https" ? "wss" : "ws"
-        request.url = parts.url
-        let socket = session.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
-        socket.maximumMessageSize = 2_097_152
-        socket.resume()
-        do {
-            let timeout = Task { try? await Task.sleep(for: .seconds(15)); if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) } }
-            defer { timeout.cancel() }
-            let data = try await receive(socket)
-            let hello = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            guard hello?["kind"] as? String == "welcome", hello?["protocol"] as? String == "hako.workshop/1",
-                  route.computerID.isEmpty || hello?["computerId"] as? String == route.computerID else {
-                throw HakoShareError("连接的电脑身份或工坊协议不匹配，请检查连接设置。")
-            }
-            self.socket = socket
-            return socket
-        } catch {
-            let status = (socket.response as? HTTPURLResponse)?.statusCode
-            socket.cancel(with: .goingAway, reason: nil)
-            if Task.isCancelled { throw CancellationError() }
-            throw HakoShareError(HakoShareConnectionFailure.message(error, route: route, status: status))
-        }
-    }
-
     private func call(_ method: String, _ parameters: [String: Any]) async throws -> Data {
-        let socket = try await connect()
         let id = UUID().uuidString
-        let frame: [String: Any] = ["id": id, "kind": "call", "computerId": route.computerID, "method": method, "params": parameters]
-        let data = try JSONSerialization.data(withJSONObject: frame)
-        guard data.count <= 16 * 1024 else { throw HakoShareError("消息过长，请缩短补充说明。") }
-        let timeout = Task { try? await Task.sleep(for: .seconds(30)); if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) } }
-        defer { timeout.cancel() }
-        return try await withTaskCancellationHandler {
-            try await socket.send(.string(String(decoding: data, as: UTF8.self)))
-            while true {
-                try Task.checkCancellation()
-                let response = try await receive(socket)
-                guard let object = try JSONSerialization.jsonObject(with: response) as? [String: Any] else { throw URLError(.badServerResponse) }
-                guard object["id"] as? String == id else { continue }
-                if let failure = object["error"] as? [String: Any] {
-                    throw HakoShareError(failure["message"] as? String ?? "工坊拒绝了本次请求。")
-                }
-                guard let result = object["result"] else { throw URLError(.badServerResponse) }
-                return try JSONSerialization.data(withJSONObject: result)
-            }
-        } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
-    }
-
-    private func receive(_ socket: URLSessionWebSocketTask) async throws -> Data {
-        switch try await socket.receive() {
-        case .data(let data): return data
-        case .string(let text): return Data(text.utf8)
-        @unknown default: throw URLError(.badServerResponse)
+        let frame: [String: Any] = ["id": id, "method": method, "params": parameters]
+        let body = try JSONSerialization.data(withJSONObject: frame)
+        guard body.count <= 16 * 1024 else { throw HakoShareError("消息过长，请缩短补充说明。") }
+        let request = try route.request(WorkshopCipher.callPath)
+        let bytes: Data
+        do { bytes = try await WorkshopCipher.post(body, request: request, computerID: route.computerID, session: session) }
+        catch let error as URLError { throw HakoShareError(HakoShareConnectionFailure.message(error, route: route)) }
+        guard let reply = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              reply["id"] as? String == id else { throw URLError(.badServerResponse) }
+        if let failure = reply["error"] as? [String: Any] {
+            throw HakoShareError(failure["message"] as? String ?? "工坊拒绝了本次请求。")
         }
+        guard reply["kind"] as? String == "result", let result = reply["result"] else { throw URLError(.badServerResponse) }
+        return try JSONSerialization.data(withJSONObject: result)
     }
 
     private func upload(_ image: HakoSharedImage) async throws {
@@ -148,7 +100,7 @@ final class HakoShareWorkshopClient {
         let id = image.id.uuidString.lowercased()
         let hash = SHA256.hash(data: image.data).map { String(format: "%02x", $0) }.joined()
         var request = try route.request(["workshop", "v1", "images", id])
-        request.httpMethod = "PUT"
+        try WorkshopCipher.sign(&request, method: "PUT", path: "/workshop/v1/images/" + id, computerID: route.computerID, digest: hash)
         request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         request.setValue(hash, forHTTPHeaderField: "X-Content-SHA256")
         let (data, response) = try await session.upload(for: HakoHTTPUserAgent.applying(to: request), from: image.data)

@@ -110,6 +110,13 @@ actor WorkshopSocketDecoder {
         return WorkshopDecodedSocketFrame(kind: frame.kind, id: frame.id, result: Result { try frame.resultData() })
     }
 
+    func httpResult(_ data: Data, id: String) throws -> Data {
+        let reply = try frame(data)
+        guard reply.id == id, reply.kind == "result" || reply.kind == "failure" else { throw URLError(.badServerResponse) }
+        if reply.kind == "failure", case .success = reply.result { throw URLError(.badServerResponse) }
+        return try reply.result.get()
+    }
+
     func operationPages(_ payloads: [Data], operationID: String, after initialCursor: Int64) throws -> [WorkshopOperationPage] {
         var pages: [WorkshopOperationPage] = []
         var cursor = initialCursor
@@ -185,7 +192,9 @@ actor WorkshopSocketDecoder {
 }
 
 @MainActor final class WorkshopRequestSocket {
-    static let path = "/ws/workshop/client"
+    private let post: @MainActor (Data) async throws -> Data
+    private var httpTasks: [String: Task<Void, Never>] = [:]
+    private var httpEpoch = UUID()
     var onDisconnect: (() -> Void)?
     var onFailure: ((Error) -> Void)?
     private var persistent = false
@@ -203,10 +212,11 @@ actor WorkshopSocketDecoder {
     private var socket: (any WorkshopSocketConnection)?
     private var opening: Task<any WorkshopSocketConnection, Error>?
     private var reader: Task<Void, Never>?
+    private var writer: Task<Void, Never>?
+    private var outbox: [(id: String, message: URLSessionWebSocketTask.Message)] = []
     private var idle: Task<Void, Never>?
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
-    // Bound all calls, not just image chunks. Keep a sent request's slot until
-    // its reply arrives, even if the view cancels its local continuation.
+    // HTTP calls share a concurrency budget, independent of the push stream.
     private var requestSlots: Set<String> = []
     private var requestWaiters: [(id: String, continuation: CheckedContinuation<Void, Error>)] = []
     private var requestStarted: [String: Date] = [:]
@@ -220,19 +230,10 @@ actor WorkshopSocketDecoder {
         onDiagnostic?(event, detail)
     }
 
-    convenience init(authentication: any AuthenticatedServerAccess, logSource: HakoLogSource) {
-        self.init(context: { authentication.requestContext }, open: {
-            let (socket, hello) = try await authentication.openWebSocket(Self.path, logSource: logSource)
-            return (socket, hello)
-        }, diagnostic: { event, detail in
-            HakoLog.record(logSource, event.contains("failed") || event == "disconnected" ? .warning : .info,
-                           "会话连接：\(event)", detail: detail)
-        })
-    }
-
     init(context: @escaping () -> String, open: @escaping () async throws -> (any WorkshopSocketConnection, Data),
-         computerIDOverride: String? = nil, requestTimeout: Duration = .seconds(15), idleTimeout: Duration = .seconds(45),
+         post: @escaping @MainActor (Data) async throws -> Data, computerIDOverride: String? = nil, requestTimeout: Duration = .seconds(15), idleTimeout: Duration = .seconds(45),
          diagnostic: @escaping (String, String) -> Void = { _, _ in }) {
+        self.post = post
         self.computerIDOverride = computerIDOverride
         requestContext = context; openSocket = open
         self.requestTimeout = requestTimeout; self.idleTimeout = idleTimeout
@@ -241,12 +242,23 @@ actor WorkshopSocketDecoder {
 
     func resetIfContextChanged() {
         if context != requestContext() {
-            disconnect(CancellationError())
+            close()
             context = requestContext()
         }
     }
 
-    func close() { disconnect(CancellationError()); context = nil }
+    func close() {
+        disconnect(CancellationError())
+        context = nil
+        httpEpoch = UUID()
+        let queued = requestWaiters
+        requestWaiters.removeAll()
+        let transfers = transferWaiters
+        transferWaiters.removeAll()
+        for entry in queued { entry.continuation.resume(throwing: CancellationError()) }
+        for entry in transfers { entry.continuation.resume(throwing: CancellationError()) }
+        for id in Array(pending.keys) { finish(id, with: .failure(CancellationError())) }
+    }
 
     func setPersistent(_ value: Bool) {
         persistent = value
@@ -270,28 +282,22 @@ actor WorkshopSocketDecoder {
         let socket = try await connection()
         try Task.checkCancellation()
         idle?.cancel()
+        let frame: [String: Any] = ["kind": "watch", "id": id, "computerId": computerIDOverride ?? computerID,
+                                    "operationId": operationID, "cursor": cursor]
+        let message = String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self)
         let stream = AsyncThrowingStream<[Data], Error>(bufferingPolicy: .bufferingOldest(interval == .zero ? 32 : 1)) {
             streams[id] = WorkshopSocketSubscription($0, interval: interval)
         }
         defer {
             streams.removeValue(forKey: id)?.finish()
             if self.socket === socket {
-                Task { [weak self] in
-                    // A queued cancellation must never reach a replacement connection.
-                    guard let self, self.socket === socket else { return }
-                    try? await socket.sendWorkshop(.string("{\"kind\":\"unwatch\",\"id\":\"\(id)\"}"))
+                if !removeUnsent(id) {
+                    enqueue(.string("{\"kind\":\"unwatch\",\"id\":\"\(id)\"}"), id: id, on: socket)
                 }
             }
-            if pending.isEmpty && streams.isEmpty { scheduleIdle() }
+            if streams.isEmpty { scheduleIdle() }
         }
-        let frame: [String: Any] = ["kind": "watch", "id": id, "computerId": computerIDOverride ?? computerID,
-                                    "operationId": operationID, "cursor": cursor]
-        do {
-            try await socket.sendWorkshop(.string(String(decoding: JSONSerialization.data(withJSONObject: frame), as: UTF8.self)))
-        } catch {
-            if self.socket === socket { disconnect(error) }
-            throw error
-        }
+        enqueue(.string(message), id: id, on: socket)
         for try await data in stream {
             try Task.checkCancellation()
             if try await receive(data) == false { return }
@@ -301,14 +307,17 @@ actor WorkshopSocketDecoder {
     func send(_ method: String, computerID: String? = nil, params: [String: Any] = [:]) async throws -> Data {
         // Downloads share a small transfer budget, leaving request
         // slots available for messages, approvals and state reconciliation.
+        resetIfContextChanged()
+        let epoch = httpEpoch
         let transfer = method == "image.read" || method == "files.image.read"
         if transfer { try await acquireTransferSlot() }
         defer { if transfer { releaseTransferSlot() } }
         let id = UUID().uuidString
-        var frame: [String: Any] = ["id": id, "kind": "call", "method": method, "params": params]
+        guard epoch == httpEpoch else { throw CancellationError() }
+        var frame: [String: Any] = ["id": id, "method": method, "params": params]
         frame["computerId"] = computerIDOverride ?? computerID
-        let message = URLSessionWebSocketTask.Message.string(String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self))
-        return try await perform(message, id: id, reportFailure: method != "diagnostics.append")
+        let body = try JSONSerialization.data(withJSONObject: frame)
+        return try await perform(body, id: id, reportFailure: method != "diagnostics.append")
     }
 
     private func acquireTransferSlot() async throws {
@@ -366,14 +375,12 @@ actor WorkshopSocketDecoder {
         }
     }
 
-    private func perform(_ message: URLSessionWebSocketTask.Message, id: String, reportFailure: Bool = true) async throws -> Data {
-        let socket = try await connection()
+    private func perform(_ body: Data, id: String, reportFailure: Bool) async throws -> Data {
+        let epoch = httpEpoch
         try await acquireRequestSlot(id)
-        var dispatched = false
-        defer { if !dispatched { releaseRequestSlot(id) } }
+        defer { releaseRequestSlot(id) }
         try Task.checkCancellation()
-        guard self.socket === socket else { throw CancellationError() }
-        idle?.cancel()
+        guard epoch == httpEpoch else { throw CancellationError() }
         let deadline = Task {
             try await Task.sleep(for: requestTimeout)
             guard pending[id] != nil else { return }
@@ -382,24 +389,46 @@ actor WorkshopSocketDecoder {
         defer { deadline.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                dispatched = true
                 pending[id] = continuation
                 requestStarted[id] = .now
                 if !reportFailure { silentRequests.insert(id) }
-                Task {
-                    guard pending[id] != nil else { releaseRequestSlot(id); return }
-                    guard self.socket === socket else {
-                        releaseRequestSlot(id)
-                        finish(id, with: .failure(URLError(.networkConnectionLost)))
-                        return
-                    }
-                    do { try await socket.sendWorkshop(message) }
-                    catch { if self.socket === socket { disconnect(error) } }
+                httpTasks[id] = Task {
+                    do {
+                        try Task.checkCancellation()
+                        let data = try await post(body)
+                        let result = try await WorkshopSocketDecoder.shared.httpResult(data, id: id)
+                        finish(id, with: .success(result))
+                    } catch { finish(id, with: .failure(error)) }
                 }
             }
         } onCancel: {
             Task { @MainActor in self.finish(id, with: .failure(CancellationError())) }
         }
+    }
+
+    // Encryption consumes the next sequence number before send suspends. Use
+    // one writer for the watch and unwatch controls of this push connection.
+    private func enqueue(_ message: URLSessionWebSocketTask.Message, id: String, on socket: any WorkshopSocketConnection) {
+        outbox.append((id, message))
+        guard writer == nil else { return }
+        writer = Task { [weak self] in
+            while let self, !Task.isCancelled, self.socket === socket {
+                guard !self.outbox.isEmpty else { self.writer = nil; return }
+                let frame = self.outbox.removeFirst()
+                do { try await socket.sendWorkshop(frame.message) }
+                catch {
+                    // A failed write may have consumed a sequence number.
+                    if !Task.isCancelled, self.socket === socket { self.disconnect(error) }
+                    return
+                }
+            }
+        }
+    }
+
+    private func removeUnsent(_ id: String) -> Bool {
+        guard let index = outbox.firstIndex(where: { $0.id == id }) else { return false }
+        outbox.remove(at: index)
+        return true
     }
 
     private func connection() async throws -> any WorkshopSocketConnection {
@@ -441,8 +470,7 @@ actor WorkshopSocketDecoder {
                             let frame = try await WorkshopSocketDecoder.shared.frame(data)
                             try Task.checkCancellation()
                             guard let self, self.socket === opened else { return }
-                            guard ["result", "failure", "event", "unwatched"].contains(frame.kind), let id = frame.id else { throw CocoaError(.coderReadCorrupt) }
-                            if frame.kind == "result" || frame.kind == "failure" { self.releaseRequestSlot(id) }
+                            guard ["failure", "event", "unwatched"].contains(frame.kind), let id = frame.id else { throw CocoaError(.coderReadCorrupt) }
                             if let stream = self.streams[id] {
                                 if frame.kind == "failure" {
                                     self.streams[id] = nil
@@ -455,8 +483,6 @@ actor WorkshopSocketDecoder {
                                 } else if frame.kind == "event" {
                                     stream.yield(try frame.result.get())
                                 }
-                            } else if self.pending[id] != nil {
-                                self.finish(id, with: frame.result)
                             }
                         }
                     } catch {
@@ -477,18 +503,18 @@ actor WorkshopSocketDecoder {
 
     private func finish(_ id: String, with result: Result<Data, Error>) {
         guard let continuation = pending.removeValue(forKey: id) else { return }
+        httpTasks.removeValue(forKey: id)?.cancel()
         let started = requestStarted.removeValue(forKey: id)
         let silent = silentRequests.remove(id) != nil
         if case .failure(let error) = result, !(error is CancellationError), !silent {
             diagnostic("request_failed", "connection=\(generation); request=\(id); elapsedMs=\(started.map { Int(Date.now.timeIntervalSince($0) * 1000) } ?? 0); error=\(WorkshopSocketDiagnostics.error(error))")
         }
         continuation.resume(with: result)
-        if pending.isEmpty && streams.isEmpty { scheduleIdle() }
     }
 
     private func scheduleIdle() {
         idle?.cancel()
-        guard !persistent, streams.isEmpty, pending.isEmpty else { return }
+        guard !persistent, streams.isEmpty else { return }
         let timeout = idleTimeout
         idle = Task { [weak self] in
             do { try await Task.sleep(for: timeout) }
@@ -500,27 +526,19 @@ actor WorkshopSocketDecoder {
     private func disconnect(_ error: Error) {
         if socket != nil || opening != nil {
             let expected = error is CancellationError || (error as NSError).code == NSURLErrorCancelled
-            diagnostic(expected ? "closed" : "disconnected", "connection=\(generation); error=\(WorkshopSocketDiagnostics.error(error)); closeCode=\(socket?.workshopCloseCode ?? 0); uptimeMs=\(connectedAt.map { Int(Date.now.timeIntervalSince($0) * 1000) } ?? 0); pending=\(pending.count); subscriptions=\(streams.count)")
+            diagnostic(expected ? "closed" : "disconnected", "connection=\(generation); error=\(WorkshopSocketDiagnostics.error(error)); closeCode=\(socket?.workshopCloseCode ?? 0); uptimeMs=\(connectedAt.map { Int(Date.now.timeIntervalSince($0) * 1000) } ?? 0); httpInFlight=\(pending.count); subscriptions=\(streams.count)")
             if !expected { recoveryStarted = recoveryStarted ?? .now }
         }
         connectedAt = nil
-        requestStarted.removeAll()
-        silentRequests.removeAll()
         generation = UUID()
         idle?.cancel(); idle = nil
         opening?.cancel(); opening = nil
         reader?.cancel(); reader = nil
+        writer?.cancel(); writer = nil
+        outbox.removeAll()
         socket?.closeWorkshop(); socket = nil
-        requestSlots.removeAll()
-        let queuedRequests = requestWaiters; requestWaiters.removeAll()
-        for entry in queuedRequests { entry.continuation.resume(throwing: error) }
-        let waiting = transferWaiters; transferWaiters.removeAll()
-        for entry in waiting { entry.continuation.resume(throwing: error) }
         let subscriptions = streams; streams.removeAll()
         for stream in subscriptions.values { stream.finish(error) }
-        let cancelled = pending
-        pending.removeAll()
-        for continuation in cancelled.values { continuation.resume(throwing: error) }
         // Explicit close, route changes and idle retirement do not mean a
         // previously verified computer went offline.
         if !(error is CancellationError) { onFailure?(error); onDisconnect?() }

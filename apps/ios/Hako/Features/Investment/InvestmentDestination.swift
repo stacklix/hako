@@ -681,12 +681,15 @@ private struct InvestmentSettings: View {
             } footer: {
                 Text("仅影响总览卡片的历史总盈亏。按已交保费时，在保保单以已交保费替代现金价值，已退保的实际盈亏仍保留。")
             }
+            Section("行情来源") {
+                EquitySettingsButton()
+            }
             Section {
                 InvestmentQuoteChannels { channel in sheet = .channel(channel.provider) }
             } header: {
-                Text("行情接口")
+                Text("接口调用统计")
             } footer: {
-                Text("密钥由主应用统一配置和验证。所有渠道均可查看最近24小时调用图表、失败详情及接口用途。")
+                Text("各渠道的密钥统一在主应用设置的「金融 API Token」中配置和验证。")
                 if !store.quoteStatus.isEmpty { Text(store.quoteStatus) }
             }
             Section {

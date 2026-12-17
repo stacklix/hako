@@ -23,15 +23,14 @@ import (
 )
 
 type AgentConfig struct {
-	DataQueryEnabled bool            `json:"dataQueryEnabled"`
-	ID               string          `json:"id"`
-	Name             string          `json:"name"`
-	PublicKeyFile    string          `json:"publicKeyFile"`
-	PublicKeyPEM     string          `json:"publicKeyPem,omitempty"`
-	Capabilities     json.RawMessage `json:"capabilities"`
-	Modules          json.RawMessage `json:"modules"`
-	key              *rsa.PublicKey
-	keyID            string
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	PublicKeyFile string          `json:"publicKeyFile"`
+	PublicKeyPEM  string          `json:"publicKeyPem,omitempty"`
+	Capabilities  json.RawMessage `json:"capabilities"`
+	Modules       json.RawMessage `json:"modules"`
+	key           *rsa.PublicKey
+	keyID         string
 }
 
 type Config struct {
@@ -201,6 +200,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit := int64(16 * 1024)
+	if r.Method == http.MethodPut && r.URL.Path == financeWatchlistPath {
+		limit = 2 << 20
+	}
 	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/consilium/api/connection-backups/") {
 		limit = connectionBackupBodyLimit
 	}

@@ -11,7 +11,7 @@ import CryptoKit
     private var pulledSuccessfully = false
     private let github: SportsGitHub
 
-    init(repository: any GitHubRepositoryAccess = AppServices.gitHub(), directory: URL? = nil) {
+    init(repository: any GitHubRepositoryAccess, directory: URL? = nil) {
         self.github = SportsGitHub(repository: repository)
         let scope = repository.storageScope
         let name = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()

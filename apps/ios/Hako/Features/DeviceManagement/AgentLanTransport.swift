@@ -1,6 +1,5 @@
 import Foundation
 import CryptoKit
-import Darwin
 
 enum DeviceSecretCommand {
     static let connection = "query.secrets.connection"
@@ -15,131 +14,154 @@ enum DeviceSecretCommand {
     }
 }
 
-struct AgentLanDescriptor: Decodable {
+enum AgentLanDescriptor {
     static let command = "query.network.lan"
-    let enabled: Bool
-    let `protocol`: String?
-    let addresses: [String]
-    let port: Int
-    let token: String?
+}
 
-    var key: SymmetricKey? {
-        guard enabled, self.protocol == "hako-agent-lan-v1", (1...65535).contains(port),
-              let token, let data = Data(base64Encoded: token), data.count == 32 else { return nil }
-        return SymmetricKey(data: data)
+struct KageGreeting: Decodable {
+    let deviceId: String
+    let grant: Data?
+    let name: String
+    let session: UUID
+    let capabilities: [ConsoleAgentCapability]
+}
+
+struct PairedTerminalTicket: Decodable {
+    static let command = "terminal.open"
+    let id: UUID
+    let key: Data
+}
+
+// Both transports deliver the same text status/control and binary terminal messages.
+@MainActor final class DeviceTerminalChannel {
+    let socket: URLSessionWebSocketTask
+    private let ticket: PairedTerminalTicket?
+    private var sent: UInt64 = 0
+    private var received: UInt64 = 0
+    init(_ socket: URLSessionWebSocketTask, ticket: PairedTerminalTicket? = nil) {
+        self.socket = socket
+        self.ticket = ticket
     }
-    static func ipv4(_ text: String) -> UInt32? {
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        var value: UInt32 = 0
-        for part in parts {
-            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }), let byte = UInt8(part) else { return nil }
-            value = value << 8 | UInt32(byte)
+
+    private func aad(_ ticket: PairedTerminalTicket, direction: String, sequence: UInt64) -> Data {
+        Data("hako-agent-lan-v1:terminal:\(ticket.id.uuidString.lowercased()):\(direction):\(sequence)".utf8)
+    }
+
+    func send(_ message: URLSessionWebSocketTask.Message) async throws {
+        guard let ticket else { try await socket.send(message); return }
+        var plain = Data()
+        switch message {
+        case .string(let text): plain.append(1); plain.append(contentsOf: text.utf8)
+        case .data(let bytes): plain.append(2); plain.append(bytes)
+        @unknown default: throw URLError(.badServerResponse)
         }
-        return value
+        guard plain.count <= 65536 else { throw URLError(.dataLengthExceedsMaximum) }
+        let box = try AES.GCM.seal(plain, using: SymmetricKey(data: ticket.key),
+                                   authenticating: aad(ticket, direction: "client", sequence: sent))
+        guard let combined = box.combined else { throw CocoaError(.coderInvalidValue) }
+        sent += 1
+        try await socket.send(.data(combined))
     }
-    static func isPrivate(_ value: UInt32) -> Bool {
-        value >> 24 == 10 || value >> 20 == 0xac1 || value >> 16 == 0xc0a8
-    }
-    // Match a current Wi-Fi subnet, rather than treating every private address as local.
-    static func isOnWiFiSubnet(_ text: String) -> Bool {
-        guard let peer = ipv4(text), isPrivate(peer) else { return false }
-        var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0 else { return false }
-        defer { freeifaddrs(first) }
-        var next = first
-        while let item = next {
-            defer { next = item.pointee.ifa_next }
-            guard let address = item.pointee.ifa_addr, let mask = item.pointee.ifa_netmask,
-                  address.pointee.sa_family == UInt8(AF_INET),
-                  String(cString: item.pointee.ifa_name) == "en0",
-                  item.pointee.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
-            let own = UnsafeRawPointer(address).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr.s_addr.bigEndian
-            let bits = UnsafeRawPointer(mask).assumingMemoryBound(to: sockaddr_in.self).pointee.sin_addr.s_addr.bigEndian
-            if bits != 0, own & bits == peer & bits { return true }
+
+    func receive() async throws -> URLSessionWebSocketTask.Message {
+        let message = try await socket.receive()
+        guard let ticket else { return message }
+        guard case .data(let encrypted) = message, (29...65564).contains(encrypted.count) else {
+            throw URLError(.badServerResponse)
         }
-        return false
+        let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: encrypted), using: SymmetricKey(data: ticket.key),
+                                     authenticating: aad(ticket, direction: "server", sequence: received))
+        received += 1
+        switch plain.first {
+        case 1: return .string(String(decoding: plain.dropFirst(), as: UTF8.self))
+        case 2: return .data(Data(plain.dropFirst()))
+        default: throw URLError(.badServerResponse)
+        }
     }
 }
 
 @MainActor final class AgentLanTransport {
-    private struct Cached { let value: AgentLanDescriptor?; let expires: Date }
-    private var context = ""
-    private var cache: [String: Cached] = [:]
-    private var discoveries: [String: Task<AgentLanDescriptor?, Never>] = [:]
-    private(set) var routes: [String: String] = [:]
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 12
         return URLSession(configuration: configuration, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }()
 
-    func reset(context: String) {
-        guard self.context != context else { return }
-        discoveries.values.forEach { $0.cancel() }
-        discoveries.removeAll(); cache.removeAll(); routes.removeAll()
-        self.context = context
+    func terminal(profile: KageProfile, endpoint: DeviceEndpoint, ticket: PairedTerminalTicket) async throws -> (DeviceTerminalChannel, Data) {
+        let path = "/agent/v1/terminal/" + ticket.id.uuidString.lowercased()
+        guard ticket.key.count == 32 else { throw URLError(.badServerResponse) }
+        var request = try endpoint.request(path, socket: true)
+        let proof = HMAC<SHA256>.authenticationCode(for: Data(("GET " + path).utf8),
+                                                    using: SymmetricKey(data: profile.grant.suffix(32)))
+        request.setValue("Bearer " + Data(proof).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        let socket = session.webSocketTask(with: HakoHTTPUserAgent.applying(to: request))
+        socket.maximumMessageSize = 65564
+        let channel = DeviceTerminalChannel(socket, ticket: ticket)
+        socket.resume()
+        do {
+            return try await withTaskCancellationHandler {
+                guard case .string(let greeting) = try await channel.receive() else { throw URLError(.badServerResponse) }
+                try Task.checkCancellation()
+                return (channel, Data(greeting.utf8))
+            } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
+        } catch {
+            socket.cancel(with: .goingAway, reason: nil)
+            throw error
+        }
     }
-    func invoke(agentID: String, context: String, method: String, version: Int, params: [String: Any],
-                discover: @escaping @MainActor () async throws -> Data) async throws -> Data? {
-        reset(context: context)
-        guard method.hasPrefix("query."), method != AgentLanDescriptor.command,
-              method != DeviceSecretCommand.connection, !DeviceSecretCommand.isSecret(method) else { return nil }
-        var descriptor = cache[agentID].flatMap { $0.expires > Date() ? $0 : nil }
-        if descriptor == nil {
-            let task = discoveries[agentID] ?? Task<AgentLanDescriptor?, Never> {
-                do {
-                    let reply = try JSONDecoder().decode(ConsoleAgentReply<AgentLanDescriptor>.self, from: await discover())
-                    if case .result(let value) = reply, value.key != nil { return value }
-                } catch { }
-                return nil
+
+    func greet(endpoint: DeviceEndpoint, deviceID: String, grant: Data, pair: Bool) async throws -> KageGreeting {
+        let data = try await pairedRequest(endpoint: endpoint, grant: grant, sessionID: nil,
+            method: pair ? "pair" : "hello", version: 1, params: deviceID.isEmpty ? [:] : ["deviceId": deviceID])
+        switch try JSONDecoder().decode(ConsoleAgentReply<KageGreeting>.self, from: data) {
+        case .failure(let error): throw error
+        case .result(let greeting):
+            guard !greeting.deviceId.isEmpty, deviceID.isEmpty || deviceID == greeting.deviceId else {
+                throw HakoError(message: "设备 ID 与所选电脑不一致，请检查直连地址。")
             }
-            discoveries[agentID] = task
-            let value = await task.value
-            guard self.context == context else { throw CancellationError() }
+            return greeting
+        }
+    }
+
+    func pairedRequest(endpoint: DeviceEndpoint, grant: Data, sessionID: UUID?, method: String,
+                       version: Int, params: [String: Any]) async throws -> Data {
+        guard grant.count == 64 else { throw HakoError(message: "请先完成直连配对。") }
+        do {
+            return try await request(endpoint: endpoint, key: SymmetricKey(data: grant.prefix(32)),
+                                     method: method, version: version, params: params,
+                                     token: SymmetricKey(data: grant.suffix(32)), sessionID: sessionID)
+        } catch {
             try Task.checkCancellation()
-            discoveries[agentID] = nil
-            descriptor = Cached(value: value, expires: Date().addingTimeInterval(value == nil ? 15 : 60))
-            cache[agentID] = descriptor
+            throw HakoError(message: method == "pair" ? "配对未确认，请核对设备 ID、地址、配对码和两端时间。"
+                : "直连未确认，请检查地址、网络和配对。已发出的操作请先核实结果。")
         }
-        guard let value = descriptor?.value, let key = value.key else { routes[agentID] = nil; return nil }
-        for address in value.addresses.prefix(8) where AgentLanDescriptor.isOnWiFiSubnet(address) {
-            do {
-                let data = try await request(address: address, port: value.port, key: key, method: method, version: version, params: params)
-                guard self.context == context else { throw CancellationError() }
-                try Task.checkCancellation()
-                routes[agentID] = address
-                return data
-            } catch is CancellationError { throw CancellationError() }
-            catch {
-                guard self.context == context else { throw CancellationError() }
-                try Task.checkCancellation()
-            }
-        }
-        // Queries can safely fall back; actions and administration never enter this transport.
-        routes[agentID] = nil
-        cache[agentID] = Cached(value: nil, expires: Date().addingTimeInterval(15))
-        return nil
     }
-    private func request(address: String, port: Int, key: SymmetricKey, method: String, version: Int,
-                         params: [String: Any]) async throws -> Data {
-        let aadPrefix = "hako-agent-lan-v1:"
-        guard let url = URL(string: "http://\(address):\(port)/agent/v1/query") else { throw URLError(.badURL) }
+
+    private func request(endpoint: DeviceEndpoint, key: SymmetricKey, method: String, version: Int,
+                         params: [String: Any], token: SymmetricKey, sessionID: UUID?) async throws -> Data {
+        let pairing = method == "pair"
+        let aadPrefix = "hako-agent-lan-v1:" + (pairing ? "pair:" : "paired:")
+        var request = try endpoint.request("/agent/v1/paired")
         let id = UUID().uuidString
-        let plain = try JSONSerialization.data(withJSONObject: ["id": id, "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
-                                                               "method": method, "version": version, "params": params])
+        var message: [String: Any] = ["id": id, "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
+                                      "method": method, "version": version, "params": params]
+        if let sessionID { message["session"] = sessionID.uuidString }
+        let plain = try JSONSerialization.data(withJSONObject: message)
         guard plain.count <= 65536 else { throw URLError(.dataLengthExceedsMaximum) }
         let sealed = try AES.GCM.seal(plain, using: key, authenticating: Data((aadPrefix + "request").utf8))
         guard let combined = sealed.combined else { throw CocoaError(.coderInvalidValue) }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 4
+        request.timeoutInterval = 12
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let envelope: [String: Any] = ["version": 1, "payload": combined.base64EncodedString()]
-        request.httpBody = try JSONSerialization.data(withJSONObject: envelope)
+        let envelope: [String: Any] = ["version": 1, "payload": combined.base64EncodedString(), "pair": pairing]
+        let encoded = try JSONSerialization.data(withJSONObject: envelope)
+        request.httpBody = encoded
+        let proof = HMAC<SHA256>.authenticationCode(for: encoded, using: token)
+        request.setValue("Bearer " + Data(proof).base64EncodedString(), forHTTPHeaderField: "Authorization")
         let (bytes, response) = try await session.bytes(for: HakoHTTPUserAgent.applying(to: request))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         var body = Data()

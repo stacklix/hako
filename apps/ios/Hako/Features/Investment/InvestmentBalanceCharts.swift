@@ -170,7 +170,7 @@ struct InvestmentBalanceTrend: View {
     let bookVersion: UUID
     let today: Date
     let hidesAmounts: Bool
-    @State private var range = Range.all
+    @State private var range = Range.year
     @State private var showsRanges = false
     @State private var mode = Mode.balance
     @State private var selectedDate: Date?
@@ -238,7 +238,7 @@ struct InvestmentBalanceTrend: View {
                 } else if Set(valid.map(\.segment)).count == valid.count {
                     Text("完整估值日期不连续，暂时仅显示数据点。")
                         .font(.caption).foregroundStyle(.secondary)
-                } else if valid.count < points.count {
+                } else if points.contains(where: { $0.id < InvestmentBook.day(today) && $0.snapshot.net == nil }) {
                     Text("部分日期估值不完整，已保留断点。")
                         .font(.caption).foregroundStyle(.secondary)
                 }

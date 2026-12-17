@@ -33,6 +33,7 @@ struct LanguageModelConfiguration: Codable, Equatable {
     var format = LanguageModelFormat.openAI
     var baseURL = LanguageModelFormat.openAI.defaultURL
     var model = ""
+    var imageModel: String?
     var token = ""
     var presetID: String? = nil
     var speed: LanguageModelSpeed? = nil
@@ -47,23 +48,31 @@ struct LanguageModelConfiguration: Codable, Equatable {
         } else if presetID != nil || speed != nil || reasoningEffort != nil {
             throw LanguageModelError.invalid("自定义接口请使用服务商默认参数，或重新选择内置模型。")
         }
+        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LanguageModelError.invalid("请填写对话模型 ID。")
+        }
+        var url = try serviceRoot()
+        for segment in format.route { url.appendPathComponent(segment) }
+        return url
+    }
+
+    // Discovery and image generation share the configured prefix, even for a full chat endpoint.
+    func serviceRoot() throws -> URL {
         guard let components = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
               components.scheme?.lowercased() == "https", let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil, components.fragment == nil,
               components.query == nil, var url = components.url else {
             throw LanguageModelError.invalid("请填写有效的 HTTPS API 地址，地址中无需附加参数。")
         }
-        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               token.utf8.allSatisfy({ (32...126).contains($0) }) else {
-            throw LanguageModelError.invalid("请填写模型 ID 和有效的 API Token。")
+            throw LanguageModelError.invalid("请填写有效的 API Token。")
         }
         let path = components.path.split(separator: "/")
-        if path.suffix(format.route.count).map(String.init) != format.route {
-            if path.isEmpty || (format == .anthropic && path.last != "v1") {
-                url.appendPathComponent("v1")
-            }
-            for segment in format.route { url.appendPathComponent(segment) }
+        if path.suffix(format.route.count).map(String.init) == format.route {
+            for _ in format.route { url.deleteLastPathComponent() }
+        } else if path.isEmpty || (format == .anthropic && path.last != "v1") {
+            url.appendPathComponent("v1")
         }
         return url
     }
@@ -221,6 +230,8 @@ enum LanguageModelRequestProgress: Equatable, Sendable {
 
 struct LanguageModelClient {
     let configuration: LanguageModelConfiguration
+    var requestsReasoningSummary = false
+    var requestsWebSearch = false
     typealias Transport = (URLRequest) async throws -> LanguageModelHTTPStream
     private let transport: Transport
     private let retryDelay: (Int) async throws -> Void
@@ -294,6 +305,25 @@ struct LanguageModelClient {
             body["max_tokens"] = 4096
         }
         applyPreset(to: &body)
+        if requestsWebSearch {
+            guard tools.isEmpty else { throw LanguageModelError.invalid("网页检索请求不能同时修改笔记。") }
+            switch configuration.format {
+            case .responses:
+                body["tools"] = [["type": "web_search"]]
+                body["tool_choice"] = "required"
+            case .anthropic:
+                body["tools"] = [["type": "web_search_20250305", "name": "web_search", "max_uses": 2] as [String: Any]]
+            case .openAI:
+                throw LanguageModelError.invalid("当前接口未提供内置网页搜索。")
+            }
+        }
+        if requestsReasoningSummary, configuration.format == .responses,
+           LanguageModelPreset.matching(configuration)?.provider == .openAI,
+           configuration.reasoningEffort != "none" {
+            var reasoning = body["reasoning"] as? [String: String] ?? [:]
+            reasoning["summary"] = "auto"
+            body["reasoning"] = reasoning
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }

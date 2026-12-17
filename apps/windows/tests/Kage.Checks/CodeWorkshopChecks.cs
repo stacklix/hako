@@ -212,6 +212,53 @@ internal static class CodeWorkshopChecks
                 Check(File.ReadAllLines(Path.Combine(project, ".compact-requests")).Length == 1, "Duplicate compaction request restarted work");
                 File.Delete(Path.Combine(project, ".thread-name"));
             }
+            var autoStorage = Path.Combine(directory, "auto-compact");
+            await using (var automatic = new CodeWorkshop(autoStorage, code, directory, token => Start(token, scenario: "auto-compact")))
+            {
+                var catalog = Result(await automatic.CatalogAsync(Json(new { }), default));
+                var appId = catalog.GetProperty("applications")[0].GetProperty("id").GetString();
+                async Task<string> Send(string message)
+                {
+                    var requestId = Guid.NewGuid().ToString();
+                    await automatic.StartAsync(Json(new { requestId, applicationId = appId, threadId = FixtureThread, message }), default);
+                    return requestId;
+                }
+                string[] Compactions() => Directory.GetFiles(autoStorage, "*.json")
+                    .Where(path => Guid.TryParse(Path.GetFileNameWithoutExtension(path), out _))
+                    .Select(path => {
+                        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        return JsonSerializer.Deserialize<WorkshopJob>(stream, WorkshopProtocol.Json)!;
+                    }).Where(job => job.IsCompaction).Select(job => job.Id).ToArray();
+                await WaitAsync(automatic, await Send("restored"), "completed");
+                await WaitAsync(automatic, await Send("below"), "completed");
+                await WaitAsync(automatic, await Send("failed"), "failed");
+                Check(Compactions().Length == 0, "Restored usage, low occupancy or a failed turn triggered compaction");
+
+                var original = await Send("threshold");
+                await WaitAsync(automatic, original, "completed");
+                var compact = Compactions().Single();
+                await automatic.QueueAsync(Json(new { operationId = original, requestId = Guid.NewGuid().ToString(), message = "below" }), default);
+                File.WriteAllText(Path.Combine(project, ".release-compact"), "ready");
+                await WaitAsync(automatic, compact, "completed");
+                var late = await WaitAsync(automatic, original, "completed");
+                Check(late.GetProperty("followups")[0].GetProperty("state").GetString() == "completed",
+                    "A follow-up arriving during automatic compaction was paused or lost");
+                Check(Compactions().Length == 1 && File.ReadAllLines(Path.Combine(project, ".compact-requests")).Length == 2,
+                    "Automatic compaction was missing or recursively repeated");
+
+                var busy = await Send("busy");
+                await automatic.QueueAsync(Json(new { operationId = busy, requestId = Guid.NewGuid().ToString(), message = "below" }), default);
+                File.WriteAllText(Path.Combine(project, ".release-turn"), "ready");
+                await WaitAsync(automatic, busy, "completed");
+                Check(Compactions().Length == 1, "Automatic compaction jumped ahead of a pending message");
+
+                File.WriteAllText(Path.Combine(project, ".reject-compact"), "reject");
+                var rejected = await Send("threshold");
+                await WaitAsync(automatic, rejected, "completed");
+                await WaitAsync(automatic, Compactions().Single(value => value != compact), "failed");
+                await WaitAsync(automatic, rejected, "completed");
+                Console.WriteLine("PASS: post-turn compaction threshold, stale usage, queued work, non-recursion and isolated failure");
+            }
             await using (var parallel = new CodeWorkshop(Path.Combine(directory, "parallel-state"), code, directory,
                 token => Start(token, scenario: "concurrent-reads")))
             {
@@ -920,6 +967,9 @@ internal static class CodeWorkshopChecks
         var archived = false;
         JsonElement? waitingModel = null;
         void Write(object message) { Console.WriteLine(JsonSerializer.Serialize(message, WorkshopProtocol.Json)); Console.Out.Flush(); }
+        void Usage(string owner, int used) => Write(new { method = "thread/tokenUsage/updated", @params = new {
+            threadId = FixtureThread, turnId = owner, tokenUsage = new { last = new { totalTokens = used },
+                total = new { totalTokens = 50000 }, modelContextWindow = 1000 } } });
         while (await Console.In.ReadLineAsync() is { } line)
         {
             using var json = JsonDocument.Parse(line);
@@ -1077,6 +1127,7 @@ internal static class CodeWorkshopChecks
                 { Write(new { id, error = new { code = -32600, message = "thread-store conflict: already has an active writer" } }); continue; }
             }
             if (method == "thread/resume" && scenario == "slow-resume") await Task.Delay(8500);
+            if (method == "thread/resume" && scenario == "auto-compact") Usage("old-turn", 950);
             if (method == "thread/resume" && scenario == "slow-turn")
             {
                 Write(new { method = "item/completed", @params = new { threadId = FixtureThread, turnId = "old-turn", item = new { id = "replayed", type = "agentMessage", text = "Old replay" } } });
@@ -1095,6 +1146,8 @@ internal static class CodeWorkshopChecks
                 }
             }
             if (method == "turn/start" && scenario == "unaccepted-timeout") continue;
+            if (method == "thread/compact/start" && scenario == "auto-compact" && File.Exists(Path.Combine(project, ".reject-compact")))
+            { Write(new { id, error = new { code = -32600, message = "Unable to compact" } }); continue; }
             if (method == "thread/resume" && scenario == "reject-resume")
             { Write(new { id, error = new { code = -32600, message = "Unable to resume this thread" } }); continue; }
             if (method == "turn/start" && scenario == "reject-turn")
@@ -1169,12 +1222,28 @@ internal static class CodeWorkshopChecks
             {
                 File.AppendAllLines(Path.Combine(project, ".compact-requests"), ["compact"]);
                 Write(new { method = "item/started", @params = new { threadId = FixtureThread, turnId, item = new { id = "compact", type = "contextCompaction" } } });
+                if (scenario == "auto-compact")
+                {
+                    while (!File.Exists(Path.Combine(project, ".release-compact"))) await Task.Delay(10);
+                    Usage(turnId, 900);
+                }
                 await Task.Delay(150);
                 Write(new { method = "item/completed", @params = new { threadId = FixtureThread, turnId, item = new { id = "compact", type = "contextCompaction" } } });
                 Write(new { method = "turn/completed", @params = new { threadId = FixtureThread, turn = new { id = turnId, status = "completed" } } });
             }
             if (method == "turn/start")
             {
+                if (scenario == "auto-compact")
+                {
+                    var message = CodexJson.Text(CodexJson.Items(CodexJson.Field(itemOptions, "input")).First(), "text");
+                    if (message != "restored") Usage(turnId, message == "below" ? 799 : 800);
+                    Usage("old-turn", 990);
+                    if (message == "busy")
+                        while (!File.Exists(Path.Combine(project, ".release-turn"))) await Task.Delay(10);
+                    Write(new { method = "turn/completed", @params = new { threadId = FixtureThread,
+                        turn = new { id = turnId, status = message == "failed" ? "failed" : "completed" } } });
+                    continue;
+                }
                 if (scenario == "update-resume")
                 {
                     File.AppendAllText(Path.Combine(project, ".update-inputs.jsonl"), CodexJson.Field(input, "params").GetRawText() + "\n");

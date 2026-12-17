@@ -103,6 +103,16 @@ import Foundation
         let application = HakoRouteName(id: "mihomo", name: "Mihomo 管理")
         let service = HakoRouteName(id: "core", name: "内核 API")
         let instance = HakoRouteName(id: "home", name: "家里的 Mihomo")
+        let assigned = HakoRouteIdentity(application: .init(id: "device", name: "设备管理"),
+                                         service: service, instance: .init(id: "4Ab2X", name: "Desktop"),
+                                         usesAssignedInstanceID: true)
+        precondition((try? assigned.validated().appID) == "device-4Ab2X")
+        var invalid = assigned
+        invalid.usesAssignedInstanceID = nil
+        precondition((try? invalid.validated()) == nil)
+        invalid = assigned
+        invalid.instance = .init(id: "A/B", name: "Invalid")
+        precondition((try? invalid.validated()) == nil)
         let single = HakoRouteIdentity(application: application, service: service)
         let serviceOnly = HakoRouteIdentity(application: application, service: service, includesServiceID: true)
         let instanceOnly = HakoRouteIdentity(application: application, service: service, instance: instance)

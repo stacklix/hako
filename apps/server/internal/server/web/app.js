@@ -210,7 +210,7 @@ window.hakoNavigation = {
 let csrf = '', agentListing = null, selectedKey = null, refreshing = false;
 let qrRequest = null, qrTimer = null, qrCountdown = null, qrGeneration = 0, qrStarting = false;
 let requestAgentId = null;
-const messages = {admin_login_required:'管理登录已到期，请重新扫码。',admin_not_configured:'请先在服务器手工配置 Console 公钥，然后重启服务。',login_request_expired:'二维码已过期，请刷新。',login_request_not_found:'登录请求已失效，请刷新二维码。',login_not_approved:'请先在 Console 核对确认码并批准。',approver_revoked:'批准此登录的 Console 会话已撤销，请重新扫码。',invalid_origin:'访问地址与服务器公开地址不一致，请通过配置的 HTTPS 地址访问。',invalid_csrf:'请求校验失败，请刷新页面后重试。',rate_limited:'请求过于频繁，请稍后重试。',duplicate_agent:'设备 ID 或公钥已经登记。',device_id_unavailable:'暂时无法分配设备 ID，请稍后重试。',agent_offline:'设备当前离线。',agent_disconnected:'设备连接已断开。',agent_timeout:'设备响应超时，动作可能仍在执行，请先确认结果。',agent_busy:'设备正在处理其他请求，请稍后重试。',unsupported_method:'设备不支持此能力或版本，请刷新设备状态。',too_many_requests:'并发请求过多，请稍后重试。',storage_unavailable:'保存失败，请检查服务端存储后重试。',too_many_admin_sessions:'管理会话过多，请稍后重试。'};
+const messages = {admin_login_required:'管理登录已到期，请重新扫码。',admin_not_configured:'请先在服务器手工配置 Console 公钥，然后重启服务。',login_request_expired:'二维码已过期，请刷新。',login_request_not_found:'登录请求已失效，请刷新二维码。',login_not_approved:'请在 Hako 核对确认码并批准登录。',approver_revoked:'批准登录的 Hako 会话已撤销，请重新扫码。',invalid_origin:'访问地址与服务器公开地址不一致，请通过配置的 HTTPS 地址访问。',invalid_csrf:'请求校验失败，请刷新页面后重试。',rate_limited:'请求过于频繁，请稍后重试。',duplicate_agent:'设备 ID 或公钥已经登记。',device_id_unavailable:'暂时无法分配设备 ID，请稍后重试。',agent_offline:'设备当前离线。',agent_disconnected:'设备连接已断开。',agent_timeout:'设备响应超时，动作可能仍在执行，请先确认结果。',agent_busy:'设备正在处理其他请求，请稍后重试。',unsupported_method:'设备不支持此能力或版本，请刷新设备状态。',too_many_requests:'并发请求过多，请稍后重试。',storage_unavailable:'保存失败，请检查服务端存储后重试。',too_many_admin_sessions:'管理会话过多，请稍后重试。'};
 function notice(text, success = false) { $('notice').textContent = text; $('notice').className = success ? 'success' : ''; $('notice').hidden = !text; }
 function stopQr() { qrGeneration++; clearTimeout(qrTimer); clearInterval(qrCountdown); qrRequest = null; $('copy-login').disabled = true; }
 function qrOverlay(message, loading = false) {
@@ -303,8 +303,7 @@ function agentCard(agent) {
   const hasCapabilities = Array.isArray(agent.capabilities);
   facts.append(
     node('dt', '最近活动'), node('dd', date(agent.lastSeen), 'agent-last-seen'),
-    node('dt', '设备能力'), node('dd', hasCapabilities ? agent.capabilities.length + ' 项' : '尚未获取'),
-    node('dt', '投资数据查询'), node('dd', agent.dataQueryEnabled ? '已开启 · 只读' : '未开启')
+    node('dt', '设备能力'), node('dd', hasCapabilities ? agent.capabilities.length + ' 项' : '尚未获取')
   );
 
   const actions = node('div', undefined, 'card-actions');
@@ -318,13 +317,7 @@ function agentCard(agent) {
   const fingerprint = node('div', undefined, 'key-fingerprint');
   fingerprint.append('公钥指纹', node('code', agent.keyId));
   const management = node('div', undefined, 'card-actions');
-  const dataPermission = action(agent.dataQueryEnabled ? '关闭数据查询' : '开启数据查询', async () => {
-    if (!agent.dataQueryEnabled && !await window.hakoDialogs.confirm(`允许「${agent.name}」通过 CLI 读取线上全部投资账本数据和表结构？仅允许只读查询，不包含认证、通知等其他数据库。`, {title:'开启数据查询',confirmLabel:'开启'})) return;
-    await api('agents/' + encodeURIComponent(agent.id) + '/data-query', 'PATCH', {enabled: !agent.dataQueryEnabled});
-    await refresh();
-    notice('数据查询权限已更新，下一次查询立即生效。', true);
-  });
-  management.append(action('查看公钥', () => showKey(agent.name, agent.publicKeyPem, agent.id + '.public.pem')), dataPermission,
+  management.append(action('查看公钥', () => showKey(agent.name, agent.publicKeyPem, agent.id + '.public.pem')),
     action('移除设备', async () => {
       if (!await window.hakoDialogs.confirm(`移除「${agent.name}」？当前连接将立即断开。`, {title:'移除设备',confirmLabel:'移除',danger:true})) return;
       await api('agents/' + encodeURIComponent(agent.id), 'DELETE');
@@ -361,7 +354,7 @@ function drawAgents() {
   const existing = new Map(Array.from(list.children, card => [card.dataset.id, card]));
   const cards = visible.map(agent => {
     const previous = existing.get(agent.id);
-    const snapshot = JSON.stringify([agent.name, agent.online, agent.keyId, agent.capabilities, agent.dataQueryEnabled]);
+    const snapshot = JSON.stringify([agent.name, agent.online, agent.keyId, agent.capabilities]);
     if (previous?.agentSnapshot === snapshot) {
       previous.querySelector('.agent-last-seen').textContent = date(agent.lastSeen);
       return previous;
@@ -406,7 +399,7 @@ async function startQr() {
       if (generation !== qrGeneration) return;
       stopQr(); qrOverlay('二维码加载失败'); $('qr-status').textContent = '请刷新二维码重试';
     };
-    $('login-qr').src = '/consilium/api/login/requests/' + request.id + '/qr'; $('login-qr').hidden = false; $('qr-status').textContent = '等待 Console 扫码';
+    $('login-qr').src = '/consilium/api/login/requests/' + request.id + '/qr'; $('login-qr').hidden = false; $('qr-status').textContent = '等待 Hako 扫码';
     const countdown = () => {
       if (generation !== qrGeneration) return false;
       const left = Math.max(0,Math.ceil((Date.parse(request.expiresAt) - Date.now()) / 1000));
@@ -429,7 +422,7 @@ async function startQr() {
           if (generation !== qrGeneration) return;
           csrf = result.csrfToken; $('account').textContent = result.username; loggedIn(true); notice(''); return;
         }
-        $('qr-status').textContent = state.status === 'scanned' ? '已扫码，请在 Console 核对确认码并批准' : '等待 Console 扫码';
+        $('qr-status').textContent = state.status === 'scanned' ? '已扫码，请在 Hako 核对确认码并批准登录' : '等待 Hako 扫码';
         qrTimer = setTimeout(poll,request.pollIntervalMs);
       } catch (e) { if (generation === qrGeneration) {
         if (e.message === messages.login_request_expired || e.message === messages.login_request_not_found) { expireQr(); return; }
@@ -443,7 +436,7 @@ async function startQr() {
 }
 $('refresh-qr').addEventListener('click',startQr);
 $('refresh-qr-overlay').addEventListener('click',startQr);
-$('copy-login').addEventListener('click',async () => { if (!qrRequest) return; try { await navigator.clipboard.writeText(qrRequest.qrPayload); notice('已复制，请在 Console 中粘贴并核对确认码。',true); } catch { notice('无法访问剪贴板，请使用 Console 摄像头扫码。'); } });
+$('copy-login').addEventListener('click',async () => { if (!qrRequest) return; try { await navigator.clipboard.writeText(qrRequest.qrPayload); notice('已复制，请在 Hako 扫码页粘贴登录请求并核对确认码。',true); } catch { notice('无法访问剪贴板，请用 Hako 扫码。'); } });
 $('logout').addEventListener('click',async () => { try { await api('logout','POST',{}); loggedIn(false); notice('已退出管理。',true); await startQr(); } catch (e) { notice(e.message); } });
 $('refresh').addEventListener('click',() => refresh().catch(e => notice(e.message)));
 function register() { $('register-form').reset(); $('register-error').hidden = true; $('register-title').textContent = '登记设备代理'; $('key-hint').textContent = '请使用 Agent 导出的 RSA 公钥（2048–8192 位）。'; $('register-dialog').showModal(); }

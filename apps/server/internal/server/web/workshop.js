@@ -31,7 +31,7 @@
   const running = state => ['starting', 'running', 'waiting', 'stopping', 'finishing', 'queued', 'steering'].includes(state);
   const stateName = state => ({starting:'正在启动', running:'执行中', waiting:'等待确认', finishing:'正在收尾', queued:'排队中', paused:'已暂停', completed:'已完成', interrupted:'已停止', failed:'执行失败', unknown:'结果待核对', idle:'就绪', sent:'已发送', steered:'已追加', cancelled:'已取消'})[state] || state || '就绪';
   const current = view => enabled && csrf && selected === view;
-  const online = () => computers.some(item => item.id === computer && item.online);
+  const online = () => !window.hakoWorkshopConnection.authFailure && computers.some(item => item.id === computer && item.online);
   const key = (pc, app, thread) => JSON.stringify([pc, app, thread || 'new']);
   const error = message => { $('workshop-error').textContent = message; $('workshop-error').hidden = !message; };
   let notificationSource = null, notificationComputer = '', notificationRetry = null;
@@ -348,7 +348,20 @@
     if (!content.length) content.push(node('p', online() ? (sessionFilter === 'active' ? (catalogCursor ? '正在查找进行中的会话…' : '没有进行中的会话。') : '电脑尚未发现项目。') : '选择在线电脑以读取项目。', 'empty'));
     $('workshop-projects').replaceChildren(...content);
   }
+  function pauseConnection(id, failure) {
+    const pc = computers.find(item => item.id === id);
+    if (!enabled || id !== computer || !pc) return;
+    stopNotifications(); stopStream(); stopSideStream();
+    if (sideParent?.child) sideParent.child.resumed = false;
+    computers = computers.map(item => item.id === id ? {...item, online:false, error:failure.message} : item);
+    $('workshop-computer-name').textContent = pc.name + ' · 认证失败';
+    $('workshop-catalog-status').textContent = failure.message + ' 已停止自动重连，请检查后点击刷新。';
+    drawProjects(); drawControls(selected); drawSidechat();
+    if ($('workshop-connection-dialog').open) drawConnectionList();
+  }
+  window.hakoWorkshopConnection.onAuthFailure = pauseConnection;
   async function refreshComputers() {
+    if (window.hakoWorkshopConnection.authFailure) return;
     const generation = epoch, selectionVersion = catalogVersion;
     await api('session', 'GET', undefined, true);
     if (!enabled || generation !== epoch || selectionVersion !== catalogVersion) return;
@@ -357,11 +370,15 @@
     computers = result;
     const previous = computer;
     if (!computers.some(item => item.id === computer)) computer = computers.find(item => item.selected)?.id || computers.find(item => item.online)?.id || computers[0]?.id || '';
+    if (computer !== previous) { saveDraft(); stopStream(); selected = null; applications = []; sessions = []; models = []; catalogCursor = null; }
+    if (window.hakoWorkshopConnection.authFailure) {
+      pauseConnection(computer, window.hakoWorkshopConnection.authFailure);
+      return;
+    }
     const selectedComputer = computers.find(item => item.id === computer);
     syncNotifications();
     $('workshop-computer-name').textContent = selectedComputer ? selectedComputer.name + (selectedComputer.online ? ' · 在线' : ' · 离线') : '尚未配置电脑';
     if ($('workshop-connection-dialog').open) drawConnectionList();
-    if (computer !== previous) { saveDraft(); stopStream(); selected = null; applications = []; sessions = []; models = []; catalogCursor = null; }
     if (!online()) {
       stopStream();
       $('workshop-catalog-status').textContent = computers.length ? (computers.find(item => item.id === computer)?.error || '工坊离线，电脑重新连接后可继续。') : '点击「连接设置」，填写工坊公网地址。设置仅保存在当前浏览器。';
@@ -1379,7 +1396,7 @@
     return true;
   }
   function startStream(view) {
-    if (!current(view) || !view.operation || document.hidden || stream) return;
+    if (!current(view) || !online() || !view.operation || document.hidden || stream) return;
     const generation = streamVersion, operation = view.operation;
     const source = window.hakoWorkshopConnection.watch(view.computer, operation, view.cursor);
     stream = source;
@@ -1992,7 +2009,7 @@
     sideReconnect = setTimeout(() => { sideReconnect = null; if (sideCurrent(child) && version === sideVersion) { child.resumed = false; void resumeSide(child); } },3000);
   }
   function watchSide(child) {
-    if (!sideCurrent(child) || sideSource || !child.operation || !running(child.state)) return;
+    if (!sideCurrent(child) || !online() || sideSource || !child.operation || !running(child.state)) return;
     const source = window.hakoWorkshopConnection.watch(child.owner.view.computer,child.operation,child.cursor); sideSource = source;
     source.onmessage = event => {
       if (!sideCurrent(child) || source !== sideSource) return;
@@ -2097,7 +2114,7 @@
   });
   async function refreshSidechat() {
     const state = sideParent;
-    if (!state || !sideVisible()) return;
+    if (!state || !sideVisible() || !online()) return;
     await loadSideList(state);
     if (state === sideParent && state.child) { state.child.resumed = false; syncSidechatVisibility(); }
   }
@@ -2196,7 +2213,7 @@
   function connectionStatus(message) { $('workshop-connection-status').textContent = message; }
   function connectionLocked(value) {
     connectionBusy = value;
-    for (const id of ['name','address','app','token','test','save','forget','reveal','editor-close']) $('workshop-connection-' + id).disabled = value;
+    for (const id of ['name','address','app','token','pair','test','save','forget','reveal','editor-close']) $('workshop-connection-' + id).disabled = value;
   }
   function editConnection(value) {
     connectionInitial = value || {};
@@ -2205,6 +2222,9 @@
     $('workshop-connection-forget').hidden = !connectionInitial.id;
     $('workshop-connection-editor-heading').textContent = value ? '编辑连接' : '添加连接';
     connectionStatus('');
+    if (value) void window.hakoWorkshopConnection.browserID(value).then(id => {
+      if (connectionInitial === value && !connectionBusy) connectionStatus('本浏览器授权编号 ' + id);
+    }).catch(() => {});
     $('workshop-connection-editor').showModal();
   }
   function drawConnectionList() {
@@ -2268,7 +2288,13 @@
   $('workshop-connection-dialog').addEventListener('close', () => { window.hakoConnectionBackup?.cancel(); });
   $('workshop-connection-close').addEventListener('click', () => { if (!connectionBusy) $('workshop-connection-dialog').close(); });
   $('workshop-connection-dialog').addEventListener('cancel', event => { if (connectionBusy) event.preventDefault(); });
+  async function pairConnection() {
+    const input = $('workshop-connection-pair');
+    await window.hakoWorkshopConnection.pair(connectionDraft(), input.value);
+    input.value = '';
+  }
   function clearConnectionEditor() {
+    $('workshop-connection-pair').value = '';
     $('workshop-connection-token').value = ''; $('workshop-connection-token').type = 'password'; connectionInitial = {};
   }
   function closeConnectionEditor() { clearConnectionEditor(); $('workshop-connection-editor').close(); }
@@ -2286,17 +2312,20 @@
   $('workshop-connection-test').addEventListener('click', async () => {
     if (connectionBusy || !$('workshop-connection-form').reportValidity()) return;
     connectionLocked(true); connectionStatus('正在测试工坊连接…');
-    try { await window.hakoWorkshopConnection.test(connectionDraft()); connectionStatus('连接成功，可以读取这台电脑的项目和会话。'); }
+    try { await pairConnection(); await window.hakoWorkshopConnection.test(connectionDraft()); connectionStatus('连接成功，网页授权编号 ' + await window.hakoWorkshopConnection.browserID(connectionDraft())); }
     catch (e) { connectionStatus(e.message); }
     finally { connectionLocked(false); }
   });
   $('workshop-connection-form').addEventListener('submit', async event => {
     event.preventDefault(); if (connectionBusy) return;
     try {
+      connectionLocked(true);
+      await pairConnection();
       const saved = window.hakoWorkshopConnection.save(connectionDraft());
       closeConnectionEditor();
       switchComputer(saved.id); drawConnectionList();
     } catch (e) { connectionStatus(e.message); }
+    finally { connectionLocked(false); }
   });
   $('workshop-connection-forget').addEventListener('click', async () => {
     try {
@@ -2319,7 +2348,10 @@
       window.hakoWorkshop.reset(); void window.hakoWorkshop.start();
     }
   });
-  $('workshop-refresh').addEventListener('click', () => refreshAll(false));
+  $('workshop-refresh').addEventListener('click', () => {
+    if (window.hakoWorkshopConnection.authFailure) window.hakoWorkshopConnection.close();
+    return refreshAll(false);
+  });
   function setSessionFilter(filter) {
     sessionFilter = filter;
     $('workshop-tab-active').setAttribute('aria-selected', String(filter === 'active'));

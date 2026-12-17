@@ -14,6 +14,7 @@ import (
 
 // SecretHash is base64url(SHA256(secret)); raw application secrets are never stored.
 type AuthClientConfig struct {
+	DatabaseReadEnabled   bool        `json:"databaseReadEnabled"`
 	FinanceMonitorEnabled bool        `json:"financeMonitorEnabled"`
 	OIDC                  *OIDCClient `json:"oidc,omitempty"`
 	Revision              string      `json:"revision,omitempty"`

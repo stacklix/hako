@@ -56,6 +56,7 @@ struct CryptoSettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary).cryptoSettingsRowSeparators()
             }
             Section("私有仓库归档") {
+                GitHubSelectionRow(policy: .crypto).disabled(store.busy)
                 Text("TRX 合约：data/crypto/htx-trx/年份.csv").font(.caption).textSelection(.enabled).cryptoSettingsRowSeparators()
                 Text("总资产：data/crypto/portfolio/年份.csv").font(.caption).textSelection(.enabled).cryptoSettingsRowSeparators()
             }

@@ -4,7 +4,41 @@ import FoundationNetworking
 #endif
 
 @main struct InvestmentReferenceTests {
+    private static func watchlistSync() throws {
+        let server = ReferenceWatch(id: UUID(), name: "已有", symbol: "TEST", market: "US-ETF", exchange: "XNAS", note: "线上", target: "")
+        let local = ReferenceWatch(id: UUID(), name: "本机", symbol: "TEST", market: "US", exchange: "XNYS", note: "本机", target: "15")
+        let cn = ReferenceWatch(id: UUID(), name: "沪市", symbol: "600000.SH", market: "A", exchange: "SH", note: "观察", target: "12")
+        let hk = ReferenceWatch(id: UUID(), name: "港股", symbol: "00700.HK", market: "HK", exchange: "HKEX")
+        let base = ReferenceWatchlist(revision: 7, items: [server])
+        let merged = try base.importingLocalWatches([cn, local, hk])
+        var expected = server
+        expected.target = "15"
+        precondition(merged.items == [expected, cn, hk] && merged.revision == 7)
+        precondition(try! merged.importingLocalWatches([local, cn, hk]) == merged)
+        let decoded = try JSONDecoder().decode(ReferenceWatchlist.self, from: JSONEncoder().encode(merged))
+        precondition(decoded == merged)
+        let duplicate = ReferenceWatch(id: cn.id, name: "冲突", symbol: "OTHER", market: "US", exchange: "XNYS")
+        precondition((try? merged.importingLocalWatches([duplicate])) == nil)
+        print("Watchlist: server priority, first import, order, identity and notes passed")
+    }
+
     static func main() async throws {
+        try watchlistSync()
+        let rawPrices: [ReferenceRow] = [
+            ["trade_date": .text("20250102"), "close": .number(100)],
+            ["trade_date": .text("20250103"), "close": .number(50)]
+        ]
+        let factors: [ReferenceRow] = [
+            ["trade_date": .text("20250103"), "adj_factor": .number(2)],
+            ["trade_date": .text("20250102"), "adj_factor": .number(1)]
+        ]
+        let adjusted = try ForwardDailySeries.adjusted(prices: rawPrices, factors: factors, hongKong: false)
+        let sampleStock = ReferenceWatch(id: UUID(), name: "测试", symbol: "600000.SH", market: "A", exchange: "SH")
+        let series = try ForwardDailySeries.build(adjusted, watch: sampleStock, source: "fixture", from: "20250102", through: "20250103")
+        precondition(series.rows.first?["close"]?.number == 50 && series.latest?["pct_chg"]?.number == 0)
+        precondition(rawPrices.first?["close"]?.number == 100)
+        precondition((try? ForwardDailySeries.adjusted(prices: rawPrices, factors: [factors[0]], hongKong: false)) == nil)
+        precondition((try? ForwardDailySeries.build(adjusted + adjusted, watch: sampleStock, source: "fixture", from: "20250102", through: "20250103")) == nil)
         let origin = URL(string: "https://" + UUID().uuidString + ".invalid")!
         let config = ReferenceConfiguration(tushare: origin, twelve: origin, chinaBond: origin, usBondCalendar: origin)
         func fetch(_ json: String, query: ReferenceRequest, status: Int = 200) async throws -> ReferenceSnapshot {

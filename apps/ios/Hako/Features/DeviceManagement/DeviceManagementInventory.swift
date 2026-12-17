@@ -1,5 +1,21 @@
 import Foundation
 
+enum KagePairingCode {
+    static func decode(_ text: String) -> Data? {
+        let code = text.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+        guard code.utf8.count == 8, code.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }) else { return nil }
+        return Data(code.utf8)
+    }
+
+    static func format(_ value: String, previous: String) -> String {
+        let code = value.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(8)
+        if previous.count == 5, previous.hasSuffix("-"), value == String(previous.prefix(4)) {
+            return String(code.prefix(3))
+        }
+        return code.count >= 4 ? String(code.prefix(4)) + "-" + String(code.dropFirst(4)) : String(code)
+    }
+}
+
 enum DeviceAgentHistory {
     static func agentID(in data: Data, scope: String) -> String? {
         (try? JSONDecoder().decode([String: String].self, from: data))?[scope]
@@ -51,7 +67,7 @@ struct DeviceManagementInventory {
         agents = agents.map { agent in
             guard agentID == nil || agent.id == agentID else { return agent }
             connections[agent.id] = .offline
-            return ConsoleAgent(dataQueryEnabled: agent.dataQueryEnabled, modules: agent.modules, id: agent.id, name: agent.name, online: false,
+            return ConsoleAgent(modules: agent.modules, id: agent.id, name: agent.name, online: false,
                                 lastSeen: agent.lastSeen, capabilities: agent.capabilities)
         }
     }

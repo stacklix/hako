@@ -49,6 +49,7 @@ internal sealed class WorkshopJob
     public string? EffectiveModel { get; set; }
     public string? EffectiveReasoningEffort { get; set; }
     public WorkshopContextUsage? ContextUsage { get; set; }
+    [JsonIgnore] public bool HasTurnUsage { get; set; }
     public WorkshopInputPrediction? Prediction { get; set; }
     [JsonIgnore] public bool PredictionPending { get; set; }
     [JsonIgnore] public Task? PredictionWork { get; set; }
@@ -263,6 +264,7 @@ internal sealed partial class CodeWorkshop
     {
         var startupStage = "启动 Codex";
         CodexAppServer? predictionServer = null;
+        Task? autoCompaction = null;
         FileStream? workspace = null;
         try
         {
@@ -431,9 +433,10 @@ internal sealed partial class CodeWorkshop
                 if (job.State == "finishing") job.State = job.Outcome;
                 job.Server = null;
                 job.Approvals.Clear();
-                if (predictionServer is not null) StartPrediction(job, predictionServer);
                 Persist(job);
                 if (job.RootId is not null) AppendFollowup(job);
+                autoCompaction = TryStartAutoCompaction(job);
+                if (autoCompaction is null && predictionServer is not null) StartPrediction(job, predictionServer);
             }
         }
         catch (Exception e)
@@ -473,6 +476,8 @@ internal sealed partial class CodeWorkshop
             }
         }
         finally { workspace?.Dispose(); }
+        // Late follow-ups queued against the original operation wait for the writer.
+        if (autoCompaction is not null) await autoCompaction;
     }
 
     private void BindTurn(WorkshopJob job, string turnId)
@@ -509,15 +514,14 @@ internal sealed partial class CodeWorkshop
             { job.Completed.TrySetException(new IOException("Codex 会话已卸载。")); return; }
             // Restored usage may arrive during resume, before this job submits
             // its input. It is thread metadata, not a replayed task completion.
-            if (method == "thread/tokenUsage/updated" && CodexJson.Text(parameters, "threadId") == job.ThreadId &&
-                (!job.Submitted || job.TurnId is not null && CodexJson.Text(parameters, "turnId") == job.TurnId))
+            if (method == "thread/tokenUsage/updated" && !job.Submitted && CodexJson.Text(parameters, "threadId") == job.ThreadId)
             {
                 job.ContextUsage = WorkshopContextUsage.FromUsage(CodexJson.Field(parameters, "tokenUsage"),
                     DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 Persist(job);
                 return;
             }
-            if (job.State == "finishing") return;
+            if (job.State == "finishing" && method != "thread/tokenUsage/updated") return;
             // thread/resume can replay events from the previous turn. They do
             // not belong to this request, including old approvals/completions.
             if (!job.Submitted) return;
@@ -578,6 +582,7 @@ internal sealed partial class CodeWorkshop
                     }
                     break;
                 case "thread/tokenUsage/updated":
+                    job.HasTurnUsage = true;
                     job.ContextUsage = WorkshopContextUsage.FromUsage(CodexJson.Field(parameters, "tokenUsage"),
                         DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                     Persist(job);

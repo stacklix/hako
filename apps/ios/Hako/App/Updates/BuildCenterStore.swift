@@ -20,13 +20,13 @@ import Foundation
     static let shared = BuildCenterStore()
     @Published private(set) var configuration = BuildCenterConfiguration()
     @Published private(set) var states: [BuildCenterKey: BuildCenterSourceState] = [:]
-    @Published private(set) var refreshing = false
+    @Published private var refreshes: [BuildCenterKey: Task<Void, Never>] = [:]
     @Published private(set) var submitting: Set<String> = []
     @Published private(set) var configurationError: String?
     private let defaults: UserDefaults
     private var observation: AnyCancellable?
     private var publicObservation: AnyCancellable?
-    private var publicRevision = UUID()
+    @Published private(set) var publicRevision = UUID()
     var applications: [BuildCenterApplication] { [.hako] + configuration.applications }
 
     init(defaults: UserDefaults = .standard) {
@@ -39,9 +39,7 @@ import Foundation
                 guard let self else { return }
                 self.publicRevision = UUID()
                 self.states = self.states.filter { $0.key.source != .service }
-                Task {
-                    await self.refresh()
-                }
+                self.cancelRefreshes { $0.source == .service }
             }
     }
 
@@ -54,7 +52,10 @@ import Foundation
             guard config != configuration else { return }
             let unchanged = Set(([BuildCenterApplication.hako] + config.applications)
                 .filter { applications.contains($0) }.map(\.id))
-            states = config.connection == configuration.connection ? states.filter { unchanged.contains($0.key.applicationID) } : [:]
+            let connectionChanged = config.connection != configuration.connection
+            let invalid: (BuildCenterKey) -> Bool = { !unchanged.contains($0.applicationID) || (connectionChanged && $0.source == .service) }
+            cancelRefreshes(where: invalid)
+            states = states.filter { !invalid($0.key) }
             configuration = config
         } catch { configurationError = "应用配置读取失败，已保留原始配置。" }
     }
@@ -118,48 +119,50 @@ import Foundation
                 updatedAt: .now, active: (active ? [result.task] : []) + (previous?.active.filter { $0.id != result.task.id } ?? []),
                 history: Array(((active ? [] : [result.task]) + (previous?.history.filter { $0.id != result.task.id } ?? [])).prefix(10)), hostUsage: previous?.hostUsage)
             current.buildError = nil; current.checkedAt = .now; current.buildsCheckedAt = .now
-            states[BuildCenterKey(applicationID: app.id, source: .service)] = current
+            let key = BuildCenterKey(applicationID: app.id, source: .service)
+            refreshes.removeValue(forKey: key)?.cancel()
+            states[key] = current
         }
         return result.task
     }
 
-    func refresh(extra: BuildCenterApplication? = nil) async {
-        guard !refreshing else { return }
-        let revision = publicRevision
-        refreshing = true
-        defer {
-            refreshing = false
-            if revision != publicRevision { Task { await self.refresh(extra: extra) } }
+    private func cancelRefreshes(where matches: (BuildCenterKey) -> Bool) {
+        for key in refreshes.keys.filter(matches) {
+            refreshes.removeValue(forKey: key)?.cancel()
         }
-        let config = configuration
-        let apps = applications + (extra.map { item in applications.contains(where: { $0.id == item.id }) ? [] : [item] } ?? [])
-        let preferLocal = AppNetworkService.shared.isLocal
-        let token: String
-        do { token = try TokenStore.read() }
-        catch { token = "" }
-        await withTaskGroup(of: (BuildCenterApplication, BuildCenterSource, BuildCenterSourceState).self) { group in
-            for app in apps {
-                for source in app.sources {
-                    let previous = state(app, source)
-                    group.addTask {
-                        let state = await BuildCenterClient(token: token).fetch(app, source: source, previous: previous,
-                            connection: config.connection, preferLocal: preferLocal)
-                        return (app, source, state)
-                    }
-                }
-            }
-            for await (app, source, fetched) in group {
-                guard !Task.isCancelled, configuration == config else { group.cancelAll(); return }
-                if source == .service && revision != publicRevision { continue }
-                guard applications.contains(app) || extra == app else { continue }
-                var state = fetched
-                let current = self.state(app, source)
-                if let newer = current.buildsCheckedAt, state.buildsCheckedAt == nil || newer > state.buildsCheckedAt! {
-                    state.local = current.local; state.githubBuilds = current.githubBuilds
-                    state.buildError = current.buildError; state.buildsCheckedAt = newer
-                }
-                states[BuildCenterKey(applicationID: app.id, source: source)] = state
-            }
+    }
+
+    func isRefreshing(_ app: BuildCenterApplication, _ source: BuildCenterSource) -> Bool {
+        refreshes[BuildCenterKey(applicationID: app.id, source: source)] != nil
+    }
+
+    func refresh(_ app: BuildCenterApplication, source: BuildCenterSource) async {
+        guard !Task.isCancelled, app.sources.contains(source) else { return }
+        let key = BuildCenterKey(applicationID: app.id, source: source)
+        // A list row and its detail view can share one in-flight read.
+        if let pending = refreshes[key] {
+            await pending.value
+            return
         }
+        let connection = configuration.connection
+        let previous = state(app, source)
+        let request = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let token = source == .github ? (try? TokenStore.read()) ?? "" : ""
+            let result = await BuildCenterClient(token: token).fetch(app, source: source, previous: previous,
+                connection: connection, preferLocal: source == .service && AppNetworkService.shared.isLocal) { partial in
+                    await self.publish(partial, for: key)
+                }
+            guard !Task.isCancelled else { return }
+            states[key] = result
+            refreshes[key] = nil
+        }
+        refreshes[key] = request
+        await request.value
+    }
+
+    private func publish(_ state: BuildCenterSourceState, for key: BuildCenterKey) {
+        guard !Task.isCancelled else { return }
+        states[key] = state
     }
 }

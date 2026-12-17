@@ -20,7 +20,7 @@ func (s *Server) consoleRoutes() {
 func (s *Server) agentRoutes() {
 	s.mux.HandleFunc("GET /ws/streams", s.consumeStream)
 	s.mux.HandleFunc("GET /ws/streams/{id}", s.produceStream)
-	s.mux.HandleFunc("POST /api/v1/agents/data-query", s.agentDataQuery)
+	s.mux.HandleFunc("POST /api/v1/databases/query", s.applicationDatabaseQuery)
 	s.mux.HandleFunc("GET /api/v1/agents", s.agents)
 	s.mux.HandleFunc("POST /api/v1/agents", s.addAgent)
 	s.mux.HandleFunc("POST /api/v1/agents/{id}/requests", s.requestAgent)

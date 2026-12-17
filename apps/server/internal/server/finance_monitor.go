@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -13,6 +14,8 @@ import (
 )
 
 func (s *Server) financeMonitorRoutes() {
+	s.mux.HandleFunc("GET "+financeWatchlistPath, s.consoleApplications(s.financeWatchlist))
+	s.mux.HandleFunc("PUT "+financeWatchlistPath, s.consoleApplications(s.financeWatchlist))
 	for _, route := range []struct {
 		pattern string
 		handler http.HandlerFunc
@@ -82,7 +85,7 @@ func (s *Server) financeState(w http.ResponseWriter, r *http.Request) {
 		var data []byte
 		var c financeCheck
 		if err = rows.Scan(&id, &status, &attempt, &data); err == nil {
-			err = f.open(id, data, &c)
+			err = json.Unmarshal(data, &c)
 		}
 		if err != nil {
 			break
@@ -192,7 +195,7 @@ func (s *Server) financeSaveRule(w http.ResponseWriter, r *http.Request) {
 	var deleted int64
 	err = tx.QueryRow(`SELECT payload,deleted_at FROM finance_monitor_rules WHERE id=?`, input.ID).Scan(&blob, &deleted)
 	if err == nil {
-		if f.open(input.ID, blob, &old) != nil {
+		if json.Unmarshal(blob, &old) != nil {
 			reject(w, 503, "finance_storage_unavailable")
 			return
 		}
@@ -215,7 +218,7 @@ func (s *Server) financeSaveRule(w http.ResponseWriter, r *http.Request) {
 		reject(w, 404, "finance_rule_not_found")
 		return
 	}
-	data, err := f.seal(input.Instrument.ID, input.Instrument)
+	data, err := financeJSON(input.Instrument)
 	if err == nil {
 		_, err = tx.Exec(`INSERT INTO finance_monitor_instruments(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, input.Instrument.ID, data)
 	}
@@ -258,7 +261,7 @@ func (s *Server) financeDeleteRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err == nil {
-		err = f.open(r.PathValue("id"), data, &rule)
+		err = json.Unmarshal(data, &rule)
 	}
 	if err != nil {
 		reject(w, 503, "finance_storage_unavailable")
@@ -297,7 +300,7 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "finance_worker_upgrade_required")
 		return
 	}
-	if len(input.Version) > 40 || input.MaxChecks < 0 || input.MaxChecks > 20 {
+	if (len(input.QuoteKinds) > 0 && !slices.Contains(input.QuoteKinds, "price")) || len(input.Version) > 40 || input.MaxChecks < 0 || input.MaxChecks > 20 {
 		reject(w, 400, "invalid_worker_version")
 		return
 	}
@@ -349,7 +352,7 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		var data []byte
 		var previous financeCheck
 		if err = pendingRows.Scan(&id, &data); err == nil {
-			err = f.open(id, data, &previous)
+			err = json.Unmarshal(data, &previous)
 		}
 		if err != nil {
 			break
@@ -406,14 +409,6 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 		local := now.In(calendarLocation(instrument.Market))
 		date := local.Format(time.DateOnly)
 		schedule, expires, known := financeCheckWindow(calendars, instrument.Market, now)
-		quoteKind := "price"
-		if financeClosingOnly(instrument) {
-			if !slices.Contains(input.QuoteKinds, "close") {
-				continue
-			}
-			schedule, expires, known = financeClosingWindow(calendars, now)
-			quoteKind = "close"
-		}
 		if !known {
 			missing[instrument.Market+strconv.Itoa(local.Year())] = calendarRequest{instrument.Market, local.Year()}
 			continue
@@ -441,11 +436,11 @@ func (s *Server) financeClaim(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		token := randomToken()
-		job := financeCheck{ID: existingID, Instrument: instrument, TradeDate: date, ScheduledAt: schedule.UnixMilli(), ExpiresAt: expires.UnixMilli(), ClaimedAt: now.UnixMilli(), Status: "claimed", QuoteKind: quoteKind, Rules: active, Attempt: attempt + 1}
+		job := financeCheck{ID: existingID, Instrument: instrument, TradeDate: date, ScheduledAt: schedule.UnixMilli(), ExpiresAt: expires.UnixMilli(), ClaimedAt: now.UnixMilli(), Status: "claimed", QuoteKind: "price", Rules: active, Attempt: attempt + 1}
 		if job.ID == "" {
 			job.ID = "fc_" + randomToken()[:24]
 		}
-		data, e := f.seal(job.ID, job)
+		data, e := financeJSON(job)
 		if e != nil {
 			err = e
 			break
@@ -514,7 +509,7 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "finance_claim_invalid")
 		return
 	}
-	if f.open(r.PathValue("id"), data, &check) != nil {
+	if json.Unmarshal(data, &check) != nil {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
@@ -553,12 +548,8 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 	if input.Status == "completed" {
 		observed, e := time.Parse(time.RFC3339, input.SourceTime)
 		correctTime := e == nil && !observed.After(now.Add(2*time.Minute)) && observed.In(calendarLocation(check.Instrument.Market)).Format(time.DateOnly) == check.TradeDate
-		if financeClosingOnly(check.Instrument) {
-			correctTime = correctTime && check.QuoteKind == "close" && observed.Equal(time.UnixMilli(check.ScheduledAt).Add(-time.Hour))
-		} else {
-			correctTime = correctTime && !observed.Before(time.UnixMilli(check.ScheduledAt).Add(-5*time.Minute)) && now.Sub(observed) <= 5*time.Minute
-		}
-		if !valid || input.TradeDate != check.TradeDate || (input.Source != "tushare" && input.Source != "twelve") || !correctTime || (input.PreviousClose != "" && !previousValid) {
+		correctTime = correctTime && !observed.Before(time.UnixMilli(check.ScheduledAt).Add(-financeCheckInterval)) && now.Sub(observed) <= financeCheckInterval
+		if !valid || input.TradeDate != check.TradeDate || (input.Source != "longbridge" && input.Source != "tushare" && input.Source != "twelve") || !correctTime || (input.PreviousClose != "" && !previousValid) {
 			reject(w, 400, "finance_quote_date_unconfirmed")
 			return
 		}
@@ -572,11 +563,7 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 	check.Price = input.Price
 	check.PreviousClose = input.PreviousClose
 	check.ChangePercent = financeChangePercent(value, previous)
-	if financeClosingOnly(check.Instrument) {
-		check.QuoteKind = "close"
-	} else {
-		check.QuoteKind = "price"
-	}
+	check.QuoteKind = "price"
 	check.Source = input.Source
 	check.SourceTime = input.SourceTime
 	check.Error = input.Error
@@ -591,7 +578,7 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 		if len(hits) > 0 {
 			title, body, importance := financeMessage(check.Instrument, check.TradeDate, check.Price, check.ChangePercent, hits)
 			event := financeEvent{ID: "fe_" + randomToken()[:24], CheckID: check.ID, Instrument: check.Instrument, TradeDate: check.TradeDate, Price: check.Price, PreviousClose: check.PreviousClose, ChangePercent: check.ChangePercent, QuoteKind: check.QuoteKind, SourceTime: check.SourceTime, Title: title, Body: body, Importance: importance, CreatedAt: check.FinishedAt, Hits: hits, Deliveries: []financeDelivery{}}
-			blob, e := f.seal(event.ID, event)
+			blob, e := financeJSON(event)
 			if e != nil {
 				err = e
 			} else {
@@ -607,9 +594,9 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 					if rule.ID != hit.Rule.ID {
 						coveredBy = hit.Rule.ID
 					}
-					snapshot, sealErr := f.seal(event.ID+"/"+rule.ID, rule)
-					if sealErr != nil {
-						err = sealErr
+					snapshot, encodeErr := financeJSON(rule)
+					if encodeErr != nil {
+						err = encodeErr
 						break
 					}
 					_, err = tx.Exec(`INSERT INTO finance_monitor_event_rules(event_id,rule_id,revision,covered_by_rule_id,payload) VALUES(?,?,?,?,?)`, event.ID, rule.ID, rule.Revision, coveredBy, snapshot)
@@ -627,7 +614,7 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				d := financeDelivery{ID: event.ID + "_" + channel, EventID: event.ID, Channel: channel, Status: "queued", UpdatedAt: check.FinishedAt}
-				blob, e = f.seal(d.ID, d)
+				blob, e = financeJSON(d)
 				if e != nil {
 					err = e
 					break
@@ -647,7 +634,7 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 					}
 					var current financeRule
 					if e == nil {
-						e = f.open(rule.ID, currentData, &current)
+						e = json.Unmarshal(currentData, &current)
 					}
 					if e != nil {
 						err = e
@@ -663,11 +650,12 @@ func (s *Server) financeResult(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var content string
 	if err == nil {
-		data, err = f.seal(check.ID, check)
+		content, err = financeJSON(check)
 	}
 	if err == nil {
-		_, err = tx.Exec(`UPDATE finance_monitor_checks SET status=?,payload=? WHERE id=?`, check.Status, data, check.ID)
+		_, err = tx.Exec(`UPDATE finance_monitor_checks SET status=?,payload=? WHERE id=?`, check.Status, content, check.ID)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -696,7 +684,7 @@ func (s *Server) financeRetryCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var check financeCheck
-	if f.open(r.PathValue("id"), data, &check) != nil {
+	if json.Unmarshal(data, &check) != nil {
 		reject(w, 503, "finance_storage_unavailable")
 		return
 	}
@@ -737,7 +725,7 @@ func (f *financeMonitorStore) events(tx *sql.Tx, cursor string) ([]financeEvent,
 		var data []byte
 		var e financeEvent
 		if err = rows.Scan(&id, &created, &read, &data); err == nil {
-			err = f.open(id, data, &e)
+			err = json.Unmarshal(data, &e)
 		}
 		if err != nil {
 			break
@@ -770,7 +758,7 @@ func (f *financeMonitorStore) events(tx *sql.Tx, cursor string) ([]financeEvent,
 			var data []byte
 			var d financeDelivery
 			if err = rows.Scan(&id, &status, &attempt, &data); err == nil {
-				err = f.open(id, data, &d)
+				err = json.Unmarshal(data, &d)
 			}
 			if err != nil {
 				break

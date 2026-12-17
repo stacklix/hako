@@ -464,7 +464,7 @@ private struct HakoPinDrawer: View {
                             .environment(\.scenePhase, presenter.scenePhase)
                     } else if pages.isEmpty {
                         ContentUnavailableView("还没有固定页面", systemImage: "pin",
-                            description: Text("在代码工坊会话或容器详情的右上角更多菜单中，选择「加入 Pin」。"))
+                            description: Text("长按「随手工具」中的工具，或在代码工坊会话、容器详情的更多菜单中选择「加入 Pin」。"))
                             .frame(maxHeight: .infinity)
                     } else {
                         List {

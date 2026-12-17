@@ -2,8 +2,21 @@ import SwiftUI
 import UIKit
 
 struct SportsView: View {
+    @AppStorage(GitHubCatalog.storageKey) private var catalogData: Data?
+    var body: some View {
+        let repository = AppServices.gitHub(for: .sports)
+        SportsContent(repository: repository, connected: repository.isConfigured).id(repository.storageScope)
+    }
+}
+
+private struct SportsContent: View {
+    let connected: Bool
+    init(repository: any GitHubRepositoryAccess, connected: Bool) {
+        _store = StateObject(wrappedValue: SportsStore(repository: repository))
+        self.connected = connected
+    }
     private enum Tab: String, CaseIterable { case overview = "概览", trends = "趋势图表", records = "运动记录" }
-    @StateObject private var store = SportsStore()
+    @StateObject private var store: SportsStore
     @State private var tab = Tab.overview
     @State private var year = Calendar(identifier: .gregorian).component(.year, from: .now)
     @State private var month = 0
@@ -30,6 +43,7 @@ struct SportsView: View {
         switch tab { case .overview: isOverall ? "全部年份概览" : "年度概览"; case .trends: isOverall ? "跨年汇总与累计" : "六项年度趋势"; case .records: "按月回顾" }
     }
     private var syncStatus: String {
+        if !connected { return "尚未选择 GitHub 仓库" }
         if store.syncing { return "正在自动同步…" }
         if store.message != nil { return "自动同步失败" }
         if store.pendingCount > 0 { return "\(store.pendingCount) 项待同步" }
@@ -98,9 +112,10 @@ struct SportsView: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(SportsStyle.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .gitHubSettings(.sports, busy: store.syncing)
         .sheet(isPresented: $adding) { SportsEditor(store: store) }
         .task {
-            guard !entered else { return }
+            guard connected, !entered else { return }
             entered = true
             await store.synchronize()
         }
@@ -124,7 +139,7 @@ struct SportsView: View {
                     .foregroundStyle(SportsStyle.card)
                     .background(SportsStyle.text, in: RoundedRectangle(cornerRadius: 10))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).disabled(!connected)
         }
     }
 
@@ -199,7 +214,7 @@ struct SportsView: View {
 
     @ViewBuilder private func recordList(_ values: [SportsRecord]) -> some View {
         if values.isEmpty {
-            Text("还没有运动记录\n点击「记录运动」添加第一条。")
+            Text(connected ? "还没有运动记录\n点击「记录运动」添加第一条。" : "请先在右上角设置中选择 GitHub 仓库。")
                 .font(.system(size: 13)).foregroundStyle(SportsStyle.muted)
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 28)
         } else {
