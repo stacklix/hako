@@ -36,7 +36,10 @@ final class MockProtocol: URLProtocol {
             let file: Any = text.map { ["object": ["text": $0, "isBinary": false, "isTruncated": false]] as [String: Any] } ?? NSNull()
             return try json(["data": ["repository": ["ref": ["target": ["oid": head, "file": file]]]]])
         }
-        func directory(_ entries: [[String: String]]? = nil) throws -> (Int, Data) {
+        func blob(_ name: String, mode: Int = 0o100644) -> [String: Any] {
+            ["name": name, "type": "blob", "mode": mode]
+        }
+        func directory(_ entries: [[String: Any]]? = nil) throws -> (Int, Data) {
             let file: Any = entries.map { ["object": ["entries": $0]] as [String: Any] } ?? NSNull()
             return try json(["data": ["repository": ["ref": ["target": ["oid": "head-1", "file": file]]]]])
         }
@@ -167,16 +170,16 @@ final class MockProtocol: URLProtocol {
         MockProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
         do { try await client.push(directory: "screen-time", year: "2026", rows: [row("2026-10-14")]); fatalError("Accepted offline") } catch is URLError { }
 
-        // Discover remote-only years while ignoring files from other formats and subdirectories.
+        // Discover remote-only years while ignoring unrelated files, directories and symlinks.
         MockProtocol.handler = { req in
             let payload = try body(req)
             precondition((payload["query"] as! String).contains("query HakoDirectory"))
             let variables = payload["variables"] as! [String: String]
             precondition(variables["ref"] == "refs/heads/data/main" && variables["path"] == "data/screen-time")
             return try directory([
-                ["name": "2026.csv", "type": "blob"], ["name": "2024.csv", "type": "blob"],
-                ["name": "README.md", "type": "blob"], ["name": "2025.csv", "type": "tree"],
-                ["name": "bad.csv", "type": "blob"]
+                blob("2026.csv"), blob("2024.csv"), blob("README.md"), blob("bad.csv"),
+                ["name": "2025.csv", "type": "tree", "mode": 0o040000],
+                blob("2023.csv", mode: 0o120000)
             ])
         }
         let remoteYears = try await client.years(directory: "screen-time")
@@ -207,7 +210,7 @@ final class MockProtocol: URLProtocol {
             let payload = try body(req), variables = payload["variables"] as! [String: Any]
             let query = payload["query"] as! String
             if query.contains("query HakoDirectory") {
-                return try directory(remoteFiles.keys.map { ["name": $0 + ".csv", "type": "blob"] })
+                return try directory(remoteFiles.keys.map { blob($0 + ".csv") })
             }
             if query.contains("query HakoSnapshot") {
                 let path = variables["path"] as! String
