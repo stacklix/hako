@@ -29,15 +29,40 @@ enum LanguageModelFormat: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct LanguageModelInfo: Equatable {
+    let id: String
+    let contextWindow: Int?
+}
+
 struct LanguageModelConfiguration: Codable, Equatable {
-    var format = LanguageModelFormat.openAI
-    var baseURL = LanguageModelFormat.openAI.defaultURL
+    var format = LanguageModelFormat.openAI {
+        didSet { if format != oldValue { modelContextWindows = nil } }
+    }
+    var baseURL = LanguageModelFormat.openAI.defaultURL {
+        didSet { if baseURL != oldValue { modelContextWindows = nil } }
+    }
     var model = ""
     var imageModel: String?
-    var token = ""
+    var token = "" {
+        didSet { if token != oldValue { modelContextWindows = nil } }
+    }
     var presetID: String? = nil
     var speed: LanguageModelSpeed? = nil
     var reasoningEffort: String? = nil
+    var contextWindow: Int?
+    var modelContextWindows: [String: Int]?
+
+    var reportedContextWindow: Int? {
+        modelContextWindows?[requestModel]
+    }
+
+    var effectiveContextWindow: Int? { contextWindow ?? reportedContextWindow }
+
+    mutating func recordModels(_ models: [LanguageModelInfo]) {
+        modelContextWindows = models.reduce(into: [:]) { windows, model in
+            if let capacity = model.contextWindow { windows[model.id] = capacity }
+        }
+    }
 
     func endpoint() throws -> URL {
         if let preset = LanguageModelPreset.matching(self) {
@@ -45,7 +70,7 @@ struct LanguageModelConfiguration: Codable, Equatable {
                   reasoningEffort.map({ preset.efforts.contains($0) }) ?? true else {
                 throw LanguageModelError.invalid("所选模型不支持当前速度或推理强度，请重新选择。")
             }
-        } else if presetID != nil || speed != nil || reasoningEffort != nil {
+        } else if (presetID != nil && LanguageModelProvider.matching(self) == nil) || speed != nil || reasoningEffort != nil {
             throw LanguageModelError.invalid("自定义接口请使用服务商默认参数，或重新选择内置模型。")
         }
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -84,10 +109,66 @@ struct LanguageModelProfile: Codable, Equatable, Identifiable {
     var configuration = LanguageModelConfiguration()
 }
 
+enum LanguageModelScope: String, CaseIterable {
+    case notebook, investment, financeData, victoriaLogs
+}
+
+struct LanguageModelSelection: Codable, Equatable {
+    let profileID: UUID
+    let format: LanguageModelFormat
+    let baseURL: String
+    let model: String?
+    let imageModel: String?
+
+    func belongs(to profile: LanguageModelProfile) -> Bool {
+        profileID == profile.id && format == profile.configuration.format && baseURL == profile.configuration.baseURL
+    }
+}
+
 struct LanguageModelProfiles: Codable {
     private(set) var entries: [LanguageModelProfile] = []
     private(set) var selectedID: UUID?
+    private var modelSelections: [String: LanguageModelSelection]?
     var active: LanguageModelProfile? { entries.first { $0.id == selectedID } ?? entries.first }
+
+    func selection(for scope: LanguageModelScope) -> LanguageModelSelection? {
+        guard let profile = active, let selection = modelSelections?[scope.rawValue], selection.belongs(to: profile) else { return nil }
+        return selection
+    }
+
+    func profile(for scope: LanguageModelScope) -> LanguageModelProfile? {
+        guard var profile = active else { return nil }
+        guard let selection = selection(for: scope) else { return profile }
+        if let model = selection.model {
+            profile.configuration.selectModel(model)
+            profile.name = LanguageModelPreset.matching(profile.configuration)?.title ?? profile.configuration.model
+        }
+        if let image = selection.imageModel { profile.configuration.imageModel = image.isEmpty ? nil : image }
+        return profile
+    }
+
+    mutating func setModels(_ model: String?, imageModel: String?, for scope: LanguageModelScope,
+                           expected: LanguageModelProfile, discovered: [LanguageModelInfo]? = nil) throws {
+        guard let profile = active, profile == expected else {
+            throw LanguageModelError.invalid("主应用的默认配置已变更，请重新打开模型选择。")
+        }
+        let model = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let image = imageModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let model, model.isEmpty { throw LanguageModelError.invalid("请选择模型。") }
+        var configuration = profile.configuration
+        if let model { configuration.selectModel(model) }
+        _ = try configuration.endpoint()
+        if let discovered, let index = entries.firstIndex(where: { $0.id == profile.id }) {
+            entries[index].configuration.recordModels(discovered)
+        }
+        if model == nil && imageModel == nil {
+            modelSelections?[scope.rawValue] = nil
+            return
+        }
+        if modelSelections == nil { modelSelections = [:] }
+        modelSelections?[scope.rawValue] = .init(profileID: profile.id, format: configuration.format,
+            baseURL: configuration.baseURL, model: model, imageModel: image)
+    }
 
     private static let storage = SecureStorage.namespace("me.stackli.hako.language-model")
     private static let account = "profiles"
@@ -118,6 +199,7 @@ struct LanguageModelProfiles: Codable {
 
     mutating func remove(_ id: UUID) {
         entries.removeAll { $0.id == id }
+        modelSelections = modelSelections?.filter { $0.value.profileID != id }
         selectedID = active?.id
     }
 
@@ -183,6 +265,12 @@ struct LanguageModelTool {
     let required: [String]
     var parameterVariants: [[String: Any]] = []
 
+    static func skillLoader(_ names: [String]) -> Self {
+        .init(name: "load_skills", description: "按任务选择内置技能，可一次加载多项，本轮有效。",
+              properties: ["skills": ["type": "array", "items": ["type": "string", "enum": names],
+                                      "minItems": 1, "maxItems": names.count]], required: ["skills"])
+    }
+
     func definition(for format: LanguageModelFormat) -> [String: Any] {
         var schema: [String: Any] = ["type": "object", "properties": properties, "required": required,
                                      "additionalProperties": false]
@@ -210,6 +298,8 @@ struct LanguageModelReply {
     let text: String
     let calls: [LanguageModelCall]
     var outputItems: [[String: Any]]? = nil
+    var inputTokens: Int?
+    var outputTokens: Int?
     var messages: [[String: Any]] { outputItems ?? [message] }
 }
 
@@ -232,6 +322,8 @@ struct LanguageModelClient {
     let configuration: LanguageModelConfiguration
     var requestsReasoningSummary = false
     var requestsWebSearch = false
+    /// Opt in for prompts that reuse a stable tool schema across requests.
+    var stablePromptEncoding = false
     typealias Transport = (URLRequest) async throws -> LanguageModelHTTPStream
     private let transport: Transport
     private let retryDelay: (Int) async throws -> Void
@@ -324,7 +416,7 @@ struct LanguageModelClient {
             reasoning["summary"] = "auto"
             body["reasoning"] = reasoning
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: stablePromptEncoding ? [.sortedKeys] : [])
         return request
     }
 
@@ -389,7 +481,9 @@ struct LanguageModelClient {
                 }
                 try Task.checkCancellation()
                 if let status, !(200..<300).contains(status) { throw apiError(status: status, data: errorBody) }
-                let reply = try decode(accumulator.response())
+                var reply = try decode(accumulator.response())
+                reply.inputTokens = accumulator.inputTokens
+                reply.outputTokens = accumulator.outputTokens
                 await onContent?(accumulator.content)
                 await onProgress?(.receivedResponse)
                 record(request, id: requestID, attempt: attempt, started: started, status: status,

@@ -18,6 +18,14 @@ struct InvestmentShareRequestTests {
         let savedImages = try reopenedInbox.images(for: first)
         let savedReply = try reopenedInbox.reply(for: first.id)
         precondition(savedJob == job)
+        precondition(!job.recognitionExpired(at: job.updatedAt.addingTimeInterval(29.9)))
+        precondition(job.recognitionExpired(at: job.updatedAt.addingTimeInterval(30)))
+        precondition(!job.recognitionExpired(at: job.updatedAt.addingTimeInterval(-1)))
+        for state in [HakoShareAssistantJob.State.prepared, .recognized, .failed] {
+            var terminal = job; terminal.state = state
+            precondition(!terminal.recognitionExpired(at: job.updatedAt.addingTimeInterval(600)),
+                         "Only an active recognition can expire; completed responses must remain available")
+        }
         precondition(savedImages == [image], "The raw message survives before any model response")
         precondition(savedReply == nil)
         precondition(HakoShareAssistantJob.requestID(job.sessionIdentifier) == first.id)

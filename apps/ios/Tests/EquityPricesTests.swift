@@ -31,6 +31,24 @@ import Foundation
             return Data(#"{"secu_quote":[{"symbol":"AAPL.US","last_done":"90.00","trade_status":0,"timestamp":"1735862400"}]}"#.utf8)
         }
         precondition(latest.first?.price == "90.00" && latest.first?.date == "2025-01-02")
+        let yields = try await LongbridgePrices.dividendYields(symbols: ["AAPL.US", "700.HK", "SPY.US", "600519.SH", "2800.HK"]) { op, body in
+            precondition(op.rawValue == "/v1/quote/calc-indexes" && body["calc_index"] as? [Int] == [14])
+            precondition(body["symbols"] as? [String] == ["2800.HK","600519.SH","700.HK","AAPL.US","SPY.US"])
+            return Data(#"{"security_calc_index":[{"symbol":"700.HK","dividend_ratio_ttm":"4.85"},{"symbol":"SPY.US","dividend_ratio_ttm":"0"},{"symbol":"AAPL.US","dividend_ratio_ttm":""},{"symbol":"600519.SH","dividend_ratio_ttm":"-1"},{"symbol":"2800.HK","dividend_ratio_ttm":"NaN"}]}"#.utf8)
+        }
+        precondition(yields == ["700.HK": 4.85, "SPY.US": 0])
+        var sizes: [Int] = []
+        _ = try await LongbridgePrices.dividendYields(symbols: Set((0...500).map { "S\($0).US" })) { _, body in
+            sizes.append((body["symbols"] as! [String]).count)
+            return Data(#"{"security_calc_index":[]}"#.utf8)
+        }
+        precondition(sizes == [500, 1])
+        do {
+            _ = try await LongbridgePrices.dividendYields(symbols: ["700.HK"]) { _, _ in
+                Data(#"{"security_calc_index":[{"symbol":"AAPL.US","dividend_ratio_ttm":"3.2"}]}"#.utf8)
+            }
+            preconditionFailure("Unexpected dividend symbol")
+        } catch LongbridgePrices.Failure.malformed {}
         for kind in [LongbridgePrices.Kind.dailyClose, .forward] {
             var pages = 0
             let rows = try await LongbridgePrices.read(hk, kind: kind, from: "2022-01-01", through: "2025-01-03") { op, body in

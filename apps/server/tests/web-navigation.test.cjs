@@ -11,6 +11,7 @@ async function openPage(pathname, investmentData) {
     addEventListener(name, callback) { this.events[name] = callback; }
     setAttribute(name, value) { this.attributes[name] = value; }
     getAttribute(name) { return this.attributes[name]; }
+    querySelectorAll() { return []; }
     removeAttribute(name) { delete this.attributes[name]; }
     focus() {}
     append(...children) { this.children.push(...children); }
@@ -55,7 +56,7 @@ async function openPage(pathname, investmentData) {
             version: 2, tables: [{name: 'state', sql: 'CREATE TABLE state(id INTEGER PRIMARY KEY)', columns: [{name:'id', type:'INTEGER', notNull:false, default:null, primaryKey:1, hidden:0}]}]
           }},
           {id:'notifications', name: '通知网关', file: 'notifications.sqlite', status: 'disabled', expectedVersion: 2},
-          {id:'investment', name: '投资记账', file: 'investment.db', status: 'available', expectedVersion: 3, schema: {
+          {id:'ledger', name: '个人账本', file: 'ledger.sqlite', status: 'available', expectedVersion: 3, schema: {
             version: 3, tables: [{name: 'investment_accounts', sql: 'CREATE TABLE investment_accounts(id TEXT PRIMARY KEY)'}]
           }}
         ]},
@@ -67,13 +68,48 @@ async function openPage(pathname, investmentData) {
       return {ok: true, json: async () => responses[url]};
     }
   });
-  for (const file of ['app.js', 'system-data.js', 'applications.js', 'investment.js']) {
+  for (const file of ['app.js', 'device-files.js', 'system-data.js', 'applications.js', 'investment.js']) {
     vm.runInContext(readFileSync(new URL(`../internal/server/web/${file}`, `file://${__filename}`), 'utf8'), context);
   }
   await ready();
   await new Promise(setImmediate);
   return {document, calls, timers, context};
 }
+
+test('workshop session 401 stops the old session once and allows QR sign-in again', async () => {
+  const {context, document} = await openPage('/consilium/workshop');
+  const get = id => document.getElementById(id);
+  let resets = 0, starts = 0, codes = 0, poll;
+  context.window.hakoWorkshop = {reset() { resets++; }, start() { starts++; }, setVisible() {}};
+  context.setTimeout = callback => { poll = callback; };
+  const replies = [];
+  context.fetch = async url => {
+    if (url === '/consilium/api/session') return new Promise(resolve => replies.push(resolve));
+    if (url === '/consilium/api/login/requests') {
+      codes++;
+      return {ok:true, json:async () => ({id:'qr', expiresAt:new Date(Date.now()+60000).toISOString()})};
+    }
+    if (url === '/consilium/api/login/requests/qr') return {ok:true, json:async () => ({status:'approved'})};
+    assert.equal(url, '/consilium/api/login/requests/qr/complete');
+    return {ok:true, json:async () => ({csrfToken:'new', username:'Admin'})};
+  };
+  const requests = Array.from({length:3}, () => assert.rejects(context.api('session'), {cause:'admin_login_required'}));
+  const expired = {ok:false, status:401, json:async () => ({error:'admin_login_required'})};
+  replies[0](expired);
+  await requests[0];
+  replies[1](expired);
+  await requests[1];
+  assert.equal(vm.runInContext('csrf', context), '');
+  assert.equal(get('dashboard').hidden, true);
+  assert.equal(get('landing-grid').hidden, false);
+  assert.equal(get('login-qr').src, '/consilium/api/login/requests/qr/qr');
+  await poll();
+  replies[2](expired);
+  await requests[2];
+  assert.equal(vm.runInContext('csrf', context), 'new');
+  assert.equal(get('dashboard').hidden, false);
+  assert.deepEqual([resets, codes, starts], [1, 1, 1]);
+});
 
 test('application dialogs resolve only after explicit confirmation and serialize requests', async () => {
   const {document, context} = await openPage('/consilium/agents');
@@ -113,6 +149,7 @@ for (const [path, page, title] of [
   ['/consilium/agents', 'agents', '设备管理 · 总览'],
   ['/consilium/agents/overview', 'agents', '设备管理 · 总览'],
   ['/consilium/agents/terminal', 'agents', '设备管理 · 终端'],
+  ['/consilium/agents/files', 'agents', '设备管理 · 文件管理'],
   ['/consilium/applications', 'applications', '应用管理']
 ]) {
   test(`${path} opens only its page and refreshes only its data`, async () => {
@@ -120,7 +157,9 @@ for (const [path, page, title] of [
     const get = id => document.getElementById(id);
     assert.equal(get('dashboard').hidden, false);
     const terminal = path.endsWith('/terminal');
-    assert.equal(get('agents-page').hidden, page !== 'agents' || terminal);
+    const files = path.endsWith('/files');
+    assert.equal(get('files-page').hidden, !files);
+    assert.equal(get('agents-page').hidden, page !== 'agents' || terminal || files);
     assert.equal(get('terminal-page').hidden, !terminal);
     assert.equal(get('applications-page').hidden, page !== 'applications');
     assert.equal(get(`nav-${page}`).attributes['aria-current'], page === 'agents' ? 'true' : 'page');
@@ -128,7 +167,7 @@ for (const [path, page, title] of [
     assert.equal(get('nav-agents').attributes['aria-current'], 'true');
     if (page === 'agents') {
       assert.equal(get('agents-subnav').hidden, false);
-      assert.equal(get('nav-agents-' + (terminal ? 'terminal' : 'overview')).attributes['aria-current'], 'page');
+      assert.equal(get('nav-agents-' + (terminal ? 'terminal' : files ? 'files' : 'overview')).attributes['aria-current'], 'page');
     }
     assert.equal(get('page-title').textContent, title);
     assert.equal(document.title, `${title} · Sora 管理控制台`);
@@ -350,7 +389,7 @@ test('data management shows database tables, queries rows and switches to struct
   const text = node => [node.textContent || '', ...node.children.map(text)].join(' ');
   const content = text(document.getElementById('system-databases'));
   assert.match(content, /服务端主库.*hako.db · 版本 2.*state/);
-  assert.match(content, /投资记账.*investment\.db · 版本 3.*investment_accounts/);
+  assert.match(content, /个人账本.*ledger\.sqlite · 版本 3.*investment_accounts/);
   assert.match(content, /未启用/);
   assert.match(text(document.getElementById('data-results')), /<script>unsafe<\/script>/);
   document.getElementById('data-tab-schema').events.click();
@@ -362,10 +401,10 @@ test('data management shows database tables, queries rows and switches to struct
   await document.getElementById('data-next').events.click();
   assert.match(document.getElementById('data-result-status').textContent, /101–101/);
   assert.match(text(document.getElementById('data-results')), /NULL/);
-  await vm.runInContext('selectDataTable("investment", "investment_accounts")', context);
+  await vm.runInContext('selectDataTable("ledger", "investment_accounts")', context);
   await new Promise(setImmediate);
   assert.match(document.getElementById('data-ddl').textContent, /investment_accounts/);
-  assert.equal(calls.at(-1), '/consilium/api/system/databases/investment/query');
+  assert.equal(calls.at(-1), '/consilium/api/system/databases/ledger/query');
   vm.runInContext('resetDatabaseManager()', context);
   assert.equal(document.getElementById('data-results').children.length, 0);
   assert.equal(document.getElementById('data-sql').value, '');
@@ -382,7 +421,7 @@ test('database groups start collapsed and keep only one open across catalog rend
   assert.deepEqual(states(), [true, false, false]);
   toggle(2);
   assert.deepEqual(states(), [false, false, true]);
-  vm.runInContext("selectDataTable('investment', 'investment_accounts')", context);
+  vm.runInContext("selectDataTable('ledger', 'investment_accounts')", context);
   await new Promise(setImmediate);
   assert.deepEqual(states(), [false, false, true]);
   await document.getElementById('system-refresh').events.click();
@@ -403,7 +442,7 @@ test('late database query responses cannot replace a new table or restore logged
   context.fetch = (url, options) => url.includes('/main/query') ? new Promise(resolve => { finish = resolve; }) : nativeFetch(url, options);
   const old = vm.runInContext('executeDatabaseQuery()', context);
   assert.equal(typeof finish, 'function');
-  vm.runInContext('selectDataTable("investment", "investment_accounts")', context);
+  vm.runInContext('selectDataTable("ledger", "investment_accounts")', context);
   await new Promise(setImmediate);
   const current = document.getElementById('data-results').children[0];
   finish({ok:true, json:async () => ({columns:['late'], rows:[['old database']],offset:0,limit:100,hasMore:false})});

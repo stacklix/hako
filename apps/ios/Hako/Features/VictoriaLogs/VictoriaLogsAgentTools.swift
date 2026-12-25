@@ -42,6 +42,19 @@ enum VLogsAgentTools {
         properties: timeProperties.merging(["field": ["type": "string"]], uniquingKeysWith: { _, b in b }), required: [], parameterVariants: timeVariants)
     static let context = LanguageModelTool(name: "read_log_context", description: "使用 query_logs 返回的 result_id 和 record_index，在本机展示同流前后30秒、最多200条上下文。模型仅收到加载条数，不收到原文。同流不等于同一请求。",
         properties: ["result_id": ["type": "string"], "record_index": ["type": "integer", "minimum": 0]], required: ["result_id", "record_index"])
+    @MainActor static func skills() -> AssistantQuerySkills {
+        AssistantQuerySkills([
+            .init("logs", "日志记录和同流上下文",
+                  "query_logs 生成本机原文卡片。用返回的 result_id 和 record_index 读取同流上下文。同流不代表同一请求。", tools: [query.name, context.name]),
+            .init("logsql", "编写 LogsQL、字段探查和复杂筛选",
+                  "未知字段先 inspect_fields，已知字段直接复用。保留未要求移除的筛选。区分 User-Agent 精确不等于与不包含，说明是否计入缺失或空值。", tools: [fields.name]),
+            .init("analysis", "完整窗口聚合、趋势、分组及对比图表",
+                  "按完整窗口调用 analyze_logs。queries 填完整聚合，如 * | stats by (_time:5m) count() as events。最多六组，共用横轴。用原生图表，不能从样本推算总量、比例或因果。", tools: [analyze.name], requires: ["logsql"]),
+            .init("diagnosis", "异常排查及验证",
+                  "对照正常窗口，分解时间和分组，区分事实、可能原因及下一步验证。原文只供用户本机核对，不能编造证据。", requires: ["analysis", "logs"])
+        ], tools: all, common: [count.name])
+    }
+
     static var all: [LanguageModelTool] { [count, query, analyze, fields, context] }
     static func json(_ value: Any) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self) }
     static func invalid() -> VLogsFailure { .init(message: "日志工具参数无效，请明确查询条件后重试。") }

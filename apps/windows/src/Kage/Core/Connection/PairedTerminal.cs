@@ -89,7 +89,7 @@ internal sealed partial class DevicePairing
         try
         {
             await Status("terminal_transport_ready");
-            await using var ssh = new AgentSshTunnel(ticket.Id, Send, token);
+            await using var ssh = new AgentSshTunnel(ticket.Id, Send, token, webAdmin: true);
             var buffer = new byte[65564];
             while (!token.IsCancellationRequested)
             {

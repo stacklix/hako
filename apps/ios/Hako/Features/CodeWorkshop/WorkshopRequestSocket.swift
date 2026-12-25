@@ -193,6 +193,8 @@ actor WorkshopSocketDecoder {
 
 @MainActor final class WorkshopRequestSocket {
     private let post: @MainActor (Data) async throws -> Data
+    private let renewHTTP: @MainActor () -> Void
+    private var httpPool = UUID()
     private var httpTasks: [String: Task<Void, Never>] = [:]
     private var httpEpoch = UUID()
     var onDisconnect: (() -> Void)?
@@ -231,9 +233,11 @@ actor WorkshopSocketDecoder {
     }
 
     init(context: @escaping () -> String, open: @escaping () async throws -> (any WorkshopSocketConnection, Data),
-         post: @escaping @MainActor (Data) async throws -> Data, computerIDOverride: String? = nil, requestTimeout: Duration = .seconds(15), idleTimeout: Duration = .seconds(45),
+         post: @escaping @MainActor (Data) async throws -> Data, renewHTTP: @escaping @MainActor () -> Void = {},
+         computerIDOverride: String? = nil, requestTimeout: Duration = .seconds(15), idleTimeout: Duration = .seconds(45),
          diagnostic: @escaping (String, String) -> Void = { _, _ in }) {
         self.post = post
+        self.renewHTTP = renewHTTP
         self.computerIDOverride = computerIDOverride
         requestContext = context; openSocket = open
         self.requestTimeout = requestTimeout; self.idleTimeout = idleTimeout
@@ -312,12 +316,36 @@ actor WorkshopSocketDecoder {
         let transfer = method == "image.read" || method == "files.image.read"
         if transfer { try await acquireTransferSlot() }
         defer { if transfer { releaseTransferSlot() } }
-        let id = UUID().uuidString
         guard epoch == httpEpoch else { throw CancellationError() }
-        var frame: [String: Any] = ["id": id, "method": method, "params": params]
-        frame["computerId"] = computerIDOverride ?? computerID
-        let body = try JSONSerialization.data(withJSONObject: frame)
-        return try await perform(body, id: id, reportFailure: method != "diagnostics.append")
+        let slot = UUID().uuidString
+        try await acquireRequestSlot(slot)
+        defer { releaseRequestSlot(slot) }
+        // Only these two reads can be repeated. A timed-out write may already
+        // be running on the computer and must be reconciled by operation ID.
+        var canRetry = method == "operation.read" || method == "history.read"
+        while true {
+            try Task.checkCancellation()
+            guard epoch == httpEpoch, context == requestContext() else { throw CancellationError() }
+            let id = UUID().uuidString
+            var frame: [String: Any] = ["id": id, "method": method, "params": params]
+            frame["computerId"] = computerIDOverride ?? computerID
+            let body = try JSONSerialization.data(withJSONObject: frame)
+            let pool = httpPool
+            do {
+                return try await perform(body, id: id, reportFailure: method != "diagnostics.append",
+                                         timeout: canRetry ? min(requestTimeout, .seconds(10)) : requestTimeout)
+            } catch where WorkshopReadIssue.needsNewConnection(error) {
+                try Task.checkCancellation()
+                guard epoch == httpEpoch, context == requestContext() else { throw CancellationError() }
+                // Concurrent failures on an old connection retire its pool only once.
+                if pool == httpPool {
+                    httpPool = UUID()
+                    renewHTTP()
+                }
+                guard canRetry else { throw error }
+                canRetry = false
+            }
+        }
     }
 
     private func acquireTransferSlot() async throws {
@@ -375,14 +403,9 @@ actor WorkshopSocketDecoder {
         }
     }
 
-    private func perform(_ body: Data, id: String, reportFailure: Bool) async throws -> Data {
-        let epoch = httpEpoch
-        try await acquireRequestSlot(id)
-        defer { releaseRequestSlot(id) }
-        try Task.checkCancellation()
-        guard epoch == httpEpoch else { throw CancellationError() }
+    private func perform(_ body: Data, id: String, reportFailure: Bool, timeout: Duration) async throws -> Data {
         let deadline = Task {
-            try await Task.sleep(for: requestTimeout)
+            try await Task.sleep(for: timeout)
             guard pending[id] != nil else { return }
             finish(id, with: .failure(URLError(.timedOut)))
         }

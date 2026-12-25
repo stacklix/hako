@@ -312,7 +312,7 @@ enum QinglongSubscription {
         }
     }
 
-    /// Both manual editing and assistant confirmation use the same wire payload.
+    /// Manual editors preserve the complete wire payload.
     static func payload(_ fields: [String: String], item: QinglongItem?) throws -> QinglongJSON {
         var changes = fields
         let type = fields["type"] ?? item?.raw["type"].text ?? repository

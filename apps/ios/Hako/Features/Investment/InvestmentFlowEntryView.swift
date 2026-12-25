@@ -29,6 +29,39 @@ struct InvestmentFlowEntryRequest: Identifiable {
     let action: Action
 }
 
+struct InvestmentFlowEntryButton: View {
+    @ObservedObject var store: InvestmentStore
+    let preferredAccountID: UUID?
+    var onChoose: () -> Void = {}
+    @State private var choosing = false
+    @State private var pending: InvestmentFlowEntryRequest?
+    @State private var editing: InvestmentFlowEntryRequest?
+
+    var body: some View {
+        Button { choosing = true } label: {
+            Label("记一笔", systemImage: "plus").font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(HakoStyle.text, in: RoundedRectangle(cornerRadius: 10))
+                .foregroundStyle(HakoStyle.card)
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.hasLoaded || store.saving || store.loadError != nil || !store.book.accounts.contains { !$0.isArchived })
+        .sheet(isPresented: $choosing, onDismiss: {
+            editing = pending
+            pending = nil
+        }) {
+            InvestmentFlowEntryPicker(store: store, preferredAccountID: preferredAccountID) { request in
+                onChoose()
+                pending = request
+                choosing = false
+            }
+        }
+        .sheet(item: $editing) { request in
+            InvestmentFlowEntryEditor(store: store, request: request)
+        }
+    }
+}
+
 struct InvestmentFlowEntryPicker: View {
     @ObservedObject var store: InvestmentStore
     let preferredAccountID: UUID?

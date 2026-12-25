@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 #endif
 
-// One immutable asset per generated reply. Only these relative paths belong to the notebook.
+// Generated and clipped pictures share the notebook's immutable asset paths.
 struct NotebookImage: Hashable, Sendable {
     let id: UUID
     let suffix: String
@@ -77,6 +77,10 @@ extension NotebookPhotos {
 
     func hasAsset(_ image: NotebookImage) -> Bool {
         FileManager.default.fileExists(atPath: assetURL(image).path)
+    }
+
+    func removeDraftAsset(_ image: NotebookImage) {
+        try? FileManager.default.removeItem(at: assetURL(image))
     }
 
     func readAsset(_ image: NotebookImage) throws -> Data {

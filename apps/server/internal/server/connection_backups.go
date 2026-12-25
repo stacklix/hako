@@ -35,6 +35,17 @@ type connectionBackup struct {
 }
 
 func (s *Server) connectionBackupRoutes() {
+	// Native Console requests and Web administrators address the same encrypted records.
+	s.mux.HandleFunc("GET /api/v1/connection-backups/{kind}/{scope}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorized(w, r); ok {
+			s.adminGetConnectionBackup(w, r)
+		}
+	})
+	s.mux.HandleFunc("PUT /api/v1/connection-backups/{kind}/{scope}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.authorized(w, r); ok {
+			s.adminPutConnectionBackup(w, r)
+		}
+	})
 	s.mux.HandleFunc("GET /consilium/api/connection-backups/{kind}/{scope}", s.admin(s.adminGetConnectionBackup))
 	s.mux.HandleFunc("PUT /consilium/api/connection-backups/{kind}/{scope}", s.admin(s.adminPutConnectionBackup))
 }

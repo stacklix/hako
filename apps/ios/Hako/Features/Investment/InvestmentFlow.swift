@@ -1,5 +1,59 @@
 import Foundation
 
+/// Keep only the last edit so changing the booking date recalculates the other field.
+struct InvestmentCashInput: Equatable {
+    enum Field { case amount, balance }
+    var field: Field = .amount
+    var text = ""
+
+    struct Preview {
+        var amount = ""
+        var balance = ""
+        var value: Decimal?
+        var issue: String?
+    }
+
+    func preview(kind: InvestmentEventKind, current: Decimal?) -> Preview {
+        var result = field == .amount ? Preview(amount: text) : Preview(balance: text)
+        guard let current else {
+            result.issue = "无法读取记账日现金余额。"
+            return result
+        }
+        guard !text.isEmpty else { return result }
+        let adjustment = kind == .adjustment
+        let withdrawal = kind == .withdrawal
+        do {
+            let input = try InvestmentPrecision.parseInput(text, field: field == .balance || adjustment ? "余额" : "金额",
+                                                           allowZero: field == .balance || adjustment,
+                                                           preservesPrecision: field == .balance)
+            if adjustment {
+                guard input != current else { throw InvestmentError.invalid("调整后余额与原余额相同。") }
+                result.value = input
+                return result
+            }
+            switch field {
+            case .amount:
+                let balance = withdrawal ? current - input : current + input
+                guard balance >= 0 else { throw InvestmentError.insufficientCash }
+                result.balance = NSDecimalNumber(decimal: balance).stringValue
+                result.value = input
+            case .balance:
+                let amount = withdrawal ? current - input : input - current
+                guard amount > 0 else {
+                    throw InvestmentError.invalid(withdrawal ? "转出后余额须低于原余额。" : "转入后余额须高于原余额。")
+                }
+                // Cash can carry fractional cents. Validate the actual posting without rounding it.
+                let amountText = NSDecimalNumber(decimal: amount).stringValue
+                result.value = try InvestmentPrecision.parseInput(amountText, field: withdrawal ? "转出金额" : "转入金额")
+                result.amount = amountText
+            }
+        } catch {
+            result.issue = error.localizedDescription
+        }
+        return result
+    }
+}
+
 enum InvestmentFlow {
     enum Kind: String, CaseIterable, Identifiable {
         case all = "全部类型", buy = "买入", sell = "卖出", dividend = "分红", transfer = "转账"

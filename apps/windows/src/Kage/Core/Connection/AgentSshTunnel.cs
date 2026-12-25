@@ -57,8 +57,8 @@ internal sealed record AgentSshLogin
     }
 }
 
-// Each instance owns one SSH client and shell. Ending one instance never
-// disposes another stream. Private key files are read only on this device.
+// Each instance owns one terminal. A server-authenticated administrator or
+// trusted Console, or an authenticated paired terminal, may request a local shell.
 internal sealed class AgentSshTunnel : IAsyncDisposable
 {
     internal const int MaxSessions = 8;
@@ -70,16 +70,16 @@ internal sealed class AgentSshTunnel : IAsyncDisposable
     public string Id { get; }
     public bool IsCompleted => running.IsCompleted;
 
-    public AgentSshTunnel(string id, Func<object, CancellationToken, Task> send, CancellationToken connection)
+    public AgentSshTunnel(string id, Func<object, CancellationToken, Task> send, CancellationToken connection, bool webAdmin = false)
         : this(id, (kind, data, token) => kind == 0
             ? send(new { type = "ssh_closed", id }, token)
-            : send(new { type = "ssh_data", id, kind, data }, token), connection) { }
+            : send(new { type = "ssh_data", id, kind, data }, token), connection, webAdmin) { }
 
-    internal AgentSshTunnel(string id, Func<int, byte[], CancellationToken, Task> send, CancellationToken connection)
+    internal AgentSshTunnel(string id, Func<int, byte[], CancellationToken, Task> send, CancellationToken connection, bool webAdmin = false)
     {
         Id = id;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(connection);
-        running = Task.Run(() => RunAsync(send, lifetime.Token));
+        running = Task.Run(() => RunAsync(send, lifetime.Token, webAdmin));
     }
 
     public bool TryWrite(int kind, byte[] data) => kind is 1 or 2 && data.Length <= MaxFrame && input.Writer.TryWrite((kind, data));
@@ -91,7 +91,7 @@ internal sealed class AgentSshTunnel : IAsyncDisposable
         finally { lifetime.Dispose(); }
     }
 
-    private async Task RunAsync(Func<int, byte[], CancellationToken, Task> send, CancellationToken token)
+    private async Task RunAsync(Func<int, byte[], CancellationToken, Task> send, CancellationToken token, bool webAdmin)
     {
         Task Text(string text) => send(1, Encoding.UTF8.GetBytes(text), token);
         SshClient? client = null;
@@ -105,8 +105,30 @@ internal sealed class AgentSshTunnel : IAsyncDisposable
                 deadline.CancelAfter(TimeSpan.FromSeconds(10));
                 first = await input.Reader.ReadAsync(deadline.Token);
             }
-            AgentSshLogin? login = first.Kind == 1 ? JsonSerializer.Deserialize<AgentSshLogin>(first.Data, AgentConnection.Json) : null;
-            Array.Clear(first.Data);
+            if (first.Kind != 1) { Array.Clear(first.Data); await Text("ssh_invalid_login"); return; }
+            AgentSshLogin? login;
+            try
+            {
+                using var frame = JsonDocument.Parse(first.Data);
+                var root = frame.RootElement;
+                if (root.TryGetProperty("shell", out _))
+                {
+                    if (!webAdmin || !LocalPowerShell.TryParse(root, out var columns, out var rows))
+                    { await Text("powershell_denied"); return; }
+                    try
+                    {
+                        await LocalPowerShell.RunAsync(columns, rows, input.Reader, send, token);
+                        if (!token.IsCancellationRequested) await Text("powershell_ended");
+                    }
+                    catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or
+                        System.Runtime.InteropServices.COMException or EntryPointNotFoundException or InvalidOperationException or
+                        JsonException or ArgumentException or UnauthorizedAccessException)
+                    { if (!token.IsCancellationRequested) await Text("powershell_failed"); }
+                    return;
+                }
+                login = root.Deserialize<AgentSshLogin>(AgentConnection.Json);
+            }
+            finally { Array.Clear(first.Data); }
             if (login?.IsValid != true) { await Text("ssh_invalid_login"); return; }
             using var key = login.Authentication == "privateKey" ?
                 (login.PrivateKeyPassphrase.Length == 0 ? new PrivateKeyFile(AgentSshLogin.KeyPath(login.PrivateKeyPath)) :

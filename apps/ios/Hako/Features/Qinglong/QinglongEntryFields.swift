@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Used by manual entry and assistant draft editing; neither view submits a request.
+// Manual field editing does not submit a request.
 struct QinglongTaskFields: View {
     @Binding var fields: [String: String]
     @Binding var enabled: Bool

@@ -1,0 +1,98 @@
+<div id="investment-retry-f06acb" class="viz-dotted-background">
+  <style>
+    #investment-retry-f06acb { padding: 18px 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    #investment-retry-f06acb * { box-sizing: border-box; }
+    #investment-retry-f06acb .screen { --paper: light-dark(#f5f5f8,#141414); --ink: light-dark(#161618,#f5f5f7); --sub: light-dark(#6c6c73,#a2a2aa); --surface: light-dark(#e9e9ef,#252528); --bubble: light-dark(#e4edf6,#122331); --error: light-dark(#b72b37,#ff747e); width: 100%; max-width: 414px; margin: auto; background: var(--paper); color: var(--ink); border-radius: 28px; padding: 18px 16px 26px; min-height: 760px; display: flex; flex-direction: column; }
+    #investment-retry-f06acb button { font: inherit; color: inherit; border: 0; background: var(--surface); min-height: 44px; padding: 8px 14px; border-radius: 22px; cursor: pointer; }
+    #investment-retry-f06acb button:disabled { cursor: default; opacity: .6; }
+    #investment-retry-f06acb button:active { opacity: .65; }
+    #investment-retry-f06acb button:focus-visible { outline: 2px solid var(--sub); outline-offset: 3px; }
+    #investment-retry-f06acb .toolbar { display: grid; grid-template-columns: 64px 1fr 96px; align-items: center; margin-bottom: 28px; }
+    #investment-retry-f06acb .toolbar h1 { font-size: 19px; font-weight: 600; text-align: center; margin: 0; }
+    #investment-retry-f06acb .close { width: 44px; padding: 0; font-size: 30px; font-weight: 300; }
+    #investment-retry-f06acb .tools { display: flex; align-items: center; justify-content: end; gap: 4px; }
+    #investment-retry-f06acb .tools button { width: 44px; padding: 0; font-size: 24px; }
+    #investment-retry-f06acb .request-header { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+    #investment-retry-f06acb .request-title { margin: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.5; }
+    #investment-retry-f06acb .metadata { margin: 0; color: var(--sub); font-size: 12px; line-height: 1.5; }
+    #investment-retry-f06acb .retry { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 auto; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 600; border-radius: 16px; padding: 9px 13px; min-width: 84px; }
+    #investment-retry-f06acb .retry svg { width: 16px; height: 16px; }
+    #investment-retry-f06acb .message { margin: 12px 0 0; color: var(--error); font-size: 13px; line-height: 1.6; min-height: 42px; }
+    #investment-retry-f06acb .message[data-busy="true"] { color: var(--sub); }
+    #investment-retry-f06acb .conversation { padding-top: 24px; display: flex; justify-content: end; flex: 1; align-items: start; min-height: 330px; }
+    #investment-retry-f06acb .user-bubble { background: var(--bubble); border-radius: 20px 20px 5px 20px; padding: 14px; width: 85%; max-width: 325px; }
+    #investment-retry-f06acb .attachment { border-radius: 9px; background: var(--surface); color: var(--sub); width: 106px; height: 130px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 9px; font-size: 11px; }
+    #investment-retry-f06acb .attachment svg { width: 31px; height: 36px; }
+    #investment-retry-f06acb .user-bubble p { font-size: 17px; line-height: 1.5; margin: 10px 0 0; }
+    #investment-retry-f06acb .composer { margin-top: 32px; }
+    #investment-retry-f06acb .suggestions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    #investment-retry-f06acb .suggestions button { font-size: 12px; padding: 7px 11px; min-height: 36px; }
+    #investment-retry-f06acb .input-row { border: 1px solid color-mix(in srgb,var(--sub) 25%,transparent); background: var(--surface); border-radius: 30px; display: flex; align-items: center; padding: 5px; gap: 2px; }
+    #investment-retry-f06acb .input-row input { flex: 1; min-width: 0; color: var(--ink); font: inherit; font-size: 16px; border: 0; background: transparent; padding: 8px 3px; }
+    #investment-retry-f06acb .input-row input::placeholder { color: var(--sub); }
+    #investment-retry-f06acb .input-row button { font-size: 24px; width: 44px; padding: 0; }
+    #investment-retry-f06acb .send { color: var(--sub); }
+    @media(max-width: 360px) { #investment-retry-f06acb .screen { padding-inline: 12px; } #investment-retry-f06acb .request-header { gap: 8px; } #investment-retry-f06acb .request-title { font-size: 15px; } }
+  </style>
+  <section class="screen" aria-label="记账助手重试按钮原型">
+    <header class="toolbar">
+      <button class="close" type="button" aria-label="关闭">×</button>
+      <h1>记账助手</h1>
+      <div class="tools"><button type="button" aria-label="会话历史">↶</button><button type="button" aria-label="新建会话">↗</button></div>
+    </header>
+    <div class="request-header">
+      <div><h2 class="request-title">昨天银河证券的交易</h2><p class="metadata">截图分享 · 独立会话 · 已保存</p></div>
+      <button class="retry" type="button" aria-label="重新识别原始截图">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M19.4 12a7.5 7.5 0 1 0-1.8 5.2M20 12l-3-4"/></svg>
+        <span class="retry-label">重试</span>
+      </button>
+    </div>
+    <p class="message" role="status" aria-live="polite">识别超时，原始截图已保留。</p>
+    <div class="conversation">
+      <div class="user-bubble">
+        <div class="attachment" role="img" aria-label="已保留的原始交易截图">
+          <svg viewBox="0 0 32 40" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M7 2h12l8 8v28H5V2h2zM19 2v9h8M10 18h12M10 24h12M10 30h8"/></svg>
+          <span>原始交易截图</span><span>已保存 · 1 张</span>
+        </div>
+        <p>昨天银河证券的交易</p>
+      </div>
+    </div>
+    <footer class="composer">
+      <div class="suggestions"><button type="button">文字记账</button><button type="button">成交截图</button><button type="button">查交易记录</button></div>
+      <div class="input-row"><button type="button" aria-label="添加图片">＋</button><input type="text" aria-label="交易描述" placeholder="描述这笔交易…"><button type="button" class="send" aria-label="发送" disabled>↑</button></div>
+    </footer>
+  </section>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('investment-retry-f06acb');
+  const retry = root.querySelector('.retry');
+  const label = root.querySelector('.retry-label');
+  const message = root.querySelector('.message');
+  let timer = null;
+  retry.addEventListener('click', () => {
+    if (retry.disabled) return;
+    retry.disabled = true;
+    label.textContent = '识别中';
+    message.dataset.busy = 'true';
+    let elapsed = 0;
+    message.textContent = '正在重新识别 · 已等待 0 秒';
+    timer = setInterval(() => {
+      elapsed += 1;
+      if (elapsed >= 30) {
+        clearInterval(timer);
+        timer = null;
+        retry.disabled = false;
+        label.textContent = '重试';
+        message.dataset.busy = 'false';
+        message.textContent = '识别超时，原始截图已保留。';
+      } else message.textContent = `正在重新识别 · 已等待 ${elapsed} 秒`;
+    }, 1000);
+  });
+  const shape = { radius: 16 };
+  if (globalThis.Tweak) {
+    const tweak = new Tweak({ container: retry, onChange: () => { retry.style.borderRadius = `${shape.radius}px`; } });
+    tweak.addSlider(shape, 'radius', { label: '按钮圆角', min: 8, max: 24, step: 2, unit: 'px' });
+  }
+})();
+</script>

@@ -15,10 +15,10 @@ import (
 )
 
 // Finance monitoring evolves independently of ledger schemas and device caches.
-const financeMonitorSchemaVersion = 4
+const financeMonitorSchemaVersion = 5
 
 const financeMonitorSchema = `
-CREATE TABLE finance_watchlists(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, items TEXT NOT NULL CHECK(json_valid(items) AND json_type(items)='array'));
+CREATE TABLE finance_watchlists(owner TEXT PRIMARY KEY, revision INTEGER NOT NULL, items TEXT NOT NULL CHECK(json_valid(items) AND json_type(items)='array'), tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags) AND json_type(tags)='array'));
 CREATE TABLE finance_monitor_instruments(id TEXT PRIMARY KEY, payload TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE finance_monitor_rules(id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL REFERENCES finance_monitor_instruments(id), enabled INTEGER NOT NULL, condition TEXT NOT NULL, threshold INTEGER NOT NULL, deleted_at INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}');
 CREATE UNIQUE INDEX finance_monitor_rule_price ON finance_monitor_rules(instrument_id,condition,threshold) WHERE deleted_at=0;

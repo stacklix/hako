@@ -16,14 +16,15 @@ private final class ReadCounter: @unchecked Sendable {
         snapshotLogsDescribeChangesWithoutAmounts()
         sharedMarketRemovalDoesNotDeletePublicRecords()
         try insuranceGainBasisOnlyChangesOverviewGain()
-        try allocationUsesSnapshots()
+        try allocationUsesLatestQuotes()
+        holdingValueOrder()
         try dailyAccountGainRanking()
         try dailyAssetGainBreakdown()
         try dailyAssetGainCurrencies()
-        try accountAnalysisUsesSnapshots()
+        try accountAnalysisUsesCurrentValuation()
         try accountTransactionsIncludeAllHistory()
         try currentTransactionsDoNotReplaceSnapshot()
-        try confirmedClosesWaitForSnapshot()
+        try quotesUpdateBeforeSnapshots()
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         var book = InvestmentClosingPriceFixtures.book()
@@ -57,7 +58,7 @@ private final class ReadCounter: @unchecked Sendable {
         for account in book.accounts {
             let ledger = try book.ledger(account)
             precondition(prepared.accounts[account.id]?.ledger?.cash == ledger.cash)
-            precondition(prepared.accounts[account.id]?.value?.value == book.value(account, on: yesterday, requiresDailyPrices: true)?.value)
+            precondition(prepared.accounts[account.id]?.value?.value == book.value(account, on: today)?.value)
             precondition(prepared.accounts[account.id]?.holdings.map(\.id)
                          == book.sortedHoldingAssets(in: ledger, showsZeroPositions: true).map(\.id))
         }
@@ -156,7 +157,7 @@ private final class ReadCounter: @unchecked Sendable {
         print("Investment response errors: explicit server upgrade action, null/missing fields, malformed types, delta responses and original diagnostics passed")
     }
 
-    static func confirmedClosesWaitForSnapshot() throws {
+    static func quotesUpdateBeforeSnapshots() throws {
         let today = InvestmentBook.day(), yesterday = InvestmentBook.addDays(-1, to: today)
         let account = InvestmentAccount(name: "收盘后", currency: .cny, type: .securities)
         var book = InvestmentClosingPriceFixtures.book(accounts: [account])
@@ -167,21 +168,20 @@ private final class ReadCounter: @unchecked Sendable {
         book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
         book.addQuotes([.init(day: today, price: 12, isDailyClose: true)], assetID: asset)
         let before = InvestmentPresentation(book: book)
-        precondition(before.accounts[account.id]?.value?.value == 100, "New quotes alone must not replace the displayed snapshot")
-        precondition(before.accounts[account.id]?.valuationDay == yesterday)
-        precondition(before.accounts[account.id]?.valuationQuotes[asset]?.day == yesterday)
-        precondition(before.accounts[account.id]?.convertedValues[.usd] == 100 / Decimal(7))
+        precondition(before.accounts[account.id]?.value?.value == 120)
+        precondition(before.accounts[account.id]?.valuationQuotes[asset]?.day == today)
+        precondition(before.accounts[account.id]?.convertedValues[.usd] == 15)
+        precondition(book.dailySnapshots?.accountValues?[account.id]?[yesterday]?.holdings == 100)
         let afterClose = InvestmentBook.calendar.date(bySettingHour: 16, minute: 1, second: 0, of: today)!
         book.dailySnapshots = book.makeClosingSnapshots(through: today, rebuild: false, now: afterClose)
         let after = InvestmentPresentation(book: book)
         precondition(after.accounts[account.id]?.value?.value == 120 && after.accounts[account.id]?.value?.gain == 20)
-        precondition(after.accounts[account.id]?.valuationDay == today && after.accounts[account.id]?.valuationQuotes[asset]?.day == today,
-                     "Once the complete snapshot is saved, account and asset details advance together")
-        precondition(after.accounts[account.id]?.convertedValues[.usd] == 120 / Decimal(7), "Provisional FX must stay out of converted snapshot amounts")
+        precondition(after.accounts[account.id]?.valuationQuotes[asset]?.day == today)
+        precondition(after.accounts[account.id]?.convertedValues[.usd] == 15)
         book.dailySnapshots = nil
         let missing = InvestmentPresentation(book: book).accounts[account.id]!
-        precondition(missing.value == nil && missing.valuationLedger == nil && missing.valuationQuotes.isEmpty,
-                     "Without a complete snapshot do not substitute a current estimate")
+        precondition(missing.value?.value == 120 && missing.holdingsTotal == 120 && missing.valuationQuotes[asset]?.price == 12,
+                     "Today's amounts must not require a complete snapshot")
     }
 
     static func currentTransactionsDoNotReplaceSnapshot() throws {
@@ -197,21 +197,38 @@ private final class ReadCounter: @unchecked Sendable {
         book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true)]
         book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
         let historicalValue = book.dailySnapshots?.accountValues?[owner.id]?[yesterday]?.holdings
-        try book.adjustAssetBalance(assetID: balance, accountID: owner.id, balance: 4000, on: today)
         try book.adjustSpotBalance(assetID: spot, accountID: owner.id, balance: 120, on: today)
+        let adjusted = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
+        precondition(adjusted.holdingsTotal == 4980 && adjusted.value?.value == adjusted.holdingsTotal,
+                     "With zero cash, the account total must match the updated spot and balance rows")
+        precondition(adjusted.value?.gain == 880 && adjusted.convertedValues[.cny] == 4980 * 7)
+        try book.adjustAssetBalance(assetID: balance, accountID: owner.id, balance: 4000, on: today)
         try book.post(.init(day: today, kind: .deposit, amount: 50), accountID: owner.id)
         book.accounts[0].events.append(.init(day: InvestmentBook.addDays(1, to: today), kind: .deposit, amount: 999))
         func check(_ expectedBalance: Decimal) {
             let prepared = InvestmentPresentation(book: book, day: today)
             let row = prepared.accounts[owner.id]!
             precondition(row.ledger?.positions[balance]?.depositBalance == expectedBalance)
-            precondition(row.valuationLedger?.positions[balance]?.depositBalance == 3900 && row.allocation.first { $0.id == balance.uuidString }?.value == 3900)
-            precondition(row.allocation.first { $0.id == spot.uuidString }?.value == 200,
-                         "Snapshot quantities and prices must come from the same date")
-            precondition(row.value?.value == 4100)
-            precondition(row.value?.gain == 0)
-            precondition(row.ledger?.cash == 50 && row.valuationLedger?.cash == 0, "Future transactions must not affect current balances")
-            precondition(prepared.allocation.first { $0.id == owner.id.uuidString }?.value == 4100 * 7)
+            precondition(row.holdingValues[balance] == expectedBalance)
+            precondition(row.ledger?.positions[spot]?.quantity == 120 && row.holdingValues[spot] == 1080,
+                         "Current units use the latest spot price")
+            precondition(row.holdings.first?.id == (expectedBalance == 0 ? spot : balance))
+            let holdings = expectedBalance + 1080
+            let equity = holdings + 50
+            precondition(row.ledger?.cash == 50, "Future transactions must not affect current balances")
+            precondition(row.holdingsTotal == holdings && row.value?.value == equity)
+            precondition(row.value?.gain == holdings - 4100, "Deposits change equity but not earnings")
+            precondition(row.convertedValues[.cny] == equity * 7)
+            precondition(row.allocation.first { $0.id == balance.uuidString }?.value == expectedBalance)
+            precondition(row.allocation.first { $0.id == spot.uuidString }?.value == 1080)
+            precondition(row.allocation.first { $0.id == "cash" }?.value == 50)
+            precondition(row.allocation.compactMap(\.value).reduce(0, +) == equity)
+            precondition(prepared.allocation.first { $0.id == owner.id.uuidString }?.value == equity * 7)
+            precondition(prepared.total?.value == equity * 7 && prepared.dollars == equity)
+            precondition(prepared.accountAnalysis.first?.valueCNY == prepared.total?.value)
+            precondition(prepared.accountAnalysis.first?.gainCNY == (holdings - 4100) * 7)
+            precondition(book.balanceSnapshot(on: today).investment == prepared.total?.value)
+            precondition(book.currentBalance(on: today, investment: prepared.total?.value).assets == equity * 7)
             precondition(book.dailySnapshots?.accountValues?[owner.id]?[yesterday]?.holdings == historicalValue,
                          "Current transaction display must not rewrite the historical snapshot")
         }
@@ -220,13 +237,24 @@ private final class ReadCounter: @unchecked Sendable {
         check(0)
         book.quotes[spot] = nil
         let missing = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
-        precondition(missing.value?.value == 4100 && missing.allocation.first { $0.id == spot.uuidString }?.value == nil)
+        precondition(missing.ledger?.positions[spot]?.quantity == 120 && missing.holdingValues[spot] == nil)
+        precondition(missing.value == nil && missing.holdingsTotal == nil && missing.convertedValues.isEmpty,
+                     "Missing prices must not silently restore the old total or drop an open position")
+        precondition(missing.allocation.first { $0.id == spot.uuidString }?.value == nil)
         // Missing snapshots must remain distinct from the operational cash balance.
-        book.accounts[0].events.removeAll { $0.assetID == spot }
         book.dailySnapshots = nil
         let noSnapshot = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
-        precondition(noSnapshot.value == nil && noSnapshot.valuationDay == nil && noSnapshot.holdings.isEmpty)
+        precondition(noSnapshot.value == nil && noSnapshot.holdings.contains { $0.id == spot })
+        precondition(noSnapshot.holdingValues[spot] == nil && noSnapshot.holdingValues[balance] == 0)
         precondition(noSnapshot.ledger?.cash == 50)
+        try book.adjustSpotBalance(assetID: spot, accountID: owner.id, balance: 0, on: today)
+        let cleared = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
+        precondition(cleared.ledger?.positions[spot]?.quantity == 0 && cleared.holdingValues[spot] == 0)
+        precondition(cleared.holdingsTotal == 0 && cleared.value?.value == 50 && cleared.value?.gain == -4100)
+        try book.adjustAssetBalance(assetID: balance, accountID: owner.id, balance: 500, on: today)
+        let balanceOnly = InvestmentPresentation(book: book, day: today).accounts[owner.id]!
+        precondition(balanceOnly.holdingsTotal == 500 && balanceOnly.value?.value == 550,
+                     "Cash and recorded balances need no market quote or prior close")
     }
 
     static func snapshotLogsDescribeChangesWithoutAmounts() {
@@ -330,6 +358,16 @@ private final class ReadCounter: @unchecked Sendable {
         precondition(row.assets[0].rate == Decimal(31) / 120, "Fully closed assets retain yesterday's exposure for the return rate")
         precondition(row.assets[2].rate == Decimal(1) / 11, "A new buy uses its cash investment including fees")
         precondition(row.cashGain == 4 && row.gain == 58)
+        let allocation = prepared.accounts[owner.id]!.allocation
+        let gains = Dictionary(uniqueKeysWithValues: allocation.map { ($0.id, $0.gain!) })
+        precondition(gains[sold.uuidString] == 51 && gains[held.uuidString] == 22)
+        precondition(gains[bought.uuidString] == 1 && gains["cash"] == 4)
+        precondition(gains.values.reduce(0, +) == prepared.accounts[owner.id]?.value?.gain,
+                     "Cumulative allocation includes closed positions and counts each dividend once")
+        precondition(prepared.accounts[other.id]?.allocation.first { $0.id == held.uuidString }?.gain == 4)
+        let totals = InvestmentAllocationTotals(allocation)
+        precondition(totals.profits == 78 && totals.losses == 0 && totals.gainShare(51) == Decimal(51) / 78)
+        precondition(totals.gainShare(0) == nil)
         precondition(row.assets.compactMap(\.gain).reduce(0, +) + row.cashGain! == row.gain)
         let otherRow = prepared.dailyAccountGains.first { $0.id == other.id }!
         precondition(otherRow.assets.count == 1 && otherRow.assets[0].gain == 4, "Keep the same instrument's account positions separate")
@@ -433,7 +471,7 @@ private final class ReadCounter: @unchecked Sendable {
         for row in rows { precondition(prepared.accounts[row.id]?.dailyGain == nil, "Live daily estimates must stay out of account detail valuations") }
     }
 
-    static func accountAnalysisUsesSnapshots() throws {
+    static func accountAnalysisUsesCurrentValuation() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         var book = InvestmentClosingPriceFixtures.book()
@@ -465,9 +503,11 @@ private final class ReadCounter: @unchecked Sendable {
         precondition(rows[1].valueCNY == 80 && rows[1].gainCNY == -20 && rows[1].gainRate == Decimal(-20) / 100)
         precondition(rows[0].gainWeight(losses: false) == 140 && rows[0].gainWeight(losses: true) == 0)
         precondition(rows[1].gainWeight(losses: false) == 0 && rows[1].gainWeight(losses: true) == 20)
-        precondition(rows[2].valueCNY == nil && rows[2].gainCNY == nil && rows[2].gainRate == nil)
-        precondition(rows[2].gainWeight(losses: true) == nil && rows[2].gainWeight(losses: false) == nil,
-                     "An account without a snapshot must not contribute an invented valuation")
+        let totals = InvestmentAllocationTotals(rows)
+        precondition(totals.gainShare(140) == 1 && totals.gainShare(-20) == 1)
+        precondition(rows[2].valueCNY == 0 && rows[2].gainCNY == 0 && rows[2].gainRate == nil)
+        precondition(rows[2].gainWeight(losses: true) == 0 && rows[2].gainWeight(losses: false) == 0,
+                     "An empty ledger has zero assets and no contribution to the pie")
         for row in rows {
             precondition(row.valueCNY == view.allocation.first { $0.id == row.id.uuidString }?.value)
         }
@@ -554,7 +594,17 @@ private final class ReadCounter: @unchecked Sendable {
         try check(InvestmentClosingPriceFixtures.book(), cashValueGain: 0, premiumGain: 0)
     }
 
-    static func allocationUsesSnapshots() throws {
+    static func holdingValueOrder() {
+        let assets = ["01", "02", "03", "04", "05"].map {
+            InvestmentAsset(name: $0, code: $0, market: "XSHE", kind: .etf, currency: .cny)
+        }
+        let amounts: [Decimal?] = [nil, 743, 26419.40, 743, 0]
+        let values = Dictionary(uniqueKeysWithValues: zip(assets, amounts).map { ($0.id, $1) }).compactMapValues { $0 }
+        let sorted = InvestmentPresentation.rankHoldings(assets.reversed(), values: values)
+        precondition(sorted.map(\.code) == ["03", "02", "04", "05", "01"])
+    }
+
+    static func allocationUsesLatestQuotes() throws {
         let today = InvestmentBook.day()
         let yesterday = InvestmentBook.addDays(-1, to: today)
         let owner = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
@@ -571,26 +621,29 @@ private final class ReadCounter: @unchecked Sendable {
         book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
         let current = InvestmentPresentation(book: book, day: today)
         precondition(current.day == today)
-        precondition(current.allocation.first { $0.id == owner.id.uuidString }?.value == 40)
-        precondition(current.allocation.first { $0.id == foreign.id.uuidString }?.value == 70,
-                     "Allocation uses the confirmed snapshot date and final FX")
+        precondition(current.allocation.first { $0.id == owner.id.uuidString }?.value == 60)
+        precondition(current.allocation.first { $0.id == foreign.id.uuidString }?.value == 80,
+                     "Allocation uses the latest available FX")
         let holdings = current.accounts[owner.id]!.allocation
-        precondition(holdings.first { $0.id == id.uuidString }?.value == 20 && holdings.first { $0.id == "cash" }?.value == 20)
+        precondition(holdings.first { $0.id == id.uuidString }?.value == 40 && holdings.first { $0.id == "cash" }?.value == 20)
         precondition(holdings.compactMap(\.value).reduce(0, +) == current.accounts[owner.id]?.value?.value)
         precondition(book.value(book.accounts[0], on: yesterday)?.value == 40,
                      "Historical trend values remain distinct from current allocation")
         book.addQuotes([.init(day: today, price: 30, isDailyClose: false)], assetID: id)
         let refreshed = InvestmentPresentation(book: book, day: today)
-        precondition(refreshed.allocation.first { $0.id == owner.id.uuidString }?.value == 40,
-                     "Changing live prices must not change confirmed allocations")
+        precondition(refreshed.allocation.first { $0.id == owner.id.uuidString }?.value == 80)
+        precondition(refreshed.accountAnalysis.compactMap(\.valueCNY).reduce(0, +) == refreshed.total?.value)
+        precondition(refreshed.total?.value == 160 && refreshed.dollars == 20)
         book.quotes[id] = nil
         book.fx[.usd] = nil
         let missing = InvestmentPresentation(book: book, day: today)
-        precondition(missing.allocation.first { $0.id == owner.id.uuidString }?.value == 40,
-                     "A saved native snapshot remains authoritative even if its raw prices are temporarily unavailable")
+        precondition(missing.allocation.first { $0.id == owner.id.uuidString }?.value == nil,
+                     "A saved snapshot cannot fill a missing current price")
         precondition(missing.allocation.first { $0.id == foreign.id.uuidString }?.value == nil,
                      "A missing conversion rate must not become zero")
         precondition(missing.accounts[owner.id]?.allocation.first { $0.id == id.uuidString }?.value == nil)
+        let incomplete = InvestmentAllocationTotals(missing.accounts[owner.id]!.allocation)
+        precondition(incomplete.assets == nil && incomplete.profits == nil && incomplete.losses == nil)
         precondition(missing.accounts[owner.id]?.allocation.first { $0.id == "cash" }?.value == 20)
     }
 }

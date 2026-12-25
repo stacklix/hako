@@ -75,7 +75,9 @@ func (s *Server) consoleAgentSocket(w http.ResponseWriter, r *http.Request) {
 		return ws.WriteJSON(value) == nil
 	}
 	if id := r.PathValue("terminalID"); id != "" {
-		s.streamSSH(ctx, id, ws, valid, nil)
+		// A trusted native Console has the same device-control authority as the
+		// administrator terminal. The Agent still validates the shell request.
+		s.streamSSH(ctx, id, ws, true, valid, nil)
 		return
 	}
 	if !valid() || !write(map[string]string{"type": "ready"}) {

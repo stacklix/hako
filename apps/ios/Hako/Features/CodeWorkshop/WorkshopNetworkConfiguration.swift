@@ -5,9 +5,15 @@ import FoundationNetworking
 
 struct WorkshopBrowserResponse: Decodable {
     struct Browser: Decodable, Identifiable {
+        struct Usage: Decodable {
+            let lastUsed: Int64
+            let browser: String
+            let operatingSystem: String
+        }
         let id: String
         let origin: String
         let created: Int64
+        let usage: Usage?
     }
     let browsers: [Browser]?
     let code: String?

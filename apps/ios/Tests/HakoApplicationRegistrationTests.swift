@@ -5,7 +5,7 @@ import CryptoKit
     @MainActor static func main() async throws {
         let expected: [[HakoApplications.Application]] = [
             [.codeWorkshop, .handyTools, .globalProxy], [.headplane, .router, .qinglong, .mihomo, .victoriaLogs, .cloudServers, .containers, .devices],
-            [.investment, .investmentReference, .crypto, .stockTrade], [.sports, .usage, .notebook]
+            [.investment, .investmentReference, .crypto, .stockTrade], [.sports, .usage, .notebook, .compass]
         ]
         for (category, applications) in zip(HakoApplications.Category.allCases, expected) {
             precondition(category.applications == applications, "Existing home categories/order must remain stable")
@@ -15,7 +15,9 @@ import CryptoKit
             }
         }
         let visible = HakoApplications.modules.compactMap(\.application)
-        precondition(visible.count == 18 && Set(visible).count == 18)
+        precondition(visible.count == 19 && Set(visible).count == 19)
+        precondition(HakoApplications.Application.compass.icon == .asset("CompassIcon"))
+        precondition(HakoApplications.pins.routes[HakoApplications.Application.compass.rawValue] == ["main"])
         precondition(HakoApplications.Application.qinglong.icon == .asset("QinglongIcon"))
         let gitHubTargets = HakoApplications.gitHubTargets
         precondition(Set(gitHubTargets) == [.sports, .usage, .crypto, .notebook])
@@ -36,7 +38,7 @@ import CryptoKit
         precondition(owner.rawValue == "随手工具" && owner.title == owner.rawValue)
         precondition(owner.icon == .asset("HandyToolsIcon"))
         precondition(HakoApplications.pins.routes[owner.rawValue] == tools.map(\.route))
-        precondition(Set(tools.map(\.route)).isSuperset(of: ["randomString", "qrScanner"]))
+        precondition(Set(tools.map(\.route)).isSuperset(of: ["randomString", "qrScanner", "qrGenerator", "rsaKeys"]))
         precondition(tools.allSatisfy { $0.applicationID == owner.rawValue && $0.parameters.isEmpty })
         var pins = HakoPinnedPages()
         for page in tools { pins.pin(page); pins.pin(page) }
@@ -73,7 +75,7 @@ import CryptoKit
         for definition in definitions { precondition(HakoApplications.credentialValidators.supports(definition), definition.id) }
         precondition(HakoApplications.credentialValidators.identifiers.count == 7)
         try await providers()
-        print("Application composition: 18 pages, order/icons, capabilities, credential declarations and saved values with refreshed associations passed")
+        print("Application composition: 19 pages, order/icons, capabilities, credential declarations and saved values with refreshed associations passed")
     }
 
     private static func verifyIndividualFields(_ definitions: [HakoTokenDefinition]) throws {

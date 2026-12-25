@@ -56,7 +56,7 @@ import Foundation
         }
         try manualRebuildRevokesAndRepairsCompleteRows()
         try selectiveHistoryRepairsPartialRowsAcrossWeekend()
-        try intradayPricesOnlyAffectOverviewSummary()
+        try intradayPricesStayOutOfHistory()
         try closesCompleteAccountsIndependently()
         try provisionalTicksDoNotRecalculatePendingToday()
         try shortcutDistinguishesPendingTodayFromHistoricalFailure()
@@ -323,7 +323,7 @@ import Foundation
         check(book.positionQuote(for: asset, on: day("2026-11-29"), requiresDailyPrices: true)?.price == 1, "Published fund NAV must keep its own rules")
     }
 
-    static func intradayPricesOnlyAffectOverviewSummary() throws {
+    static func intradayPricesStayOutOfHistory() throws {
         let today = InvestmentBook.day(), prior = InvestmentBook.addDays(-1, to: InvestmentBook.day())
         let first = InvestmentBook.addDays(-4, to: today)
         let account = InvestmentAccount(name: "Isolated live", currency: .usd, type: .securities)
@@ -338,9 +338,9 @@ import Foundation
         book.addQuotes([.init(day: prior, price: 20, source: "Twelve Data", isDailyClose: false)], assetID: id)
         let live = InvestmentPresentation(book: book)
         check(live.total?.value == 1100 && live.dailyGain == 100, "Overview's first card may use the live price")
-        check(live.dailyAccountGains.first?.gain == 100, "Only first-card account daily estimates may be live")
-        check(live.accounts[account.id]?.value?.value == 1000 && live.accountAnalysis.first?.valueCNY == 1000, "Other account estimates must use confirmed closes")
-        check(live.accounts[account.id]?.allocation.first(where: { $0.id == id.uuidString })?.value == 100, "Holding allocation must remain at the final close")
+        check(live.dailyAccountGains.first?.gain == 100, "Account gains include the intraday change")
+        check(live.accounts[account.id]?.value?.value == 1100 && live.accountAnalysis.first?.valueCNY == 1100, "Account estimates must match the overview")
+        check(live.accounts[account.id]?.allocation.first(where: { $0.id == id.uuidString })?.value == 200, "Holding allocation uses the latest quote")
         let history = book.performanceHistory(from: first, through: today)
         check(!history.samples.contains(where: { $0.day == today }), "Value/return curves must not append today's estimate")
         check(book.dailyPortfolio(on: [today])[today] == nil && book.dailyGains(from: today, through: today)[today] == nil, "Historical daily P&L must not include live P&L")
@@ -350,7 +350,7 @@ import Foundation
         book.addQuotes([.init(day: prior, price: 30, source: "Twelve Data", isDailyClose: false)], assetID: id)
         let changed = InvestmentPresentation(book: book)
         check(changed.total?.value == 1200 && changed.dailyGain == 200, "First-card live estimates should keep updating")
-        check(changed.accounts[account.id]?.value?.value == 1000 && changed.accountAnalysis.first?.valueCNY == 1000, "Live changes must not leak into other sections")
+        check(changed.accounts[account.id]?.value?.value == 1200 && changed.accountAnalysis.first?.valueCNY == 1200, "Current account amounts must advance together")
         let after = book.performanceHistory(from: first, through: today)
         check(after.samples.map(\.value) == history.samples.map(\.value) && after.samples.map(\.rate) == history.samples.map(\.rate), "Live changes must not change value or return curves")
         check(InvestmentProfitCalendarData(book: book, yearContaining: today, today: today).summary.gain == calendar.summary.gain, "Live changes must not change monthly/yearly P&L")

@@ -47,7 +47,7 @@ protocol GitHubRemoteRepository: GitHubRepositoryAccess {
     var configuredOption: GitHubRepositoryOption? { get }
     func remoteIsPrivate() async throws -> Bool
     func readData(at path: String, revision: String) async throws -> Data
-    func commit(data: [String: Data], expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult
+    func commit(data: [String: Data], deleting: Set<String>, expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult
 }
 
 extension GitHubRepositoryAccess {

@@ -50,7 +50,7 @@ struct DeviceSSHTerminalView: View {
                     .accessibilityLabel("返回设备详情，保留会话")
                 VStack(alignment: .leading, spacing: 4) {
                     Text(store.selected?.title ?? "终端").font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(agent.name + " · " + (store.selected?.connection.credentials.address ?? "选择 SSH 连接"))
+                    Text(agent.name + " · " + (store.selected?.connection.address ?? "选择终端连接"))
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Button { manager = true } label: { Image(systemName: "list.bullet.rectangle").frame(width: 44, height: 44) }
@@ -64,7 +64,7 @@ struct DeviceSSHTerminalView: View {
             } else {
                 ContentUnavailableView {
                     Label("打开一个终端连接", systemImage: "terminal")
-                } description: { Text("本机 SSH、WSL 或远程服务器") } actions: {
+                } description: { Text("本机 PowerShell、SSH、WSL 或远程服务器") } actions: {
                     Button("选择连接") { manager = true }.buttonStyle(HakoActionButtonStyle())
                 }.frame(maxHeight: .infinity).environment(\.colorScheme, .dark)
             }
@@ -94,7 +94,7 @@ private struct DeviceSSHSessionView: View {
                     .environment(\.colorScheme, .dark)
                 if !terminal.connected {
                     VStack(spacing: 14) {
-                        if terminal.connecting { ProgressView("正在连接 SSH…") }
+                        if terminal.connecting { ProgressView("正在连接终端…") }
                         else {
                             Image(systemName: "terminal").font(.largeTitle)
                             Text(terminal.message ?? "SSH 会话已断开").font(.subheadline).multilineTextAlignment(.center)
@@ -154,6 +154,7 @@ struct DeviceSSHConnectionsView: View {
     @State private var confirmingDelete = false
     @State private var afterActions: (() -> Void)?
     @State private var error: String?
+    @State private var backupOperation: DeviceSSHTerminalStore.BackupOperation?
 
     private var connections: [DeviceSSHConnection] {
         store.liveSessions.reduce(into: store.configuration.connections) { result, session in
@@ -195,10 +196,18 @@ struct DeviceSSHConnectionsView: View {
             }.background(DeviceSSHSheetStyle.panel, in: RoundedRectangle(cornerRadius: 17))
                 .padding(.horizontal, 20)
 
-            Text("通过当前 Kage 设备访问 SSH 目标。\n127.0.0.1 指向「\(agent.name)」，每台设备独立管理连接。")
+            Text("通过当前 Kage 设备打开 PowerShell 或访问 SSH 目标。\n127.0.0.1 指向「\(agent.name)」，连接备份按目标设备与 Sora Web 共用。")
                 .font(.caption2).foregroundStyle(DeviceSSHSheetStyle.muted).lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 26).padding(.top, 12)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(store.syncStatus).font(.caption2).foregroundStyle(DeviceSSHSheetStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button("从后台拉取") { backupOperation = .pull }
+                    Button("保存配置到后台") { backupOperation = .save }
+                }.buttonStyle(HakoActionButtonStyle(primary: false)).disabled(store.synchronizing)
+            }.padding(.horizontal, 26).padding(.top, 12)
             if let message = error ?? store.error ?? store.selected?.terminal.message {
                 Text(message).font(.footnote).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -217,6 +226,9 @@ struct DeviceSSHConnectionsView: View {
             if !actions, !confirmingTrust, trusting == nil, editing == nil, let openingID { store.close(openingID) }
         }
         .onChange(of: store.revision) { _, _ in handleOpening() }
+        .sheet(item: $backupOperation) { operation in
+            DeviceTerminalBackupSheet(store: store, operation: operation)
+        }
         .sheet(item: $editing, onDismiss: {
             if let connection = connectAfterEditing {
                 connectAfterEditing = nil
@@ -259,9 +271,9 @@ struct DeviceSSHConnectionsView: View {
             Text("›_").font(.system(size: 32, design: .monospaced)).foregroundStyle(DeviceSSHSheetStyle.muted)
                 .accessibilityHidden(true)
             Text("还没有终端连接").font(.headline).foregroundStyle(DeviceSSHSheetStyle.text)
-            Text("添加本机 SSH、WSL 或远程服务器。\n连接成功后会打开全屏终端。")
+            Text("添加本机 PowerShell、SSH、WSL 或远程服务器。\n连接成功后会打开全屏终端。")
                 .font(.subheadline).foregroundStyle(DeviceSSHSheetStyle.muted).multilineTextAlignment(.center)
-            Button("添加 SSH 连接") { editing = DeviceSSHConnection() }
+            Button("添加连接") { editing = DeviceSSHConnection() }
                 .buttonStyle(HakoActionButtonStyle()).padding(.top, 4)
         }.padding(24).frame(maxWidth: .infinity)
     }
@@ -289,7 +301,7 @@ struct DeviceSSHConnectionsView: View {
                                     .fixedSize()
                             }
                         }
-                        address(connection.credentials.address)
+                        address(connection.address)
                         if let pending {
                             HStack(spacing: 6) {
                                 if pending.terminal.connecting { ProgressView().controlSize(.small) }
@@ -343,7 +355,7 @@ struct DeviceSSHConnectionsView: View {
                 Text(confirmingDelete ? "删除「\(actionConnection?.name ?? "连接")」？" : actionSession?.title ?? actionConnection?.name ?? "终端操作")
                     .font(.headline).foregroundStyle(DeviceSSHSheetStyle.text)
                 Text(confirmingDelete ? "删除保存的连接配置，已打开的会话会继续保留。" :
-                    actionSession != nil ? "切换不会断开连接，结束此会话不影响其他在线会话。" : actionConnection?.credentials.address ?? "")
+                    actionSession != nil ? "切换不会断开连接，结束此会话不影响其他在线会话。" : actionConnection?.address ?? "")
                     .font(.caption.monospaced()).foregroundStyle(DeviceSSHSheetStyle.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 16)
@@ -428,6 +440,7 @@ struct DeviceSSHConnectionsView: View {
     private func start(_ connection: DeviceSSHConnection, newSession: Bool) {
         guard openingID == nil else { return }
         error = nil
+        guard connection.canConnect else { editing = connection; return }
         guard let session = store.open(connection, newSession: newSession) else { return }
         choose(session)
     }

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -123,9 +122,9 @@ func (t investmentTable) scope(book string) (string, []any) {
 func openInvestmentDB(mainPath string) (*sql.DB, error) {
 	path := mainPath
 	if path != ":memory:" {
-		path = filepath.Join(filepath.Dir(mainPath), "investment.sqlite")
-		if filepath.Clean(path) == filepath.Clean(mainPath) {
-			path = mainPath + ".ledger"
+		path = ledgerPath(mainPath)
+		if err := checkLedgerSidecars(path); err != nil {
+			return nil, err
 		}
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {
@@ -185,6 +184,9 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 			if _, err = tx.Exec(marketCalendarsSQL); err != nil {
 				return err
 			}
+			if err := createExpenseTables(tx); err != nil {
+				return err
+			}
 			return createInvestmentAuditTriggers(tx)
 		})
 	}
@@ -196,6 +198,8 @@ func openInvestmentDB(mainPath string) (*sql.DB, error) {
 }
 
 func (s *Server) investmentRoutes() {
+	s.mux.HandleFunc("GET "+expensesPath, s.expenseRequest)
+	s.mux.HandleFunc("POST "+expensesPath, s.expenseRequest)
 	s.mux.HandleFunc("GET /api/v1/investment/version", s.investmentVersion)
 	s.mux.HandleFunc("GET /api/v1/investment/book", s.readInvestment)
 	s.mux.HandleFunc("PUT /api/v1/investment/book", s.writeInvestment)

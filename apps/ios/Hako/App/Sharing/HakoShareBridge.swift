@@ -16,7 +16,7 @@ enum HakoShareBridge {
     }
 
     static func publishModel(_ profiles: LanguageModelProfiles) throws {
-        if let profile = profiles.active { try HakoShareKeychain.save(profile, account: "model") }
+        if let profile = profiles.profile(for: .investment) { try HakoShareKeychain.save(profile, account: "model") }
         else { try HakoShareKeychain.remove(account: "model") }
     }
 

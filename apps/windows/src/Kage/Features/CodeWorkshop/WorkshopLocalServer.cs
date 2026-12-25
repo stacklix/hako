@@ -29,16 +29,18 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
     private readonly WorkshopPairing? pairing;
     private readonly string? legacyComputerId;
     private readonly Func<string?>? browserOrigin;
-    private readonly TcpListener listener;
     private readonly WorkshopLocalConnectionLog diagnostics;
     private readonly CancellationTokenSource stopping = new();
     private readonly HashSet<Task> clients = new();
     private readonly object gate = new();
     private readonly SemaphoreSlim capacity = new(16, 16);
     private readonly Task accepting;
-    public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+    private volatile bool recovering;
+    public int Port { get; }
+    internal bool IsListening => !stopping.IsCancellationRequested && !accepting.IsCompleted && !recovering;
 
-    internal WorkshopLocalServer(IWorkshopDispatcher dispatcher, int port, Func<string?> computerId, string identity, string? accessToken = null, AgentLanEndpoint? lan = null, IPAddress? bindAddress = null, bool deviceOnly = false, string? legacyComputerId = null, string? profileDirectory = null, Func<string?>? browserOrigin = null, WorkshopPairing? pairing = null, bool isolatedFixture = false)
+    internal WorkshopLocalServer(IWorkshopDispatcher dispatcher, int port, Func<string?> computerId, string identity, string? accessToken = null, AgentLanEndpoint? lan = null, IPAddress? bindAddress = null, bool deviceOnly = false, string? legacyComputerId = null, string? profileDirectory = null, Func<string?>? browserOrigin = null, WorkshopPairing? pairing = null, bool isolatedFixture = false,
+        Func<TcpListener, CancellationToken, ValueTask<TcpClient>>? acceptClient = null)
     {
         this.browserOrigin = browserOrigin;
         this.pairing = pairing;
@@ -53,38 +55,97 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         diagnostics = new(profileDirectory, deviceOnly ? "device" : accessToken is null ? "workshop" : "command");
         localId = "lan-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16].ToLowerInvariant();
         var address = bindAddress ?? (accessToken is null ? WorkshopRegistration.BindAddress : IPAddress.Loopback);
-        listener = new TcpListener(address, port);
-        if (address.Equals(IPAddress.IPv6Any)) listener.Server.DualMode = true;
-        listener.Start(16);
-        accepting = AcceptAsync();
+        var listener = Listen(address, port);
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        accepting = AcceptAsync(listener, address, acceptClient ?? ((source, token) => source.AcceptTcpClientAsync(token)));
     }
 
-    private async Task AcceptAsync()
+    private static TcpListener Listen(IPAddress address, int port)
     {
+        var listener = new TcpListener(address, port);
         try
         {
-            while (!stopping.IsCancellationRequested)
+            if (address.Equals(IPAddress.IPv6Any)) listener.Server.DualMode = true;
+            listener.Start(16);
+            return listener;
+        }
+        catch { listener.Dispose(); throw; }
+    }
+
+    private async Task AcceptAsync(TcpListener? listener, IPAddress address,
+        Func<TcpListener, CancellationToken, ValueTask<TcpClient>> acceptClient)
+    {
+        // This loop owns the listening socket. A rebind must never race shutdown
+        // or cancel work already handed to a connected client.
+        var token = stopping.Token;
+        var failures = 0;
+        try
+        {
+            while (!token.IsCancellationRequested)
             {
-                var client = await listener.AcceptTcpClientAsync(stopping.Token);
-                var trace = diagnostics.Begin(client.Client.RemoteEndPoint as IPEndPoint, Port);
-                trace.Write("accepted");
+                TcpClient client;
+                try
+                {
+                    listener ??= Listen(address, Port);
+                    var pending = acceptClient(listener, token);
+                    if (recovering && !pending.IsFaulted && !pending.IsCanceled)
+                    {
+                        recovering = false;
+                        var trace = diagnostics.Begin(null, Port);
+                        trace.Stage = "accept";
+                        trace.Write("listener_recovered");
+                    }
+                    client = await pending.ConfigureAwait(false);
+                    failures = 0;
+                }
+                catch (Exception error) when (!token.IsCancellationRequested && error is not OutOfMemoryException)
+                {
+                    recovering = true;
+                    var trace = diagnostics.Begin(null, Port);
+                    trace.Stage = listener == null ? "bind" : "accept";
+                    trace.Write("listener_failed", error);
+                    // A reset while accepting usually leaves the socket usable.
+                    // Replace a broken listener, always on the original endpoint.
+                    failures = Math.Min(failures + 1, 7);
+                    if (failures >= 3 || error is InvalidOperationException)
+                    {
+                        listener?.Dispose();
+                        listener = null;
+                    }
+                    await Task.Delay(Math.Min(5000, 100 << (failures - 1)), token).ConfigureAwait(false);
+                    continue;
+                }
                 if (!capacity.Wait(0))
                 {
+                    client.Dispose();
+                    var trace = diagnostics.Begin(null, Port);
                     trace.Reason = "capacity_exceeded"; trace.Write("rejected");
-                    client.Dispose(); continue;
+                    continue;
                 }
-                var work = RunClientAsync(client, trace);
+                var work = Task.Run(() => RunClientAsync(client));
                 lock (gate) clients.Add(work);
                 _ = work.ContinueWith(_ => { lock (gate) clients.Remove(work); }, TaskScheduler.Default);
             }
         }
         catch (Exception e) when (stopping.IsCancellationRequested && e is OperationCanceledException or SocketException or ObjectDisposedException) { }
+        finally { listener?.Dispose(); }
     }
 
-    private async Task RunClientAsync(TcpClient client, WorkshopLocalConnectionLog.Connection trace)
+    private async Task RunClientAsync(TcpClient client)
     {
-        try { await ServeAsync(client, trace); }
-        finally { capacity.Release(); }
+        WorkshopLocalConnectionLog.Connection? trace = null;
+        try
+        {
+            // RemoteEndPoint can itself throw if the peer reset after accept.
+            trace = diagnostics.Begin(client.Client.RemoteEndPoint as IPEndPoint, Port);
+            trace.Write("accepted");
+            await ServeAsync(client, trace);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            (trace ?? diagnostics.Begin(null, Port)).Write("client_failed", error);
+        }
+        finally { client.Dispose(); capacity.Release(); }
     }
 
     internal static bool IsLANPeer(IPAddress address)
@@ -119,7 +180,6 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
 
     private async Task ServeAsync(TcpClient client, WorkshopLocalConnectionLog.Connection trace)
     {
-        using (client)
         using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token))
         {
             try
@@ -495,7 +555,7 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
         if (!deviceOnly && accessToken is null && (request[1] == "/workshop/v1/browser" || request[1] == "/workshop/v1/browser/events"))
         {
             timeout.CancelAfter(request[1].EndsWith("/events", StringComparison.Ordinal) ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(60));
-            await ServeBrowserAsync(stream, request[0], request[1], headers, token, trace);
+            await ServeBrowserAsync(stream, request[0], request[1], headers, authorized, token, trace);
             return null;
         }
         if (!deviceOnly && accessToken is null && request[1].StartsWith("/workshop/v1/", StringComparison.Ordinal)
@@ -544,8 +604,8 @@ internal sealed partial class WorkshopLocalServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        stopping.Cancel(); listener.Stop();
-        try { await accepting; } catch { }
+        stopping.Cancel();
+        await accepting;
         Task[] pending; lock (gate) pending = clients.ToArray();
         try { await Task.WhenAll(pending); } catch { }
         stopping.Dispose(); capacity.Dispose();

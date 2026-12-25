@@ -31,6 +31,42 @@ test('invalid saved data is reported without overwriting browser configuration',
   f.storage.set(key,'{"version":99,"connections":[]}');assert.throws(()=>f.client.load(scope));assert.equal(f.storage.get(key),'{"version":99,"connections":[]}');
   for(const invalid of [{host:'host/path'},{host:'x\nx'},{port:0},{username:''},{fingerprint:'SHA256:wrong'},{authentication:'unknown'},{authentication:'privateKey'}])assert.throws(()=>f.client.normalize({...config,...invalid}));
 });
+test('local PowerShell uses CSRF and a dedicated credential-free handshake',()=>{
+  const f=fixture();
+  const session=new f.client.Session({agentID:'PC',csrf:'test',connection:{shell:'powershell'},columns:80,rows:24});
+  const socket=f.sockets[0];
+  socket.onopen();
+  assert.deepEqual(JSON.parse(socket.sent[0]),{csrfToken:'test'});
+  socket.onmessage({data:'terminal_transport_ready'});
+  assert.deepEqual(JSON.parse(socket.sent[1]),{shell:'powershell',columns:80,rows:24});
+  socket.onmessage({data:'powershell_ready'});
+  assert.equal(session.state,'ready');
+  session.send(new Uint8Array([3]));
+  assert.deepEqual(Array.from(socket.sent[2]),[3]);
+  socket.onmessage({data:'powershell_ended'});
+  assert.equal(session.state,'closed');
+  assert.equal(f.storage.size,0);
+  assert.throws(()=>f.client.normalize({shell:'powershell'}));
+});
+
+test('native backup records retain PowerShell, device private keys and account-password metadata',()=>{
+  const f=fixture(), scope={account:'owner',agentID:'PC'};
+  const power={id:'native-power',name:'PowerShell',shell:'powershell'};
+  const key={...config,id:'native-key',authentication:'privateKey',password:'',privateKeyPath:'~/.ssh/fixture-key',privateKeyPassphrase:'fixture-key-password'};
+  const accountPasswords=[{id:'account-password',target:{connectionID:'native-key',host:'example.invalid',port:22,username:'fixture',fingerprint:''},password:'fixture-account-password'}];
+  f.client.importBackup(scope,{version:1,connections:[power,key],defaultID:power.id,accountPasswords});
+  const backup=f.client.exportBackup(scope);
+  assert.equal(backup.connections[0].shell,'powershell');
+  assert.equal(backup.connections[1].privateKeyPath,key.privateKeyPath);
+  assert.equal(backup.connections[1].privateKeyPassphrase,key.privateKeyPassphrase);
+  assert.equal(backup.accountPasswords[0].password,accountPasswords[0].password);
+  const session=new f.client.Session({agentID:'PC',csrf:'fixture',connection:key,columns:80,rows:24});
+  const socket=f.sockets[0];socket.onopen();socket.onmessage({data:'terminal_transport_ready'});
+  const login=JSON.parse(socket.sent[1]);
+  assert.equal(login.authentication,'privateKey');assert.equal(login.privateKeyPath,key.privateKeyPath);
+  session.close();
+  assert.equal(session.connection.privateKeyPassphrase,'');
+});
 test('browser terminal uses same-origin cookie WebSocket and CSRF first frame, with raw input and resize',()=>{
   const f=fixture(),states=[],output=[];
   const session=new f.client.Session({agentID:'PC',csrf:'fixture-csrf',connection:config,columns:80,rows:24,onState:(...s)=>states.push(s),onOutput:b=>output.push(b)});

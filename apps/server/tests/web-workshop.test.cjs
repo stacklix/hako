@@ -12,6 +12,17 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     constructor(tag = '') { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; this.value = ''; this.hidden = false; this.checked = false; this.classList = {add() {}}; this.scrollHeight = 100; this.clientHeight = 100; this.scrollTop = 0; }
     append(...items) { this.children.push(...items); }
     replaceChildren(...items) { this.children = items; }
+    removeChild(item) {
+      const index = this.children.indexOf(item);
+      assert.notEqual(index,-1);
+      this.children.splice(index,1);
+    }
+    insertBefore(item, before) {
+      if (this.children.includes(item)) this.removeChild(item);
+      const index = before === null ? this.children.length : this.children.indexOf(before);
+      assert.notEqual(index,-1);
+      this.children.splice(index,0,item);
+    }
     setAttribute(key, value) { this.attributes[key] = value; }
     removeAttribute(key) { delete this.attributes[key]; }
     addEventListener(event, callback) { this.events[event] = callback; }
@@ -83,8 +94,8 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     connect:async () => [{id:pc,name:'Windows',online:true}], close() {}, select() {}, load:() => null,
     list:() => [{id:pc,name:'Windows',address:'https://workshop.example.test/'}],
     upload:async (computer, file) => { uploads.push(file); return file.id; },
-    call:async (computer, method, params, passive) => {
-      const reply = await context.api('direct', 'POST', {method, params}, passive);
+    call:async (computer, method, params, userInitiated) => {
+      const reply = await context.api('direct', 'POST', {method, params}, !userInitiated);
       if (reply.kind === 'failure') throw new Error(reply.error.message, {cause:reply.error.code});
       return reply.result;
     },
@@ -120,6 +131,27 @@ async function workshop(history = [{id:'old',kind:'item',role:'assistant',text:'
     async retry() { await el('workshop-retry').events.click(); await tick(); }};
 }
 function tick() { return new Promise(resolve => setImmediate(resolve)); }
+test('streaming keeps history and command nodes mounted, and follows only at the bottom', async () => {
+  const history = Array.from({length:300}, (_,i) => ({id:'past-'+i,kind:'item',role:'assistant',text:'已有内容 '+i}));
+  history.push({id:'tool',kind:'commandExecution',text:'检查\n详细信息'});
+  const w = await workshop(history);
+  await w.send('继续');
+  const target = w.el('workshop-transcript'), source = w.sources.at(-1);
+  const rows = target.children.slice();
+  target.scrollHeight = 5000; target.clientHeight = 600; target.scrollTop = 4350;
+  const emit = cursor => source.emit(w.page(cursor,[{kind:'delta',id:'reply',role:'assistant',text:'字'}]));
+  emit(10);
+  const first = target.children.at(-1);
+  emit(20);
+  assert.equal(target.scrollTop,4350);
+  assert.equal(target.children.length,rows.length+1);
+  rows.forEach((row,i) => assert.equal(target.children[i],row));
+  assert.notEqual(target.children.at(-1),first);
+  assert.match(text(target.children.at(-1)),/字字/);
+  target.scrollTop = 4400; emit(30);
+  assert.equal(target.scrollTop,5000);
+  w.context.window.hakoWorkshop.reset();
+});
 const worktreeFixtures = [
   {id:'main-tree',path:'C:\\Code\\hako',branch:'master',isMain:true,locked:false,missing:false,changes:2},
   {id:'feature-tree',path:'C:\\Code\\trees\\feature',branch:'feature',isMain:false,locked:false,missing:false,changes:0},
@@ -781,7 +813,8 @@ test('workshop groups sessions under projects and preserves drafts when switchin
   assert.equal(w.el('workshop-message').value, '');
   await w.group.children.find(child => child.className === 'workshop-session').events.click();
   assert.equal(w.el('workshop-message').value, '尚未发送');
-  assert.ok(w.calls.filter(call => call.method.endsWith('.read') || call.method.endsWith('.list')).every(call => call.passive));
+  assert.ok(w.calls.filter(call => call.method.endsWith('.list')).every(call => call.passive));
+  assert.equal(w.calls.filter(call => call.method === 'history.read').at(-1).passive, false);
 });
 
 test('uncertain workshop sends retain the message in the transcript and retry with the same operation request ID', async () => {
@@ -799,6 +832,27 @@ test('uncertain workshop sends retain the message in the transcript and retry wi
   assert.equal(sends[0].params.message, sends[1].params.message);
   assert.equal(w.el('workshop-message').value, '');
   assert.equal(w.el('workshop-retry').hidden, true);
+});
+
+test('20 second refresh only contacts the paired computer and stops after logout', async () => {
+  const w = await workshop(), api = w.context.api;
+  const paths = [];
+  w.context.api = (...args) => { paths.push(args[0]); return api(...args); };
+  const refresh = async () => {
+    for (const timer of w.intervals) if (timer.delay === 20000) timer.callback();
+    await tick();
+  };
+  w.calls.length = 0;
+  await refresh();
+  assert.ok(paths.includes('direct'));
+  assert.ok(!paths.includes('session'));
+  assert.ok(w.calls.every(call => call.passive));
+  await w.el('workshop-refresh').events.click();
+  assert.ok(w.calls.some(call => call.method === 'applications.list' && !call.passive));
+  w.context.window.hakoWorkshop.reset();
+  paths.length = 0;
+  await refresh();
+  assert.deepEqual(paths, []);
 });
 
 test('Enter immediately clears the composer and renders a message before authentication or delivery completes', async () => {

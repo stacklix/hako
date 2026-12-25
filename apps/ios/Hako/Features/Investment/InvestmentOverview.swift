@@ -50,7 +50,7 @@ struct InvestmentOverview: View {
                     InvestmentLoadingReadout(animated: loadError == nil).padding(.vertical, 12)
                 } else {
                     InvestmentAccountAnalysis(rows: presentation.accountAnalysis.filter { showsArchived || !$0.isArchived },
-                                              day: presentation.confirmedDay ?? InvestmentBook.addDays(-1, to: today))
+                                              day: presentation.day)
                 }
             }
             InvestmentProfitCalendar(book: book, bookVersion: bookVersion, todayEstimate: presentation.dailyGain, initialLoading: isLoading,

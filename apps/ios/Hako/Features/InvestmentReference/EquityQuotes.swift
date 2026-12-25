@@ -1,5 +1,12 @@
 import Foundation
 
+extension ReferenceWatch {
+    func dividendValuation(_ settings: EquitySettings) -> ReferenceRequest? {
+        guard market == "A", settings.provider(EquityInstrument(self)) == "tushare" else { return nil }
+        return valuation
+    }
+}
+
 extension EquityInstrument {
     init(_ watch: ReferenceWatch) {
         let item = FinanceMonitorInstrument(watch)
@@ -11,6 +18,17 @@ extension EquityInstrument {
 @MainActor protocol ForwardDailyProvider {
     var source: String { get }
     func prices(_ watch: ReferenceWatch, from: String, through: String) async throws -> [(String, Double)]
+}
+
+@MainActor enum ForwardDailyProviders {
+    static func selected(for watch: ReferenceWatch, settings: EquitySettings, client: EquityClient) throws -> any ForwardDailyProvider {
+        switch settings.provider(EquityInstrument(watch)) {
+        case "longbridge": return client
+        case "tushare": return RegionalDailyProvider(vendor: .tushare)
+        case "twelve": return RegionalDailyProvider(vendor: .twelve)
+        default: throw ReferenceFailure.configuration
+        }
+    }
 }
 
 extension EquityClient: ForwardDailyProvider {

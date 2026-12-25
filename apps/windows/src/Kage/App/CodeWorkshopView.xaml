@@ -24,7 +24,7 @@
    </WrapPanel>
    <TextBlock Text="配对码由 8 位大写字母和数字组成，按两段显示，3 分钟内有效。配对成功后立即作废，重新生成会使前一个码失效。工坊与设备管理分别配对。" TextWrapping="Wrap" Foreground="#526175" Margin="0,8,0,20"/>
    <TextBlock Text="已授权网页" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-   <ComboBox x:Name="Browsers" DropDownOpened="RefreshBrowsers" ToolTip="来源、授权时间和授权编号" Margin="0,4,0,8"/>
+   <ComboBox x:Name="Browsers" DropDownOpened="RefreshBrowsers" ToolTip="按最近使用时间排序，显示浏览器、操作系统、来源和授权信息" Margin="0,4,0,8"/>
    <WrapPanel>
     <Button Content="撤销所选网页" Tag="browser" Click="RevokeClick" x:Name="RevokeBrowser"/>
     <Button Content="刷新授权状态" Click="RefreshBrowsers"/>

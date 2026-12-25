@@ -89,7 +89,33 @@ struct LongbridgePrices {
     struct QuoteList: Decodable { let secu_quote: [Quote] }
     struct Candle: Decodable { let timestamp: Timestamp; let close: String }
     struct History: Decodable { let symbol: String; let candlesticks: [Candle] }
-    enum Operation: String { case latest = "/v1/quote/quotes", history = "/v1/quote/history-candlesticks" }
+    enum Operation: String {
+        case latest = "/v1/quote/quotes", history = "/v1/quote/history-candlesticks"
+        case indicators = "/v1/quote/calc-indexes"
+    }
+
+    static func dividendYields(symbols: Set<String>,
+                               send: (Operation, [String: Any]) async throws -> Data) async throws -> [String: Double] {
+        struct Index: Decodable { let symbol: String; let dividend_ratio_ttm: String? }
+        struct Response: Decodable { let security_calc_index: [Index] }
+        let ordered = symbols.sorted()
+        var result: [String: Double] = [:]
+        for start in stride(from: 0, to: ordered.count, by: 500) {
+            try Task.checkCancellation()
+            let batch = Array(ordered[start...].prefix(500))
+            // CalcIndex 14 is the trailing twelve-month yield in percentage points.
+            let data = try await send(.indicators, ["symbols": batch, "calc_index": [14]])
+            let rows = try JSONDecoder().decode(Response.self, from: data).security_calc_index
+            var pending = Set(batch)
+            for row in rows {
+                guard pending.remove(row.symbol) != nil else { throw Failure.malformed }
+                if let raw = row.dividend_ratio_ttm, let value = Double(raw), value.isFinite, value >= 0 {
+                    result[row.symbol] = value
+                }
+            }
+        }
+        return result
+    }
 
     static func valid(_ price: String) -> Bool {
         price.range(of: #"^[0-9]{1,18}(\.[0-9]{1,12})?$"#, options: .regularExpression) != nil &&

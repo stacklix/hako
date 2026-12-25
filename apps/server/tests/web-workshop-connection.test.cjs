@@ -43,6 +43,16 @@ test('connection settings remain in local browser storage and enforce HTTPS cred
   assert.ok(!f.requests[0].url.includes(config.token));
   f.client.forget(); assert.equal(f.storage.size,0);
 });
+test('browser activity is opt-in on signed requests and never carries over to reconnects', async () => {
+  const f = fixture(), saved = f.client.save(config);
+  await f.client.connect();
+  await f.client.call(saved.id, 'history.read', {}, true);
+  await f.client.call(saved.id, 'history.read', {});
+  await f.client.test(config);
+  await f.client.connect();
+  assert.deepEqual(f.requests.map(r => JSON.parse(r.options.body).userInitiated), [false,true,false,true,false]);
+  for (const {options} of f.requests) assert.ok(options.headers['X-Content-SHA256']);
+});
 test('direct requests are tied to the selected computer and uncertain writes are never replayed', async () => {
   const f = fixture(), saved = f.client.save(config);
   await f.client.connect();

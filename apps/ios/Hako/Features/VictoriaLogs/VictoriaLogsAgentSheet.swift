@@ -37,7 +37,7 @@ struct VLogsAgentSheet: View {
             }
         }
         .sheet(isPresented: $scopeEditor) { VLogsAgentContextEditor(initial: agent.context, sources: store.sources, defaultRange: store.configuration.defaultRange, save: agent.setContext) }
-        .sheet(isPresented: $showsModelSettings, onDismiss: agent.checkConfiguration) { LanguageModelSettingsSheet() }
+        .sheet(isPresented: $showsModelSettings, onDismiss: agent.checkConfiguration) { LanguageModelSelectionSheet(scope: .victoriaLogs) }
         .sheet(isPresented: $showsHistory) {
             AssistantHistorySheet(name: "日志助手", entries: agent.historyEntries, messages: agent.historyMessages, resume: { id in
                 guard await agent.openHistory(id) else { return false }

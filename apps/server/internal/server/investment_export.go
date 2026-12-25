@@ -68,6 +68,12 @@ func investmentArchive(ctx context.Context, db *sql.DB, owner string) ([]byte, e
 			return nil, err
 		}
 	}
+	for _, table := range expenseTables {
+		columns := append(table.columns(), strings.Fields(investmentAuditColumns)...)
+		if err := writeInvestmentCSV(ctx, tx, archive, table.name, columns, "owner_id", owner, "rowid"); err != nil {
+			return nil, err
+		}
+	}
 	if err := archive.Close(); err != nil {
 		return nil, err
 	}

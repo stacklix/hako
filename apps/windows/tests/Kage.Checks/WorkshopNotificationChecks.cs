@@ -23,18 +23,30 @@ internal static class WorkshopNotificationChecks
             throw new Exception("Blocking user-input request did not route exclusively to browser notifications");
         var excerpt = CodeWorkshop.NotificationText("  最后回复\n\t完成。 visualize{\"path\":\"C:/private.html\"} \0", 240);
         if (excerpt != "最后回复 完成。") throw new Exception("Notification excerpt did not normalize whitespace/control characters or remove internal preview references");
+        const string markdown = "说明\n\n- **第一项**\n  - 子项\n\t代码缩进\n- 第二项";
+        foreach (var newline in new[] { "\n", "\r\n", "\r" })
+        {
+            excerpt = CodeWorkshop.NotificationText("  " + markdown.Replace("\n", newline) + "\0\a\u007f  ", 240, preserveLineBreaks: true);
+            if (excerpt != markdown) throw new Exception("Notification body lost line breaks, blank lines or Markdown indentation");
+        }
+        excerpt = CodeWorkshop.NotificationText("正文\nvisualize{\"path\":\"private.html\"}\n- 条目", 240, preserveLineBreaks: true);
+        if (excerpt != "正文\n\n- 条目") throw new Exception("Multiline notification leaked an internal preview reference");
+        excerpt = CodeWorkshop.NotificationText(string.Concat(Enumerable.Repeat("🛠\n", 130)), 240, preserveLineBreaks: true);
+        if (excerpt.EnumerateRunes().Count() != 240 || !excerpt.EndsWith("…", StringComparison.Ordinal) || excerpt.Contains('\uFFFD'))
+            throw new Exception("Multiline notification exceeded the Unicode length bound");
         excerpt = CodeWorkshop.NotificationText(string.Concat(Enumerable.Repeat("🛠", 250)), 240);
         if (excerpt.EnumerateRunes().Count() != 240 || !excerpt.EndsWith("…", StringComparison.Ordinal) || excerpt.Contains('\uFFFD'))
             throw new Exception("Notification excerpt split Unicode or exceeded its length limit");
         var directory = Path.Combine(Path.GetTempPath(), "hako-workshop-notifications-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
+        const string savedSummary = "本轮最后回复\n\n- **已完成**\n  - 子项";
         string Save(string state, string? scope, bool acknowledged = false, string channel = "")
         {
             var id = Guid.NewGuid().ToString("D");
             File.WriteAllBytes(Path.Combine(directory,id+".json"),JsonSerializer.SerializeToUtf8Bytes(new WorkshopJob {
                 Id=id,State=state,Submitted=state=="running",NotificationScope=scope,NotificationAcknowledged=acknowledged,
                 NotificationChannel=channel,
-                Cwd=Path.Combine(directory,"Project"),SessionName="我的会话",ReplySummary="本轮最后回复",InputMessage="secret-prompt",
+                Cwd=Path.Combine(directory,"Project"),SessionName="我的会话",ReplySummary=savedSummary,InputMessage="secret-prompt",
                 FinishedAt=CodeWorkshop.TerminalState(state)?DateTimeOffset.UtcNow.ToUnixTimeMilliseconds():0
             },WorkshopProtocol.Json));
             return id;
@@ -59,7 +71,7 @@ internal static class WorkshopNotificationChecks
                 var deadline=DateTime.UtcNow.AddSeconds(5);
                 while (received.Count<4 && DateTime.UtcNow<deadline) await Task.Delay(10);
                 if (received.Count!=4 || ignored.Any(received.ContainsKey) || received.ContainsKey(browser) || received[recovered].State!="unknown") throw new Exception("Incorrect scope, terminal classification or restart recovery");
-                if (received.Values.Any(item => item.ProjectName != "Project" || item.SessionName != "我的会话" || item.Summary != "本轮最后回复"))
+                if (received.Values.Any(item => item.ProjectName != "Project" || item.SessionName != "我的会话" || item.Summary != savedSummary))
                     throw new Exception("Restart lost project/session/reply metadata");
                 if (JsonSerializer.Serialize(received[completed], WorkshopProtocol.Json).Contains("secret-prompt", StringComparison.Ordinal))
                     throw new Exception("Terminal event leaked the user's input");

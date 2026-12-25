@@ -2,6 +2,11 @@ import Foundation
 
 /// A local calendar day, independent of the time zone used when reopening the notebook.
 enum NotebookDay {
+    static func display(_ date: Date, today: Date) -> String {
+        Calendar.current.isDate(date, equalTo: today, toGranularity: .year)
+            ? date.formatted(.dateTime.month().day()) : date.formatted(.dateTime.year().month().day())
+    }
+
     static func key(_ date: Date) -> String {
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)

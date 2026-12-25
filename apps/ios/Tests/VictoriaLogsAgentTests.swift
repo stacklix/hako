@@ -38,6 +38,14 @@ private actor VLogsAgentBackend: FRPHTTPAccess {
 
 extension VictoriaLogsTests {
     @MainActor static func agentQueries() async throws {
+        let skills = VLogsAgentTools.skills()
+        precondition(skills.available.map(\.name) == ["load_skills", "count_logs"])
+        precondition((try? skills.load(["skills": ["analysis", "macro"]])) == nil && skills.loaded.isEmpty)
+        _ = try skills.load(["skills": ["analysis"]])
+        precondition(skills.loaded == ["analysis", "logsql"] && !skills.available.contains { $0.name == "query_logs" })
+        _ = try skills.load(["skills": ["diagnosis", "analysis"]])
+        precondition(skills.available.map(\.name) == ["load_skills"] + VLogsAgentTools.all.map(\.name))
+        precondition(VLogsAgentTools.skills().loaded.isEmpty)
         let now = VLogsFormat.date("2026-12-05T15:00:00Z")!
         let window = VLogsWindow(range: .hour, now: now)
         let selected = VLogsAgentContext(query: VLogsQuery(sources: ["ecs"], status: "5xx", range: .hour, fixedWindow: window))
@@ -46,6 +54,23 @@ extension VictoriaLogsTests {
         let protected = AssistantToolJSON.decode(envelope) as! [[String: Any]]
         precondition(protected[0]["role"] as? String == "assistant" && !(protected[0]["content"] as! String).contains("private-secret-42"))
         precondition(privacy.text("status range") == "status range")
+        var memory = AssistantQueryMemory()
+        var hidden = VLogsAgentToolCall(call: .init(id: "a", name: "query_logs", arguments: [:]),
+            inputs: [.init(label: "本地", value: "private-caption")])
+        hidden.finish(result: #"{"error":"private-local-error"}"#, elapsed: 0)
+        var counts = VLogsAgentToolCall(call: .init(id: "b", name: "count_logs", arguments: [:]), inputs: [])
+        counts.finish(result: #"{"total_matches":17,"query":"private-secret-42"}"#, elapsed: 0)
+        memory.remember(hidden)
+        memory.remember(counts)
+        let local = [hidden.id: hidden, counts.id: counts]
+        for index in 0...2 {
+            let args = index == 0 ? [:] : ["id": index]
+            let data = try memory.read(args, records: local, pageBytes: 512, visible: privacy.visibleHistory)
+            precondition(!data.contains("private-"))
+            if index == 2 { precondition(data.contains("17")) }
+        }
+        let isolated = AssistantQueryMemory()
+        precondition((try? isolated.read(["id": 1], records: local, pageBytes: 512, visible: privacy.visibleHistory)) == nil)
         let frozen = try selected.frozen(now: now.addingTimeInterval(100))
         precondition(frozen.query.fixedWindow == window)
         let next = try VLogsAgentTools.selection(["range": "24h"], current: selected, now: now)

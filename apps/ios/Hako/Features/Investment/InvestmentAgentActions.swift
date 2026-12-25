@@ -77,6 +77,7 @@ struct InvestmentAgentAction: Codable {
         "stock": .stock, "etf": .etf, "fund": .fund, "future": .future, "wealth": .wealth, "deposit": .deposit,
         "certificate": .certificate, "crypto": .crypto, "generic": .generic, "insurance": .insurance
     ]
+
     static let balanceCategories: [String: InvestmentBalanceCategory] = [
         "cash": .cash, "fixed": .fixed, "receivables": .receivables, "liabilities": .liabilities
     ]
@@ -99,7 +100,7 @@ struct InvestmentAgentAction: Codable {
         let optional: (Field) -> Field = { var field = $0; field.required = false; return field }
         let eventValues = [optional(amount), Field(key: "quantity", label: "数量（正数）"),
                            Field(key: "direction", label: "金额变动方向，变动金额填非负数", choices: ["increase", "decrease"]),
-                           Field(key: "price", label: "单位价格", detail: "市场标的单价最多 \(InvestmentPrecision.unitPriceScale) 位小数；保险保费、理财申购等实际金额仍按金额精度。不得自动舍入。"), Field(key: "fee", label: "手续费"),
+                           Field(key: "price", label: "单位价格", detail: "市场标的单价最多 \(InvestmentPrecision.unitPriceScale) 位小数；保险保费、理财申购等实际金额仍按金额精度。不得自动舍入。"), Field(key: "fee", label: "手续费（选填，新增未提供按 0，编辑省略则保留）"),
                            Field(key: "margin", label: "期货每手保证金"), settlement]
         switch kind {
         case .addAccount: return [name, currency, .init(key: "account_type", label: "账户类型", required: true, choices: accountTypes.keys.sorted())]
@@ -141,20 +142,19 @@ struct InvestmentAgentAction: Codable {
         }
     }
 
-    static let tool = LanguageModelTool(name: "propose_changes", description: "按页面表单生成待确认草稿。先用 inspect_entry_form 检查整笔操作，合并询问仍缺少或有歧义的必要资料。明确后提交完整操作；纠正草稿时完整替换。维护操作单独确认。",
-        properties: schema(requireValues: true), required: ["actions"])
+    static let toolName = "propose_changes"
 
-    static let inspectTool = LanguageModelTool(name: "inspect_entry_form", description: "查看对应页面表单、已知值、真实候选和全部缺项，允许不完整输入。用于组织一轮完整追问和试算，不会保存或生成待确认草稿。",
-        properties: schema(requireValues: false), required: ["actions"])
-
-    private static func schema(requireValues: Bool) -> [String: [String: Any]] {
-        ["actions": ["type": "array", "minItems": 1, "maxItems": 20, "items": ["anyOf": Kind.allCases.map { kind -> [String: Any] in
+    static func tool(for kinds: [Kind]) -> LanguageModelTool {
+        let variants = kinds.map { kind -> [String: Any] in
             let fields = fields(kind)
             var properties = Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0.schema) })
             properties["action"] = ["type": "string", "enum": [kind.rawValue], "description": kind.title]
-            return ["type": "object", "properties": properties, "required": ["action"] + (requireValues ? fields.filter(\.required).map(\.key) : []),
-                    "additionalProperties": false]
-        }]]]
+            return ["type": "object", "properties": properties, "required": ["action"], "additionalProperties": false]
+        }
+        return LanguageModelTool(name: toolName, description: "投资表单。inspect 核对缺项与候选；preview 校验完整操作并生成一份待确认卡片。金额用十进制字符串。",
+            properties: ["mode": ["type": "string", "enum": ["inspect", "preview"]],
+                         "actions": ["type": "array", "minItems": 1, "maxItems": 20, "items": ["anyOf": variants]]],
+            required: ["mode", "actions"])
     }
 
     static func parse(_ arguments: [String: Any], requireComplete: Bool = true) throws -> [Self] {

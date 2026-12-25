@@ -41,7 +41,7 @@ Sora 是这组应用的统一后端，使用 Go、SQLite 和 WebSocket，为主�
 
 后台「系统管理 → 数据管理」（`/consilium/system/data`）采用三栏布局：主菜单、数据库及表、数据工作区。工作区可在「数据」和「表结构」之间切换，结构包括字段类型、NULL 约束、默认值、主键、生成列及建表和索引 SQL。支持服务端主库、通知网关、投资记账与金融数据库；未启用或尚未创建的库会显示对应状态。主库中的加密数据以 BLOB 展示，金融库中的自选和监控数据可按 JSON 文本查询。
 
-`GET /consilium/api/system/databases` 返回带稳定 ID 的数据库清单、表及字段结构；`POST /consilium/api/system/databases/{database}/query` 接受 `sql`、`limit` 和 `offset`，其中数据库 ID 为 `main`、`notifications`、`investment` 或 `finance`。查询仅支持单条只读 SELECT / WITH，不执行写入、DDL、PRAGMA、ATTACH 或多语句。沿用后台 Cookie、同源与 CSRF 校验；查询执行计入用户操作。服务端版本为 `0.6.2`，两端最低版本不变。
+`GET /consilium/api/system/databases` 返回带 ID 的数据库清单、表及字段结构；`POST /consilium/api/system/databases/{database}/query` 接受 `sql`、`limit` 和 `offset`，其中数据库 ID 为 `main`、`notifications`、`ledger` 或 `finance`。查询仅支持单条只读 SELECT / WITH，不执行写入、DDL、PRAGMA、ATTACH 或多语句。沿用后台 Cookie、同源与 CSRF 校验；查询执行计入用户操作。从 Sora 0.19.0 起，后台和第三方只读查询都使用 `ledger` 访问「个人账本」。原先指定 `investment` 的查询需要更新。
 
 默认每页 100 行，可选 50 / 100 / 200 行；接口范围为 1–200 行、offset 为 0–1,000,000，执行时间最多 5 秒。结果返回列名、行数据及 `hasMore`，64 位整数以字符串返回以保留精度，BLOB 显示字节数，超长文本截断到约 8 KiB 并标记，单页内容最多 2 MiB。翻页沿用上次执行的 SQL；编辑后需重新执行。跨页期间数据可能变化，需要固定顺序时在 SQL 中指定 ORDER BY。
 
@@ -75,7 +75,29 @@ GHCR 新建包默认私有。需要匿名拉取时，在包设置中将可见性
 
 服务端要求已有数据库已完成 schema 2 迁移。未迁移的实例需先用迁移版（提交 `957cbb2`）成功启动一次，再升级到当前版本。迁移版首次启动会清空旧通知库，包括微信绑定、Webhook、历史消息和后台保存的 APNs 配置。当前版本直接初始化全新数据库。
 
-当前投资数据库要求 schema 14，主库和通知库保持 schema 2；金融库要求 schema 4，空库直接初始化。旧版金融库及备份需分步升级，schema 2 先使用 Sora 0.13.0，schema 3 使用 Sora 0.18.4，详见[金融监控说明](../../docs/finance-monitor.md)。空库直接创建 schema 14，已有投资库只接受 schema 14，不再执行关注表清理或旧库迁移。schema 13 须先运行提交 `5c353ef`（服务端 0.15.0）删除已停用的 `investment_watchlist` 表并升级至 14，再部署当前代码。schema 12 须先运行提交 `60a4366`（服务端 0.13.2）升级至 13；schema 11 须先运行提交 `ec5ab29`（服务端 0.12.14）升级至 12，再依次执行上述步骤。更早版本的完整步骤见[投资记账升级说明](../../docs/investment-accounting.md)，恢复旧备份时也须先升级，操作前备份数据库。
+从 Sora 0.20.2 起，个人账本只打开 schema 17 的 `ledger.sqlite`，空库直接创建 schema 17。服务端不再自动升级旧账本，也不会查找或改名 `investment.sqlite`。若目录中只有旧文件，直接启动会创建空账本。
+
+恢复旧账本前先备份数据库及其 SQLite 日志。旧文件 `investment.sqlite`（schema 14 或 15）须先用 Sora 0.19.0 完成改名和必要的结构升级。对于 schema 15 或 16 的 `ledger.sqlite`，先运行 Sora 0.20.1，确认已升级至 schema 17，核对交易、快照、支出和预算表后再启动当前版本。更早版本请按[投资记账升级说明](../../docs/investment-accounting.md)逐步处理。
+
+主库和通知库保持 schema 2。金融库使用 schema 5，空库直接初始化，已有库仅接受 schema 5。服务端按账号同步自选股票、标签顺序和成员，内置标签规则由客户端管理，详见[金融监控说明](../../docs/finance-monitor.md)。
+
+### 日常支出
+
+Sora 0.20.0 与 iOS 0.18.0 配套更新。分类和标签的 `color` 统一使用六位 RGB 字符串（如 #FF9500），接受大小写十六进制字符。预设和自定义颜色由客户端管理。
+
+个人账本在 `investment_expense_budgets` 中保存月总预算和分类预算，插入和更新时由审计触发器维护时间戳。
+
+月支出响应的 `budget` 包含月总额 `total`（0 表示未设置）、一级分类 ID 到正整数分的映射 `categories` 和自动沿用开关 `autoRepeat`。`budgetSource` 标明实际生效的来源月份。向同一接口 POST `action=saveBudget`、当前 `revision` 和完整的 `budget`，按月份替换。清空时提交 0、空映射和关闭的开关。最多 128 个分类，每项上限 999999999 分。历史修改只影响当月，最远可设置北京时间下月。删除分类会移除对应预算，不改变总预算。
+
+登录客户端按北京时间通过 `GET /api/v1/investment/expenses/{YYYY-MM}` 读取月明细、全量一级分类和标签及各自关联笔数。服务启动和读取空账本时不写入支出数据，首次写入时才创建版本记录。默认分类由客户端维护。支出以人民币分计，独立于投资交易、账户余额和盈亏快照。
+
+客户端可用同一路径的 POST 提交 `action=addCategories`、当前 `revision` 和 `categories` 数组，一次新增 1 至 128 项。批内任一分类无效或 ID、分类名称冲突时整批回滚，不覆盖现有分类。成功只递增一次版本号。
+
+从 0.19.5 起，确认支出预览时使用 `action=applyEntries`、预览时的 `revision`、可选的 `createTags` 和 1 至 50 项 `changes`。每项含唯一的支出 `id` 和 `operation`。新增（`add`）和修改（`edit`）须提供同 ID 的完整 `entry`，删除（`delete`）不带记录。允许跨月，路径月份指定返回的月账本。新标签最多 128 个且必须在本批使用。服务端校验归属及新增或修改条件，整批成功才递增一次支出版本，版本冲突返回 409。
+
+同一路径的 POST 接受当前 `revision` 与单次操作 `action`。保存使用 `saveEntry`（entry）或 `saveCategory`、`saveTag`（label），删除使用 `deleteEntry`、`deleteCategory`、`deleteTag`（id）。保存支出时路径月份为目标月份。删除分类的 `target` 为接收分类 ID，留空转为未分类。删除标签仅移除关联。事务提交成功返回目标月份最新状态，版本冲突返回 409。
+
+日常支出与投资交易共用个人账本 `ledger.sqlite`，按所有者隔离。支出接口单独维护版本号，投资账本全量或增量写入不会覆盖支出。备份个人账本即可覆盖支出，投资记账导出的 ZIP 也包含支出、分类、标签、关联和版本信息。不会读取或导入 0.18.7 的独立支出文件。
 
 ### 工坊配对
 
@@ -95,7 +117,7 @@ Sora 0.17.0 将数据库只读查询授予第三方应用，Agent 查询端点�
 {"operation":"schema"}
 ```
 
-列出 `main`、`investment`、`finance` 和 `notifications` 的实际 schema、目标版本与状态。增加 `"database":"finance"` 可仅查询指定库，包含建表 SQL、字段、约束、主键和索引。读取数据时必须明确选择数据库：
+列出 `main`、`ledger`、`finance` 和 `notifications` 的实际 schema、目标版本与状态。增加 `"database":"finance"` 可仅查询指定库，包含建表 SQL、字段、约束、主键和索引。读取数据时必须明确选择数据库：
 
 ```json
 {"operation":"query","database":"finance","sql":"SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name","limit":100,"offset":0}
@@ -108,7 +130,7 @@ Sora 0.17.0 将数据库只读查询授予第三方应用，Agent 查询端点�
 
 iOS 设置「版本信息」可读取投资数据库的实际版本与目标版本。`GET /api/v1/investment/version` 使用 Console DPoP 登录认证，只返回 `version` 与 `expectedVersion`；不需要后台浏览器会话。服务端 0.7.1 新增此只读接口，配套 iOS 0.7.1 最低要求服务端 0.7.1。
 
-投资流水支持多行 `note` 备注（UTF-8 不超过 16 KB），随账本、增量读写和导出保留。更新已有流水时省略 `note` 保留原备注，明确提交空字符串清空备注。恢复 schema 11 的备份时，须先运行服务端 0.12.14 完成备注升级，再运行服务端 0.13.2 升级至 schema 13，最后运行服务端 0.15.0 升级至 schema 14。部署后通过实际数据库结构及版本接口核对 schema 14、`snapshot_account_dirty_from` 及账户快照的 `*_native_raw` 列，不以镜像或发布版本号代替迁移验收。
+投资流水支持多行 `note` 备注（UTF-8 不超过 16 KB），随账本、增量读写和导出保留。更新已有流水时省略 `note` 保留原备注，明确提交空字符串清空备注。恢复 schema 11 的备份时，须先运行服务端 0.12.14 完成备注升级，再运行服务端 0.13.2 升级至 schema 13，再运行服务端 0.15.0 升级至 schema 14，然后运行 Sora 0.19.0 升级至 schema 15 并完成文件改名，最后用 Sora 0.20.1 升级至 schema 17，再启动当前版本。部署后通过实际数据库结构及版本接口核对 schema 17、支出及预算表、`snapshot_account_dirty_from` 及账户快照的 `*_native_raw` 列，不以镜像或发布版本号代替迁移验收。
 
 服务端 0.13.2 与配套 iOS 支持按账户增量补算。账本响应与增量确认中的 `accountDirtyFrom` 保存各账户最早失效日期；正式行情关联到引用该标的的账户，交易变更关联原、新账户和生效日期；普通汇率变动只重算总账折算，港股通的 HKD/CNY 还会使相关人民币账户失效。账户月批通过 `snapshotBatch` 确认自身进度，总账月批等待受影响账户完成后再推进检查点；过期输入版本不能清除新失效范围。`cash_native_raw`、`holdings_native_raw` 和 `gain_native_raw` 保存未舍入的计算值，原金额字段继续按既有规则显示。旧快照不伪造精度，只在首次进入补算区间时校准一次；此后其他账户直接复用已保存的精确快照，手动全历史重算仍覆盖所有账户。先手动部署服务端，再使用配套 iOS。
 
@@ -183,7 +205,11 @@ docker compose up -d
 
 ## Web 管理控制台
 
-管理控制台采用 SPA 导航，页面切换与浏览器前进、后退均保留当前网页和 SSH 会话。有二级菜单的主导航右侧显示箭头，点击只展开或收起菜单，点击二级项才进入页面。「设备管理 → 总览」展示设备列表、在线状态和能力操作，入口为 `/consilium/agents/overview`；「设备管理 → 终端」是独立工作区，入口为 `/consilium/agents/terminal`，可选择设备并管理本地 SSH 连接。在任意管理页面使用右下角终端入口返回，切换页面或设备时已有连接与输出持续保留；刷新、关闭网页或退出登录会结束会话。
+管理控制台采用 SPA 导航。「接入管理 → 设备管理」展示设备列表、在线状态和能力操作，入口为 `/consilium/agents/overview`。在设备卡片上可以直接打开文件管理或终端。
+
+「接入管理 → 文件管理」位于 `/consilium/agents/files`，通过通用设备命令管理 Kage 用户目录，支持当前目录搜索、显示隐藏项目、新建、重命名、删除、复制路径、文本编辑及 Markdown 预览。保存保留文件编码，遇到版本冲突保留草稿。操作结果不确定时先核对回执或手动检查目录。详见 [Kage 文件管理](../../docs/kage-files.md)。
+
+「接入管理 → 终端」位于 `/consilium/agents/terminal`。选择支持本机终端的在线 Kage，点击「本机 PowerShell」即以 Kage 的 Windows 用户身份在其用户目录启动 Windows PowerShell，无需 SSH 服务或另存密码。具有 Web 管理权限的用户可以执行该 Windows 用户有权执行的命令。也可单独添加 SSH 连接。切换页面或设备时会保留会话和输出，刷新、关闭网页或退出登录会结束会话。关闭本机会话会终止该会话的进程树。
 
 ## 通知网关
 
@@ -372,3 +398,11 @@ Hako iOS「设置 → Hako 服务 → 第三方应用」支持登记、列表、
 ### 应用登录方式开关
 
 服务端 0.8.20 在应用登记中提供 `qrEnabled`、`nativeEnabled` 和 `oidc.enabled` 三个独立开关，`enabled` 仍为总开关。三种登录方式默认关闭；已有记录缺少扫码或原生开关时也为关闭，升级后需在网页或 iOS「配置登录方式」中按用途明确开启。已有 OIDC 配置保留。保存登录方式会撤销该应用的旧请求和 Hako 授权，重新开启不恢复旧授权。管理后台自己的 Console 扫码不受影响。Cerno 原生接入只需开启原生授权，不要求同时开启扫码或 OIDC。
+
+## Web 与原生客户端共用连接备份
+
+原生 Console 使用 DPoP 访问 `GET/PUT /api/v1/connection-backups/{kind}/{scope}`，Web 管理登录使用现有 `GET/PUT /consilium/api/connection-backups/{kind}/{scope}`。两条鉴权入口调用同一处理函数，读取、覆盖同一个账号和设备范围的 `ConnectionBackups` 记录，不建立另一套同步存储。格式、密码加密、覆盖和导入语义保持一致；原生客户端不能用浏览器 Cookie 冒充 Web 登录。
+
+Hako iOS 和 Sora Web 使用同一份密码加密备份、Argon2id 参数、AES-GCM 信封及终端 version 1 数据格式。原生客户端打包本地 worker 和 hash-wasm，密码只用于本次本地加解密；通过共享资源校验防止实现分叉。终端备份可保存 PowerShell、SSH 密码或设备私钥路径，并保留账号密码元数据；不包含私钥文件内容。
+
+已认证的原生 Console 终端和 Web 管理终端具有相同的本机 Shell 权限。服务端仅转发授权与终端帧，PowerShell 请求、参数及生命周期由 Agent 校验处理。

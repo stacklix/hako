@@ -1,0 +1,171 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="hako-prototype-device" content="mobile">
+<title>Hako · 笔记目录与平铺</title>
+<div id="book-bba2e1a8" lang="zh-CN" class="viz-dotted-background">
+<style>
+body:has(> #book-bba2e1a8){margin:0;background:light-dark(#e6e8ed,#090909);color-scheme:light dark}
+#book-bba2e1a8{color-scheme:light dark;--bg:light-dark(#f2f2f7,#000);--paper:light-dark(#fff,#1c1c1e);--ink:light-dark(#131315,#fafafa);--dim:light-dark(#686870,#a4a4ac);--rule:light-dark(#dedee4,#38383c);--accent:light-dark(#0069dc,#55a8ff);--folder:light-dark(#2485f7,#53aaff);--well:light-dark(#e1e1e7,#28282c);--sel:light-dark(#fff,#56565b);--shadow:light-dark(#1b243313,#0005);--danger:light-dark(#c6292b,#ff6961);color:var(--ink);font:16px/1.36 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+#book-bba2e1a8 *{box-sizing:border-box}
+#book-bba2e1a8 [hidden]{display:none!important}
+#book-bba2e1a8 .phone{position:relative;width:min(100%,430px);margin:auto;background:var(--bg);display:flex;flex-direction:column;height:100dvh;min-height:480px;max-height:940px;overflow:hidden}
+#book-bba2e1a8 button,#book-bba2e1a8 input,#book-bba2e1a8 select{font:inherit;color:inherit;border:0;padding:0;background:none;min-width:0}
+#book-bba2e1a8 button{display:flex;align-items:center;justify-content:center;gap:9px;user-select:none;touch-action:manipulation;min-height:44px;cursor:pointer}
+#book-bba2e1a8 button:active{opacity:.55}
+#book-bba2e1a8 svg{display:block;flex:none;width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75}
+#book-bba2e1a8 header,#book-bba2e1a8 .sheethead{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;text-align:center;font-size:17px;padding:calc(8px + env(safe-area-inset-top,0px)) 12px 3px}
+#book-bba2e1a8 .icons{display:flex;justify-content:flex-end}
+#book-bba2e1a8 .circle{width:44px;border-radius:50%;background:var(--paper);box-shadow:0 1px 6px var(--shadow);transform:scale(.92)}
+#book-bba2e1a8 .tabs{display:flex;justify-content:space-around;border-bottom:1px solid var(--rule);color:var(--dim);font-size:15px}
+#book-bba2e1a8 .tabs button{flex:1;position:relative}
+#book-bba2e1a8 .tabs .here{font-weight:600;color:var(--ink)}
+#book-bba2e1a8 .here:after{content:"";position:absolute;bottom:0;width:28px;height:3px;border-radius:3px;background:currentColor}
+#book-bba2e1a8 .scroll{flex:1;overflow:auto;overscroll-behavior:contain;padding:12px 16px 26px;scrollbar-width:none}
+#book-bba2e1a8 .switch,#book-bba2e1a8 .count,#book-bba2e1a8 .row,#book-bba2e1a8 label{display:flex;align-items:center}
+#book-bba2e1a8 .switch{gap:12px}
+#book-bba2e1a8 .segment{flex:1;display:flex;background:var(--well);padding:2px;border-radius:10px}
+#book-bba2e1a8 .segment button{font-size:14px;min-height:31px;flex:1;border-radius:8px}
+#book-bba2e1a8 .segment [aria-pressed=true]{background:var(--sel);font-weight:600;box-shadow:0 1px 4px var(--shadow)}
+#book-bba2e1a8 .blue{color:var(--accent);font-size:14px}
+#book-bba2e1a8 .count{justify-content:space-between;padding:0 4px;font-size:13px;color:var(--dim);height:40px}
+#book-bba2e1a8 .count svg{width:16px;height:16px}
+#book-bba2e1a8 .group{background:var(--paper);border-radius:18px;overflow:hidden}
+#book-bba2e1a8 .row{padding:0 5px 0 calc(14px + var(--level,0) * var(--indent,17px));min-height:54px}
+#book-bba2e1a8 .row+.row,#book-bba2e1a8 .option+.option{border-top:1px solid var(--rule)}
+#book-bba2e1a8 .main{flex:1;text-align:left;justify-content:flex-start;min-height:54px;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+#book-bba2e1a8 .main .arrow{width:12px;color:var(--dim);stroke-width:3;transition:transform .15s}
+#book-bba2e1a8 [aria-expanded=true] .arrow{transform:rotate(90deg)}
+#book-bba2e1a8 .main .dir{color:var(--folder);fill:currentColor;width:23px;height:23px}
+#book-bba2e1a8 .main .total{font-size:15px;margin-left:auto;color:var(--dim);font-weight:400}
+#book-bba2e1a8 .more{width:44px;flex:none;color:var(--accent)}
+#book-bba2e1a8 .note{padding:var(--gap,12px) 9px var(--gap,12px) 4px;gap:10px;align-items:flex-start}
+#book-bba2e1a8 .note svg{color:var(--dim);width:18px;height:20px}
+#book-bba2e1a8 small{display:block;font-size:12.5px;color:var(--dim);font-weight:400;margin-top:5px;overflow-wrap:anywhere}
+#book-bba2e1a8 footer{padding:10px 16px calc(14px + env(safe-area-inset-bottom,0px))}
+#book-bba2e1a8 .search{border-radius:26px;box-shadow:0 2px 15px var(--shadow);background:var(--paper);color:var(--dim);padding:0 14px;gap:8px;min-height:48px}
+#book-bba2e1a8 .search input{flex:1;color:var(--ink);height:44px}
+#book-bba2e1a8 .search input::placeholder{color:var(--dim);font-size:15px}
+#book-bba2e1a8 .cover{position:absolute;inset:0;display:flex;align-items:flex-end;background:#0b111c58;z-index:5}
+#book-bba2e1a8 .panel{background:var(--bg);border-radius:26px 26px 0 0;width:100%;padding:8px 16px calc(24px + env(safe-area-inset-bottom,0px));max-height:91%;overflow:auto}
+#book-bba2e1a8 .sheethead{padding:4px 0 14px;grid-template-columns:44px minmax(0,1fr) 44px;gap:10px;overflow-wrap:anywhere}
+#book-bba2e1a8 .save{background:var(--accent);color:light-dark(#fff,#000)}
+#book-bba2e1a8 .option,#book-bba2e1a8 .field{justify-content:flex-start;padding:14px 16px;width:100%;text-align:left;overflow-wrap:anywhere}
+#book-bba2e1a8 .field{display:grid;gap:6px;cursor:text;background:var(--paper);border-radius:16px;margin-bottom:14px}
+#book-bba2e1a8 .field span{font-size:13px;color:var(--dim)}
+#book-bba2e1a8 .field input,#book-bba2e1a8 .field select{width:100%;min-height:32px}
+#book-bba2e1a8 .danger{color:var(--danger);font-size:14px}
+#book-bba2e1a8 .summary{padding:15px 16px;line-height:1.7;overflow-wrap:anywhere}
+</style>
+<div class="phone" aria-label="笔记本列表">
+<header><button class="circle" data-icon="back" aria-label="返回"></button><strong>知识库</strong><div class="icons"><button class="circle" data-icon="plus" aria-label="新建"></button><button class="circle" data-icon="settings" aria-label="笔记本设置"></button></div></header>
+<div class="tabs"><button>对话</button><button class="here">笔记</button><button>回顾</button></div>
+<div class="scroll">
+<div class="switch"><div class="segment" aria-label="浏览方式"><button aria-pressed="true">目录</button><button aria-pressed="false">平铺</button></div><button class="blue toggle">全部展开</button></div>
+<div class="count"><span aria-live="polite"></span><button data-icon="sync">已同步</button></div>
+<div class="group items"></div>
+</div>
+<footer><label class="search"><span data-icon="search"></span><input aria-label="搜索笔记" placeholder="搜索整个笔记本的标题和正文" type="search"></label></footer>
+<div class="cover" hidden><div class="panel" role="dialog" aria-modal="true" aria-label="笔记操作"><div class="sheethead"><button class="circle" aria-label="取消" data-icon="x"></button><strong></strong><button class="circle save" aria-label="保存" data-icon="check"></button></div><div class="fields"></div><div class="group options"></div><p role="alert" class="danger"></p></div></div>
+</div>
+<script>
+(()=>{
+const r=document.getElementById('book-bba2e1a8'),q=s=>r.querySelector(s),all=s=>Array.from(r.querySelectorAll(s));
+const paths={back:'M15 4l-8 8 8 8',arrow:'M8 4l8 8-8 8',plus:'M12 3v18M3 12h18',settings:'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h4m4 0h10M6 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M14 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0',sync:'M20 10a8 8 0 0 0-14-4L4 9m0-5v5h5M4 14a8 8 0 0 0 14 4l2-3m0 5v-5h-5',search:'M17 17l5 5M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0',dir:'M2 8V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2zM2 10h20v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z',doc:'M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h5',more:'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M7 12h.5m4.25 0h.5m4.25 0h.5',x:'M5 5l14 14M19 5L5 19',check:'M4 12l5 5L20 6'};
+function icon(el,name){
+const ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');
+s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.classList.add(name);p.setAttribute('d',paths[name]);s.append(p);el.prepend(s)
+}
+function add(parent,tag,text='',cls=''){const e=document.createElement(tag);e.textContent=text;e.className=cls;parent.append(e);return e}
+all('[data-icon]').forEach(el=>icon(el,el.dataset.icon));
+const ai='人工智能',project='实战项目';
+let folders=[ai,project],expanded=new Set([ai]),flat=false;
+const notes=[['从机器学习到 LLM',ai,'从训练数据和模型参数出发，理解大语言模型如何预测下一个 Token。'],['传统机器学习',ai,'线性回归、决策树和支持向量机分别适合哪些问题？'],['机器学习分类',ai,'按训练信号区分监督学习、无监督学习与强化学习。'],['深度学习架构',ai,'比较卷积网络、循环网络和 Transformer 处理信息的方式。'],['ChessGPT V2.1 - MacBook 从零训练国际象棋规则模型',project,'把棋局转换成训练样本，用合法走子率评估模型对规则的掌握程度。']].map(([title,folder,body])=>({title,folder,body}));
+const list=q('.items'),search=q('input'),toggle=q('.toggle'),[treeBtn,flatBtn]=all('.segment button'),cover=q('.cover'),fields=q('.fields'),options=q('.options'),save=q('.save'),error=q('[role=alert]');
+const parent=s=>s.split('/').slice(0,-1).join('/'),leaf=s=>s.split('/').pop(),under=(p,d)=>p===d||p.startsWith(d+'/'),join=(p,n)=>p?p+'/'+n:n;
+const close=()=>{cover.hidden=true};
+let opener;
+function sheet(title,commit){
+opener=document.activeElement;fields.replaceChildren();options.replaceChildren();error.textContent='';cover.hidden=false;q('.sheethead strong').textContent=title;
+save.hidden=!commit;save.onclick=()=>{try{commit();close();render()}catch(e){error.textContent=e.message}};
+q('[data-icon=x]').focus()
+}
+function option(t,fn,symbol){const b=add(options,'button',t,'option');if(symbol)icon(b,symbol);b.onclick=fn;return b}
+function field(title,kind='input'){const label=add(fields,'label','','field');add(label,'span',title);return add(label,kind)}
+function reveal(path){while(path){expanded.add(path);path=parent(path)}}
+function edit(kind,dir='',note=null,old=''){
+const moving=kind==='移动笔记',newNote=kind==='新建笔记';
+sheet(kind,()=>{
+const dest=select.value,n=input?.value.trim();
+if(!moving&&!n)throw Error('请填写名称。');
+if(newNote)notes.unshift({title:n,folder:dest,body:'新建笔记'});
+else if(moving)note.folder=dest;
+else{
+if(n.includes('/')||n.includes(String.fromCharCode(92))||n.startsWith('.')||['images','todos','memory.md'].includes(n.toLowerCase()))throw Error('请换一个文件夹名称。');
+const target=join(dest,n);
+if(folders.some(f=>f!==old&&f.toLowerCase()===target.toLowerCase()))throw Error('该位置已有同名文件夹。');
+const move=p=>old&&under(p,old)?target+p.slice(old.length):p;
+if(old){folders=folders.map(move);expanded=new Set([...expanded].map(move));notes.forEach(a=>a.folder=move(a.folder))}
+else folders.push(target);
+flat=false;reveal(target)
+}
+search.value='';reveal(dest)
+});
+let input;
+if(!moving){input=field(newNote?'笔记标题':'文件夹名称');input.value=leaf(old);input.placeholder='输入名称';input.onkeydown=e=>{if(e.key==='Enter')save.click()}}
+else add(fields,'div',note.title,'summary');
+const select=field('保存位置','select');
+for(const f of ['',...folders.slice().sort()])if(!old||!under(f,old))add(select,'option',f||'笔记本根目录').value=f;
+select.value=dir
+}
+function menu(path){
+sheet(path?leaf(path):'新建');
+option('新建笔记',()=>edit('新建笔记',path),'doc');
+option(path?'新建子文件夹':'新建文件夹',()=>edit('新建文件夹',path),'dir');
+if(path){
+option('重命名或移动',()=>edit('管理文件夹',parent(path),null,path),'settings');
+if(!notes.some(n=>under(n.folder,path))&&!folders.some(f=>f.startsWith(path+'/')))option('删除空文件夹',()=>{folders=folders.filter(f=>f!==path);close();render()}).classList.add('danger')
+}}
+function showNote(n){sheet(n.title);add(fields,'div',n.body,'summary');option('移动到…',()=>edit('移动笔记',n.folder,n),'dir')}
+function row(level){const e=add(list,'div','','row');e.style.setProperty('--level',Math.min(level,5));return e}
+function render(){
+const text=search.value.trim().toLowerCase(),hits=notes.filter(n=>(n.title+n.body).toLowerCase().includes(text)),plain=flat||!!text;
+treeBtn.setAttribute('aria-pressed',String(!flat));flatBtn.setAttribute('aria-pressed',String(flat));
+toggle.hidden=flat||!folders.length;toggle.textContent=folders.every(f=>expanded.has(f))?'全部收起':'全部展开';
+q('.switch').hidden=!!text;q('.count span').textContent=(text?'搜索结果':'全部笔记')+' · '+hits.length+' 篇';
+list.replaceChildren();
+function build(dir,depth){
+if(!plain)for(const path of folders.filter(f=>parent(f)===dir).sort((a,b)=>a.localeCompare(b,'zh-CN'))){
+const line=row(depth),btn=add(line,'button','','main'),open=expanded.has(path);
+icon(btn,'dir');icon(btn,'arrow');add(btn,'span',leaf(path));add(btn,'span',notes.filter(n=>under(n.folder,path)).length,'total');
+btn.setAttribute('aria-expanded',String(open));btn.onclick=()=>{open?expanded.delete(path):expanded.add(path);render()};
+const more=add(line,'button','','more');icon(more,'more');more.setAttribute('aria-label','管理 '+path);more.onclick=()=>menu(path);
+if(open)build(path,depth+1)
+}
+for(const n of hits.filter(n=>plain||n.folder===dir)){
+const btn=add(row(depth),'button','','main note');icon(btn,'doc');const t=add(btn,'span',n.title);
+if(plain&&n.folder)add(t,'small',n.folder);
+add(t,'small','2026年12月23日');
+let x,swiped=false;
+btn.onclick=()=>{if(!swiped)showNote(n);swiped=false};
+btn.oncontextmenu=e=>{e.preventDefault();swiped=true;edit('移动笔记',n.folder,n)};
+btn.onpointerdown=e=>{x=e.clientX;swiped=false};
+btn.onpointerup=e=>{if(x-e.clientX>52){swiped=true;edit('移动笔记',n.folder,n)}}
+}}
+build('',0);
+if(!list.children.length)add(list,'div',text?'没有匹配的笔记':'还没有笔记','summary')
+}
+q('[data-icon=x]').onclick=close;cover.onclick=e=>{if(e.target===cover)close()};
+r.onkeydown=e=>{if(e.key==='Escape'){close();opener?.focus()}};
+q('[data-icon=plus]').onclick=()=>menu('');
+flatBtn.onclick=()=>{flat=true;render()};treeBtn.onclick=()=>{flat=false;render()};
+toggle.onclick=()=>{expanded=folders.every(f=>expanded.has(f))?new Set():new Set(folders);render()};
+search.oninput=render;
+q('[data-icon=back]').onclick=()=>{search.value='';flat=false;expanded=new Set([ai]);render()};
+q('[data-icon=settings]').onclick=()=>{sheet('浏览方式');for(const t of [treeBtn,flatBtn])option(t.textContent,()=>{t.click();close()},t.getAttribute('aria-pressed')==='true'?'check':null)};
+q('[data-icon=sync]').onclick=()=>{sheet('同步状态');add(fields,'div','当前是交互预览，所有操作只在本页生效。','summary')};
+all('.tabs button').forEach((b,i)=>b.onclick=()=>{if(i===1){search.value='';render();return}sheet(b.textContent);if(i===0)option('选择笔记',close,'doc');else notes.slice(0,3).forEach(n=>option(n.title,()=>showNote(n),'doc'))});
+render();
+if(globalThis.Tweak){const sizes={indent:17,gap:12},phone=q('.phone'),t=new Tweak({container:phone,onChange:()=>{phone.style.setProperty('--indent',sizes.indent+'px');phone.style.setProperty('--gap',sizes.gap+'px')}});t.addSlider(sizes,'indent',{label:'层级缩进',min:10,max:23,unit:'px'});t.addSlider(sizes,'gap',{label:'行内留白',min:7,max:16,unit:'px'})}
+})();
+</script>
+</div>

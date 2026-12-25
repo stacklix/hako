@@ -18,6 +18,7 @@ internal static class WorkshopPairingChecks
         private long timestamp;
         public override long TimestampFrequency => 1000;
         public override long GetTimestamp() => timestamp;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddMilliseconds(timestamp);
         internal void Advance(TimeSpan elapsed) => timestamp += (long)elapsed.TotalMilliseconds;
     }
     private static void CheckCode(string code)
@@ -34,9 +35,9 @@ internal static class WorkshopPairingChecks
     }
     private static void Require(bool ok) { if (!ok) throw new Exception("Workshop pairing check failed"); }
     private static byte[] Key(string code) => SHA256.HashData(Encoding.UTF8.GetBytes("hako-workshop-v1:" + code.Replace("-", "")));
-    private static string Sign(byte[] key, string nonce, string method, string path, string target, string origin = "") =>
+    private static string Sign(byte[] key, string nonce, string method, string path, string target, string origin = "", string digest = "") =>
         nonce + "." + Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(
-            string.Join("\n", "workshop-v1", nonce, method, path, target, "", origin))));
+            string.Join("\n", "workshop-v1", nonce, method, path, target, digest, origin))));
     private static byte[] ReadGrant(byte[] codeKey, string nonce, byte[] data, string computer = "PC")
     {
         using var receipt = JsonDocument.Parse(data);
@@ -108,8 +109,9 @@ internal static class WorkshopPairingChecks
     {
         var clock = new PairingClock();
         var pairing = new WorkshopPairing(directory, clock);
+        const string origin = "https://fixture.invalid";
         await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory,
-            bindAddress: IPAddress.Loopback, pairing: pairing);
+            bindAddress: IPAddress.Loopback, pairing: pairing, browserOrigin: () => origin);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
         foreach (var route in new[] { "/workshop/v1", "/workshop/v1/call", "/workshop/v1/browser", "/workshop/v1/browser/events", "/workshop/v1/artifacts/a/b", "/workshop/v1/images/a" })
@@ -188,7 +190,6 @@ internal static class WorkshopPairingChecks
         CheckCode(browserCode);
         var browserSeed = Key(browserCode);
         static string Slot(byte[] key) => Convert.ToHexString(SHA256.HashData(key)[..16]);
-        const string origin = "https://fixture.invalid";
         Require(await Pair(browserSeed) == HttpStatusCode.Unauthorized);
         var web = new Dictionary<string,string> { ["Origin"] = origin, ["X-Workshop-Grant"] = Slot(browserSeed), [WorkshopPairing.Header] = Sign(browserSeed, Nonce(), "POST", pair, "", origin) };
         var first = pairing.Authorize("POST", pair, web, "PC")!;
@@ -202,7 +203,47 @@ internal static class WorkshopPairingChecks
         var second = pairing.Authorize("POST", pair, extra, "PC")!;
         var other = ReadGrant(otherSeed, string.Join(".", extra[WorkshopPairing.Header].Split('.')[..2]), second.Receipt!);
         extra["X-Workshop-Grant"] = Slot(other);
-        Require((await Manage("pairing.browser.list", new {}, 2)).GetProperty("browsers").GetArrayLength() == 2);
+        const string path = "/workshop/v1/browser";
+        var paired = pairing.Browsers();
+        Require(paired.Length == 2 && paired[0].Usage == null && paired[1].Usage == null);
+        var created = Array.Find(paired, item => item.Id == Slot(browser))!.Created;
+        async Task Visit(byte[] grant, string userAgent, bool? userInitiated)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            var frame = new Dictionary<string, object> { ["id"] = "test", ["method"] = "connection.open", ["params"] = new {} };
+            if (userInitiated.HasValue) frame["userInitiated"] = userInitiated.Value;
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(frame);
+            var digest = Convert.ToHexString(SHA256.HashData(bytes));
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(bytes) };
+            request.Content.Headers.ContentType = new("application/json");
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("X-Workshop-Computer-Id", "PC");
+            request.Headers.Add("X-Workshop-Grant", Slot(grant));
+            request.Headers.Add("X-Content-SHA256", digest);
+            request.Headers.Add(WorkshopPairing.Header, Sign(grant, Nonce(), "POST", path, "PC", origin, digest));
+            request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+            using var response = await http.SendAsync(request, timeout.Token);
+            Require(response.IsSuccessStatusCode);
+        }
+        await Visit(browser, "Firefox/130", null);
+        Require(pairing.Browsers()[0].Usage == null && pairing.Browsers()[1].Usage == null);
+        await Visit(browser, "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36 Edg/130", true);
+        Require(pairing.Browsers()[0].Usage is { Browser:"Edge", OperatingSystem:"Windows" });
+        await Visit(other, "Mozilla/5.0 (Linux; Android 15) Chrome/130 Mobile Safari/537.36", true);
+        Require(pairing.Browsers()[0].Id == Slot(other));
+        await Visit(browser, "Mozilla/5.0 (iPhone; CPU iPhone OS 18 like Mac OS X) Version/18 Mobile Safari/604.1", true);
+        var last = clock.GetUtcNow().ToUnixTimeMilliseconds();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await Visit(other, "Firefox/130", false);
+        await Visit(browser, "Firefox/130", null);
+        var listed = (await Manage("pairing.browser.list", new {}, 2)).GetProperty("browsers");
+        Require(listed.GetArrayLength() == 2 && listed[0].GetProperty("id").GetString() == Slot(browser));
+        var usage = listed[0].GetProperty("usage");
+        Require(usage.GetProperty("lastUsed").GetInt64() == last && usage.GetProperty("browser").GetString() == "Safari"
+            && usage.GetProperty("operatingSystem").GetString() == "iOS");
+        var restored = new WorkshopPairing(directory).Browsers();
+        Require(restored[0].Created == created && restored[0].Usage?.LastUsed == last);
+        Require(restored[1].Usage is { Browser:"Chrome", OperatingSystem:"Android" });
         Require((await Manage("pairing.browser.revoke", new { id = Slot(other) }, 3)).GetProperty("browsers").GetArrayLength() == 1);
         Require(second.Revoked.IsCancellationRequested);
         extra["X-Workshop-Computer-Id"] = "PC";
@@ -213,10 +254,10 @@ internal static class WorkshopPairingChecks
         catch (WebSocketException) { }
         headers[WorkshopPairing.Header] = Sign(phone, Nonce(), "GET", ws, "PC");
         Require(pairing.Authorize("GET", ws, headers, "PC") == null);
-        const string path = "/workshop/v1/browser";
         web["X-Workshop-Computer-Id"] = "PC";
         web[WorkshopPairing.Header] = Sign(browser, Nonce(), "POST", path, "PC", origin);
         Require(pairing.Authorize("POST", path, web, "PC") != null);
         pairing.RevokeBrowser(Slot(browser));
+        Require(System.IO.Directory.GetFiles(directory, "workshop-*.usage.json").Length == 0);
     }
 }

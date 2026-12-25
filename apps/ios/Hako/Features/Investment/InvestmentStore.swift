@@ -329,21 +329,78 @@ final class InvestmentStore: ObservableObject {
         (authentication.serverURL + "\n" + authentication.username).consoleDigest
     }
 
-    func commitAgent(_ proposal: InvestmentAgentProposal) async throws {
+    @Published private(set) var expenseUpdate: Int64?
+
+    func agentExpenses(month: String, session: UUID) async throws -> ExpenseMonth {
+        guard ExpenseAgentPlan.validMonth(month) else { throw InvestmentError.invalid("请使用 YYYY-MM 格式的支出月份。") }
+        guard try agentSnapshot().session == session else { throw CancellationError() }
+        let bytes = try await authentication.send("/api/v1/investment/expenses/" + month, method: "GET", body: nil, logSource: .hako)
+        guard try agentSnapshot().session == session else { throw CancellationError() }
+        let data = try ExpenseMonth.decodeResponse(bytes)
+        guard data.month == month else { throw InvestmentError.invalid("支出月份不一致，请重新读取。") }
+        return data
+    }
+
+    private func commitExpenses(_ plan: ExpenseAgentPlan, session: UUID) async throws {
+        guard try agentSnapshot().session == session else { throw CancellationError() }
+        let payload = try plan.payload()
+        do {
+            let bytes = try await authentication.send("/api/v1/investment/expenses/" + plan.responseMonth,
+                                                       method: "POST", body: payload, logSource: .hako)
+            let data = try ExpenseMonth.decodeResponse(bytes)
+            guard data.month == plan.responseMonth, data.revision == plan.revision + 1 else {
+                throw InvestmentAgentCommitError.unverified
+            }
+            expenseUpdate = data.revision
+        } catch let error as ServerHTTPError where error.status == 409 {
+            throw InvestmentAgentCommitError.stale
+        } catch let error as ServerHTTPError where error.status == 400 || error.status == 404 {
+            throw InvestmentError.invalid("支出未提交。请核对支出内容，并确认服务端已更新至 Sora 0.20.0 或更高版本。")
+        } catch let error as ServerHTTPError where (400..<500).contains(error.status) {
+            throw error
+        } catch {
+            throw InvestmentAgentCommitError.unverified
+        }
+    }
+
+    func commitAgent(_ proposal: InvestmentAgentProposal, progress: (String) -> Void) async throws {
+        if let expenses = proposal.expenses {
+            progress("正在提交支出")
+            try await commitExpenses(expenses, session: proposal.session)
+            return
+        }
+        if saving || loading { progress("等待账本同步") }
         while saving || loading { try await Task.sleep(for: .milliseconds(50)) }
         try Task.checkCancellation()
-        await load(force: true, scheduleSnapshots: false)
+        // A normal trade is a generation-checked input delta. The server rejects
+        // concurrent edits with 409; write() reloads before the retry below.
+        let trade = proposal.actions.contains { $0.kind == .addEvent } &&
+            proposal.actions.allSatisfy { $0.kind == .addEvent || $0.kind == .addAsset }
+        if !trade || !lastServerReadSucceeded || cacheWasCleared {
+            progress("正在同步账本")
+            await load(force: true, scheduleSnapshots: false)
+        }
         guard lastServerReadSucceeded else { throw InvestmentError.invalid("暂时无法核对最新账本，请稍后重试。") }
         for attempt in 0..<3 {
+            progress(attempt == 0 ? "正在核对" : "重新核对账本")
             let current = try agentSnapshot()
             guard current.session == proposal.session else { throw CancellationError() }
-            guard try !proposal.isStale(comparedTo: current) else { throw InvestmentAgentCommitError.stale }
+            let version = bookVersion
+            // merging checks the source rows itself. Encode and merge once, off
+            // the main actor, then check the snapshot again at the update boundary.
+            let merged = try await Task.detached(priority: .userInitiated) {
+                try proposal.merging(into: current)
+            }.value
+            try Task.checkCancellation()
+            guard ledgerRevision == proposal.session else { throw CancellationError() }
             var inputsSaved = false
             do {
+                progress("正在写入")
                 if proposal.snapshotsOnly {
                     try await InvestmentDiagnostics.run("确认助手快照重算") {
                         try await update(scheduleSnapshots: false) { draft in
-                            draft = try proposal.merging(into: agentSnapshot())
+                            guard version == bookVersion else { throw InvestmentError.invalid("账本版本已变更，请核对后再保存。") }
+                            draft = merged
                         }
                         inputsSaved = true
                         try Task.checkCancellation()
@@ -356,7 +413,8 @@ final class InvestmentStore: ObservableObject {
                     }
                 } else {
                     try await update { draft in
-                        draft = try proposal.merging(into: agentSnapshot())
+                        guard version == bookVersion else { throw InvestmentError.invalid("账本版本已变更，请核对后再保存。") }
+                        draft = merged
                     }
                 }
                 return
@@ -370,7 +428,6 @@ final class InvestmentStore: ObservableObject {
                     // These conflicts are confirmed rejections, never ambiguous writes.
                     // Recheck the affected rows before rebasing onto the latest state.
                     guard lastServerReadSucceeded else { throw InvestmentError.invalid("暂时无法核对最新账本，请稍后重试。") }
-                    guard try !proposal.isStale(comparedTo: agentSnapshot()) else { throw InvestmentAgentCommitError.stale }
                     if attempt < 2 { continue }
                     throw InvestmentError.invalid("账本正在同步，本次交易尚未写入，请稍后重试。")
                 }

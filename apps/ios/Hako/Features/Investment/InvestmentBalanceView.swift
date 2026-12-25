@@ -65,7 +65,7 @@ struct InvestmentBalanceView: View {
         let book = store.book
         let today = InvestmentBook.day()
         let changes = book.balanceChanges(through: today, limit: 5)
-        let snapshot = book.balanceSnapshot(on: today, today: today, updatedAt: changes.first?.recordedAt)
+        let snapshot = book.currentBalance(on: today, investment: store.presentation.total?.value, updatedAt: changes.first?.recordedAt)
         let debts = (book.balanceSheet?.accounts ?? []).filter {
             $0.category == .liabilities && ($0.latest(on: today)?.amount ?? 0) > 0
         }
@@ -109,7 +109,7 @@ struct InvestmentBalanceView: View {
             }
             Group {
                 if let updated = snapshot.updatedAt {
-                    Text(InvestmentText.date(updated) + " 更新")
+                    Text(InvestmentText.date(updated) + (snapshot.investmentDay == nil ? " 更新" : " 估值"))
                 } else {
                     Text("暂无更新")
                 }
@@ -122,7 +122,7 @@ struct InvestmentBalanceView: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             if snapshot.investment == nil {
-                Text("缺少已确认的投资日终快照，暂无法汇总全部资产。请在数据检验中查看待补齐项。")
+                Text("投资估值不完整，请检查持仓报价和汇率。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

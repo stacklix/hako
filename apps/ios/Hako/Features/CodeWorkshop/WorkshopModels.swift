@@ -721,7 +721,8 @@ struct WorkshopEntry: Codable, Identifiable, Equatable, Sendable {
     }
 
     var recordSummary: String {
-        let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "查看详情"
+        let line = text.drop(while: \.isNewline).prefix { !$0.isNewline }
+        let first = line.isEmpty ? "查看详情" : String(line)
         if kind == "fileChange" { return first.replacingOccurrences(of: "\\", with: "/").components(separatedBy: "/").last ?? first }
         if kind == "commandExecution", first.hasPrefix("\""), let end = first.dropFirst().firstIndex(of: "\"") {
             let executable = first[first.index(after: first.startIndex)..<end].replacingOccurrences(of: "\\", with: "/")

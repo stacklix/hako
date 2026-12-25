@@ -57,7 +57,7 @@ final class AssistantPhotoImporter {
         }
     }
 
-    nonisolated private static func modelImage(_ data: Data) -> Data? {
+    nonisolated static func modelImage(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: 2048] as CFDictionary

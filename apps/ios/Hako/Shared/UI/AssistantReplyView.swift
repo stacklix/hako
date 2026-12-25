@@ -8,9 +8,11 @@ struct AssistantReplyView: View {
     }
 
     let html: AssistantHTML
+    var onWebLink: ((URL) -> Void)? = nil
     var onChoice: ((AssistantReplyChoices.Choice) -> Void)? = nil
     var confirmation: Confirmation? = nil
     var onPreviewSelection: () -> Void = {}
+    var separatesListItems = true
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var fontSize = 14.0
     @State private var selectedItem = "0"
@@ -45,7 +47,7 @@ struct AssistantReplyView: View {
 
     private func rendered(_ html: AssistantHTML) -> some View {
         let page = document(html)
-        return AssistantHTMLLayout(document: page, onChoice: onChoice.map { action in
+        return AssistantHTMLLayout(document: page, onWebLink: onWebLink, onChoice: onChoice.map { action in
             { index in
                 if let choice = AssistantReplyChoices(html).choices.first(where: { $0.id == index }) { action(choice) }
             }
@@ -107,7 +109,7 @@ struct AssistantReplyView: View {
         small, caption { color: var(--muted); font-size: var(--label-size); }
         ul, ol { padding-inline-start: 1.3em; }
         li + li { margin-top: var(--title-gap); }
-        li:has(> p, > h3) + li { margin-top: var(--item-gap); padding-top: var(--item-gap); border-top: 1px solid var(--line); }
+        \(separatesListItems ? "li:has(> p, > h3) + li { margin-top: var(--item-gap); padding-top: var(--item-gap); border-top: 1px solid var(--line); }" : "")
         li > p:first-child > strong:only-child { font-size: var(--title-size); line-height: 1.4; font-weight: 600; }
         li > ul, li > ol { margin: .25rem 0; }
         dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--field-gap) var(--title-gap); font-size: 1rem; }
@@ -135,6 +137,7 @@ struct AssistantReplyView: View {
 
 private struct AssistantHTMLLayout: View {
     let document: String
+    let onWebLink: ((URL) -> Void)?
     let onChoice: ((Int) -> Void)?
     @State private var width: CGFloat = 0
     @State private var height: CGFloat = 1
@@ -149,7 +152,7 @@ private struct AssistantHTMLLayout: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 if layoutWidth > 0 {
-                    AssistantHTMLWebView(document: document, onChoice: onChoice, onHeight: { value in
+                    AssistantHTMLWebView(document: document, onWebLink: onWebLink, onChoice: onChoice, onHeight: { value in
                         if width == layoutWidth { height = value }
                     }, onFailure: {
                         if width == layoutWidth { failed = true }
@@ -170,6 +173,7 @@ private struct AssistantHTMLLayout: View {
 
 private struct AssistantHTMLWebView: UIViewRepresentable {
     let document: String
+    let onWebLink: ((URL) -> Void)?
     let onChoice: ((Int) -> Void)?
     let onHeight: (CGFloat) -> Void
     let onFailure: () -> Void
@@ -178,6 +182,10 @@ private struct AssistantHTMLWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        if let onWebLink {
+            configuration.dataDetectorTypes = .link
+            context.coordinator.onWebLink = onWebLink
+        }
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -203,6 +211,7 @@ private struct AssistantHTMLWebView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var onWebLink: ((URL) -> Void)?
         private let onChoice: ((Int) -> Void)?
         private let onHeight: (CGFloat) -> Void
         private let onFailure: () -> Void
@@ -241,6 +250,11 @@ private struct AssistantHTMLWebView: UIViewRepresentable {
             if active, action.navigationType == .linkActivated, let url, let index = AssistantReplyChoices.selection(url) {
                 decisionHandler(.cancel)
                 onChoice?(index)
+                return
+            }
+            if active, action.navigationType == .linkActivated, let url, let onWebLink {
+                decisionHandler(.cancel)
+                onWebLink(url)
                 return
             }
             let isInlineDocument = action.navigationType == .other && action.targetFrame?.isMainFrame == true

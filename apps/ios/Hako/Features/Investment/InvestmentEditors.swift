@@ -402,38 +402,72 @@ struct InvestmentCashEditor: View {
     @ObservedObject var store: InvestmentStore
     let account: InvestmentAccount
     let kind: InvestmentEventKind
-    @State private var amount = ""
+    @State private var input = InvestmentCashInput()
     @State private var date = InvestmentBook.day()
 
+    private func binding(_ field: InvestmentCashInput.Field, current: Decimal?) -> Binding<String> {
+        Binding {
+            let preview = input.preview(kind: kind, current: current)
+            return field == .amount ? preview.amount : preview.balance
+        } set: { text in
+            input = InvestmentCashInput(field: field, text: text)
+        }
+    }
+
+    private func cashRow(_ title: String, _ value: Decimal?) -> some View {
+        let style = Decimal.FormatStyle.Currency(code: account.currency.rawValue).precision(.fractionLength(2...8))
+        return LabeledContent(title, value: value?.formatted(style) ?? "—")
+            .monospacedDigit().investmentListRow()
+    }
+
     var body: some View {
+        let day = InvestmentBook.day(date)
+        let today = InvestmentBook.day()
+        let owner = store.book.account(account.id)
+        let current = owner.flatMap { try? store.book.ledger($0, through: today).cash }
+        let base = day == today ? current : owner.flatMap { try? store.book.ledger($0, through: day).cash }
+        let preview = input.preview(kind: kind, current: base)
+        let suffix = "（" + account.currency.rawValue + "）"
+        let direction = kind == .withdrawal ? "转出" : "转入"
         InvestmentEditor(title: kind == .adjustment ? "调整余额" : kind.rawValue + "资金", inSheet: true,
-                         hasChanges: !amount.isEmpty || InvestmentBook.day(date) != InvestmentBook.day(),
-                         draftValues: [amount, date]) {
+                         hasChanges: !input.text.isEmpty || day != today,
+                         saveEnabled: preview.value != nil, draftValues: [preview.amount, date]) {
             Section(account.name) {
-                InvestmentField((kind == .adjustment ? "调整后余额" : "金额") + "（" + account.currency.rawValue + "）",
-                                text: $amount, keyboard: .decimalPad)
+                cashRow("当前现金余额", current)
+                if day != today { cashRow("记账日现金余额", base) }
+                HakoFormTextInput(title: (kind == .adjustment ? "调整后余额" : direction + "金额") + suffix,
+                                  placeholder: "0.00", text: binding(.amount, current: base),
+                                  keyboard: .decimalPad, lineLimit: 1...1)
+                if kind != .adjustment {
+                    HakoFormTextInput(title: direction + "后余额" + suffix, placeholder: "也可填写余额，自动计算" + direction + "金额",
+                                      text: binding(.balance, current: base), keyboard: .decimalPad, lineLimit: 1...1)
+                }
+                if let issue = preview.issue {
+                    Text(issue).font(.caption).foregroundStyle(.red).investmentListRow()
+                }
                 InvestmentDatePicker("记账日期", selection: $date, latest: InvestmentBook.day())
                 if account.type == .crypto {
                     Text("USD、USDC 和 USDT 按 1:1 计入 USD 现金余额。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(.secondary).investmentListRow()
                 }
                 if kind == .adjustment {
                     Text("调整后余额与记账日原余额的差额计入现金收益。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(.secondary).investmentListRow()
                 }
             }
         } save: {
-            let value = try investmentDecimal(amount, "金额", allowZero: kind == .adjustment)
-            let day = InvestmentBook.day(date)
+            guard let value = preview.value, let base else { throw InvestmentError.invalid("请核对金额和余额。") }
             if let editorDraft {
                 try await editorDraft.submit(["amount": InvestmentEditorDraft.text(value), "date": InvestmentEditorDraft.day.string(from: day)])
                 return
             }
             try await store.update(note: eventNote?.text) { book in
-                guard let account = book.account(account.id) else { return }
+                guard let account = book.account(account.id), try book.ledger(account, through: day).cash == base else {
+                    throw InvestmentError.invalid("现金余额已变更，请核对后再保存。")
+                }
                 let delta: Decimal
                 switch kind {
-                case .adjustment: delta = value - (try book.ledger(account, through: day)).cash
+                case .adjustment: delta = value - base
                 case .withdrawal: delta = -value
                 default: delta = value
                 }
@@ -469,8 +503,9 @@ struct InvestmentHoldingAdjustmentEditor: View {
                     InvestmentField("实际到账金额（" + account.currency.rawValue + suffix, text: $cash, keyboard: .decimalPad)
                     if stock {
                         InvestmentField("送股股数（选填）", text: $shares, keyboard: .numberPad)
-                        Text("可只填其中一项。").font(.footnote).foregroundStyle(.secondary)
                     }
+                    Text((stock ? "可只填其中一项。" : "") + "现金分红按实际到账金额冲减持仓成本。到账时已清仓的，计入已实现收益。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 } else if asset.kind.usesBalance {
                     if let current = ledger?.positions[asset.id]?.depositBalance {
                         LabeledContent("当前余额", value: InvestmentText.money(current, account.currency))
@@ -1610,7 +1645,8 @@ extension InvestmentTransferEditor {
 extension InvestmentCashEditor {
     init(store: InvestmentStore, editing: InvestmentEditorDraft, account: InvestmentAccount, kind: InvestmentEventKind) {
         self.store = store; self.account = account; self.kind = kind; editorDraft = editing
-        _amount = State(initialValue: editing.amount("amount")); _date = State(initialValue: editing.date)
+        _input = State(initialValue: InvestmentCashInput(text: editing.amount("amount")))
+        _date = State(initialValue: editing.date)
     }
 }
 

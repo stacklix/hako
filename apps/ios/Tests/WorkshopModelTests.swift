@@ -414,6 +414,10 @@ import Foundation
         precondition(WorkshopReadIssue.isMissingOperation(WorkshopFailure(code: "codex_operation_missing", message: "missing")))
         precondition(!WorkshopReadIssue.isMissingOperation(WorkshopFailure(code: "codex_workspace_invalid", message: "invalid")))
         precondition(!WorkshopReadIssue.isMissingOperation(URLError(.timedOut)))
+        precondition(WorkshopReadIssue.needsNewConnection(URLError(.timedOut)))
+        precondition(WorkshopReadIssue.needsNewConnection(URLError(.networkConnectionLost)))
+        precondition(!WorkshopReadIssue.needsNewConnection(URLError(.cancelled)))
+        precondition(!WorkshopReadIssue.needsNewConnection(URLError(.badServerResponse)))
         let missingReceipt = WorkshopReceipt(id: "missing", agentId: "desktop", applicationId: "app",
             originalThreadId: "thread", threadId: "thread", title: "Task", message: "Preserve this input",
             createdAt: .now, state: "pending", imageIds: ["photo"])

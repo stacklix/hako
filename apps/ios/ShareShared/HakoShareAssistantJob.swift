@@ -13,12 +13,21 @@ struct HakoShareAssistantJob: Codable, Equatable, Sendable {
     var updatedAt: Date
 
     static let sessionPrefix = "me.stackli.hako.share.investment."
+    static let recognitionTimeout: TimeInterval = 30
     var sessionIdentifier: String { Self.sessionPrefix + id.uuidString.lowercased() }
+
+    func recognitionExpired(at now: Date = .now) -> Bool {
+        state == .recognizing && now.timeIntervalSince(updatedAt) >= Self.recognitionTimeout
+    }
 
     static func requestID(_ identifier: String) -> UUID? {
         guard identifier.hasPrefix(sessionPrefix) else { return nil }
         return UUID(uuidString: String(identifier.dropFirst(sessionPrefix.count)))
     }
+}
+
+extension HakoShareItem {
+    var investmentMessage: String { text.isEmpty ? "请核对截图中的支出或投资交易并准备记账预览" : text }
 }
 
 extension HakoShareInbox {
@@ -29,5 +38,4 @@ extension HakoShareInbox {
     func saveAssistantJob(_ job: HakoShareAssistantJob) throws {
         try writeRecord(job, name: "assistant-job.json", id: job.id)
     }
-
 }

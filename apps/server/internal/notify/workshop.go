@@ -27,13 +27,15 @@ type WorkshopTerminal struct {
 
 func (e WorkshopTerminal) Valid() bool {
 	return workshopUUID.MatchString(e.OperationID) && e.FinishedAt > 0 && e.FinishedAt <= nowMS()+300_000 && in(e.State, "completed", "failed", "interrupted", "unknown", "input_required") &&
-		(e.State != "input_required" || (workshopTextValid(e.QuestionID, 200, true) && workshopUUID.MatchString(e.ThreadID))) &&
-		workshopTextValid(e.ProjectName, 80, true) && workshopTextValid(e.SessionName, 120, true) && workshopTextValid(e.Summary, 240, false)
+		(e.State != "input_required" || (workshopTextValid(e.QuestionID, 200, true, false) && workshopUUID.MatchString(e.ThreadID))) &&
+		workshopTextValid(e.ProjectName, 80, true, false) && workshopTextValid(e.SessionName, 120, true, false) && workshopTextValid(e.Summary, 240, false, true)
 }
 
-func workshopTextValid(text string, limit int, required bool) bool {
+func workshopTextValid(text string, limit int, required, multiline bool) bool {
 	return (!required || text != "") && utf8.ValidString(text) && utf8.RuneCountInString(text) <= limit &&
-		strings.TrimSpace(text) == text && strings.IndexFunc(text, unicode.IsControl) < 0
+		strings.TrimSpace(text) == text && strings.IndexFunc(text, func(r rune) bool {
+		return unicode.IsControl(r) && !(multiline && (r == '\n' || r == '\t'))
+	}) < 0
 }
 
 func (s *Service) WorkshopReadiness(console string) (bool, bool) {

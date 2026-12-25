@@ -46,6 +46,7 @@ private final class VLogsStorage: SecretStorage {
         try RouteTokenFixture.install(publicAddress: "https://logs.example.test/base")
         try models(); try composedFilters(); try await synchronizedSearchRequests(); try overviewModels(); try searchSnapshots(); try await overviewRequests(); try await searchTimelineRequests(); try domainGrouping(); try requestAndResponse(); try await rawQueries(); try await routing(); try await streaming(); try await privacy(); try credentials()
         try analysisModels(); try await analysisRequests(); try mergedDomains()
+        try userAgentGroups()
         try await agentQueries()
         #if canImport(Combine)
         await storeQueryLifecycle()
@@ -88,7 +89,7 @@ private final class VLogsStorage: SecretStorage {
         let grouped = store.overviewQuery(window: window, group: group)
         precondition(grouped.sources == ["edge"] && grouped.range == .hour && grouped.fixedWindow == window)
         precondition(grouped.domain == group.value && grouped.keyword.isEmpty)
-        for (status, range) in [("4xx", "status:range[400,500)"), ("5xx", "status:range[500,600)")] {
+        for (status, range) in [("4xx", "status:range[400,499)"), ("5xx", "status:range[500,600)")] {
             let failed = store.overviewQuery(window: window, status: status)
             precondition(failed.status == status && failed.sources == ["edge"] && failed.fixedWindow == window && failed.domain == nil)
             precondition(failed.expression.contains(range))
@@ -97,6 +98,11 @@ private final class VLogsStorage: SecretStorage {
         precondition(store.overviewQuery(window: window, stream: stream).streamID == stream.id)
         let field = store.overviewQuery(window: window, field: "request.method", value: "GET")
         precondition(field.usesLogsQL && field.expression.contains("\"request.method\":=\"GET\"") && field.fixedWindow == window)
+        for value in ["", "Custom UA \"quoted\" \\ | stats count()"] {
+            let agent = store.overviewQuery(window: window, field: "user_agent", value: value)
+            precondition(agent.sources == parentQuery.sources && agent.fixedWindow == window)
+            precondition(agent.expression == agent.sourceExpression + " \"user_agent\":=" + VLogsQuery.quote(value))
+        }
         var configuration = VLogsConfiguration()
         configuration.grouping = .init(defaultKind: .domain, sources: ["edge": .service])
         let child = VLogsStore(configuration: configuration, query: grouped)
@@ -179,6 +185,9 @@ private final class VLogsStorage: SecretStorage {
         let timeline = try await op.timeline(query: query, window: window, step: 5)
         let values = try await op.overviewValues(field: "x\" | stats count()", query: query, window: window)
         let agents = try await op.overviewValues(field: "user_agent", query: query, window: window)
+        let inventory = try await op.overviewUserAgents(query: query, window: window)
+        precondition(inventory.total == 30 && inventory.agents == agents)
+        precondition(inventory.browsers.map(\.count) == [28, 2])
         precondition(agents.map(\.count) == [20, 8, 2] && agents.map(\.value) == ["Hako/1.0", "Browser/1.0 (Device; OS) \"quoted\"", ""])
         precondition(fields.first?.value == "request.host" && streams.first?.id == "demo" && values.first?.value == "value")
         precondition(timeline.cells.first?.count == 30)
@@ -256,14 +265,17 @@ private final class VLogsStorage: SecretStorage {
         q.sources = nil; precondition(q.sourceExpression == "*")
         q.sources = []; precondition(q.sourceExpression != "*")
         q.status = "5xx"; precondition(q.expression.contains("status:range[500,600)"))
-        q.status = "4xx"; precondition(q.expression.contains("status:range[400,500)"))
+        q.status = "4xx"; precondition(q.expression.contains("status:range[400,499)"))
+        q.status = "499"; precondition(q.expression.contains("status:=\"499\""))
         q.status = "401"; precondition(q.expression.contains("status:=\"401\""))
         let summary = VLogsSummary(statuses: [
             .init(value: "101", count: 2), .init(value: "200", count: 3), .init(value: "399", count: 1),
             .init(value: "400", count: 1), .init(value: "401", count: 4), .init(value: "404", count: 2),
-            .init(value: "499", count: 1), .init(value: "500", count: 1), .init(value: "", count: 1)
+            .init(value: "498", count: 1), .init(value: "499", count: 12), .init(value: "500", count: 1), .init(value: "", count: 1)
         ])
-        precondition(summary.total == 16 && summary.success == 3 && summary.upgraded == 2 && summary.errors == 1 && summary.clientErrors == 8)
+        precondition(summary.total == 28 && summary.success == 3 && summary.upgraded == 2 && summary.errors == 1 && summary.clientErrors == 8)
+        precondition(VLogsTimelineGrouping.status.series(source: "", status: "498") == "4xx")
+        precondition(VLogsTimelineGrouping.status.series(source: "", status: "499") == "499 客户端断开")
         precondition(VLogsFormat.date("2026-11-30T12:00:00.123456789Z") != nil)
         precondition(VLogsFormat.date("2026-11-30T12:00:00Z") != nil)
         var c = connection(); c.internet.address = "https://user:pass@logs.test"; requireFailure { _ = try c.normalized() }

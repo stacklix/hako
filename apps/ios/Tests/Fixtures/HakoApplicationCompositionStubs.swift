@@ -21,11 +21,14 @@ struct CodeWorkshopView: View { var body: some View { EmptyView() } }
 struct HandyToolsView: View { var body: some View { EmptyView() } }
 struct HandyToolsRandomStringView: View { var body: some View { EmptyView() } }
 struct HandyToolsQRScannerView: View { var body: some View { EmptyView() } }
+struct HandyToolsQRCodeView: View { var body: some View { EmptyView() } }
+struct HandyToolsRSAView: View { var body: some View { EmptyView() } }
 struct HandyToolView: View {
     let tool: HandyTool
     var body: some View { tool.content() }
 }
 struct SportsView: View { var body: some View { EmptyView() } }
+struct CompassView: View { var body: some View { EmptyView() } }
 struct NotebookView: View { var body: some View { EmptyView() } }
 struct UsageEntry: View { var body: some View { EmptyView() } }
 struct InvestmentView: View { var body: some View { EmptyView() } }
@@ -81,7 +84,7 @@ struct NotificationManagementView: View { var body: some View { EmptyView() } }
 @MainActor enum UsageShortcutContributor { static func registerShortcuts(in registry: HakoShortcutRegistry) { registry.calls.append("usage") } }
 enum InvestmentBackup { static let scopes = ["investment"] }
 enum WorkshopBackup { static let scopes = ["workshop"] }
-enum QinglongBackup { static let scopes = ["qinglong"] }
+enum FinanceDataBackup { static let scopes = ["finance-data"] }
 
 enum HakoLogSource { case investment, crypto }
 enum MarketAPIRequestContext {

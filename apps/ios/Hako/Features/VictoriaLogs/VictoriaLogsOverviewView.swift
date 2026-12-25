@@ -7,6 +7,7 @@ struct VLogsOverviewView: View {
     @State private var expanded = false
     @State private var streamInfo = false
     @State private var drill: VLogsOverviewDrill?
+    @State private var userAgentGrouping = VLogsUserAgentGrouping.raw
     private struct InventoryWork: Hashable { let revision: UUID; let sources: [String]?; let range: VLogsRange; let window: VLogsWindow?; let active: Bool; let inventory: VLogsOverviewInventory }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -108,22 +109,9 @@ struct VLogsOverviewView: View {
                 Button("重新读取") { Task { if let window = store.overviewMetrics?.window { await store.loadInventory(inventory, window: window) } } }.font(.caption)
             }
             if inventory == .userAgents, let agents = store.overviewUserAgents {
-                inventoryHeading("\(agents.count) 种 User-Agent", count: "访问次数")
-                Text("按访问次数排序；缺失或空值归为未上报。").font(.caption2).foregroundStyle(.secondary)
-                LazyVStack(spacing: 0) {
-                    ForEach(agents) { agent in
-                        Button { drill = .init(title: "User-Agent 日志", query: store.overviewQuery(field: "user_agent", value: agent.value)) } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                Text(agent.value.isEmpty ? "未上报 User-Agent" : agent.value)
-                                    .font(.subheadline).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                                Text(agent.count.formatted()).font(.subheadline).monospacedDigit()
-                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                            }.padding(.vertical, 13).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Divider()
-                    }
+                VLogsUserAgentsView(inventory: agents, grouping: $userAgentGrouping) { agent in
+                    drill = .init(title: "User-Agent 日志", query: store.overviewQuery(field: "user_agent", value: agent.value))
                 }
-                if agents.isEmpty { Text("当前范围暂无访问记录").font(.caption).foregroundStyle(.secondary) }
             } else if inventory == .streams, let streams = store.overviewStreams {
                 inventoryHeading("\(streams.count) 个日志流", count: "日志条数")
                 LazyVStack(spacing: 0) {

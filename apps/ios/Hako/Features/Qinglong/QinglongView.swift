@@ -37,7 +37,6 @@ struct QinglongView: View {
     @State private var taskAction: QinglongTaskAction?
     @State private var subscriptionPull: QinglongTaskAction?
     @State private var page: QinglongMoreRoute?
-    @State private var showsAgent = false
     private var resource: QinglongResource? { tab.resource }
     private var lastUpdated: Date? { resource.flatMap { store.updated[$0] } ?? store.updated.values.max() }
 
@@ -47,11 +46,11 @@ struct QinglongView: View {
             if let resource {
                 if resource == .scripts {
                     QinglongScriptBrowser(store: store,
-                        active: scenePhase == .active && destination == nil && page == nil && !showsAgent,
+                        active: scenePhase == .active && destination == nil && page == nil,
                         configure: { destination = .connection })
                 } else {
                     QinglongResourceView(store: store, resource: resource,
-                        active: scenePhase == .active && destination == nil && taskAction == nil && subscriptionPull == nil && page == nil && !showsAgent,
+                        active: scenePhase == .active && destination == nil && taskAction == nil && subscriptionPull == nil && page == nil,
                         open: open, create: { create(resource) }, configure: { destination = .connection }, showsCreate: true)
                         .id(resource)
                 }
@@ -63,8 +62,6 @@ struct QinglongView: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { showsAgent = true } label: { Image(systemName: "bubble.left") }
-                    .accessibilityLabel("青龙助手")
                 Button { page = .settings } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("青龙面板设置").disabled(store.busy)
             }
@@ -89,9 +86,6 @@ struct QinglongView: View {
             Button("拉取订阅") { pullSubscription(request) }.disabled(store.busy)
         } message: { request in
             Text("拉取订阅「\(request.item.title)」？")
-        }
-        .sheet(isPresented: $showsAgent) {
-            QinglongAgentSheet(store: store, agent: .shared)
         }
         .sheet(item: $destination) { target in
             switch target {

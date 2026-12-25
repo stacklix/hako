@@ -10,6 +10,8 @@ CLI 配置：`Kage.exe config set --direct-port <端口> --json`；查看 `Kage.
 
 通过环境变量 `KAGE_DIRECT_BIND_ADDRESS` 指定直连监听 IP，重启 Agent 后生效；Windows 也读取用户级环境变量。未设置时监听 IPv4/IPv6 全网卡；指定 IP 后只上报该地址，非法值会阻止直连监听启动。
 
+工坊直连和设备直连分别处理连接异常。单个客户端在握手前断开时，其他会话继续运行。监听器接收连接失败时自动重试，连续失败或监听器失效时重新绑定原地址和端口，重试间隔最长 5 秒。工坊恢复期间，`workshop.connectionState` 显示 `recovering`，`direct.listening` 为 `false`。可在配置目录的 `logs/workshop-local-connection.jsonl` 中查看 `listener_failed`、`listener_recovered` 和 `client_failed` 事件。主动关闭端口会停止重试。
+
 1. 服务器设置填写 HTTPS 根地址和唯一账号。
 2. 点击「生成公私钥对」生成 RSA 3072 位密钥，也可导入至少 2048 位的未加密 PKCS#8 / PKCS#1 PEM 私钥。密钥立即加密保存，无需先填写或连接服务器。
 3. 导出公钥，在服务端 `/admin/` 管理页登记 Agent，即时生效。
@@ -171,3 +173,7 @@ CLI 冒烟检查使用独立配置目录，验证发布 EXE 的帮助、JSON、�
 返回 [仓库说明](../../README.md)。
 
 设备命令使用 `query.` / `action.` / `admin.` 前缀，前两类在主进程执行，管理命令在守护进程执行，详见 [命名规范](../../docs/agent-command-naming.md) 与 [v4 协议](../../docs/device-monitoring.md)。查询支持 `query.all` 聚合及 `query.system.metrics` 单项；操作 `action.network.http.check` v1 接收 `{ "url": "https://example.com/" }`，由 Agent 检测连通性。所有调用均包含独立 `version`。
+
+### 原生客户端 PowerShell 终端
+
+Hako iOS 可通过已认证的 Console 服务连接或已配对的设备直连打开本机 PowerShell，复用独立 ConPTY 会话、尺寸更新、断开清理和配对撤销。使用 Kage 当前运行的 Windows 账号，无需 SSH 服务；客户端不能传入启动命令、工作目录或环境变量。连接配置由 Hako 客户端同步，Agent 不保存这些连接和密码。

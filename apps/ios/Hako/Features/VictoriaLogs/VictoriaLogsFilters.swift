@@ -2,10 +2,13 @@ import Foundation
 
 enum VLogsStatusCode {
     static let classes = ["1xx", "2xx", "3xx", "4xx", "5xx"]
+    static let clientClosedRequest = 499
+    static let clientErrors = 400..<clientClosedRequest
 
     static func rangeExpression(for value: String) -> String? {
         guard classes.contains(value), let first = value.first?.wholeNumberValue else { return nil }
-        return "status:range[\(first * 100),\((first + 1) * 100))"
+        let range = value == "4xx" ? clientErrors : (first * 100)..<((first + 1) * 100)
+        return "status:range[\(range.lowerBound),\(range.upperBound))"
     }
 
     static func exact(_ input: String) throws -> String {

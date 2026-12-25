@@ -13,16 +13,22 @@ const investmentAuditColumnDefinitions = "db_created_at TEXT,db_updated_at TEXT"
 
 func investmentAuditTables() []investmentTable {
 	tables := append([]investmentTable{}, investmentTables...)
+	tables = append(tables, expenseTables...)
 	return append(tables,
 		investmentTable{name: "investment_books", keys: "owner_id", fields: "id name timezone generation revision snapshot_dirty_from snapshot_through snapshot_account_dirty_from"},
 		investmentTable{name: "market_trading_calendars", keys: "market year", fields: "trading_days session_overrides source updated_at updated_by revision"})
 }
 
-func investmentAuditTriggers(table investmentTable) string {
-	keys := table.storageKeys()
-	if table.name == "investment_books" || table.name == "market_trading_calendars" {
-		keys = strings.Fields(table.keys)
+func (table investmentTable) auditKeys() []string {
+	keys := strings.Fields(table.keys)
+	if keys[0] == "owner_id" || table.name == "market_trading_calendars" {
+		return keys
 	}
+	return table.storageKeys()
+}
+
+func investmentAuditTriggers(table investmentTable) string {
+	keys := table.auditKeys()
 	where := make([]string, len(keys))
 	for i, key := range keys {
 		where[i] = key + " IS NEW." + key

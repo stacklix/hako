@@ -43,6 +43,10 @@ struct VLogsAgentPrivacy {
         }
         return output
     }
+    /// The index must not include native card captions or local-only errors.
+    func visibleHistory(_ record: VLogsAgentToolCall, _ value: String) throws -> (title: String, result: String) {
+        (record.title, try json(Self.modelToolOutput(value)))
+    }
     let secrets: [String]
     init(request: URLRequest, secrets: [String]) {
         let headers = (request.allHTTPHeaderFields ?? [:]).filter { !["content-type", "accept"].contains($0.key.lowercased()) }.values

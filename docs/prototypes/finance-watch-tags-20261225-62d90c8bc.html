@@ -1,0 +1,535 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>金融数据 · 自选与股票详情</title>
+<style>
+body:has(#watch-dfbe){margin:0;background:#0e0e10}
+#watch-dfbe{--bg:#151517;--panel:#242428;--field:#303035;--ink:#f7f7fa;--dim:#a4a4ae;--line:#3a3a40;--blue:#83bbff;--green:#40d478;--red:#ff5a61;color-scheme:dark;font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);display:grid;justify-items:center;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+#watch-dfbe *{box-sizing:border-box}
+#watch-dfbe :is(button,input){font:inherit;letter-spacing:inherit;border:none;background:none;padding:0;color:inherit;margin:0}
+#watch-dfbe button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-shrink:0;user-select:none;-webkit-user-select:none;transition:background .14s,opacity .14s;cursor:var(--cursor-interaction,pointer)}
+#watch-dfbe button:active{opacity:.66}
+#watch-dfbe button:disabled{opacity:.37;cursor:default}
+#watch-dfbe svg{display:block;flex:none}
+#watch-dfbe :is(h1,h2,p){margin:0;color:inherit;line-height:1.4}
+#watch-dfbe [hidden]{display:none!important}
+#watch-dfbe .screen{width:min(100%,448px);min-width:0;position:relative;background:var(--bg);height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;isolation:isolate;overflow:hidden;container-type:inline-size}
+@media(min-width:510px){
+#watch-dfbe{padding:14px 0}
+#watch-dfbe .screen{height:clamp(620px,calc(100dvh - 28px),910px);width:430px;border-radius:32px;box-shadow:0 0 0 1px #ffffff14,0 16px 48px #0004}
+}
+#watch-dfbe .flow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#watch-dfbe .top{padding:calc(16px + env(safe-area-inset-top)) 4.9cqw 0}
+#watch-dfbe .circle,#watch-dfbe .capsule{background:#242426;border-radius:30px;height:46px;box-shadow:0 0 0 1px #08080a88,0 1px 1px #ffffff09 inset}
+#watch-dfbe .circle{width:46px;color:#d8d8dc}
+#watch-dfbe .capsule{display:flex;padding:0 1px}
+#watch-dfbe .capsule button{width:55px;position:relative}
+#watch-dfbe .unread:after{content:"";position:absolute;top:7px;right:10px;background:var(--red);width:8px;height:8px;border-radius:100%;box-shadow:0 0 0 2px #242426}
+#watch-dfbe h1{font-size:clamp(26px,7.1cqw,31px);font-weight:700;letter-spacing:.02em}
+#watch-dfbe .heading{margin:22px 0 19px}
+#watch-dfbe .plus{font-size:14px;color:var(--blue);background:#242e3d;padding:0 14px 0 11px;height:35px;border-radius:25px;font-weight:550}
+#watch-dfbe .tagline{gap:7px}
+#watch-dfbe .filters{display:flex;overflow:auto;scrollbar-width:none;gap:1.65cqw;overscroll-behavior:contain;flex:1}
+#watch-dfbe .pill{border-radius:24px;background:#2b2b30;white-space:nowrap;padding:0 3.1cqw;min-height:35px;font-size:clamp(13px,3.55cqw,16px);gap:6px;flex-grow:1;max-width:32cqw}
+#watch-dfbe .pill span,#watch-dfbe .ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#watch-dfbe .pill[aria-pressed=true]{background:#e8f1ff;color:#142239;font-weight:650}
+#watch-dfbe .manage{width:42px;height:42px;color:#dedee4}
+#watch-dfbe .dot{display:inline-block;flex:none;width:7px;height:7px;background:var(--tone);border-radius:50%}
+#watch-dfbe .scroll{overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+#watch-dfbe .stocks{padding:2px 4.9cqw 14px;margin-top:13px}
+#watch-dfbe .quote{background:var(--panel);border-radius:4.35cqw;padding:4cqw;margin-bottom:3.4cqw;position:relative}
+#watch-dfbe .identity{display:grid;grid-template-columns:32% 31% auto 4%;gap:1%;text-align:left;width:100%;line-height:1.16}
+#watch-dfbe .stockname{font-weight:620;font-size:clamp(15px,4cqw,18px)}
+#watch-dfbe .sub{display:block;font-weight:400;color:var(--dim);font-size:clamp(12px,3.45cqw,15px);margin-top:5px}
+#watch-dfbe .last{font-weight:640;text-align:right;font-size:clamp(19px,5.6cqw,25px);letter-spacing:.01em}
+#watch-dfbe .last .sub{font-weight:500}
+#watch-dfbe .spark{width:100%;height:11cqw}
+#watch-dfbe .arrow{color:#696971;justify-self:end}
+#watch-dfbe .up{color:var(--green)}
+#watch-dfbe .down{color:var(--red)}
+#watch-dfbe .metrics{display:grid;grid-template-columns:repeat(5,1fr);text-align:center;font-size:clamp(11px,3.18cqw,14px);color:var(--dim);margin:3.3cqw -1.5cqw 2.9cqw}
+#watch-dfbe .metrics b{display:block;font-weight:550;margin-top:3px;font-size:clamp(11px,3.25cqw,14px)}
+#watch-dfbe .extremes{border-top:1px solid var(--line);padding-top:2.7cqw;color:var(--dim);font-size:clamp(11px,3.1cqw,14px);gap:2px}
+#watch-dfbe .extremes strong{font-size:1.05em;margin-left:1.4cqw;font-weight:600}
+#watch-dfbe .period{border-radius:7px;color:var(--blue);background:#2d323c;padding:5px 7px;gap:3px;font-weight:600}
+#watch-dfbe .meta{margin-top:3.2cqw}
+#watch-dfbe .stamp{color:var(--dim);font-size:clamp(11.5px,3.08cqw,14px)}
+#watch-dfbe .stocks .identity:after{content:"";position:absolute;inset:0;border-radius:4.35cqw}
+#watch-dfbe .period{position:relative;z-index:1}
+#watch-dfbe .detail{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;background:var(--bg);animation:watch-enter .19s ease-out}
+@keyframes watch-enter{from{transform:translateX(15%);opacity:.3}}
+#watch-dfbe .detail-head{display:grid;grid-template-columns:46px 1fr 46px;align-items:center;padding:calc(16px + env(safe-area-inset-top)) 4.9cqw 14px;text-align:center}
+#watch-dfbe .detail-head .sub{margin-top:1px;font-size:13px}
+#watch-dfbe .detail-head .fav{color:var(--blue);display:grid;place-items:center}
+#watch-dfbe .fav svg{fill:currentColor}
+#watch-dfbe .detail-main{padding:0 4.9cqw calc(18px + env(safe-area-inset-bottom));flex:1}
+#watch-dfbe .price-line{display:flex;gap:10px;align-items:baseline;margin:8px 0 2px}
+#watch-dfbe .price-line b{font-size:clamp(32px,9.8cqw,44px);font-weight:650;line-height:1.2;letter-spacing:-.02em}
+#watch-dfbe .price-line strong{font-size:17px;font-weight:600}
+#watch-dfbe .price-line small{color:var(--dim);font-size:13px}
+#watch-dfbe .tag-row{display:flex;justify-content:space-between;width:100%;gap:10px;align-items:center;padding:15px 0 19px;text-align:left}
+#watch-dfbe .badges{display:flex;min-width:0;flex-wrap:wrap;align-items:center;gap:7px}
+#watch-dfbe .badge{background:color-mix(in srgb,var(--tone) 13%,var(--bg));color:var(--tone);border-radius:8px;padding:5px 10px;max-width:100%;overflow-wrap:anywhere;font-size:14px;line-height:1.4}
+#watch-dfbe .tag-action{font-size:14px;color:var(--blue);flex:none;display:inline-flex;gap:2px;align-items:center}
+#watch-dfbe .chart-title{font-weight:600;font-size:16px}
+#watch-dfbe .plot{width:100%;height:auto;margin:18px 0 7px}
+#watch-dfbe .timeline{font-size:12px;color:var(--dim)}
+#watch-dfbe .detail .extremes{padding-top:15px;margin-top:18px;font-size:13px}
+#watch-dfbe .detail .metrics{margin-top:15px;margin-bottom:0}
+#watch-dfbe .detail .note{text-align:center;font-size:12px}
+#watch-dfbe .bottom{display:grid;grid-template-columns:repeat(5,1fr);padding:11px 4px calc(15px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+#watch-dfbe .bottom button{flex-direction:column;font-size:12px;color:var(--dim);gap:4px}
+#watch-dfbe .bottom .current{color:var(--ink);font-weight:600}
+#watch-dfbe .shade{position:absolute;inset:0;display:flex;align-items:end;z-index:3;background:#0009}
+#watch-dfbe .sheet{width:100%;background:#202024;max-height:96%;border-radius:26px 26px 0 0;display:flex;flex-direction:column;overflow:hidden;padding:0 5cqw calc(18px + env(safe-area-inset-bottom));animation:rise .2s ease-out}
+@keyframes rise{from{transform:translateY(20px);opacity:.65}}
+#watch-dfbe .sheet:before{content:"";display:block;flex:none;width:36px;height:5px;margin:8px auto 0;border-radius:10px;background:#55555c}
+#watch-dfbe .bar{height:60px;flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+#watch-dfbe h2{font-weight:620;font-size:18px}
+#watch-dfbe .bar button{justify-self:start;color:var(--blue);height:44px}
+#watch-dfbe .bar button:last-child{justify-self:end;font-weight:600}
+#watch-dfbe .block{background:#2d2d32;border-radius:16px;overflow:hidden}
+#watch-dfbe .item{min-height:58px;width:100%;gap:10px;display:flex;align-items:center;padding:0 13px;justify-content:flex-start}
+#watch-dfbe .item+.item{border-top:1px solid #ffffff10}
+#watch-dfbe .item .dot{width:11px;height:11px}
+#watch-dfbe .item .edit{justify-content:flex-start;flex:1;min-width:0;height:54px;gap:12px}
+#watch-dfbe .item .count{color:var(--dim);font-size:13px;margin-left:auto}
+#watch-dfbe .handle{color:var(--dim);width:44px;height:50px;margin-right:-10px;touch-action:none;cursor:grab}
+#watch-dfbe .lifted{position:relative;z-index:1;box-shadow:0 3px 15px #0007;background:#414149}
+#watch-dfbe .soft{font-size:13px;color:var(--dim);line-height:1.55}
+#watch-dfbe .note{margin:12px 5px 18px}
+#watch-dfbe .accent{color:var(--blue)}
+#watch-dfbe .wide{width:100%;min-height:49px;border-radius:15px;font-size:16px;font-weight:600;background:#303b4c;color:#8fc1ff;margin-top:16px}
+#watch-dfbe .main-action{background:#87baff;color:#101e33}
+#watch-dfbe .danger{color:var(--red);background:#38282d}
+#watch-dfbe .field{display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--field);border-radius:14px;min-height:52px;cursor:text}
+#watch-dfbe .field input{flex:1;min-width:0;font-size:16px;height:42px}
+#watch-dfbe .legend{margin:20px 2px 10px;font-weight:600}
+#watch-dfbe .choices{display:flex;flex-wrap:wrap;gap:10px}
+#watch-dfbe .choice{background:var(--field);border-radius:24px;padding:0 15px;min-height:41px;gap:8px;max-width:100%}
+#watch-dfbe .choice[aria-pressed=true]{color:var(--tone);background:color-mix(in srgb,var(--tone) 14%,#202024);box-shadow:inset 0 0 0 1px var(--tone);font-weight:600}
+#watch-dfbe .new{color:var(--blue);background:none;border:1px dashed #62626b}
+#watch-dfbe .swatch{width:10.5cqw;height:10.5cqw}
+#watch-dfbe .swatch span{display:grid;place-items:center;width:8cqw;height:8cqw;border-radius:50%;color:#17171a;background:var(--tone)}
+#watch-dfbe .swatch[aria-pressed=true] span{box-shadow:0 0 0 2px #202024,0 0 0 4px var(--tone)}
+#watch-dfbe .result{display:flex;flex-direction:column;text-align:left;gap:2px}
+#watch-dfbe .result .sub{font-size:13px;margin:0}
+#watch-dfbe .stock-row{justify-content:space-between;min-height:65px}
+#watch-dfbe .empty{padding:44px 15px;text-align:center;color:var(--dim)}
+#watch-dfbe .empty p{margin:12px 0}
+#watch-dfbe .empty svg{margin:auto}
+#watch-dfbe .toast{position:absolute;z-index:5;left:50%;transform:translateX(-50%);bottom:15%;background:#f0f1f7;color:#17171a;border-radius:25px;padding:10px 18px;font-size:14px;max-width:94%;width:max-content;box-shadow:0 5px 25px #0004;pointer-events:none}
+#watch-dfbe .search-page{height:min(640px,86%)}
+#watch-dfbe .error{color:var(--red);font-size:13px;margin:8px 4px 0}
+#watch-dfbe .screen{grid-template-columns:minmax(0,1fr);overflow:clip}
+#watch-dfbe :is(.top,.filters,.tagline,.sheet){min-width:0}
+#watch-dfbe .identity{grid-template-columns:32% 31% 1fr 4%;justify-content:stretch}
+#watch-dfbe .last{min-width:max-content}
+#watch-dfbe .metrics strong{font-weight:550}
+#watch-dfbe .sub strong{font-weight:500}
+#watch-dfbe .swatch{min-width:0}
+@container(max-width:360px){
+#watch-dfbe .pill{padding:0 8px;gap:4px}
+#watch-dfbe .manage{width:34px}
+#watch-dfbe .extremes strong{margin-left:3px}
+#watch-dfbe .period{padding:5px}
+#watch-dfbe .detail .extremes{font-size:12px}
+}
+@media(max-height:700px){
+#watch-dfbe .top{padding-top:8px}
+#watch-dfbe .heading{margin:10px 0}
+#watch-dfbe .stocks{margin-top:7px}
+#watch-dfbe .bottom{padding-top:7px;padding-bottom:8px}
+}
+</style>
+<div id="watch-dfbe" class="viz-dotted-background" lang="zh-CN">
+  <div class="screen">
+    <header class="top">
+      <div class="flow">
+        <button class="circle" data-act="outside" aria-label="返回" data-icon="back"></button>
+        <div class="capsule">
+          <button class="unread" data-act="inbox" aria-label="消息" data-icon="inbox"></button>
+          <button data-act="manage" aria-label="自选标签设置" data-icon="settings"></button>
+        </div>
+      </div>
+      <div class="heading flow">
+        <h1>金融数据</h1>
+        <button class="plus" data-act="add"><span data-icon="plus" data-size="18"></span>添加股票</button>
+      </div>
+      <div class="flow tagline">
+        <div class="filters" role="group" aria-label="按标签筛选"></div>
+        <button class="manage" data-act="manage" aria-label="管理标签" data-icon="list"></button>
+      </div>
+    </header>
+    <main class="stocks scroll" aria-live="polite"></main>
+    <nav class="bottom" aria-label="金融数据导航"></nav>
+    <section class="detail" aria-label="股票详情" hidden></section>
+    <div class="shade" hidden><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="watch-title"></section></div>
+    <div class="toast" role="status" hidden></div>
+  </div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('watch-dfbe'), $=s=>root.querySelector(s)
+const icons={
+ back:'M15.5 3.5 7 12l8.5 8.5',
+ inbox:'M2 11l4-6q.6-1 2-1h8q1.4 0 2 1l4 6v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 11h6a4 4 0 0 0 8 0h6M8 7.5h8',
+ settings:'M2 5h12m5 0h3M2 12h4m5 0h11M2 19h12m5 0h3M14 5a2.5 2.1 0 1 0 5 0 2.5 2.1 0 1 0-5 0M6 12a2.5 2.1 0 1 0 5 0 2.5 2.1 0 1 0-5 0M14 19a2.5 2.1 0 1 0 5 0 2.5 2.1 0 1 0-5 0',
+ plus:'M4 12h16M12 4v16',list:'M3 5h18M3 11h12M3 17h7M14 20l1-3.5 6-6 2.5 2.5-6 6z',
+ arrow:'M9 5l7 7-7 7',down:'M5 9l7 7 7-7',check:'M4 12l5 5L20 6',
+ trend:'M2.5 3v17.5H22M4 13l5-5 5 5 7-8m-5 1 5-1v5',
+ market:'M2 21h20M4 17V9h2v8zM11 17V3h2v14zM18 17V7h2v10z',
+ star:'m12 1.8 3.1 6.7 7.3.9-5.3 5.1 1.4 7.1-6.5-3.5-6.5 3.5 1.4-7.1-5.3-5.1 7.3-.9z',
+ calendar:'M5 3h14q3 0 3 3v12q0 3-3 3H5q-3 0-3-3V6q0-3 3-3zM2 7h20M7 11h.2M12 11h.2M17 11h.2M7 16h.2M12 16h.2M17 16h.2',
+ assistant:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6M10 6l.9 3 3.1 1-3.1 1-.9 3-1-3-3-1 3-1z',
+ handle:'M4 6h16M4 12h16M4 18h16',tag:'M3 3h9l10 10-9 9L3 12zM8 7a1 1 0 1 0 0 2 1 1 0 0 0 0-2',
+ search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6'
+}
+const icon=(key,n=24)=>`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${key==='back'?2.6:1.85}" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[key]}"/></svg>`
+root.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon,el.dataset.size||24))
+$('.bottom').innerHTML=['概览','市场','自选','日历','数据助手'].map((v,i)=>`<button class="${i===2?'current':''}" data-act="${i===2?'home':'outside'}">${icon(['trend','market','star','calendar','assistant'][i],25)}${v}</button>`).join('')
+const palette=['#89baff','#f6b95c','#b69aff','#59d7bc','#ff8f97','#ee93d9','#b3d66c']
+const universe=[
+ ['招商银行','600036.SH','43.80',-.27,[.64,7.64,22.48,10.02,9.28],-.95,105.83,'zsyh'],
+ ['腾讯控股','00700.HK','628.50',1.42,[4.26,-2.18,16.35,24.61,19.83],-7.48,126.54,'txkg tencent'],
+ ['苹果','AAPL.US','252.18',.86,[-1.32,8.15,12.63,17.21,14.57],-5.26,64.32,'apple pg'],
+ ['中国移动','00941.HK','82.35',-.42,[1.81,4.29,-2.20,9.66,6.73],-3.49,48.86,'zgyd'],
+ ['贵州茅台','600519.SH','1528.00',.58,[3.21,2.19,-1.68,8.75,6.57],-18.41,34.42,'gzmt'],
+ ['英伟达','NVDA.US','182.41',2.09,[8.71,21.53,35.26,46.84,42.32],-4.51,252.61,'ywd nvidia'],
+ ['比亚迪','002594.SZ','108.26',-1.15,[-2.78,3.14,11.43,15.34,13.64],-12.31,68.65,'byd'],
+ ['阿里巴巴','09988.HK','148.10',.74,[1.56,8.12,15.60,35.24,31.18],-15.4,103.13,'albb alibaba'],
+ ['宁德时代','300750.SZ','368.70',1.27,[2.18,-3.21,20.37,29.57,24.2],-8.3,86.72,'ndsd catl'],
+ ['微软','MSFT.US','486.50',-.21,[.18,4.34,9.87,19.67,16.79],-4.83,76.39,'wr microsoft'],
+ ['小米集团','01810.HK','41.28',.63,[3.24,-4.57,6.21,18.67,10.79],-10.82,123.67,'xmjt xiaomi'],
+ ['特斯拉','TSLA.US','427.63',-1.42,[-2.44,10.36,13.78,22.83,19.4],-11.35,102.56,'tsl tesla'],
+ ['工商银行','601398.SH','7.52',.13,[.38,1.49,4.35,11.92,9.74],-2.03,58.22,'gsyh icbc'],
+ ['中国平安','601318.SH','59.12',.26,[1.92,3.25,7.25,12.69,11.62],-5.08,38.25,'zgpa'],
+ ['美团','03690.HK','102.30',-1.1,[-2.7,-5.33,1.4,-12.53,-8.61],-32.4,24.59,'mt meituan']
+]
+const seed={tags:[{id:1,name:'持仓',c:0},{id:2,name:'高股息',c:1},{id:3,name:'科技',c:2}],stocks:[{i:0,ids:[1,2]},{i:1,ids:[1,3]},{i:2,ids:[3]},{i:3,ids:[2]}],active:0,next:4}
+const key='watch-dfbe607d0'
+let state=window.openai?.widgetState?.privateContent?.watch
+try{state??=JSON.parse(localStorage.getItem(key))}catch{}
+state??=seed
+function save(){
+ try{localStorage.setItem(key,JSON.stringify(state))}catch{}
+ window.openai?.setWidgetState?.({modelContent:null,privateContent:{watch:state}}).catch(()=>{})
+}
+window.addEventListener('openai:set_globals',e=>{const data=e.detail?.globals?.widgetState?.privateContent?.watch;if(data&&!$('.shade').hidden)return;if(data){state=data;render()}})
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const tone=t=>`style="--tone:${palette[t.c]}"`
+const dot=t=>`<i class="dot" ${tone(t)}></i>`
+const pct=n=>`<strong class="${n<0?'down':'up'}">${n>0?'+':''}${n.toFixed(2)}%</strong>`
+const spark=(i,y,detail=false)=>{
+ const series=[[36,30,28,24,26,22,23,12,16,11,9,3,5,10,7,11,12,15,12,15,10,8,6,4],[31,26,31,22,19,20,14,16,10,10,15,14,21,20,25,17,18,15,11,15,9,8,3,7],[28,30,32,26,20,18,22,15,17,9,12,17,15,10,8,4,10,14,11,6,4,9,7,6],[18,16,21,23,17,19,10,14,11,15,20,24,30,27,28,21,22,16,15,13,9,12,8,9]][i%4]
+ const a=Array.from({length:70},(_,j)=>{const k=Math.floor(j/3),n=j%3/3;return series[k]*(1-n)+(series[k+1]||0)*n+(j%3?Math.sin(4.5*j+i+y)*2.1:0)})
+ if(detail){
+  const line=a.map((v,j)=>[(4+j*312/69).toFixed(1),(v*3.8+5).toFixed(1)])
+  const end=line.at(-1)
+  return `<svg class="plot" viewBox="0 0 320 160" role="img" aria-label="近${y}年模拟价格走势">
+   <defs><linearGradient id="watch-fill" x1="0" x2="0" y1="0" y2="1"><stop stop-color="var(--blue)" stop-opacity=".26"/><stop offset="1" stop-color="var(--blue)" stop-opacity=".01"/></linearGradient></defs>
+   <path d="M4 10H316M4 57H316M4 104H316M4 151H316" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/>
+   <polygon points="4,156 ${line.join(' ')} 316,156" fill="url(#watch-fill)"/>
+   <polyline points="${line.join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+   <circle cx="${end[0]}" cy="${end[1]}" r="3.8" fill="var(--blue)"/>
+  </svg>`
+ }
+ const x=j=>3+j*98/69,mark=(v,color)=>`<circle cx="${x(a.indexOf(v))}" cy="${v}" r="2.55" fill="${color}"/>`
+ return `<svg class="spark" viewBox="0 0 104 40" aria-hidden="true"><polyline points="${a.map((v,j)=>x(j)+','+v.toFixed(1)).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>${mark(Math.max(...a),'var(--green)')}${mark(Math.min(...a),'var(--red)')}</svg>`
+}
+const stamp=code=>`<div class="stamp">2026-12-24 · ${code.endsWith('US')?'纽约':'北京'}交易日 · 收盘</div>`
+const returns=m=>`<div class="metrics">${['1月','3月','半年','1年','今年'].map((l,j)=>`<div>${l}<b>${pct(m[j])}</b></div>`).join('')}</div>`
+const period=(i,years)=>`<button data-act="period" data-i="${i}" class="period">${years}年${icon('down',14)}</button>`
+const range=(high,low,years)=>`<span>高点回撤${pct(high*(years<3?.76:years>3?1.18:1))}</span><span>低点反弹${pct(low*(years<3?.54:years>3?1.39:1))}</span>`
+function quote({i,years=3}){
+ const [name,code,price,change,m,high,low]=universe[i]
+ return `<article class="quote">
+ <button class="identity" data-act="detail" data-i="${i}" aria-label="查看${name}详情"><span class="stockname">${name}<span class="sub">${code}</span></span>
+ ${spark(i,years)}<span class="last">${price}<span class="sub">${pct(change)}</span></span><span class="arrow">${icon('arrow',17)}</span></button>
+ ${returns(m)}
+ <div class="flow extremes">${period(i,years)}${range(high,low,years)}</div>
+ <div class="meta">${stamp(code)}</div>
+ </article>`
+}
+const detail=$('.detail'),listParts=[$('.top'),$('.stocks'),$('.bottom')]
+let viewing=null
+function syncFocus(){
+ const modal=!$('.shade').hidden
+ for(const child of listParts)child.inert=modal||viewing!==null
+ detail.inert=modal
+}
+function showDetail(i){
+ viewing=i
+ const {ids,years=3}=state.stocks.find(s=>s.i===i)
+ const [name,code,price,change,m,high,low]=universe[i]
+ const tags=state.tags.filter(t=>ids.includes(t.id))
+ const currency=code.endsWith('US')?'USD':code.endsWith('HK')?'HKD':'CNY'
+ const scroll=detail.querySelector('.detail-main')?.scrollTop||0
+ detail.innerHTML=`
+ <header class="detail-head">
+  <button class="circle" data-act="return" aria-label="返回自选">${icon('back')}</button>
+  <div><h2>${name}</h2><span class="sub">${code}</span></div>
+  <span class="fav" aria-label="已自选">${icon('star',23)}</span>
+ </header>
+ <div class="detail-main scroll">
+  <div class="price-line"><b>${price}</b><small>${currency}</small>${pct(change)}</div>
+  ${stamp(code)}
+  <button class="tag-row" data-act="edit" data-i="${i}" aria-label="编辑${name}的标签">
+   <span class="badges">${tags.map(t=>`<span class="badge" ${tone(t)}>${esc(t.name)}</span>`).join('')||'<span class="soft">暂无标签</span>'}</span>
+   <span class="tag-action">${tags.length?'编辑标签':'添加标签'}${icon('arrow',15)}</span>
+  </button>
+  <section class="quote">
+   <div class="flow"><span class="chart-title">价格走势</span>${period(i,years)}</div>
+   ${spark(i,years,true)}
+   <div class="flow timeline"><span>${2026-years}-12</span><span>2026-12</span></div>
+   <div class="flow extremes">${range(high,low,years)}</div>
+  </section>
+  <section class="quote"><div class="chart-title">阶段涨跌幅</div>${returns(m)}</section>
+  <p class="note soft">示例行情</p>
+ </div>`
+ detail.hidden=false
+ syncFocus()
+ $('.detail-main').scrollTop=scroll
+ if(!detail.inert)$('[data-act="return"]').focus({preventScroll:true})
+}
+function returnList(){
+ const target=$('.identity[data-i="'+viewing+'"]')
+ viewing=null;detail.hidden=true;detail.replaceChildren();syncFocus()
+ ;(target||$('.pill[aria-pressed=true]')).focus({preventScroll:true})
+}
+function render(){
+ if(viewing!==null)showDetail(viewing)
+ const bar=$('.filters')
+ bar.innerHTML=[{id:0,name:'全部'},...state.tags].map(t=>`<button class="pill" data-act="filter" data-i="${t.id}" aria-pressed="${state.active===t.id}">${t.id?dot(t):''}<span>${esc(t.name)}</span></button>`).join('')
+ const current=bar.querySelector('[aria-pressed=true]')
+ if(current)bar.scrollLeft=current.offsetLeft-bar.offsetLeft-(bar.clientWidth-current.offsetWidth)/2
+ const filtered=state.stocks.filter(s=>!state.active||s.ids.includes(state.active))
+ $('.stocks').innerHTML=filtered.map(quote).join('')||`<div class="empty">${icon('tag',34)}<p>该标签下还没有股票</p><button class="plus" data-act="add">＋ 添加股票</button></div>`
+}
+render()
+const sheet=$('.sheet'),shade=$('.shade')
+let page='',draft,tagDraft,query='',pick=0,toastTimer,origin
+function toast(msg){
+ clearTimeout(toastTimer)
+ const el=$('.toast')
+ el.textContent=msg;el.hidden=false
+ toastTimer=setTimeout(()=>el.hidden=true,1800)
+}
+function show(mode,title,body,right='',left='<button data-act="close">取消</button>'){
+ if(shade.hidden)origin=document.activeElement
+ page=mode;shade.hidden=false;$('.toast').hidden=true
+ syncFocus()
+ sheet.classList.toggle('search-page',mode==='search')
+ sheet.innerHTML=`<div class="bar">${left}<h2 id="watch-title">${title}</h2>${right||'<span></span>'}</div>${body}`
+ sheet.querySelector('button')?.focus({preventScroll:true})
+}
+function close(){
+ page='';shade.hidden=true;sheet.replaceChildren()
+ syncFocus()
+ if(origin?.isConnected)origin.focus({preventScroll:true})
+}
+const done='<button data-act="close">完成</button>'
+function manage(scroll=0){
+ show('manage','管理标签',`<div class="scroll rows"><div class="block">
+ ${state.tags.map(t=>`<div class="item sortable" data-id="${t.id}"><button data-act="rename" class="edit" data-i="${t.id}">${dot(t)}<span class="ellipsis">${esc(t.name)}</span><span class="count">${state.stocks.filter(s=>s.ids.includes(t.id)).length} 只</span>${icon('arrow',15)}</button><button class="handle" data-i="${t.id}" aria-label="拖动调整${esc(t.name)}顺序" aria-keyshortcuts="ArrowUp ArrowDown">${icon('handle',22)}</button></div>`).join('')}</div>
+ <p class="soft note">点标签修改名称和颜色，拖动右侧横线调整顺序。「全部」固定在首位。</p></div><button data-act="new" class="wide">${icon('plus',18)}新建标签</button>`,done,'<span></span>')
+ $('.rows').scrollTop=scroll
+}
+function tagForm(){
+ const t=tagDraft
+ show('tag',t.id?'编辑标签':'新建标签',`<div class="scroll">
+ <label class="field">标签名称<input id="tag-name" placeholder="输入名称" maxlength="12" value="${esc(t.name)}" autocomplete="off" enterkeyhint="done"><span class="soft length"></span></label><p class="error" role="alert"></p>
+ <div class="legend">标签颜色</div><div class="flow" style="padding:3px 0">${palette.map((v,i)=>`<button class="swatch" aria-label="${['蓝色','橙色','紫色','青色','红色','粉色','绿色'][i]}" aria-pressed="${i===t.c}" style="--tone:${v}" data-act="color" data-i="${i}"><span>${i===t.c?icon('check',18):''}</span></button>`).join('')}</div>
+ ${t.id?'<button class="wide danger" data-act="delete">删除标签</button>':''}</div>`,
+ '<button data-act="save-tag">保存</button>','<button data-act="tag-back">取消</button>')
+ validate();$('#tag-name').focus()
+}
+function validate(){
+ const v=$('#tag-name').value,n=v.trim()
+ tagDraft.name=v
+ $('.length').textContent=v.length+'/12'
+ const exists=n==='全部'||state.tags.some(t=>t.id!==tagDraft.id&&t.name.toLowerCase()===n.toLowerCase())
+ $('.error').textContent=exists?'标签名称已存在，请换一个名称':''
+ $('[data-act="save-tag"]').disabled=exists||!n
+}
+function tagBack(){tagDraft.source==='assign'?assign():manage(tagDraft.scroll)}
+function saveTag(){
+ if($('[data-act="save-tag"]').disabled)return
+ const {id,name,c}=tagDraft,t={id:id||state.next++,name:name.trim(),c}
+ if(id)state.tags[state.tags.findIndex(a=>a.id===id)]=t
+ else{
+  state.tags.push(t)
+  if(tagDraft.source==='assign')draft.ids.push(t.id)
+  else tagDraft.scroll=1e6
+ }
+ save();render();tagBack()
+ if(page==='assign')$('.assign-body').scrollTop=1e6
+}
+function removeTag(){
+ const id=tagDraft.id
+ state.tags=state.tags.filter(t=>t.id!==id)
+ state.stocks.forEach(s=>s.ids=s.ids.filter(n=>n!==id))
+ if(state.active===id)state.active=0
+ save();render();manage(tagDraft.scroll)
+}
+function move(id,to){
+ const from=state.tags.findIndex(t=>t.id===id)
+ if(to===from||to<0||to>=state.tags.length)return
+ state.tags.splice(to,0,state.tags.splice(from,1)[0])
+ save();render()
+}
+let dragging
+sheet.addEventListener('pointerdown',e=>{
+ const h=e.target.closest('.handle')
+ if(!h||dragging||e.button!==0)return
+ const row=h.parentElement,rows=$('.rows')
+ h.setPointerCapture(e.pointerId)
+ dragging={row,rows,p:e.pointerId,y:e.clientY,dy:e.clientY-row.getBoundingClientRect().top,id:+h.dataset.i}
+ row.classList.add('lifted')
+})
+function positionDrag(){
+ const {row,rows,y,dy}=dragging
+ row.style.transform=''
+ const list=row.parentElement,box=list.getBoundingClientRect(),height=row.offsetHeight
+ const top=Math.max(box.top,Math.min(y-dy,box.bottom-height))
+ const idx=Math.min(list.children.length-1,Math.max(0,Math.round((top-box.top)/height)))
+ const cur=Array.from(list.children).indexOf(row)
+ if(idx!==cur){
+  const targets=Array.from(list.children).filter((el,j)=>j>=Math.min(cur,idx)&&j<=Math.max(cur,idx)&&el!==row)
+  if(idx>cur)targets.forEach(el=>row.before(el))
+  else targets.reverse().forEach(el=>row.after(el))
+ }
+ row.style.transform='translateY('+(top-row.getBoundingClientRect().top)+'px)'
+ const r=rows.getBoundingClientRect(),speed=y<r.top+30?-6:y>r.bottom-30?6:0
+ if(speed){
+  const old=rows.scrollTop;rows.scrollTop+=speed
+  if(old!==rows.scrollTop)dragging.frame=requestAnimationFrame(positionDrag)
+ }
+}
+sheet.addEventListener('pointermove',e=>{
+ if(!dragging||dragging.p!==e.pointerId)return
+ dragging.y=e.clientY;cancelAnimationFrame(dragging.frame);positionDrag()
+})
+function endDrag(e){
+ if(!dragging||dragging.p!==e.pointerId)return
+ const {id,row,rows,frame}=dragging;dragging=null
+ cancelAnimationFrame(frame)
+ if(e.type==='pointerup')move(id,Array.from(row.parentElement.children).indexOf(row))
+ manage(rows.scrollTop)
+}
+sheet.addEventListener('pointerup',endDrag)
+sheet.addEventListener('pointercancel',endDrag)
+const stockLabel=i=>`<span class="result"><strong>${universe[i][0]}</strong><span class="sub">${universe[i][1]}</span></span>`
+function search(){
+ show('search','添加股票',`<label class="field"><span class="soft">${icon('search',20)}</span>搜索<input id="query" value="${esc(query)}" placeholder="股票名称或代码" autocomplete="off" enterkeyhint="search"></label>
+ <div class="legend flow"><span class="caption"></span><span class="soft">示例行情</span></div><div class="scroll results"></div>`)
+ results()
+}
+function matches(){
+ return universe.map((_,i)=>i).filter(i=>[universe[i][0],universe[i][1],universe[i][7]].join(' ').toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>Number(state.stocks.some(s=>s.i===a))-Number(state.stocks.some(s=>s.i===b)))
+}
+function results(){
+ const list=matches()
+ $('.caption').textContent=query.trim()?'搜索结果':'可选股票'
+ $('.results').innerHTML=list.length?`<div class="block">${list.map(i=>`<button class="item stock-row" data-act="pick" data-i="${i}">${stockLabel(i)}<span class="flow soft">${state.stocks.some(s=>s.i===i)?'已自选 · 修改标签':''}${icon('arrow',17)}</span></button>`).join('')}</div>`:'<div class="empty">未找到匹配的示例股票</div>'
+ $('.results').scrollTop=0
+}
+function choose(i,from){
+ const existing=state.stocks.find(s=>s.i===i)
+ const ids=[...(existing?.ids||[])]
+ if(from==='search'&&state.active&&!ids.includes(state.active))ids.push(state.active)
+ draft={i,ids,existing,from}
+ assign()
+}
+function assign(){
+ show('assign',draft.existing?'编辑股票标签':'添加股票',`<div class="scroll assign-body"><div class="block item stock-row">${stockLabel(draft.i)}${draft.from==='search'?'<button data-act="search" class="accent">更换</button>':''}</div>
+ <div class="legend flow">选择标签<span class="soft selected" aria-live="polite"></span></div>
+ <div class="choices">${state.tags.map(t=>`<button data-act="select" data-i="${t.id}" ${tone(t)} class="choice" aria-pressed="${draft.ids.includes(t.id)}">${dot(t)}<span class="ellipsis">${esc(t.name)}</span><span class="tick"></span></button>`).join('')}<button class="choice new" data-act="new">${icon('plus',16)}新建标签</button></div>
+ <p class="note soft">${draft.existing?'可选择多个标签。清空后，股票仍保留在「全部」中。':'请至少选择一个标签，可多选。'}</p></div>
+ <button data-act="commit" class="wide main-action">${draft.existing?'保存':'添加到自选'}</button>`, '',draft.from==='search'?'<button data-act="search">返回</button>':'<button data-act="close">取消</button>')
+ selection()
+}
+function selection(){
+ sheet.querySelectorAll('[data-act="select"]').forEach(b=>{
+  const on=draft.ids.includes(+b.dataset.i)
+  b.setAttribute('aria-pressed',on)
+  b.querySelector('.tick').innerHTML=on?icon('check',15):''
+ })
+ $('.selected').textContent='已选 '+draft.ids.length+' 个'
+ $('[data-act="commit"]').disabled=!draft.existing&&!draft.ids.length
+}
+function commit(){
+ const {i,ids,existing}=draft
+ if(existing)existing.ids=ids
+ else state.stocks.unshift({i,ids})
+ if(!existing&&state.active&&!ids.includes(state.active))state.active=0
+ save();close();render()
+ if(!existing||draft.from==='search')$('.stocks').scrollTop=0
+ toast(universe[i][0]+(existing?' · 标签已更新':' · 已添加到自选'))
+}
+function back(){
+ if(page==='tag')tagBack()
+ else if(page==='delete')tagForm()
+ else if(page==='assign'&&draft.from==='search')search()
+ else close()
+}
+root.addEventListener('input',e=>{
+ if(e.target.id==='query'){query=e.target.value;results()}
+ if(e.target.id==='tag-name')validate()
+})
+root.addEventListener('keydown',e=>{
+ if(e.isComposing)return
+ if(e.key==='Escape'&&(page||viewing!==null)){e.preventDefault();if(page)back();else returnList()}
+ if(e.key==='Enter'&&e.target.id==='tag-name'){e.preventDefault();saveTag()}
+ if(e.key==='Enter'&&e.target.id==='query'&&matches().length)choose(matches()[0],'search')
+ if(e.target.closest('.handle')&&['ArrowDown','ArrowUp'].includes(e.key)){
+  e.preventDefault()
+  const id=+e.target.dataset.i
+  move(id,state.tags.findIndex(t=>t.id===id)+(e.key==='ArrowDown'?1:-1))
+  manage($('.rows').scrollTop)
+  $('.handle[data-i="'+id+'"]').focus()
+ }
+})
+$('.filters').addEventListener('wheel',e=>{
+ if(Math.abs(e.deltaY)>Math.abs(e.deltaX)&&e.currentTarget.scrollWidth>e.currentTarget.clientWidth){e.preventDefault();e.currentTarget.scrollLeft+=e.deltaY}
+},{passive:false})
+root.addEventListener('click',e=>{
+ if(e.target===shade){back();return}
+ const b=e.target.closest('button[data-act]');if(!b)return
+ const act=b.dataset.act,i=+b.dataset.i
+ switch(act){
+ case 'home':case 'filter':state.active=i||0;save();render();$('.stocks').scrollTop=0;break
+ case 'manage':manage();break
+ case 'new':case 'rename':
+  tagDraft={source:page,scroll:$('.rows')?.scrollTop||0,...(state.tags.find(t=>t.id===i)||{id:0,c:palette.findIndex((_,j)=>!state.tags.some(t=>t.c===j)),name:''})}
+  if(tagDraft.c<0)tagDraft.c=state.tags.length%palette.length
+  tagForm();break
+ case 'color':
+  tagDraft.c=i
+  sheet.querySelectorAll('.swatch').forEach(el=>{
+    const on=+el.dataset.i===i
+    el.setAttribute('aria-pressed',on);el.firstElementChild.innerHTML=on?icon('check',18):''
+  });break
+ case 'save-tag':saveTag();break
+ case 'tag-back':tagBack();break
+ case 'delete':
+  show('delete','删除标签',`<p class="note">确定删除「${esc(state.tags.find(t=>t.id===tagDraft.id).name)}」？关联的股票仍会保留在自选中。</p><button class="wide danger" data-act="confirm">确认删除</button>`,'','<button data-act="back">取消</button>');break
+ case 'confirm':removeTag();break
+ case 'close':close();break
+ case 'back':back();break
+ case 'add':query='';search();break
+ case 'search':search();break
+ case 'detail':showDetail(i);break
+ case 'return':returnList();break
+ case 'edit':case 'pick':choose(i,act==='pick'?'search':'detail');break
+ case 'select':draft.ids=draft.ids.includes(i)?draft.ids.filter(id=>id!==i):draft.ids.concat(i);selection();break
+ case 'commit':commit();break
+ case 'period':
+  pick=i
+  show('period','统计周期',`<div class="block">${[1,3,5].map(y=>`<button class="item stock-row" data-act="years" data-i="${y}">${y}年${(state.stocks.find(s=>s.i===i).years||3)===y?icon('check',18):''}</button>`).join('')}</div>`);break
+ case 'years':state.stocks.find(s=>s.i===pick).years=i;save();close();render();break
+ case 'inbox':b.classList.remove('unread');show('inbox','消息','<div class="block empty">暂无新消息</div>',done,'<span></span>');break
+ case 'outside':toast('当前原型仅展示「自选」');break
+ }
+})
+})()
+</script>

@@ -2,8 +2,7 @@ import SwiftUI
 
 struct NotebookEditor: View {
     @ObservedObject var store: NotebookStore
-    let page: NotebookPage?
-    var inserted: ((UUID) -> Void)?
+    let page: NotebookPage
     @Environment(\.dismiss) private var dismiss
     @State private var value: NotebookText
     @State private var selection: TextSelection?
@@ -12,22 +11,21 @@ struct NotebookEditor: View {
     @FocusState private var focus: Field?
     private enum Field { case title, body }
 
-    init(store: NotebookStore, page: NotebookPage?, inserted: ((UUID) -> Void)? = nil) {
+    init(store: NotebookStore, page: NotebookPage) {
         self.store = store
         self.page = page
-        self.inserted = inserted
-        _value = State(initialValue: page?.content ?? NotebookText(title: "", body: ""))
+        _value = State(initialValue: page.content ?? NotebookText(title: "", body: ""))
     }
 
-    private var changed: Bool { value != (page?.content ?? NotebookText(title: "", body: "")) }
+    private var changed: Bool { value != (page.content ?? NotebookText(title: "", body: "")) }
 
     private var location: String {
         guard let item = try? NotebookLibrary.load().active else { return "无法读取笔记本配置" }
-        return item.name + " · " + item.location(store.scope.repository)
+        return item.name + " · " + item.location(store.scope.repository) + (page.folder.isEmpty ? "" : " / " + page.folder)
     }
 
     var body: some View {
-        SettingsSheet(title: page == nil ? "新建笔记" : "编辑笔记", hasChanges: changed,
+        SettingsSheet(title: page.revision == nil ? "手写笔记" : "编辑笔记", hasChanges: changed,
                       saveEnabled: changed && value.valid, onSave: save, saveAccessibilityLabel: "保存笔记") {
             VStack(alignment: .leading, spacing: 0) {
                 Button { settings = true } label: {
@@ -88,9 +86,9 @@ struct NotebookEditor: View {
                 if changed && value.valid { save() }
                 return .handled
             }
-            .onAppear { focus = page == nil ? .title : .body }
+            .onAppear { focus = page.revision == nil ? .title : .body }
             .sheet(isPresented: $settings) {
-                NotebookSettings(store: store, lockLocation: changed || page != nil)
+                NotebookSettings(store: store, lockLocation: true)
             }
         }
     }
@@ -107,12 +105,11 @@ struct NotebookEditor: View {
     private func save() {
         var text = value
         text.title = text.title.notebookTrimmed
-        let id = page?.id ?? UUID()
         if store.save(sync: true, { book in
-            try book.write(id, revision: page?.revision, text: text, source: .manual)
+            try book.write(page.id, revision: page.revision, text: text, source: .manual)
+            if page.revision == nil, !page.folder.isEmpty { try book.movePage(page.id, to: page.folder) }
         }) {
             dismiss()
-            if page == nil { inserted?(id) }
         } else {
             error = store.error
             store.error = nil

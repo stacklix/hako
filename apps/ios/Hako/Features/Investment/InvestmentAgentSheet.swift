@@ -5,13 +5,14 @@ import UniformTypeIdentifiers
 
 struct InvestmentAgentContainer: View {
     let store: InvestmentStore
+    let page: String
     @ObservedObject private var requests = InvestmentShareRequests.shared
     @State private var selected: UUID?
     @State private var choseSession = false
 
     var body: some View {
         InvestmentAgentSheet(store: store, agent: selected.flatMap { requests.session(for: $0) } ?? .shared,
-            requestID: selected, switchRequest: { id in selected = id; choseSession = true })
+            page: page, requestID: selected, switchRequest: { id in selected = id; choseSession = true })
             .id(selected)
             .task {
                 await requests.refresh()
@@ -29,6 +30,7 @@ struct InvestmentAgentSheet: View {
     @ObservedObject private var store: InvestmentStore
     @ObservedObject private var agent: InvestmentAgentSession
     @ObservedObject private var requests = InvestmentShareRequests.shared
+    private let page: String
     private let requestID: UUID?
     private let switchRequest: ((UUID?) -> Void)?
     @Environment(\.scenePhase) private var scenePhase
@@ -49,9 +51,10 @@ struct InvestmentAgentSheet: View {
     @State private var viewingPreviewItem = false
     @FocusState private var composing: Bool
 
-    init(store: InvestmentStore, agent: InvestmentAgentSession, requestID: UUID? = nil, switchRequest: ((UUID?) -> Void)? = nil) {
+    init(store: InvestmentStore, agent: InvestmentAgentSession, page: String, requestID: UUID? = nil, switchRequest: ((UUID?) -> Void)? = nil) {
         self.store = store
         self.agent = agent
+        self.page = page
         self.requestID = requestID
         self.switchRequest = switchRequest
     }
@@ -82,8 +85,21 @@ struct InvestmentAgentSheet: View {
                 }
             }
         }
-        .onAppear { agent.checkConfiguration() }
+        .onAppear {
+            if requestID == nil { agent.page = page }
+            agent.checkConfiguration()
+        }
         .onDisappear { agent.saveComposerDraft() }
+        .task(id: requestID) {
+            guard let requestID else { return }
+            while let request = requests.request(requestID), request.state == .recognizing {
+                if Date.now.timeIntervalSince(request.updatedAt) >= HakoShareAssistantJob.recognitionTimeout {
+                    await requests.stopRecognition(requestID)
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { agent.saveComposerDraft() } }
         .onChange(of: store.ledgerRevision) { _, _ in showsHistory = false }
         .task(id: store.bookVersion) { await agent.checkProposal() }
@@ -125,7 +141,7 @@ struct InvestmentAgentSheet: View {
         .sheet(item: $selectedTool) { selection in
             AssistantToolDetail(source: agent, id: selection.id)
         }
-        .sheet(isPresented: $showsModelSettings, onDismiss: agent.checkConfiguration) { LanguageModelSettingsSheet() }
+        .sheet(isPresented: $showsModelSettings, onDismiss: agent.checkConfiguration) { LanguageModelSelectionSheet(scope: .investment) }
         .sheet(item: $editing) { proposal in
             InvestmentAgentEditSheet(proposal: proposal, store: store) { actions in
                 let live = try store.agentSnapshot()
@@ -153,16 +169,38 @@ struct InvestmentAgentSheet: View {
                     Text("截图分享 · 独立会话 · 已保存").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                Text(request.state.title).font(.caption.weight(.medium))
-                    .padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary, in: Capsule())
+                if request.state == .failed {
+                    Button { requests.retry(request.id) } label: {
+                        Text("重试").font(.caption.weight(.medium))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.quaternary, in: Capsule())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(agent.working || agent.committing || agent.unverifiedWrite || agent.changingConversation)
+                    .accessibilityLabel("重试处理这条截图分享")
+                } else {
+                    Text(request.state.title).font(.caption.weight(.medium))
+                        .padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary, in: Capsule())
+                }
             }
             if request.state == .recognizing {
-                Text("正在后台识别，可以离开此页面。").font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("后台识别中 · 已等待")
+                    Text(request.updatedAt, style: .timer).monospacedDigit()
+                }.font(.footnote).foregroundStyle(.secondary)
+                Text("识别请求超过 30 秒将结束，原始截图会保留，可手动重试。也可以随时停止识别。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button(requests.stoppingRecognition.contains(request.id) ? "正在停止…" : "停止识别") {
+                    Task { await requests.stopRecognition(request.id) }
+                }
+                .buttonStyle(HakoActionButtonStyle(primary: false))
+                .disabled(requests.stoppingRecognition.contains(request.id))
             }
+            if let issue = requests.issue { Text(issue).font(.footnote).foregroundStyle(.red) }
             if let issue = request.issue { Text(issue).font(.footnote).foregroundStyle(.red) }
-            if request.state == .failed, !agent.working, !agent.unverifiedWrite {
-                Button("重试处理") { requests.retry(request.id) }.buttonStyle(HakoActionButtonStyle(primary: false))
-            }
             if !request.state.pending, let next = requests.preferredID {
                 Button("继续处理下一条（\(requests.pendingCount)）") { switchRequest?(next) }
                     .buttonStyle(HakoActionButtonStyle(primary: false))
@@ -176,7 +214,7 @@ struct InvestmentAgentSheet: View {
                 if agent.messages.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         assistantLabel
-                        Text("可以告诉我一笔交易、发来成交截图，或查询账本。写入前会请你核对。")
+                        Text("可以描述日常支出或投资交易，发送支付或成交截图，也可以查询账本。记账前会请你确认。")
                             .font(.subheadline)
                         if !agent.configured {
                             Button("打开大模型配置") { showsModelSettings = true }
@@ -186,9 +224,9 @@ struct InvestmentAgentSheet: View {
                 }
                 ForEach(agent.messages) { item in messageRow(item).id(item.id) }
                 if let proposal = agent.proposal {
-                    InvestmentAgentPreview(proposal: proposal, committing: agent.committing, busy: agent.working, stale: agent.stale,
+                    InvestmentAgentPreview(proposal: proposal, commitStatus: agent.commitStatus, busy: agent.working, stale: agent.stale,
                         edit: { editing = proposal }, discard: agent.discard,
-                        confirm: { Task { await agent.commit(proposal.id) } }, regenerate: { Task { await regenerate(proposal) } },
+                        confirm: { agent.commit(proposal.id) }, regenerate: { Task { await regenerate(proposal) } },
                         onSelection: { viewingPreviewItem = true })
                         .id(proposal.id)
                 }
@@ -299,16 +337,24 @@ struct InvestmentAgentSheet: View {
         }
     }
 
+    private var expenseContext: Bool {
+        if let proposal = agent.proposal { return proposal.expenses != nil }
+        return page == "支出"
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    shortcut("文字记账") { message = "帮我记一笔买入："; composing = true }
-                    shortcut("成交截图") {
+                    shortcut("文字记账") { message = expenseContext ? "帮我记一笔支出，" : "帮我记一笔买入："; composing = true }
+                    shortcut(expenseContext ? "支付截图" : "成交截图") {
                         openPhotos()
                     }
                     .disabled(!canAddPhotos)
-                    shortcut("查交易记录") { message = "查一下最近的交易记录。"; composing = true }
+                    shortcut(expenseContext ? "查支出" : "查交易记录") {
+                        message = expenseContext ? "查一下本月的支出。" : "查一下最近的交易记录。"
+                        composing = true
+                    }
                 }
             }
             .scrollIndicators(.hidden)
@@ -318,7 +364,7 @@ struct InvestmentAgentSheet: View {
                 Text("有问题可以直接补充或提问，确认后才会写入。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            AssistantInputBar(text: $agent.composerDraft.text, prompt: agent.proposal == nil ? "描述这笔交易…" : "补充、更正或询问这笔交易…",
+            AssistantInputBar(text: $agent.composerDraft.text, prompt: agent.proposal == nil ? (expenseContext ? "描述一笔或多笔支出…" : "描述这笔交易…") : "补充、更正或询问这份草稿…",
                               imageCount: attachments.count, maximumImages: InvestmentAgentConversation.maximumImageCount,
                               allowsPhotos: canAddPhotos, canSend: canSend, working: agent.working,
                               focus: $composing, onPhotos: openPhotos, onSend: send, onStop: agent.stop)
@@ -419,7 +465,7 @@ struct InvestmentAgentSheet: View {
 
 private struct InvestmentAgentPreview: View {
     let proposal: InvestmentAgentProposal
-    let committing: Bool
+    let commitStatus: String?
     let busy: Bool
     let stale: Bool
     let edit: () -> Void
@@ -438,7 +484,7 @@ private struct InvestmentAgentPreview: View {
                     Text(preview.summary).font(.headline)
                 }
                 Spacer()
-                Text(committing ? "正在写入" : stale ? "预览已过期" : "待确认")
+                Text(commitStatus ?? (stale ? "预览已过期" : "待确认"))
                     .font(.caption)
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .foregroundStyle(.primary)
@@ -460,17 +506,24 @@ private struct InvestmentAgentPreview: View {
             if proposal.editable {
                 Button("修改", action: edit).font(.subheadline).disabled(stale)
             }
-            if proposal.actions.contains(where: \.deletesData) {
+            if proposal.destructive {
                 Text("确认后删除所列数据，删除不可撤销。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
                 Button("取消", action: discard)
                     .buttonStyle(HakoActionButtonStyle(primary: false))
-                if stale {
+                if let commitStatus {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(commitStatus).font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityElement(children: .combine)
+                } else if stale {
                     Button("重新预览", action: regenerate).buttonStyle(HakoActionButtonStyle())
-                } else if proposal.actions.contains(where: \.deletesData) {
-                    HakoDeleteButton(title: proposal.actions.allSatisfy(\.deletesData) ? "确认删除" : "确认执行", action: confirm)
+                } else if proposal.destructive {
+                    HakoDeleteButton(title: proposal.deletesOnly ? "确认删除" : "确认执行", action: confirm)
                 } else {
                     Button(preview.items.count > 1 ? "确认全部记账" : "确认记账", action: confirm)
                         .buttonStyle(HakoActionButtonStyle())
@@ -481,7 +534,7 @@ private struct InvestmentAgentPreview: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .disabled(committing || busy)
+        .disabled(commitStatus != nil || busy)
         .padding(12)
         .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 14))
     }

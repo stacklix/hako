@@ -39,7 +39,8 @@ struct InvestmentBookTests {
         try tradingFeesAffectCashAndDilutedCost()
         try futuresFeesStaySeparateFromMargin()
 
-        try stockDistributionsKeepPurchaseCost()
+        try cashDividendsReduceCostOnce()
+        try stockDistributionsDiluteCost()
         try fundsAndETFsRecordCashDividends()
         try genericBalancesSeparateValuationFromCashFlows()
         try genericBalancesValidateAndReplayHistory()
@@ -66,8 +67,8 @@ struct InvestmentBookTests {
         try transfersMoveCashAsOneOperation()
         try depositsUseRecordedBalancesAndCashMovements()
         try balanceSheetKeepsDatedBalancesAndUsesInvestmentValuation()
-        try balanceSummaryUsesLatestConfirmedInvestment()
-        try balanceAccountsUseTheTotalsConfirmedSnapshot()
+        try balanceSummaryUsesCurrentInvestment()
+        try balanceAccountsUseCurrentFX()
         try balanceHistoryFiltersAndReplaysEditedRecords()
         try investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth()
         try balanceTrendUsesEveryDailySnapshotBeforeFirstMonthClose()
@@ -590,7 +591,32 @@ struct InvestmentBookTests {
 
 
 
-    static func stockDistributionsKeepPurchaseCost() throws {
+    static func cashDividendsReduceCostOnce() throws {
+        let account = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let stock = try book.register(.init(name: "股票", code: "600000", market: "", kind: .stock, currency: .cny))
+        try book.post(.init(day: date(1), kind: .opening, assetID: stock, quantity: 1000, price: 10), accountID: account.id)
+        try book.recordDistribution(assetID: stock, accountID: account.id, cash: 500, on: date(2))
+        try book.post(.init(day: date(3), kind: .sell, assetID: stock, quantity: 400, price: 11), accountID: account.id)
+        try book.post(.init(day: date(4), kind: .sell, assetID: stock, quantity: 600, price: 10), accountID: account.id)
+        try book.recordDistribution(assetID: stock, accountID: account.id, cash: 60, on: date(5))
+        try book.post(.init(day: date(6), kind: .buy, assetID: stock, quantity: 100, price: 10), accountID: account.id)
+        book.addQuotes([.init(day: date(1), price: 10, isDailyClose: true),
+                        .init(day: date(2), price: Decimal(95) / 10, isDailyClose: true),
+                        .init(day: date(3), price: 10, isDailyClose: true),
+                        .init(day: date(6), price: 10, isDailyClose: true)], assetID: stock)
+        let days = (1...6).map(date)
+        let ledgers = try days.map { try book.ledger(book.accounts[0], through: $0) }
+        let positions = try ledgers.map { try require($0.positions[stock]) }
+        precondition(ledgers.map(\.cash) == [0, 500, 4900, 10900, 10960, 9960])
+        precondition(positions.map(\.netCost) == [10000, 9500, 5100, 0, 0, 1000])
+        precondition(positions.map(\.realized) == [0, 0, 0, 900, 960, 960])
+        let gains: [Decimal] = [0, 0, 900, 900, 960, 960]
+        precondition(book.profitHistory(accountID: account.id, assetID: stock, on: days).map(\.value) == gains)
+        precondition(days.compactMap { book.value(book.accounts[0], on: $0)?.gain } == gains)
+    }
+
+    static func stockDistributionsDiluteCost() throws {
         let account = InvestmentAccount(name: "证券", currency: .cny, type: .securities)
         var book = InvestmentClosingPriceFixtures.book(accounts: [account])
         let stock = try book.register(.init(name: "股票", code: "600000", market: "", kind: .stock, currency: .cny))
@@ -607,8 +633,8 @@ struct InvestmentBookTests {
         book.addQuotes([.init(day: distribution, price: Decimal(string: "9.5")!)], assetID: stock)
         let ledger = try book.ledger(book.accounts[0], through: distribution, includeRows: true)
         precondition(ledger.cash == 10 && ledger.flows == 100 && ledger.cashRows.map(\.change) == [100, -100, 10])
-        precondition(ledger.positions[stock]?.quantity == 12 && ledger.positions[stock]?.netCost == 100)
-        precondition(ledger.positions[stock]?.realized == 10 && book.value(book.accounts[0], on: distribution)?.gain == 24)
+        precondition(ledger.positions[stock]?.quantity == 12 && ledger.positions[stock]?.netCost == 90)
+        precondition(ledger.positions[stock]?.realized == 0 && book.value(book.accounts[0], on: distribution)?.gain == 24)
     }
 
     static func fundsAndETFsRecordCashDividends() throws {
@@ -631,8 +657,8 @@ struct InvestmentBookTests {
             } catch InvestmentError.invalid {}
             let ledger = try book.ledger(book.accounts[0], through: distribution, includeRows: true)
             precondition(ledger.cash == 58 && ledger.flows == 100)
-            precondition(ledger.positions[assetID]?.quantity == 10 && ledger.positions[assetID]?.netCost == 50)
-            precondition(ledger.positions[assetID]?.realized == 8)
+            precondition(ledger.positions[assetID]?.quantity == 10 && ledger.positions[assetID]?.netCost == 42)
+            precondition(ledger.positions[assetID]?.realized == 0)
             precondition(ledger.cashRows.last?.event.kind == .dividend && ledger.cashRows.last?.event.assetID == assetID)
         }
     }
@@ -997,7 +1023,7 @@ struct InvestmentBookTests {
         precondition(ledger.accounts[0].id == accountID && ledger.accounts[0].records.isEmpty)
     }
 
-    static func balanceSummaryUsesLatestConfirmedInvestment() throws {
+    static func balanceSummaryUsesCurrentInvestment() throws {
         let formatter = InvestmentBook.snapshotDateFormatter()
         let close = formatter.date(from: "2026-11-30")!, yesterday = formatter.date(from: "2026-12-01")!
         let today = formatter.date(from: "2026-12-02")!
@@ -1015,24 +1041,24 @@ struct InvestmentBookTests {
         try sheet.update(sheet.accounts[1].id, amount: 450, at: today)
         book.balanceSheet = sheet
         let summary = book.balanceSnapshot(on: today, today: today)
-        precondition(summary.investment == 1200 && summary.investmentDay == yesterday)
-        precondition(summary.assets == 1500 && summary.liabilities == 450 && summary.net == 1050)
-        precondition(summary.updatedAt == today && book.balanceUpdateDates(through: today, today: today)[.investments] == yesterday)
+        precondition(summary.investment == 100 && summary.investmentDay == today)
+        precondition(summary.assets == 400 && summary.liabilities == 450 && summary.net == -50)
+        precondition(summary.updatedAt == today && book.balanceUpdateDates(through: today, today: today)[.investments] == today)
         precondition(book.balanceSnapshot(on: close, today: today).investment == 1000)
         let trend = book.balanceTrend(from: yesterday, through: today)
         precondition(trend.first?.snapshot.investment == 1200 && trend.last?.snapshot.investment == nil,
-                     "The current summary may name its confirmed date; the historical trend must not invent today's point")
+                     "Current estimates must not create historical trend points")
         book.dailySnapshots?.values.removeValue(forKey: close)
         precondition(book.balanceSnapshot(on: close, today: today).investment == nil, "Missing historical month-end cannot carry from another date")
         book.dailySnapshots?.values[yesterday]?.valueUSD = nil
         let missing = book.balanceSnapshot(on: today, today: today)
-        precondition(missing.investment == nil && missing.assets == nil && missing.liabilities == 450)
+        precondition(missing.investment == 100 && missing.assets == 400 && missing.liabilities == 450)
         var manualOnly = InvestmentClosingPriceFixtures.book()
         manualOnly.balanceSheet = sheet
         precondition(manualOnly.balanceSnapshot(on: today, today: today).assets == 300)
     }
 
-    static func balanceAccountsUseTheTotalsConfirmedSnapshot() throws {
+    static func balanceAccountsUseCurrentFX() throws {
         let close = date(10), today = date(11)
         let securities = InvestmentAccount(name: "证券账户", currency: .cny, type: .securities)
         let dollars = InvestmentAccount(name: "美元账户", currency: .usd, type: .securities)
@@ -1051,22 +1077,15 @@ struct InvestmentBookTests {
             dollars.id: [close: .init(cash: 5, holdings: 5, gain: 0),
                          today: .init(cash: 50, holdings: 50, gain: 0)]
         ])
-        precondition(book.investmentBalance(securities, on: today) == 300,
-                     "Read saved holdings even when current quotes are unavailable")
-        precondition(book.investmentBalance(dollars, on: today) == 70,
-                     "All rows and FX must use the total's date, not each account's latest date")
-        let rows = book.accounts.compactMap { book.investmentBalance($0, on: today) }
-        precondition(rows.reduce(0, +) == book.balanceSnapshot(on: today, today: today).investment)
-        precondition(book.investmentBalance(securities, on: InvestmentBook.addDays(-1, to: close)) == nil)
-
-        book.dailySnapshots?.accountValues?[securities.id]?[close] = .init(cash: 100, holdings: nil, gain: nil)
-        precondition(book.investmentBalance(securities, on: today) == nil,
-                     "Missing snapshot inputs must remain missing instead of using live ledger values")
+        precondition(book.balanceSnapshot(on: today, today: today).investment == 180,
+                     "Use the current cash and latest FX, ignoring stale snapshot amounts")
+        try book.post(.init(day: today, kind: .deposit, amount: 20), accountID: dollars.id)
+        precondition(book.balanceSnapshot(on: today, today: today).investment == 340)
+        book.dailySnapshots = nil
+        precondition(book.balanceSnapshot(on: today, today: today).investment == 340)
         book.fx.removeValue(forKey: .usd)
-        precondition(book.investmentBalance(dollars, on: today) == nil)
-        book.dailySnapshots?.values[close]?.valueUSD = nil
-        precondition(book.investmentBalance(dollars, on: today) == nil,
-                     "No confirmed total means there is no common composition date")
+        precondition(book.balanceSnapshot(on: today, today: today).investment == nil,
+                     "A missing exchange rate cannot produce a partial total")
     }
 
     static func investmentHistoryRecordsOneFrozenSnapshotPerClosedMonth() throws {

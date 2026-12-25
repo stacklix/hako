@@ -162,6 +162,7 @@ struct HakoShareAssistantReply: Codable, Sendable {
     let text: String
     let wireHistory: Data
     let completedAt: Date
+    var pendingResponse: Data?
 }
 
 extension HakoShareInbox {

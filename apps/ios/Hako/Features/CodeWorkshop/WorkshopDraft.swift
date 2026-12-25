@@ -52,9 +52,17 @@ struct WorkshopPhotoMarkup: Codable, Sendable {
     let annotation: WorkshopImageAnnotation
 }
 
+private extension String {
+    var hasDraftText: Bool {
+        unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
+    }
+}
+
 struct WorkshopComposerText: Equatable {
     private(set) var text = ""
     private(set) var editorID = UUID()
+
+    var hasContent: Bool { text.hasDraftText }
 
     mutating func update(_ text: String, editorID: UUID) {
         guard self.editorID == editorID else { return }
@@ -68,21 +76,28 @@ struct WorkshopComposerText: Equatable {
 import Combine
 
 @MainActor final class WorkshopComposerInput: ObservableObject {
-    @Published private var value = WorkshopComposerText()
+    private var value = WorkshopComposerText()
+    private(set) var replacementRevision = 0
     @Published private(set) var predictionState = WorkshopComposerPrediction()
     var prediction: WorkshopInputPrediction? { predictionState.suggestion }
     var text: String {
         get { value.text }
-        set { updateText(newValue, editorID: editorID) }
+        set { updateText(newValue, editorID: editorID, fromEditor: false) }
     }
     var editorID: UUID { value.editorID }
     var snapshot: WorkshopComposerText { value }
     var onChange: (() -> Void)?
 
-    func updateText(_ value: String, editorID: UUID) {
+    func updateText(_ value: String, editorID: UUID, fromEditor: Bool = true) {
         var next = self.value
         next.update(value, editorID: editorID)
         guard next != self.value else { return }
+        // UIKit already owns the edited text. Publish only changes to the
+        // placeholder/send state, or an external replacement of the buffer.
+        if !fromEditor || next.text.isEmpty != self.value.text.isEmpty || next.hasContent != self.value.hasContent {
+            objectWillChange.send()
+        }
+        if !fromEditor { replacementRevision += 1 }
         self.value = next
         if !value.isEmpty { dismissPrediction() }
         onChange?()
@@ -112,6 +127,7 @@ import Combine
         // cannot observe a new identity paired with the previously sent text.
         var next = value
         next.clearAfterSending()
+        objectWillChange.send()
         value = next
         onChange?()
     }
@@ -135,13 +151,18 @@ struct WorkshopComposerDraft: Codable, Equatable, Sendable {
 
     var hasUnsentInput: Bool {
         guard sendingMessageID == nil else { return false }
-        return !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !input.imageIds.isEmpty
-            || originalInput.map { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.imageIds.isEmpty } == true
+        return input.hasContent || originalInput?.hasContent == true
     }
 
     func matchesSentMessage(_ text: String, imageIds: [String], id: String) -> Bool {
         sendingMessageID == id && editingMessageID == nil && input.text.trimmingCharacters(in: .whitespacesAndNewlines) == text
             && input.imageIds == imageIds
+    }
+}
+
+private extension WorkshopDraftInput {
+    var hasContent: Bool {
+        !imageIds.isEmpty || text.hasDraftText
     }
 }
 

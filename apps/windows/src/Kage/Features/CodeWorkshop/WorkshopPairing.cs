@@ -23,9 +23,87 @@ internal sealed class WorkshopPairing(string directory, TimeProvider? timeProvid
     private const string Phone = "phone";
     private string FileFor(string id) => Path.Combine(directory, $"workshop-{id}.dat");
     internal bool PhonePaired => File.Exists(FileFor(Phone));
-    internal record Browser(string Id, string Origin, long Created)
+    internal record Browser(string Id, string Origin, long Created, BrowserUsage? Usage)
     {
-        public override string ToString() => $"{Origin} · {DateTimeOffset.FromUnixTimeMilliseconds(Created).LocalDateTime:g} · {Id[..8]}";
+        public override string ToString()
+        {
+            var recent = Usage is { } visit
+                ? $"{visit.Browser} · {visit.OperatingSystem} · 最近使用 {DateTimeOffset.FromUnixTimeMilliseconds(visit.LastUsed).LocalDateTime:g}"
+                : "暂无使用记录";
+            return $"{Id[..8]} · {recent} · {Origin} · 授权于 {DateTimeOffset.FromUnixTimeMilliseconds(Created).LocalDateTime:g}";
+        }
+    }
+
+    internal sealed record BrowserUsage(long LastUsed, string Browser, string OperatingSystem)
+    {
+        internal static BrowserUsage From(long now, string userAgent)
+        {
+            bool Has(string token) => userAgent.Contains(token, StringComparison.OrdinalIgnoreCase);
+            var browser = Has("MicroMessenger/") ? "微信"
+                : Has("Edg/") || Has("EdgA/") || Has("EdgiOS/") || Has("Edge/") ? "Edge"
+                : Has("OPR/") || Has("Opera/") || Has("OPT/") ? "Opera"
+                : Has("SamsungBrowser/") ? "Samsung Internet"
+                : Has("Firefox/") || Has("FxiOS/") ? "Firefox"
+                : Has("Chromium/") ? "Chromium"
+                : Has("Chrome/") || Has("CriOS/") ? "Chrome"
+                : Has("Version/") && Has("Safari/") ? "Safari" : "未知浏览器";
+            var system = Has("iPad") ? "iPadOS"
+                : Has("iPhone") || Has("iPod") ? "iOS"
+                : Has("HarmonyOS") ? "HarmonyOS"
+                : Has("Android") ? "Android"
+                : Has("CrOS ") ? "ChromeOS"
+                : Has("Windows NT") ? "Windows"
+                : Has("Macintosh") || Has("Mac OS X") ? "macOS"
+                : Has("Linux") ? "Linux" : "未知系统";
+            return new(now, browser, system);
+        }
+    }
+
+    // Keep grant files immutable. Their write time is the original pairing time.
+    private readonly Dictionary<string, BrowserUsage> visits = new(StringComparer.OrdinalIgnoreCase);
+    private string UsageFile(string id) => Path.Combine(directory, $"workshop-{id}.usage.json");
+
+    private BrowserUsage? ReadUsage(string id)
+    {
+        if (visits.TryGetValue(id, out var recent)) return recent;
+        try
+        {
+            if (File.Exists(UsageFile(id)))
+                return JsonSerializer.Deserialize<BrowserUsage>(File.ReadAllBytes(UsageFile(id)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        return null;
+    }
+
+    internal void RecordBrowserAction(Access access, Dictionary<string, string> headers)
+    {
+        lock (gate)
+        {
+            if (!headers.TryGetValue("X-Workshop-Grant", out var id) ||
+                !lifetimes.TryGetValue(id, out var lifetime) || lifetime.Token != access.Revoked) return;
+            RecordUsage(id, headers.GetValueOrDefault("User-Agent") ?? "");
+        }
+    }
+
+    private void RecordUsage(string id, string agent)
+    {
+        var visit = BrowserUsage.From(clock.GetUtcNow().ToUnixTimeMilliseconds(), agent);
+        visits[id] = visit;
+        var file = UsageFile(id);
+        var temp = file + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            try
+            {
+                File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(visit));
+                File.Move(temp, file, true);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // An unavailable activity file must not interrupt authenticated requests.
+        }
     }
 
     internal Browser[] Browsers()
@@ -45,9 +123,10 @@ internal sealed class WorkshopPairing(string directory, TimeProvider? timeProvid
                     CryptographicOperations.ZeroMemory(data);
                 }
                 catch (Exception error) when (error is CryptographicException or IOException or System.ComponentModel.Win32Exception) { }
-                items.Add(new Browser(id, origin, new DateTimeOffset(File.GetLastWriteTimeUtc(file)).ToUnixTimeMilliseconds()));
+                items.Add(new Browser(id, origin, new DateTimeOffset(File.GetLastWriteTimeUtc(file)).ToUnixTimeMilliseconds(), ReadUsage(id)));
             }
-            return items.OrderByDescending(item => item.Created).ToArray();
+            return items.OrderByDescending(item => item.Usage?.LastUsed).ThenByDescending(item => item.Created)
+                .ThenBy(item => item.Id, StringComparer.Ordinal).ToArray();
         }
     }
 
@@ -99,6 +178,9 @@ internal sealed class WorkshopPairing(string directory, TimeProvider? timeProvid
         {
             File.Delete(FileFor(id.ToUpperInvariant()));
             Disconnect(id.ToUpperInvariant());
+            visits.Remove(id);
+            try { File.Delete(UsageFile(id.ToUpperInvariant())); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
     }
 

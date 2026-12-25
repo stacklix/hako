@@ -158,7 +158,7 @@ internal static class WorkshopSidechatChecks
                 }
                 Check(assignments.Count == 4 && assignments["spawn-task"] == TaskText && assignments["second-followup"] == "继续执行同一个子代理",
                     "Reusing a child overwrote its original task or lost the next instruction");
-                Check(!File.Exists(Path.Combine(project, "fork-count")), "Reading tasks resumed or forked an agent");
+                Check(!File.Exists(Path.Combine(project, "sidechat-start-count")), "Reading tasks resumed or forked an agent");
                 try {
                     await service.SubagentTaskReadAsync(Json(new { threadId = Parent, applicationId, agentId = Child }), default);
                     throw new Exception("An unrelated child's assignments were read");
@@ -172,7 +172,7 @@ internal static class WorkshopSidechatChecks
                 await service.StartAsync(request, default);
                 await Finish(service, id);
                 await service.StartAsync(request, default);
-                Check(File.ReadAllText(Path.Combine(project, "fork-count")) == "1", "Retry forked twice");
+                Check(File.ReadAllText(Path.Combine(project, "sidechat-start-count")) == "1", "Retry created two sidechats");
                 try
                 {
                     await service.StartAsync(Json(new { requestId = id, applicationId, parentThreadId = Guid.NewGuid().ToString("D"), message = "Explain the design", name = "Design" }), default);
@@ -280,8 +280,48 @@ internal static class WorkshopSidechatChecks
                 await restarted.DeleteSidechatAsync(Json(new { threadId = Child, parentThreadId = Parent, applicationId }), default);
                 Check(File.ReadAllText(Path.Combine(project, "delete-count")) == "1", "Restart lost delete idempotency");
             }
-            Check(CodexAppServer.RequestTimeout("thread/fork") == TimeSpan.FromSeconds(60), "Fork used short query deadline");
-            Console.WriteLine("PASS: sidechat fork/history, delete isolation, busy/writer guards, failure retention, send/list races, retry and restart persistence");
+            var receipt = CodeWorkshop.Item(Json(new { type = "mcpToolCall", server = SidechatMcp.Name, id = "call", tool = "send_to_main", status = "failed",
+                result = new { content = new[] { new { type = "text", text = "未能确认发送结果" } } } }));
+            Check(receipt?.Kind == "notice" && receipt.Text == "未能确认发送结果", "Tool result missing in history");
+            File.WriteAllText(Path.Combine(project, "idle-parent"), "");
+            var writer = CodexWriterState.Held;
+            await using (var service = new CodeWorkshop(Path.Combine(directory, "tools"), code, directory, Start,
+                thread => thread == Parent ? writer : CodexWriterState.Free))
+            {
+                var deliveries = Path.Combine(project, "deliveries");
+                async Task<WorkshopJob> Send(string threadId, string message)
+                {
+                    var requestId = Guid.NewGuid().ToString("D");
+                    await service.StartAsync(Json(new { requestId, applicationId, threadId, message }), default);
+                    var jobs = (Dictionary<string, WorkshopJob>)typeof(CodeWorkshop).GetField("jobs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+                    var job = jobs[requestId];
+                    if (message == "hold") await job.TurnAccepted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    else await Finish(service, requestId);
+                    return job;
+                }
+                await service.StartAsync(request, default);
+                await Finish(service, id);
+                var first = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(project, "turn")));
+                Check(!first.GetProperty("additionalContext").TryGetProperty("hako.parent", out _) &&
+                    File.Exists(Path.Combine(project, "goal-cleared")), "Sidechat copied text or kept the inherited goal");
+                await Send(Child, "deny");
+                writer = CodexWriterState.Free;
+                await Send(Parent, "deny");
+                Check(!File.Exists(deliveries), "Main or occupied target accepted dynamic tool");
+                await Send(Child, "forward");
+                Check(File.ReadAllText(deliveries) == "D", "Idle delivery was lost or duplicated");
+                var main = await Send(Parent, "hold");
+                await Send(Child, "forward");
+                await Finish(service, main.Id);
+                Check(File.ReadAllText(deliveries) == "DS", "Running main did not receive exactly one Steer");
+                File.WriteAllText(Path.Combine(project, "wrong-turn"), "");
+                main = await Send(Parent, "hold");
+                await Send(Child, "uncertain");
+                await Finish(service, main.Id);
+                Check(File.ReadAllText(deliveries) == "DSS", "An unconfirmed Steer was retried");
+            }
+            Console.WriteLine("PASS: forked MCP send_to_main registration, read-only context, source/target checks, direct, Steer, retry and mismatched acknowledgement");
+            Console.WriteLine("PASS: sidechat creation/history, delete isolation, busy/writer guards, failure retention, send/list races, retry and restart persistence");
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
@@ -289,6 +329,8 @@ internal static class WorkshopSidechatChecks
     internal static async Task FixtureAsync()
     {
         var project = Environment.GetEnvironmentVariable("HAKO_SIDECHAT_PROJECT")!;
+        string? instance = null;
+        var forkPending = false;
         void Write(object value) { Console.WriteLine(Json(value).GetRawText()); Console.Out.Flush(); }
         while (await Console.In.ReadLineAsync() is { } line)
         {
@@ -300,13 +342,13 @@ internal static class WorkshopSidechatChecks
             var id = CodexJson.Text(p, "threadId");
             var own = File.Exists(Path.Combine(project, "turn")) ? JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(project, "turn"))) : default;
             var turnId = own.ValueKind == JsonValueKind.Undefined ? "parent-turn" : CodexJson.Text(own, "clientUserMessageId");
-            object Thread(string threadId) => new { id = threadId, cwd = project, name = "Design", preview = threadId == Agent ? "" : "Discussion",
+            object Thread(string threadId) => new { id = threadId, forkedFromId = threadId == Child ? Parent : null, cwd = project, name = "Design", preview = threadId == Agent ? "" : "Discussion",
                 path = @"\\?\" + Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(project))!, "sessions", "parent.jsonl"),
                 updatedAt = threadId == Agent && File.Exists(Path.Combine(project, "assignment-updated")) ? 1001L : 1000L, recencyAt = 1000L,
                 parentThreadId = threadId == Agent ? Parent : (string?)null,
                 agentNickname = threadId == Agent ? "Darwin" : null, agentRole = "explorer", model = "fixture-model", reasoningEffort = "high",
                 source = new { subAgent = new { thread_spawn = new { parent_thread_id = Parent, depth = 1 } } },
-                status = new { type = threadId == Parent || threadId == Child && File.Exists(Path.Combine(project, "child-active")) ? "active" : "idle" } };
+                status = new { type = threadId == Parent && !File.Exists(Path.Combine(project, "idle-parent")) || threadId == Child && File.Exists(Path.Combine(project, "child-active")) ? "active" : "idle" } };
             object AssignmentItems() {
                 var counter = Path.Combine(project, "assignment-reads");
                 File.WriteAllText(counter, (File.Exists(counter) ? int.Parse(File.ReadAllText(counter)) + 1 : 1).ToString());
@@ -315,7 +357,9 @@ internal static class WorkshopSidechatChecks
                         receiverThreadIds = new[] { Agent }, status } };
                 object Activity(string key, string kind) => new { turnId = "parent-turn", item = new {
                     id = key, type = "subAgentActivity", kind, agentThreadId = Agent, agentPath = "/root/fixture" } };
-                var items = new List<object> { Item("inherited-task", "spawnAgent", "其他会话的任务", Child),
+                var items = new List<object> {
+                    new { turnId = "parent-turn", item = new { id = "parent-answer", type = "agentMessage", text = "Parent-only response" } },
+                    Item("inherited-task", "spawnAgent", "其他会话的任务", Child),
                     Item("failed-task", "spawnAgent", "未成功分派", status: "failed"), Activity("spawn-task", "started"),
                     Item("followup-task", "followupTask", "追加检查"), Activity("message-task", "interacted") };
                 if (File.Exists(Path.Combine(project, "assignment-updated"))) items.Add(Activity("second-followup", "interacted"));
@@ -325,16 +369,35 @@ internal static class WorkshopSidechatChecks
             if (method == "thread/list" && CodexJson.Text(p, "parentThreadId").Length > 0)
                 Check(CodexJson.Text(p, "parentThreadId") == Parent && p.GetProperty("limit").GetInt32() == 20 &&
                     p.GetProperty("sourceKinds")[0].GetString() == "subAgentThreadSpawn", "Subagent query scanned unbounded or unrelated sessions");
-            if (method is "thread/fork" or "thread/resume")
+            if (method == "thread/fork" || method == "thread/resume" && id == Child)
             {
                 Check(CodexJson.Text(p, "sandbox") == "read-only" && CodexJson.Text(p, "approvalPolicy") == "never", "Sidechat permissions not constrained");
+                var mcp = p.GetProperty("config").GetProperty("mcp_servers.kage_sidechat");
+                instance = mcp.GetProperty("env").GetProperty(SidechatMcp.InstanceVariable).GetString();
+                Check(!p.TryGetProperty("dynamicTools", out _) && Guid.TryParseExact(instance, "N", out _) &&
+                    mcp.GetProperty("enabled_tools").EnumerateArray().Single().GetString() == "send_to_main" &&
+                    mcp.GetProperty("args").EnumerateArray().Last().GetString() == SidechatMcp.Command &&
+                    CodexJson.Text(mcp.GetProperty("tools").GetProperty("send_to_main"), "approval_mode") == "approve", "Sidechat MCP configuration");
                 if (method == "thread/fork")
                 {
-                    Check(id == Parent && p.GetProperty("deferGoalContinuation").GetBoolean(), "Parent/goal identity lost");
-                    var countPath = Path.Combine(project, "fork-count");
+                    Check(id == Parent && p.GetProperty("deferGoalContinuation").GetBoolean() && p.GetProperty("excludeTurns").GetBoolean(),
+                        "Incorrect fork parent or goal policy");
+                    forkPending = true;
+                    var countPath = Path.Combine(project, "sidechat-start-count");
                     File.WriteAllText(countPath, ((File.Exists(countPath) ? int.Parse(File.ReadAllText(countPath)) : 0) + 1).ToString());
                 }
                 else File.WriteAllText(Path.Combine(project, "readonly-resume"), "yes");
+            }
+            if (method == "thread/goal/clear")
+            {
+                Check(id == Child && forkPending, "Cleared another thread's goal");
+                File.WriteAllText(Path.Combine(project, "goal-cleared"), "yes");
+            }
+            if (method == "thread/turns/list" && forkPending)
+            {
+                Check(id == Child && File.Exists(Path.Combine(project, "goal-cleared")), "Wrong inherited history boundary");
+                turnId = "parent-turn";
+                forkPending = false;
             }
             if (method == "thread/delete")
             {
@@ -351,14 +414,14 @@ internal static class WorkshopSidechatChecks
             }
             object result = method switch
             {
-                "thread/fork" or "thread/resume" => new { thread = Thread(Child), model = "fixture" },
+                "thread/fork" => new { thread = Thread(Child), model = "fixture" },
+                "thread/resume" => new { thread = Thread(id), model = "fixture" },
+                "turn/steer" => new { turnId = File.Exists(Path.Combine(project, "wrong-turn")) ? "wrong" : CodexJson.Text(p, "expectedTurnId") },
                 "thread/read" => new { thread = Thread(id) },
                 "thread/list" => new { data = CodexJson.Text(p, "parentThreadId").Length > 0 ? new[] { Thread(Agent), Thread(Child) } : new[] { Thread(Parent), Thread(Child) }, nextCursor = (string?)null },
                 "thread/turns/list" => new { data = new[] { new { id = id == Parent ? "parent-turn" : turnId, status = id == Parent ? "inProgress" : "completed",
                     startedAt = 1000L, completedAt = 1128L, durationMs = 128000L, items = Array.Empty<object>() } }, nextCursor = (string?)null },
-                "thread/items/list" => new { data = id == Parent ? (object[])AssignmentItems() : own.ValueKind == JsonValueKind.Undefined ? new object[] {
-                    new { turnId = "parent-turn", item = new { id = "parent-answer", type = "agentMessage", text = "Parent-only response" } }
-                } : new object[] {
+                "thread/items/list" => new { data = id == Parent ? (object[])AssignmentItems() : own.ValueKind == JsonValueKind.Undefined ? Array.Empty<object>() : new object[] {
                     new { turnId, item = (object)new { id = "answer", type = "agentMessage", text = "Sidechat answer" } },
                     new { turnId, item = (object)new { id = "input", clientId = turnId, type = "userMessage", content = new[] { new { type = "text", text = "Explain the design" } } } },
                     new { turnId = "parent-turn", item = (object)new { id = "parent-answer", type = "agentMessage", text = "Parent-only response" } }
@@ -366,15 +429,62 @@ internal static class WorkshopSidechatChecks
                 "turn/start" => new { turn = new { id = CodexJson.Text(p, "clientUserMessageId"), status = "inProgress" } },
                 _ => new { }
             };
-            if (method == "turn/start") File.WriteAllText(Path.Combine(project, "turn"), p.GetRawText());
-            if (method == "turn/start") Check(CodexJson.Text(CodexJson.Field(CodexJson.Field(p, "additionalContext"), "hako.sidechat"), "kind") == "application",
+            if (method == "turn/start" && id == Child) File.WriteAllText(Path.Combine(project, "turn"), p.GetRawText());
+            if (method == "turn/start" && id == Child) Check(CodexJson.Text(CodexJson.Field(CodexJson.Field(p, "additionalContext"), "hako.sidechat"), "kind") == "application",
                 "Sidechat did not receive independent discussion context");
+            if (method == "thread/resume" && id == Parent)
+                Check(!p.TryGetProperty("dynamicTools", out _) && !p.TryGetProperty("config", out _) && CodexJson.Text(p, "sandbox") == "workspace-write", "Main inherited sidechat tools or permissions");
             Write(new { id = rpcId.Clone(), result });
+            if (method == "turn/steer")
+            {
+                Check(id == Parent && p.GetProperty("input")[0].GetProperty("text").GetString() == "forwarded", "Steered wrong thread or message");
+                File.AppendAllText(Path.Combine(project, "deliveries"), "S");
+                Write(new { method = "turn/completed", @params = new { threadId = id, turn = new { id = CodexJson.Text(p, "expectedTurnId"), status = "completed" } } });
+            }
             if (method == "turn/start")
             {
                 var tid = CodexJson.Text(p, "clientUserMessageId");
-                Write(new { method = "item/completed", @params = new { threadId = Child, turnId = tid, item = new { id = "answer", type = "agentMessage", text = "Sidechat answer" } } });
-                Write(new { method = "turn/completed", @params = new { threadId = Child, turn = new { id = tid, status = "completed" } } });
+                var prompt = p.GetProperty("input")[0].GetProperty("text").GetString();
+                if (prompt == "hold") continue;
+                if (prompt == "forwarded")
+                {
+                    Check(id == Parent && !p.TryGetProperty("additionalContext", out _), "Wrong main target or capabilities");
+                    File.AppendAllText(Path.Combine(project, "deliveries"), "D");
+                }
+                if (prompt is "deny" or "forward" or "uncertain")
+                {
+                    async Task<bool> Call(string callId, object arguments, string? turn = null, string? thread = null)
+                    {
+                        if (instance is not null && thread is null && turn is null)
+                        {
+                            Write(new { method = "item/started", @params = new { threadId = id, turnId = tid,
+                                item = new { type = "mcpToolCall", id = callId, server = SidechatMcp.Name, tool = SidechatMcp.Tool, arguments } } });
+                            var result = await SidechatMcp.CallAsync(instance, Json(new { name = SidechatMcp.Tool,
+                                _meta = new { threadId = id, callId }, arguments }));
+                            Check(result.Text.Length > 0, "Missing MCP receipt");
+                            Write(new { method = "item/completed", @params = new { threadId = id, turnId = tid,
+                                item = new { type = "mcpToolCall", id = callId, server = SidechatMcp.Name, tool = SidechatMcp.Tool,
+                                    status = result.Success ? "completed" : "failed", result = new { content = new[] { new { type = "text", text = result.Text } } } } } });
+                            return result.Success;
+                        }
+                        Write(new { method = "item/tool/call", id = callId, @params = new {
+                            threadId = thread ?? id, turnId = turn ?? tid, callId, tool = "send_to_main", arguments } });
+                        var response = JsonSerializer.Deserialize<JsonElement>((await Console.In.ReadLineAsync())!);
+                        Check(CodexJson.Text(response, "id") == callId, "Tool receipt ID mismatch");
+                        var receipt = response.GetProperty("result");
+                        Check(CodexJson.Text(receipt.GetProperty("contentItems")[0], "text").Length > 0, "Missing tool feedback");
+                        return receipt.GetProperty("success").GetBoolean();
+                    }
+                    var valid = new { message = "forwarded" };
+                    Check(!await Call("inject", new { message = "bad", threadId = Parent }) &&
+                        !await Call("empty", new { message = "  " }) && !await Call("oversize", new { message = new string('x', 4001) }) &&
+                        !await Call("stale", valid, "wrong-turn") && !await Call("wrong-source", valid, thread: Agent), "Unsafe tool call accepted");
+                    Check(await Call("send", valid) == (prompt == "forward"), "Unexpected delivery status");
+                    Check(await Call("retry", valid) == (prompt == "forward"), "Retry receipt incorrect");
+                    Check(!await Call("change", new { message = "replay" }), "Retry changed message");
+                }
+                Write(new { method = "item/completed", @params = new { threadId = id, turnId = tid, item = new { id = "answer", type = "agentMessage", text = "Sidechat answer" } } });
+                Write(new { method = "turn/completed", @params = new { threadId = id, turn = new { id = tid, status = "completed" } } });
             }
         }
     }

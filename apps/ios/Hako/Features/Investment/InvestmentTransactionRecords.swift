@@ -33,9 +33,14 @@ struct InvestmentAccountTransactions: View {
         let asset = store.book.asset(event.assetID)
         let counterpart = event.transferAccountID.flatMap { store.book.account($0)?.name }
         return HStack(alignment: .top, spacing: 12) {
-            InvestmentTitle(asset?.displayName ?? record.title,
-                subtitle: asset.map { record.title + " · " + $0.displayCode }
-                    ?? counterpart.map { "对方账户 · " + $0 } ?? "账户现金")
+            VStack(alignment: .leading, spacing: 4) {
+                InvestmentTitle(asset?.displayName ?? record.title,
+                    subtitle: asset.map { record.title + " · " + $0.displayCode }
+                        ?? counterpart.map { "对方账户 · " + $0 } ?? "账户现金")
+                if [.opening, .buy, .sell].contains(event.kind), let asset, asset.kind.usesUnitPrice {
+                    secondary(InvestmentText.number(event.quantity) + " " + asset.historyUnit)
+                }
+            }
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 4) {
                 summary(record, asset: asset)
@@ -66,13 +71,10 @@ struct InvestmentAccountTransactions: View {
             } else if asset?.kind.usesBalance == true || asset?.kind == .insurance {
                 Text(InvestmentText.money(event.price, account.currency))
                 secondary(event.kind == .sell ? "实际回款" : "录入金额")
-            } else {
+            } else if asset?.kind.usesUnitPrice != true {
                 Text(InvestmentText.number(event.quantity) + " " + (asset?.historyUnit ?? "份"))
             }
             if let asset, asset.kind.usesUnitPrice {
-                if record.cashChange != nil {
-                    secondary(InvestmentText.number(event.quantity) + " " + asset.historyUnit)
-                }
                 secondary("成交价 " + InvestmentText.number(event.price) + " " + store.book.quoteUnit(for: asset))
             }
         default:
@@ -262,7 +264,12 @@ struct InvestmentTransactionRecords: View {
             detailRow("实际到账金额", InvestmentText.money(event.amount, account.currency, signed: true))
             detailRow("到账账户", account.name)
             detailRow("持仓数量变化", quantity(0))
-            secondary("分红计入累计盈亏；除息引起的市值变化按当日行情计算。")
+            if let before = book.positionBefore(event, accountID: account.id), before.quantity > 0 {
+                detailRow("分红后成本总额", InvestmentText.money(before.netCost - event.amount, account.currency))
+                secondary("到账金额已冲减持仓成本，累计盈亏已包含这笔分红。")
+            } else {
+                secondary("分红到账时已清仓，到账金额计入已实现收益。")
+            }
         case .bonusShares:
             let before = book.positionBefore(event, accountID: account.id)
             detailRow("送股数量", quantity(event.quantity, signed: true))

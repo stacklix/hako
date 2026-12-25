@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum SheetRoute: String, Identifiable {
-        case server, scanner, applications, github, languageModel, webSearch, cloud, dataBackup, webhooks, tokens, routeTokens, storage, userAgent
+        case favorites, server, scanner, applications, github, languageModel, webSearch, cloud, dataBackup, webhooks, tokens, routeTokens, storage, userAgent
         var id: String { rawValue }
     }
     @Environment(\.scenePhase) private var scenePhase
@@ -28,6 +28,9 @@ struct SettingsView: View {
                 .pickerStyle(.menu)
             }
             Section("应用") {
+                Button { sheet = .favorites } label: {
+                    settingsEntry("常用应用", systemImage: "star")
+                }.hakoFormRow()
                 NavigationLink { HakoApplicationOrderView() } label: {
                     Label("子应用排序", systemImage: "arrow.up.arrow.down")
                 }
@@ -162,6 +165,7 @@ struct SettingsView: View {
             }
             .sheet(item: $sheet) { route in
                 switch route {
+                case .favorites: HakoFavoritesSheet()
                 case .server: ServerSettingsView()
                 case .scanner: ConsoleWebLoginView()
                 case .applications: ConsoleApplicationsView()

@@ -28,15 +28,15 @@
       const item = action(task.name + ' · ' + label(task), async () => {
         try {
           clearTimeout(timer); value.taskId = task.id; value.cursor = 0; value.output = ''; value.task = null;
-          await read(value);
+          await read(value, true);
         } catch (e) { if (visible(value)) message(e.message); }
       }, 'quiet');
       item.setAttribute('aria-current', String(task.id === value.taskId)); return item;
     }));
   }
-  async function list(value) {
+  async function list(value, userInitiated = false) {
     let result;
-    try { result = await invoke(value.computer, 'commands.list', {applicationId:value.app.id}); }
+    try { result = await invoke(value.computer, 'commands.list', {applicationId:value.app.id}, true, userInitiated); }
     catch (e) {
       if (e.cause !== 'computer_offline') throw e;
       await invoke(value.computer, 'commands.open', {}, false);
@@ -54,10 +54,10 @@
     }
     render();
   }
-  async function read(value) {
+  async function read(value, userInitiated = false) {
     if (!visible(value) || !value.taskId) return;
     const taskId = value.taskId, version = generation;
-    const page = await invoke(value.computer, 'commands.read', {taskId, cursor:value.cursor});
+    const page = await invoke(value.computer, 'commands.read', {taskId, cursor:value.cursor}, true, userInitiated);
     if (!visible(value) || version !== generation || value.taskId !== taskId) return;
     if (!Number.isSafeInteger(page.cursor) || (page.hasMore && page.cursor === value.cursor)) throw new Error('命令日志游标未前进，请刷新历史。');
     if (page.cursor < value.cursor) return;
@@ -100,7 +100,7 @@
     $('workshop-command-status').textContent = '正在连接独立命令执行器…';
     const value = state;
     try {
-      await list(value); if (!visible(value)) return;
+      await list(value, true); if (!visible(value)) return;
       $('workshop-command-status').textContent = '在当前项目目录执行；一台电脑同时执行一条命令。';
       if (value.taskId) await read(value);
     } catch (e) { if (visible(value)) message(e.message); }
@@ -127,7 +127,7 @@
   $('workshop-commands-dialog').addEventListener('close', () => { save(); generation++; clearTimeout(timer); });
   $('workshop-command-form').addEventListener('submit', event => { event.preventDefault(); void execute(); });
   $('workshop-command-retry').addEventListener('click', execute);
-  $('workshop-command-refresh').addEventListener('click', async () => { const value = state; if (!value) return; try { await list(value); if (value.taskId) await read(value); } catch (e) { if (visible(value)) message(e.message); } });
+  $('workshop-command-refresh').addEventListener('click', async () => { const value = state; if (!value) return; try { await list(value, true); if (value.taskId) await read(value); } catch (e) { if (visible(value)) message(e.message); } });
   $('workshop-command-stop').addEventListener('click', async () => {
     const value = state; if (!value?.taskId || value.busy) return;
     value.busy = true; render();

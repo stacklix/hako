@@ -3,13 +3,18 @@ import Combine
 import Foundation
 import SwiftUI
 
-enum HakoLogSource { case investmentReference }
+enum HakoLogSource { case investmentReference, hako }
+enum HakoLogLevel { case info, warning, error }
+enum HakoLog { static func record(_ source: HakoLogSource, _ level: HakoLogLevel, _ message: String, detail: String = "") {} }
 enum HakoTokens {
     static func readGroup(containing key: String) throws -> [String: String] { [:] }
     static func read(_ key: String) throws -> String { "fixture" } }
 enum HakoTokenVault { static let didSave = Notification.Name("reference-fixture-credentials") }
 enum MarketAPIRequestContext { @TaskLocal static var reason: String? }
 enum HTTPTransport {
+    static func makeSession(requestTimeout: TimeInterval, delegate: URLSessionDelegate? = nil) -> URLSession {
+        URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+    }
     static func data(for request: URLRequest, source: HakoLogSource, secrets: [String], logBody: Bool) async throws -> (Data, URLResponse) { throw URLError(.unsupportedURL) }
     static func isTaskCancellation(_ error: Error) -> Bool { error is CancellationError || Task.isCancelled }
 }
@@ -42,3 +47,6 @@ struct HakoTokensView: View { var body: some View { EmptyView() } }
 }
 
 enum LongbridgeEndpoint { static let mainland = URL(string: "https://quotes.invalid") }
+enum HakoShareBridge { static func publishModel(_ profiles: LanguageModelProfiles) throws {} }
+struct LanguageModelSelectionSheet: View { let scope: LanguageModelScope; var body: some View { EmptyView() } }
+enum HakoClipboard { static func copy(_ text: String) {} }

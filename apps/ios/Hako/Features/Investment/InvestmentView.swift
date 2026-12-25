@@ -10,13 +10,13 @@ enum InvestmentRoute {
 
 struct InvestmentView: View {
     private enum Tab: String, CaseIterable {
-        case overview = "总览", accounts = "账户", flow = "流水", balance = "资产负债"
+        case overview = "总览", accounts = "投资", expenses = "支出", balance = "资产负债"
 
         var symbol: String {
             switch self {
             case .overview: "chart.line.uptrend.xyaxis"
             case .accounts: "wallet.bifold"
-            case .flow: "list.bullet.rectangle"
+            case .expenses: "receipt"
             case .balance: "scalemass"
             }
         }
@@ -27,6 +27,7 @@ struct InvestmentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = Tab.overview
     @State private var selectedAccount: UUID?
+    @State private var accountTab = InvestmentAccountView.AccountTab.details
     @State private var dailyGainAccount: UUID?
     @State private var showsAgent = false
     @State private var showsSettings = false
@@ -36,8 +37,10 @@ struct InvestmentView: View {
     var body: some View {
         VStack(spacing: 0) {
             if tab == .balance { balanceHeader }
-            else { header }
-            if !store.hasLoaded || tab == .overview {
+            else if tab != .expenses { header }
+            if tab == .expenses {
+                InvestmentExpenseView(update: store.expenseUpdate).id(store.ledgerRevision)
+            } else if !store.hasLoaded || tab == .overview {
                 InvestmentOverview(book: store.book, bookVersion: store.bookVersion, presentation: store.presentation,
                                    showsArchived: store.showsArchived, insuranceGainBasis: store.insuranceGainBasis,
                                    updateStatus: store.loading ? .init(stage: "同步账本") : store.snapshotUpdateStatus ??
@@ -51,9 +54,8 @@ struct InvestmentView: View {
                 .refreshable { await store.refresh() }
             } else {
                 switch tab {
-                case .overview: EmptyView()
+                case .overview, .expenses: EmptyView()
                 case .accounts: accounts
-                case .flow: InvestmentFlowView(store: store)
                 case .balance:
                     InvestmentBalanceView(store: store, hidesAmounts: $hidesBalances)
                         .refreshable { await store.refresh() }
@@ -66,17 +68,30 @@ struct InvestmentView: View {
         .toolbarBackground(HakoStyle.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showsAgent = true } label: {
                     Image(systemName: "bubble.left").modifier(HakoCountBadge(count: shareRequests.pendingCount))
                 }.accessibilityLabel("记账助手，\(shareRequests.pendingCount) 个待处理请求")
-                Button { showsSettings = true } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }.accessibilityLabel("投资记账设置")
+            }
+            if tab == .overview {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showsSettings = true } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }.accessibilityLabel("投资记账设置")
+                }
+            } else if tab == .accounts {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        InvestmentFlowView(store: store)
+                    } label: {
+                        Label("流水", systemImage: "list.bullet.rectangle")
+                    }
+                    .disabled(!store.hasLoaded)
+                }
             }
         }
         .sheet(isPresented: $showsAgent) {
-            InvestmentAgentContainer(store: store)
+            InvestmentAgentContainer(store: store, page: tab.rawValue)
         }
         .sheet(isPresented: $showsSettings) {
             InvestmentDestination(store: store, route: .settings)
@@ -107,11 +122,23 @@ struct InvestmentView: View {
         .onChange(of: store.visibleAccounts.map(\.id), initial: true) { _, ids in
             if !ids.contains(where: { $0 == selectedAccount }) { selectedAccount = ids.first }
         }
+        .onChange(of: selectedAccount) { _, _ in
+            if accountTab != .charts { accountTab = .details }
+        }
+        .onChange(of: tab) { _, newTab in
+            if newTab != .accounts { accountTab = .details }
+        }
     }
 
     private var header: some View {
-        Text("投资记账").font(.system(size: 28, weight: .bold)).tracking(-0.7)
-        .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 12) {
+            Text("投资记账").font(.system(size: 28, weight: .bold)).tracking(-0.7)
+                .accessibilityAddTraits(.isHeader)
+            if tab == .accounts {
+                Spacer(minLength: 0)
+                InvestmentFlowEntryButton(store: store, preferredAccountID: selectedAccount)
+            }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
     }
@@ -162,12 +189,13 @@ struct InvestmentView: View {
     @ViewBuilder private var accounts: some View {
         if let selectedAccount, let account = store.book.account(selectedAccount) {
             accountTabs(selectedAccount)
-            InvestmentAccountView(store: store, account: account).id(account.id)
+            InvestmentAccountView(store: store, account: account, accountTab: $accountTab)
+                .id(account.id)
                 .refreshable { await store.refresh() }
         } else {
             InvestmentScroll {
                 ContentUnavailableView("暂无投资账户", systemImage: "wallet.bifold",
-                    description: Text(store.book.accounts.isEmpty ? "在投资记账设置中添加账户。" : "归档账户已隐藏，可在投资记账设置中打开显示。"))
+                    description: Text(store.book.accounts.isEmpty ? "请到总览页的设置中添加账户。" : "归档账户已隐藏，可在总览页的设置中打开显示。"))
             }
         }
     }
@@ -200,7 +228,7 @@ struct InvestmentView: View {
 
 struct InvestmentAccountView: View {
     private static let sectionTitleFont: Font = .headline
-    private enum AccountTab: String, CaseIterable { case details = "账户明细", charts = "图表分析", transactions = "交易记录" }
+    enum AccountTab: String, CaseIterable { case details = "账户明细", charts = "图表分析", transactions = "交易记录" }
 
     private enum AccountSheet: Hashable, Identifiable {
         case cash(InvestmentEventKind), transfer, history, plans, addAsset
@@ -211,14 +239,14 @@ struct InvestmentAccountView: View {
     let account: InvestmentAccount
     @State private var sheet: AccountSheet?
     @State private var cashExpanded = false
-    @State private var accountTab = AccountTab.details
+    @Binding var accountTab: AccountTab
     private var book: InvestmentBook { store.book }
 
     var body: some View {
         InvestmentScroll {
             let prepared = store.presentation.accounts[account.id]
-            if prepared?.ledger != nil {
-                summary(prepared?.valuationLedger, valuation: prepared?.value)
+            if let prepared, prepared.ledger != nil {
+                summary(prepared)
             } else if let error = prepared?.error {
                 InvestmentCard { Text(error).foregroundStyle(.secondary) }
             }
@@ -226,19 +254,24 @@ struct InvestmentAccountView: View {
                 .background(alignment: .bottom) { Divider() }
             switch accountTab {
             case .details:
-                if let ledger = prepared?.ledger {
+                if let prepared, let ledger = prepared.ledger {
                     cash(ledger)
-                    holdings(prepared?.valuationLedger)
+                    holdings(ledger, prepared: prepared)
                 } else {
                     Button("查看并修改流水") { sheet = .history }
                         .buttonStyle(HakoActionButtonStyle(primary: false))
                 }
             case .charts:
-                if prepared?.ledger != nil {
+                if let prepared, prepared.ledger != nil {
                     InvestmentPerformanceChart(book: book, bookVersion: store.bookVersion, accountID: account.id)
+                    let allocation = prepared.allocation.filter { $0.value != 0 || $0.gain != 0 }
                     InvestmentCard {
-                        InvestmentCurrentAllocation(details: prepared?.allocation ?? [], currency: account.currency,
-                                                    day: prepared?.valuationDay ?? InvestmentBook.addDays(-1, to: InvestmentBook.day()), overview: false)
+                        InvestmentAccountAnalysis(rows: allocation, day: store.presentation.day,
+                                                  accountCurrency: account.currency)
+                    }
+                    InvestmentCard {
+                        InvestmentPerformanceTreemap(allocation: allocation, currency: account.currency,
+                                                     day: store.presentation.day)
                     }
                 }
             case .transactions:
@@ -246,7 +279,6 @@ struct InvestmentAccountView: View {
                                               days: prepared?.transactions ?? [])
             }
         }
-        .onChange(of: account.id) { accountTab = .details }
         .sheet(item: $sheet) { item in
             switch item {
             case .cash(let kind): InvestmentCashEditor(store: store, account: account, kind: kind)
@@ -258,9 +290,8 @@ struct InvestmentAccountView: View {
         }
     }
 
-    private var preparedValuationDay: Date? { store.presentation.accounts[account.id]?.valuationDay }
-
-    private func summary(_ ledger: InvestmentLedger?, valuation: InvestmentValuation?) -> some View {
+    private func summary(_ prepared: InvestmentPresentation.Account) -> some View {
+        let valuation = prepared.value
         let currencies: [InvestmentCurrency] = switch account.currency {
         case .cny: [.usd]
         case .usd: [.cny]
@@ -284,13 +315,15 @@ struct InvestmentAccountView: View {
                 }
                 .padding(.top, -investmentCardInset)
                 .padding(.trailing, -investmentCardInset)
-                Text(preparedValuationDay.map { "账户快照 · " + InvestmentText.date($0) } ?? "暂无完整账户快照")
-                    .font(.caption2).foregroundStyle(.secondary)
+                if valuation == nil {
+                    Text("部分持仓缺少报价或汇率，暂无法汇总")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 Text(InvestmentText.money(valuation?.value, account.currency))
                     .font(.title2.weight(.semibold))
                     .monospacedDigit()
                 ForEach(currencies) { currency in
-                    let amount = store.presentation.accounts[account.id]?.convertedValues[currency]
+                    let amount = prepared.convertedValues[currency]
                     Text("折合" + currency.title + " · " + InvestmentText.money(amount, currency))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
@@ -299,7 +332,7 @@ struct InvestmentAccountView: View {
                 InvestmentMetric(title: "历史总盈亏", value: InvestmentText.money(valuation?.gain, account.currency, signed: true),
                                  color: InvestmentTrendStyle.tint(valuation?.gain))
                 Spacer(minLength: 10)
-                InvestmentMetric(title: "持仓估值", value: InvestmentText.money(valuation.flatMap { value in ledger.map { value.value - $0.cash } }, account.currency))
+                InvestmentMetric(title: "持仓估值", value: InvestmentText.money(prepared.holdingsTotal, account.currency))
             }
         }
     }
@@ -362,15 +395,19 @@ struct InvestmentAccountView: View {
             .disabled(account.isArchived)
     }
 
-    private func holdings(_ ledger: InvestmentLedger?) -> some View {
-        let positions = ledger?.positions ?? [:]
-        let assets = (store.presentation.accounts[account.id]?.holdings ?? []).filter { asset in
+    private func holdings(_ ledger: InvestmentLedger, prepared: InvestmentPresentation.Account) -> some View {
+        let positions = ledger.positions
+        let assets = prepared.holdings.filter { asset in
             store.showsZeroPositions || positions[asset.id].map { !book.positionIsEmpty($0, assetID: asset.id) } == true
         }
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("持仓").font(Self.sectionTitleFont)
+                Text("当前持仓").font(Self.sectionTitleFont)
                     .accessibilityAddTraits(.isHeader)
+                if assets.contains(where: { !$0.kind.usesBalance }) {
+                    Text("按最新可用行情估算")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button { sheet = .addAsset } label: {
                     Label("录入资产", systemImage: "plus")
@@ -383,17 +420,16 @@ struct InvestmentAccountView: View {
             }
             InvestmentCard {
                 if assets.isEmpty {
-                    Text(ledger == nil ? "尚无完整账户快照，生成后显示持仓。" : positions.isEmpty ? "这个账户在快照日期只有现金。" : "零余额持仓已隐藏，可在设置中显示。")
+                    Text(positions.isEmpty ? "当前没有持仓。" : "零余额持仓已隐藏，可在设置中显示。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(assets) { asset in
                     if let position = positions[asset.id] {
-                        let closedPosition = store.presentation.accounts[account.id]?.valuationLedger?.positions[asset.id]
-                        let value = store.presentation.accounts[account.id]?.allocation.first { $0.id == asset.id.uuidString }?.value
-                        let gain = closedPosition.flatMap { p in value.map { $0 - p.netCost + p.realized } }
-                        let rate = closedPosition.flatMap { p in p.netCost > 0 ? value.map {
-                            ($0 - p.netCost + (asset.kind == .insurance ? p.realized : 0)) / p.netCost
-                        } : nil }
+                        let value = prepared.holdingValues[asset.id]
+                        let gain = value.map { $0 - position.netCost + position.realized }
+                        let rate = position.netCost > 0 ? value.map {
+                            ($0 - position.netCost + (asset.kind == .insurance ? position.realized : 0)) / position.netCost
+                        } : nil
                         InvestmentLink(route: .asset(account.id, asset.id)) {
                             HStack(alignment: .top, spacing: 8) {
                                 VStack(alignment: .leading, spacing: 4) {

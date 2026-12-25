@@ -20,6 +20,17 @@ private final class FilesProtocol: URLProtocol {
 
 @main @MainActor struct WorkshopHTTPFilesTests {
     static func main() async throws {
+        let grants = try JSONDecoder().decode(WorkshopBrowserResponse.self, from: Data("""
+        {"browsers":[
+          {"id":"one","origin":"https://web.example.test","created":1000,
+           "usage":{"lastUsed":3000,"browser":"Edge","operatingSystem":"Windows"}},
+          {"id":"two","origin":"https://web.example.test","created":2000,"usage":null}
+        ]}
+        """.utf8))
+        precondition(grants.browsers?.map(\.id) == ["one", "two"])
+        let recent = grants.browsers?.first?.usage
+        precondition(recent?.lastUsed == 3000 && recent?.browser == "Edge" && recent?.operatingSystem == "Windows")
+        precondition(grants.browsers?.last?.usage == nil)
         try RouteTokenFixture.install(publicAddress: "https://first.example.test/base")
         let profile = WorkshopConnectionProfile(routeInstanceID: "home", localAddress: "http://192.168.1.8:8005", publicEnabled: true, computerID: "PC")
         let id = "11111111-1111-4111-8111-111111111111"

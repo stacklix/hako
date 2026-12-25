@@ -4,11 +4,23 @@ import Foundation
     // LAN sockets follow the system HTTP/PAC policy, like the other child apps.
     private static let session = HTTPTransport.makeSession(requestTimeout: 8)
 
-    private static let http = HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 30, delegate: WorkshopNoRedirect())
+    @MainActor final class Calls {
+        private var session: URLSession?
 
-    static func post(_ data: Data, profile: WorkshopConnectionProfile, local: Bool) async throws -> Data {
-        let request = try profile.request(path: WorkshopCipher.callPath, local: local)
-        return try await WorkshopCipher.post(data, request: request, computerID: profile.computerID, session: http)
+        deinit { session?.finishTasksAndInvalidate() }
+
+        func renew() {
+            // Keep other in-flight calls alive, especially unacknowledged writes.
+            session?.finishTasksAndInvalidate()
+            session = nil
+        }
+
+        func post(_ data: Data, profile: WorkshopConnectionProfile, local: Bool) async throws -> Data {
+            let request = try profile.request(path: WorkshopCipher.callPath, local: local)
+            let http = session ?? HTTPTransport.makeSession(requestTimeout: 15, resourceTimeout: 30, delegate: WorkshopNoRedirect())
+            session = http
+            return try await WorkshopCipher.post(data, request: request, computerID: profile.computerID, session: http)
+        }
     }
 
     static func paired(_ id: String) -> Bool { WorkshopCipher.paired(id) }

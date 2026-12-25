@@ -63,6 +63,7 @@ import CryptoKit
     private let draftWriter = WorkshopDraftWriter()
     private let archiveCacheWork = WorkshopArchiveCacheWork()
     private var draftCache: [URL: WorkshopComposerDraft] = [:]
+    private var draftFiles: [WorkshopTranscriptKey: URL] = [:]
     private var draftLoads: [URL: Task<Void, Never>] = [:]
     private var draftFailures = Set<URL>()
     private var diagnosticUpload: Task<Void, Never>?
@@ -224,11 +225,12 @@ import CryptoKit
             if local, let url = try? profile.baseURL(local: true), let host = url.host {
                 localEndpoints[profile.id] = LocalNetworkEndpoint(ip: host, port: url.port ?? (url.scheme == "https" ? 443 : 80))
             }
+            let calls = WorkshopLocalSocket.Calls()
             let socket = WorkshopRequestSocket(context: { "direct:" + profile.id + ":" + routeContext }, open: {
                 try await WorkshopLocalSocket.open(profile, local: local)
             }, post: { data in
-                try await WorkshopLocalSocket.post(data, profile: profile, local: local)
-            }, computerIDOverride: profile.computerID)
+                try await calls.post(data, profile: profile, local: local)
+            }, renewHTTP: calls.renew, computerIDOverride: profile.computerID)
             socket.onDisconnect = { [weak self] in self?.connections[profile.id] = .reconnecting }
             socket.onDiagnostic = { [weak self] in self?.recordDiagnostic($0, detail: $1) }
             socket.onFailure = { HakoLog.record(.codeWorkshop, "工坊直连中断", detail: WorkshopSocketDiagnostics.error($0)) }
@@ -626,7 +628,10 @@ import CryptoKit
 
     private func draftFile(agent: WorkshopAgent, application: WorkshopApplication, sessionId: String) -> URL {
         let key = WorkshopTranscriptKey(agentId: agent.id, applicationId: application.id, threadId: sessionId)
-        return transcriptFile(key).deletingPathExtension().appendingPathExtension("draft.json")
+        if let file = draftFiles[key] { return file }
+        let file = transcriptFile(key).deletingPathExtension().appendingPathExtension("draft.json")
+        draftFiles[key] = file
+        return file
     }
 
     func composerDraft(agent: WorkshopAgent, application: WorkshopApplication, sessionId: String) throws -> WorkshopComposerDraft? {
@@ -718,7 +723,7 @@ import CryptoKit
         contextLoad?.cancel()
         contextLoadID = UUID()
         draftLoads.values.forEach { $0.cancel() }; draftLoads.removeAll()
-        draftCache.removeAll(); draftFailures.removeAll()
+        draftCache.removeAll(); draftFiles.removeAll(); draftFailures.removeAll()
         refreshing = false
         savedPreferences = nil; savedListSnapshot = nil
         quotaCache.reset()

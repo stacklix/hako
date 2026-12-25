@@ -15,6 +15,7 @@ const bind = process.env.SORA_DEV_BIND || preview.hostname;
 const origins = new Set([localOrigin, ...(process.env.SORA_DEV_ORIGINS || '').split(',').filter(Boolean)]);
 const web = path.join(__dirname, '..', 'internal', 'server', 'web');
 const assets = new Map([
+  ['device-files.js', 'text/javascript'], ['device-files.css', 'text/css'],
   ['app.js', 'text/javascript'], ['applications.js', 'text/javascript'], ['investment.js', 'text/javascript'],
   ['system-data.js', 'text/javascript'], ['system-data.css', 'text/css'], ['style.css', 'text/css'],
   ['workshop.js', 'text/javascript'], ['workshop-commands.js', 'text/javascript'],
@@ -31,7 +32,7 @@ assets.set('workshop-prototype.js', 'text/javascript');
 assets.set('workshop-diagrams.js', 'text/javascript');
 assets.set('mermaid.js', 'text/javascript');
 assets.set('mermaid-LICENSE.txt', 'text/plain');
-const page = /^\/consilium\/(?:|agents(?:\/(?:overview|terminal))?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
+const page = /^\/consilium\/(?:|agents(?:\/(?:overview|terminal|files))?|applications|system|system\/data|workshop|investment(?:\/(?:overview|accounts|balance-sheet))?|notifications(?:\/(?:overview|channels|bots|messages|webhooks|settings))?)$/;
 const server = http.createServer((req, res) => {
   const origin = [...origins].find(value => new URL(value).host === req.headers.host && (!req.headers.origin || req.headers.origin === value));
   if (!origin || req.headers['sec-fetch-site'] === 'cross-site') {

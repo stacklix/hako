@@ -134,8 +134,6 @@ extension WebSearchProvider {
             let source = url.flatMap { WebSearchSource.valid($0) ? $0 : nil } ?? photo
             let label = (image["description"] as? String ?? image["caption"] as? String ?? page?["title"] as? String ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let tags = (label + " " + (page?["title"] as? String ?? "")).lowercased()
-            guard !["ai生成", "ai绘画", "ai-generated", "ai generated", "插画", "示意图", "路线图"].contains(where: tags.contains) else { return }
             seen.insert(photo)
             hits.append(WebSearchSource(title: label.isEmpty ? "图片" : String(label.prefix(120)),
                                         url: source, photo: photo, credit: title + " · 图片搜索"))

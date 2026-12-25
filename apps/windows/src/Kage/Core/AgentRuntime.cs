@@ -75,7 +75,7 @@ public sealed class AgentRuntime : IAsyncDisposable
     {
         settings.ValidateDirectPort();
         await Workshop.ConfigureLocalAsync(settings.DirectPort);
-        if ((devices?.Port ?? 0) == settings.DevicePort) return;
+        if ((devices?.Port ?? 0) == settings.DevicePort && devices?.IsListening != false) return;
         lan.Port = 0;
         Pairing.Cancel();
         lan.ClearSecretTickets();
@@ -112,7 +112,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         var connection = Connection.Status;
         return new { running, processId = running ? Environment.ProcessId : (int?)null,
             connectionState = !running ? "stopped" : configurationError is not null ? "configuration_error" : connection.State,
-            message = configurationError ?? (!running ? "后台实例未运行。" : connection.Message), agentId = connection.AgentId, direct = Workshop.DirectStatus, devices = new { listening = devices != null, port = devices?.Port ?? 0 }, workshop = Workshop.Status, configuration = PublicSettings() };
+            message = configurationError ?? (!running ? "后台实例未运行。" : connection.Message), agentId = connection.AgentId, direct = Workshop.DirectStatus, devices = new { listening = devices?.IsListening == true, port = devices?.Port ?? 0 }, workshop = Workshop.Status, configuration = PublicSettings() };
     }
     public async Task UpdateConfigurationAsync(string? url, string? account, bool connect, bool reloadForm = true, CancellationToken token = default, int? directPort = null, int? devicePort = null, string? workshopOrigins = null)
     {

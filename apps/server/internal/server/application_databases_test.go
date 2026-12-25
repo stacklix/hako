@@ -124,7 +124,7 @@ func TestApplicationDatabasesAreExplicitAndReadOnly(t *testing.T) {
 	for _, db := range []struct {
 		id      string
 		version int
-	}{{"main", 2}, {"investment", investmentSchemaVersion}, {"finance", financeMonitorSchemaVersion}, {"notifications", 2}} {
+	}{{"main", 2}, {"ledger", investmentSchemaVersion}, {"finance", financeMonitorSchemaVersion}, {"notifications", 2}} {
 		var schema struct {
 			Database        string
 			Schema          dbschema.Schema

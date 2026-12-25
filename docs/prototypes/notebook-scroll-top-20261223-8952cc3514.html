@@ -1,0 +1,158 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="hako-prototype-device" content="mobile">
+<title>机器学习分类 · 笔记阅读</title>
+<div id="note-8952cc3514" class="viz-dotted-background" lang="zh-CN">
+<style>
+body:has(> #note-8952cc3514){margin:0;background:light-dark(#edf0f4,#0a0a0b);color-scheme:light dark}
+#note-8952cc3514{color-scheme:light dark;--paper:light-dark(#fff,#111316);--ink:light-dark(#1d2939,#e5e9ef);--icon:light-dark(#101012,#fcfcff);--dim:light-dark(#73747c,#a4a5af);--rule:light-dark(#d7dce4,#383e48);--wash:light-dark(#f3f5f9,#1d222b);--blue:light-dark(#296ac4,#8dbbff);--lift:light-dark(#14223e29,#0009);--glass:light-dark(#fffffff2,#2a2b30f2);--outline:light-dark(#1821381a,#ffffff30);--safe:env(safe-area-inset-bottom,0px);--size:46px;color:var(--ink);font:16px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+#note-8952cc3514 *{box-sizing:border-box}
+#note-8952cc3514 .reader{margin:auto;position:relative;display:flex;flex-direction:column;overflow:hidden;width:min(100%,430px);height:100vh;height:100dvh;background:var(--paper)}
+#note-8952cc3514 header{flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:62px;padding:calc(8px + env(safe-area-inset-top,0px)) 14px 9px;border-bottom:1px solid var(--rule);color:var(--icon)}
+#note-8952cc3514 header svg{display:block;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#note-8952cc3514 header .actions{justify-self:end;display:flex;gap:5px;align-items:center}
+#note-8952cc3514 .heading{line-height:1.3;text-align:left}
+#note-8952cc3514 h1{font-size:17px;margin:0;font-weight:600;letter-spacing:-.25px;color:inherit}
+#note-8952cc3514 time{display:block;margin-top:2px;font-size:12px;color:var(--dim);white-space:nowrap}
+#note-8952cc3514 article{min-height:0;flex:1;overflow:auto;overscroll-behavior-y:contain;scrollbar-width:none;padding:20px 18px calc(68px + var(--safe));color:var(--ink);overflow-anchor:none}
+#note-8952cc3514 article::-webkit-scrollbar{display:none}
+#note-8952cc3514 p{font:inherit;color:inherit;margin:0 0 18px}
+#note-8952cc3514 h2{margin:28px 0 14px;font-size:20px;line-height:1.27;font-weight:700;color:inherit;letter-spacing:-.3px}
+#note-8952cc3514 table{table-layout:fixed;width:100%;font:inherit;line-height:1.78;text-align:left;margin:0 0 17px;border:1px solid var(--rule);border-spacing:0;border-collapse:separate;border-radius:10px;overflow:hidden;color:inherit}
+#note-8952cc3514 :is(td,th){padding:7px 8px;vertical-align:top;overflow-wrap:anywhere;background:var(--paper);color:inherit;border:0}
+#note-8952cc3514 th{font-weight:600;background:var(--wash)}
+#note-8952cc3514 tr+tr td,#note-8952cc3514 tbody tr:first-child td{border-top:1px solid var(--rule)}
+#note-8952cc3514 tr>*+*{border-left:1px solid var(--rule)}
+#note-8952cc3514 .samples{border-radius:13px;border:1px solid var(--rule);padding:16px 13px;margin:8px 0 18px}
+#note-8952cc3514 .grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px 7px;margin:0 10px 14px}
+#note-8952cc3514 .grid span{display:grid;place-items:center;width:100%;min-width:0;aspect-ratio:1.28;font:11px/1 Arial,sans-serif;border-radius:4px;background:light-dark(#e8ebf0,#333b47);color:light-dark(white,#191b20)}
+#note-8952cc3514 .grid span:nth-child(-n+3){background:light-dark(#6599f1,#8fb8fd)}
+#note-8952cc3514 .grid span:nth-child(4),#note-8952cc3514 .grid span:nth-child(5){background:light-dark(#efa65d,#ffbd86)}
+#note-8952cc3514 figcaption{font-size:13px;text-align:center;color:var(--dim)}
+#note-8952cc3514 .jump{display:grid;place-items:center;position:absolute;right:18px;bottom:calc(22px + var(--safe));width:var(--size);height:var(--size);border-radius:50%;border:1px solid var(--outline);box-shadow:0 3px 14px var(--lift),0 1px 3px var(--outline);color:var(--icon);background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);padding:0;touch-action:manipulation;opacity:0;visibility:hidden;transform:translateY(8px) scale(.91);transition:opacity .16s,transform .19s ease-out,visibility 0s .19s}
+#note-8952cc3514 .jump.visible{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+#note-8952cc3514 .jump:active{transform:scale(.9)}
+#note-8952cc3514 .jump:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+@media (max-width:355px){
+  #note-8952cc3514 header{padding-inline:8px}
+  #note-8952cc3514 header .actions{gap:0}
+  #note-8952cc3514 header .actions svg{width:36px}
+  #note-8952cc3514 article{padding-inline:14px;font-size:15px}
+  #note-8952cc3514 :is(td,th){padding:7px 5px}
+}
+@media (min-width:500px){
+  #note-8952cc3514{padding:18px 0}
+  #note-8952cc3514 .reader{height:min(850px,calc(100dvh - 36px));border-radius:26px;box-shadow:0 8px 38px var(--outline)}
+}
+@media (prefers-reduced-motion:reduce){#note-8952cc3514 .jump{transition:none}}
+</style>
+<div class="reader">
+  <header>
+    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><path d="M27 12 17 22l10 10" stroke-width="2.4"/></svg>
+    <div class="heading"><h1>机器学习分类</h1><time datetime="2026-12-23T07:38">2026年12月23日 7:38</time></div>
+    <div class="actions" aria-hidden="true">
+      <svg width="44" height="44" viewBox="0 0 44 44" stroke-width="1.65"><path d="M30 16v-2a4 4 0 0 0-4-4H12a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h1v4l5-4h2"/><path d="M23 16h10a3.6 3.6 0 0 1 3.6 3.6V26a3.6 3.6 0 0 1-3.6 3.6h-1V33l-4.6-3.4H23a3.6 3.6 0 0 1-3.6-3.6v-6.4A3.6 3.6 0 0 1 23 16Z"/></svg>
+      <svg width="44" height="44" viewBox="0 0 44 44"><g fill="currentColor" stroke="none"><circle cx="14" cy="22" r="2"/><circle cx="22" cy="22" r="2"/><circle cx="30" cy="22" r="2"/></g></svg>
+    </div>
+  </header>
+  <article aria-label="机器学习分类正文">
+    <p>同样是一批照片，模型可以学着辨认猫和狗，也可以自己把相似的照片分成几组。区别在于训练时给了它哪些信息。</p>
+    <h2>1. 监督学习（Supervised Learning）</h2>
+    <p>训练数据中，每个样本都带有已知答案。模型从这些例子中学习，再对没有见过的样本作出预测。</p>
+    <table>
+      <colgroup><col style="width:30%"><col style="width:42%"><col></colgroup>
+      <thead><tr><th>任务</th><th>例子</th><th>预测结果</th></tr></thead>
+      <tbody><tr><td>分类</td><td>识别一封邮件</td><td>是否为垃圾邮件</td></tr>
+      <tr><td>回归</td><td>根据面积和位置估算房价</td><td>房屋价格</td></tr></tbody>
+    </table>
+    <p>比如，给模型看一组已经标注为猫或狗的照片。训练结束后，给它一张新照片，就可以观察它如何判断。</p>
+    <h2>2. 无监督学习（Unsupervised Learning）</h2>
+    <p>数据没有预先标注的答案。模型通过样本之间的相似性，寻找数据中潜在的规律。</p>
+    <table>
+      <colgroup><col style="width:45%"><col style="width:27.5%"><col></colgroup>
+      <thead><tr><th>任务</th><th>目标</th><th>常用方法</th></tr></thead>
+      <tbody>
+        <tr><td>Clustering 聚类</td><td>将相似样本分组</td><td>K-means、DBSCAN</td></tr>
+        <tr data-entry><td>Dimensionality Reduction 降维</td><td>减少数据维度</td><td>PCA</td></tr>
+        <tr><td>Anomaly Detection 异常检测</td><td>发现异常样本</td><td>Isolation Forest</td></tr>
+        <tr><td>Representation Learning 表示学习</td><td>学习有效的数据表示</td><td>Autoencoder</td></tr>
+        <tr><td>Density Estimation 密度估计</td><td>学习数据的概率分布</td><td>GMM</td></tr>
+      </tbody>
+    </table>
+    <p>例如，银行可以根据客户的交易频率、资产规模和消费行为，将客户自动划分为不同群体，不需要提前为每个客户指定类别。</p>
+    <h2>3. 半监督学习（Semi-supervised Learning）</h2>
+    <p>结合少量有标签的数据和大量无标签的数据进行训练。</p>
+    <figure class="samples">
+      <div class="grid" aria-hidden="true"></div>
+      <figcaption>50 个样本中，只有 5 个标注了类别。</figcaption>
+    </figure>
+    <p>假设有一批动物照片，只有几张标了猫或狗。模型可以先用这些照片学习，再给部分把握较大的未标注照片加上临时标签，继续训练。</p>
+    <h2>4. 自监督学习（Self-supervised Learning）</h2>
+    <p>从数据本身构造学习任务。例如，把一句话中的一个词遮住，让模型根据上下文猜出它。原句中被遮住的词就是答案。</p>
+    <p>同样的思路也可以用于图像。把照片的一部分遮住，让模型根据周围的内容补全缺失的区域。</p>
+    <h2>5. 强化学习（Reinforcement Learning）</h2>
+    <p>模型在环境中采取行动，根据得到的奖励调整下一次选择。目标是让一连串行动带来的总奖励尽可能高。</p>
+    <p>比如让机器人走迷宫，抵达出口能获得奖励，每多走一步都会消耗能量。经过多次尝试，机器人会逐渐学会选择更短的路线。</p>
+  </article>
+  <button class="jump cursor-interaction" type="button" aria-label="回到顶部" disabled>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 4h14M12 21V8m-6 6 6-6 6 6"/>
+    </svg>
+  </button>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('note-8952cc3514')
+  const article = root.querySelector('article')
+  const button = root.querySelector('.jump')
+  const grid = root.querySelector('.grid')
+  for (let i = 0; i < 50; i++) {
+    const cell = document.createElement('span')
+    cell.textContent = i < 3 ? 'A' : i < 5 ? 'B' : ''
+    grid.append(cell)
+  }
+  const row = article.querySelector('[data-entry]')
+  article.scrollTop = row.getBoundingClientRect().top - article.getBoundingClientRect().top - 30
+  const position = () => Math.max(0, Math.min(article.scrollTop, article.scrollHeight - article.clientHeight))
+  let anchor = position()
+  let returning = false
+  function show(visible) {
+    button.classList.toggle('visible',visible)
+    button.disabled = !visible
+  }
+  article.addEventListener('scroll', () => {
+    const y = position()
+    if (returning || y < 80) {
+      show(false)
+      if (y <= 1) returning = false
+      anchor = y
+    } else if (button.disabled) {
+      anchor = Math.max(anchor,y)
+      if (anchor - y >= 14) { show(true); anchor = y }
+    } else {
+      anchor = Math.min(anchor,y)
+      if (y - anchor >= 10) { show(false); anchor = y }
+    }
+  }, {passive:true})
+  function resume() {
+    if (!returning) return
+    returning = false
+    anchor = position()
+    article.scrollTo({top:anchor,behavior:'instant'})
+  }
+  for (const name of ['pointerdown','wheel','keydown']) article.addEventListener(name,resume,{passive:true})
+  article.addEventListener('scrollend', () => { returning = false; anchor = position() })
+  button.addEventListener('click', () => {
+    returning = true
+    show(false)
+    const motion = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    article.scrollTo({top:0,behavior:motion})
+  })
+  if (globalThis.Tweak) {
+    const style = {size:46}
+    const tweak = new Tweak({ container:button, onChange:()=>root.style.setProperty('--size',style.size+'px') })
+    tweak.addSlider(style,'size',{label:'按钮直径',min:44,max:54,unit:'px'})
+  }
+})()
+</script>
+</div>

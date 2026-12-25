@@ -8,7 +8,8 @@ struct WorkshopEntryGroup: Identifiable, Equatable, Sendable {
     static func group(_ entries: [WorkshopEntry], artifactsAfter: Set<String>) -> [Self] {
         var groups: [Self] = []
         for entry in entries {
-            if isRecord(entry), let last = groups.last, last.isRecords,
+            // Each group is a single lazy row. Bound eager layout of command bursts.
+            if isRecord(entry), let last = groups.last, last.isRecords, last.entries.count < 16,
                !artifactsAfter.contains(last.entries.last!.id) {
                 groups[groups.count - 1].entries.append(entry)
             } else { groups.append(Self(entries: [entry])) }
@@ -31,6 +32,12 @@ struct WorkshopTranscriptLayout: Sendable {
     var turnFooters: [String: WorkshopTurn] = [:]
     var agentGroups: [WorkshopAgentGroup] = []
     var isEmpty: Bool { groups.isEmpty && queued.isEmpty }
+
+    func visibleGroups(excludingNotice id: String?) -> [WorkshopEntryGroup] {
+        guard let id else { return groups }
+        // Notices always occupy their own group.
+        return groups.filter { $0.id != id || $0.entries.first?.kind != "notice" }
+    }
 
     // Local history is visible before Markdown and artifact parsing finishes.
     static func initial(entries: [WorkshopEntry], followups: [WorkshopFollowupState], revision: Int) -> Self {

@@ -11,6 +11,7 @@ struct HakoSecureTextEditor: UIViewRepresentable {
     var usesSecureInputTraits = true
     // Optional so existing editors keep their native focus behavior.
     var isFocused: Binding<Bool>?
+    var maximumHeight: CGFloat?
     @Environment(\.isEnabled) private var enabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -21,7 +22,7 @@ struct HakoSecureTextEditor: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textColor = .label
         view.adjustsFontForContentSizeCategory = true
-        view.isScrollEnabled = false
+        view.isScrollEnabled = maximumHeight != nil
         view.textContainer.lineFragmentPadding = 0
         view.textContainer.widthTracksTextView = true
         view.textContainer.lineBreakMode = .byCharWrapping
@@ -62,7 +63,7 @@ struct HakoSecureTextEditor: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(size.height))
+        return CGSize(width: width, height: min(ceil(size.height), maximumHeight ?? .greatestFiniteMagnitude))
     }
 
     static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
@@ -103,6 +104,7 @@ struct HakoSecureTextEditor: UIViewRepresentable {
             guard !applying, buffer.replace(range, with: text) else { return false }
             render(in: view)
             parent.text = buffer.text
+            if view.isScrollEnabled { view.scrollRangeToVisible(view.selectedRange) }
             // Never let UIKit insert plaintext into a masked view, even for a single frame.
             return false
         }

@@ -622,6 +622,11 @@ struct InvestmentAccount: Codable, Identifiable {
     var archivedAt: Date?
 
     var isArchived: Bool { archivedAt != nil }
+    /// The final account close is reused by later portfolio days, never copied into new rows.
+    func snapshotDay(on day: Date) -> Date {
+        guard let archivedAt, archivedAt < day else { return day }
+        return InvestmentBook.day(archivedAt)
+    }
     var earliest: Date? { events.map(\.day).min() }
     var kinds: [InvestmentKind] { type.kinds(in: currency) }
     var allowsStockConnect: Bool { currency == .cny && type == .securities }
@@ -1096,7 +1101,13 @@ struct InvestmentBook: Codable {
                     throw InvestmentError.invalid("找不到该产品的持仓记录。")
                 }
                 ledger.cash += event.amount
-                position.realized += event.amount
+                // Closing the position realizes its remaining net cost, including dividends.
+                // A dividend paid after closing must not reduce the next position's cost.
+                if event.kind == .dividend && position.quantity > 0 {
+                    position.netCost -= event.amount
+                } else {
+                    position.realized += event.amount
+                }
                 if event.kind == .income, assets[id]?.kind.usesBalance == true, let balance = event.settledAmount {
                     position.depositBalance = balance
                     position.quantity = balance > 0 ? 1 : 0
@@ -1652,8 +1663,8 @@ struct InvestmentBook: Codable {
         }
     }
 
-    private func portfolio(on day: Date, currency: InvestmentCurrency, requiresDailyPrices: Bool,
-                           accountValue: (Int) -> InvestmentValuation?) -> InvestmentValuation? {
+    func portfolio(on day: Date, currency: InvestmentCurrency, requiresDailyPrices: Bool,
+                   accountValue: (Int) -> InvestmentValuation?) -> InvestmentValuation? {
         let destinationRate = rateToCNY(currency, on: day, requiresDailyPrice: requiresDailyPrices)
         var native = InvestmentValuation(value: 0, gain: 0)
         var converted = InvestmentValuation(value: 0, gain: 0)
@@ -1684,7 +1695,8 @@ struct InvestmentBook: Codable {
             let values = ledgers.map { value($0, on: day, requiresDailyPrices: requiresDailyPrices) }
             if let accountValues {
                 for index in accounts.indices {
-                    guard let first = accountStarts[index], day >= first else { continue }
+                    guard let first = accountStarts[index], day >= first,
+                          accounts[index].snapshotDay(on: day) == day else { continue }
                     let cash = ledgers[index].cash
                     accountValues(day, accounts[index].id, InvestmentAccountDay(
                         cash: cash, holdings: values[index].map { $0.value - cash }, gain: values[index]?.gain))
@@ -2075,7 +2087,7 @@ extension InvestmentBook {
         scoped.accounts = [account]
         var result: [InvestmentHoldingHistoryPoint] = []
         var segment = 0
-        scoped.visitDailyLedgers(on: dates.filter { $0 <= today && ($0 < Self.day() || dailySnapshots?.accountValues?[accountID]?[$0]?.holdings != nil) }) { day, ledgers in
+        scoped.visitDailyLedgers(on: dates.filter { $0 <= today && ($0 < Self.day() || dailySnapshots?.accountValues?[accountID]?[account.snapshotDay(on: $0)]?.holdings != nil) }) { day, ledgers in
             guard let position = ledgers[0].positions[assetID] else {
                 result.append(.init(day: day, value: 0, segment: segment))
                 return
@@ -2098,7 +2110,7 @@ extension InvestmentBook {
         scoped.accounts = [account]
         var points: [InvestmentHoldingHistoryPoint] = []
         var segment = 0
-        scoped.visitDailyLedgers(on: dates.filter { $0 >= firstDay && $0 <= today && ($0 < Self.day() || dailySnapshots?.accountValues?[accountID]?[$0]?.holdings != nil) }) { day, ledgers in
+        scoped.visitDailyLedgers(on: dates.filter { $0 >= firstDay && $0 <= today && ($0 < Self.day() || dailySnapshots?.accountValues?[accountID]?[account.snapshotDay(on: $0)]?.holdings != nil) }) { day, ledgers in
             guard let position = ledgers[0].positions[assetID],
                   let value = asset.historyUsesInvestment
                     ? Optional(position.netCost - position.realized)

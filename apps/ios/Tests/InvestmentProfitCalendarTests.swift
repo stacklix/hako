@@ -70,6 +70,16 @@ struct InvestmentProfitCalendarTests {
         book.dailySnapshots!.values[one]!.valueUSD = nil
         let fxOnly = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today).missingSnapshots(on: [one])
         precondition(fxOnly.count == 1 && fxOnly[0].accountID == nil && fxOnly[0].dates == [one])
+
+        book.accounts[2].archivedAt = one
+        book.dailySnapshots!.accountValues![archived.id] = [one: .init(cash: 0, holdings: 0, gain: 5)]
+        book.dailySnapshots!.values.removeValue(forKey: two)
+        book.dailySnapshots!.values.removeValue(forKey: three)
+        let after = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today).missingSnapshots(on: [three])
+        precondition(after.count == 1 && after[0].accountID == nil && after[0].dates == [two, three])
+        book.dailySnapshots!.accountValues![archived.id]?.removeValue(forKey: one)
+        let missingClose = InvestmentProfitCalendarData(book: book, yearContaining: today, today: today).missingSnapshots(on: [three])
+        precondition(missingClose.count == 1 && missingClose[0].accountID == archived.id && missingClose[0].dates == [one])
     }
 
     static func todayEstimateIsDisplayOnly() {

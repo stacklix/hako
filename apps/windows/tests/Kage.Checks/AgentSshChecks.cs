@@ -39,7 +39,32 @@ internal static class AgentSshChecks
         await second.WaitAsync(() => second.HasText("ssh_failed") && second.Closed);
         if (!first.Tunnel.TryWrite(1, Encoding.UTF8.GetBytes("{}"))) throw new Exception("Another session was closed");
         await first.WaitAsync(() => first.HasText("ssh_invalid_login") && first.Closed);
+        await PowerShellAsync();
         Console.WriteLine("PASS: SSH settings, device key paths, candidate transport checks and independent terminal lifetimes.");
+    }
+
+    private static async Task PowerShellAsync()
+    {
+        static byte[] Request() => JsonSerializer.SerializeToUtf8Bytes(new { shell = "powershell", columns = 100, rows = 32 });
+        await using var denied = new StreamProbe("native");
+        denied.Tunnel.TryWrite(1, Request());
+        await denied.WaitAsync(() => denied.HasText("powershell_denied") && denied.Closed);
+        await using var bad = new StreamProbe("invalid", true);
+        bad.Tunnel.TryWrite(1, JsonSerializer.SerializeToUtf8Bytes(new { shell = "powershell", columns = 80, rows = 25, command = "exit" }));
+        await bad.WaitAsync(() => bad.HasText("powershell_denied") && bad.Closed);
+        await using var local = new StreamProbe("local", true);
+        local.Tunnel.TryWrite(1, Request());
+        await local.WaitAsync(() => local.HasText("powershell_ready") && local.Output.Contains("PS "));
+        local.Tunnel.TryWrite(1, JsonSerializer.SerializeToUtf8Bytes(new { columns = 112, rows = 34 }));
+        local.Tunnel.TryWrite(2, Encoding.UTF8.GetBytes("Write-Output ('Kage' + (21 * 2) + '-' + [Console]::WindowWidth)\r"));
+        await local.WaitAsync(() => local.Output.Contains("Kage42-112"));
+        local.Tunnel.TryWrite(2, Encoding.UTF8.GetBytes("exit\r"));
+        await local.WaitAsync(() => local.HasText("powershell_ended") && local.Closed);
+        await using var active = new StreamProbe("disconnect", true);
+        active.Tunnel.TryWrite(1, Request());
+        await active.WaitAsync(() => active.HasText("powershell_ready"));
+        await active.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Console.WriteLine("PASS: PowerShell web-admin boundary, interactive ConPTY, resize, exit and disconnect.");
     }
 
     internal static async Task RunFixtureAsync(string executable)
@@ -134,7 +159,7 @@ internal static class AgentSshChecks
         internal string[] Texts => frames.Where(f => f.Kind == 1).Select(f => Encoding.UTF8.GetString(f.Data)).ToArray();
         internal string Output => string.Concat(frames.Where(f => f.Kind == 2).Select(f => Encoding.UTF8.GetString(f.Data)));
         internal bool HasText(string value) => Texts.Contains(value);
-        internal StreamProbe(string id)
+        internal StreamProbe(string id, bool webAdmin = false)
         {
             Tunnel = new AgentSshTunnel(id, (frame, _) =>
             {
@@ -143,7 +168,7 @@ internal static class AgentSshChecks
                 if (data.GetProperty("type").GetString() == "ssh_closed") closed = true;
                 else frames.Enqueue((data.GetProperty("kind").GetInt32(), data.GetProperty("data").GetBytesFromBase64()));
                 return Task.CompletedTask;
-            }, CancellationToken.None);
+            }, CancellationToken.None, webAdmin);
         }
         internal void Start(AgentSshLogin login) { if (!Tunnel.TryWrite(1, JsonSerializer.SerializeToUtf8Bytes(login, AgentConnection.Json))) throw new Exception("Login could not be queued"); }
         internal async Task WaitAsync(Func<bool> condition)

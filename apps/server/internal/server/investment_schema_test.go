@@ -15,7 +15,7 @@ import (
 )
 
 func TestInvestmentDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testing.T) {
-	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15} {
+	for _, version := range []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, investmentSchemaVersion + 1} {
 		t.Run(fmt.Sprintf("schema_%d", version), func(t *testing.T) {
 			testInvestmentDatabaseRejectsSchema(t, version)
 		})
@@ -25,7 +25,7 @@ func TestInvestmentDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *tes
 func testInvestmentDatabaseRejectsSchema(t *testing.T, originalVersion int) {
 	t.Helper()
 	directory := t.TempDir()
-	db, err := sql.Open("sqlite", filepath.Join(directory, "investment.sqlite"))
+	db, err := sql.Open("sqlite", filepath.Join(directory, "ledger.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestInvestmentCurrentSchemaReopensWithoutChangingLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	schema, err := dbschema.Inspect(context.Background(), db)
-	if err != nil || schema.Version != investmentSchemaVersion || len(schema.Tables) != len(investmentTables)+2 {
+	if err != nil || schema.Version != investmentSchemaVersion || len(schema.Tables) != len(investmentTables)+len(expenseTables)+2 {
 		t.Fatalf("initialized schema = %+v (%v)", schema, err)
 	}
 	contents := func() string {

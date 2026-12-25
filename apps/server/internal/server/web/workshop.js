@@ -117,13 +117,15 @@
   function button(text, callback, className = 'quiet') {
     return action(text, async () => { try { await callback(); } catch (e) { if (enabled) error(e.message); } }, className);
   }
-  async function call(pc, method, params = {}, passive = true) {
+  // An explicit read can count as browser activity without checking the Sora session.
+  async function call(pc, method, params = {}, passive = true, userInitiated = !passive) {
     const session = csrf, generation = epoch;
+    if (!enabled || !session) throw new Error('登录状态已变化，请重新打开会话。');
     if (!passive) await api('session');
     if (!enabled || csrf !== session || generation !== epoch) throw new Error('登录状态已变化，请重新打开会话。');
     let result;
     for (let attempt = 0; ; attempt++) {
-      try { result = await window.hakoWorkshopConnection.call(pc, method, params, passive); break; }
+      try { result = await window.hakoWorkshopConnection.call(pc, method, params, userInitiated && attempt === 0); break; }
       catch (error) {
         if (error.cause !== 'query_timeout' || !/\.(?:list|read)$/.test(method)) throw error;
         if (attempt >= 2 || document.hidden) throw new Error('会话数据同步超时，已保留现有内容；稍后会自动同步，也可点击刷新。', {cause:'query_timeout'});
@@ -181,8 +183,9 @@
   function saveDraft() {
     if (!selected) return;
     const hadDraft = hasDraft(selected);
+    const empty = !selected.draft.length;
     selected.draft = $('workshop-message').value;
-    drawPrediction(selected);
+    if (empty !== (selected.draft.length === 0)) drawPrediction(selected);
     if (hadDraft !== hasDraft(selected)) drawProjects();
   }
   function setConversationTitle(view, title) {
@@ -361,10 +364,8 @@
   }
   window.hakoWorkshopConnection.onAuthFailure = pauseConnection;
   async function refreshComputers() {
-    if (window.hakoWorkshopConnection.authFailure) return;
+    if (!enabled || !csrf || window.hakoWorkshopConnection.authFailure) return;
     const generation = epoch, selectionVersion = catalogVersion;
-    await api('session', 'GET', undefined, true);
-    if (!enabled || generation !== epoch || selectionVersion !== catalogVersion) return;
     const result = await window.hakoWorkshopConnection.connect();
     if (!enabled || generation !== epoch || selectionVersion !== catalogVersion) return;
     computers = result;
@@ -422,7 +423,7 @@
       catalogBusy = false;
       $('workshop-refresh').disabled = false;
       if (enabled && generation !== catalogVersion) void refreshCatalog();
-      else if (enabled && loadedPage && catalogCursor && (sessionFilter === 'active' || $('workshop-sidebar').scrollHeight <= $('workshop-sidebar').clientHeight + 1)) void refreshCatalog(true, passive);
+      else if (enabled && loadedPage && catalogCursor && (sessionFilter === 'active' || $('workshop-sidebar').scrollHeight <= $('workshop-sidebar').clientHeight + 1)) void refreshCatalog(true);
     }
   }
   async function loadModels() {
@@ -483,7 +484,7 @@
     planDrawerOpen = false;
     const view = selected;
     drawProjects(); drawConversation();
-    if (view.thread) await loadHistory(view);
+    if (view.thread) await loadHistory(view, false, true);
     if (current(view) && view.operation) startStream(view);
   }
   const worktreeStates = new Map();
@@ -546,7 +547,7 @@
     if (state.loading || state.busy) return;
     state.loading = true; state.error = ''; drawWorktreeDialog(view);
     try {
-      const result = await call(view.computer, 'worktrees.list', {applicationId:view.app.id});
+      const result = await call(view.computer, 'worktrees.list', {applicationId:view.app.id}, true, true);
       state.trees = result.worktrees; state.branches = result.branches; state.loaded = true;
       view.app.worktrees = result.worktrees;
       if (current(view)) drawWorktree(view);
@@ -593,13 +594,13 @@
       state.error = e.message;
     } finally { state.busy = false; drawWorktreeDialog(view); }
   });
-  async function loadHistory(view, more = false) {
+  async function loadHistory(view, more = false, userInitiated = more) {
     if (!view.thread || view.loading) return;
     view.loading = true;
     if (current(view)) $('workshop-history-more').disabled = true;
     try {
       const params = {threadId:view.thread}; if (more && view.historyCursor) params.cursor = view.historyCursor;
-      const result = await call(view.computer, 'history.read', params);
+      const result = await call(view.computer, 'history.read', params, true, userInitiated);
       const loaded = view.historyLoaded;
       mergeHistoryPage(view, result.entries, more);
       if (!more) view.historyGeneration = {model:result.model, reasoningEffort:result.reasoningEffort};
@@ -623,9 +624,11 @@
   }
   function preserveItemTiming(entry, previous) {
     if (!previous || entry.id !== previous.id || entry.turnId && previous.turnId && entry.turnId !== previous.turnId) return entry;
-    return {...entry, turnId:entry.turnId ?? previous.turnId,
-      startedAtMs:previous.startedAtMs ?? entry.startedAtMs, completedAtMs:entry.completedAtMs ?? previous.completedAtMs,
-      turn:previous.turn?.state === 'completed' && entry.turn?.state !== 'completed' ? previous.turn : entry.turn ?? previous.turn};
+    const turnId = entry.turnId ?? previous.turnId, startedAtMs = previous.startedAtMs ?? entry.startedAtMs;
+    const completedAtMs = entry.completedAtMs ?? previous.completedAtMs;
+    const turn = previous.turn?.state === 'completed' && entry.turn?.state !== 'completed' ? previous.turn : entry.turn ?? previous.turn;
+    if (entry.turnId === turnId && entry.startedAtMs === startedAtMs && entry.completedAtMs === completedAtMs && entry.turn === turn) return entry;
+    return {...entry, turnId, startedAtMs, completedAtMs, turn};
   }
   function orderedEntries(entries) {
     // Native history can place long-running items at completion. Sort their
@@ -670,13 +673,17 @@
   }
   function mergedEntries(view) {
     const entries = [...view.history];
+    const positions = new Map();
+    entries.forEach((entry, index) => positions.set(entry.id, index));
     for (const entry of view.live.values()) {
-      const index = entries.findIndex(item => item.id === entry.id || item.id === entry.replacesId);
+      const index = Math.min(positions.get(entry.id) ?? entries.length, positions.get(entry.replacesId) ?? entries.length);
       // A queue status can arrive again after the native user message. It must
       // not replace that message's kind, timing or position in the turn.
-      if (index >= 0 && entry.kind === 'followup' && entries[index].role === 'user' && entries[index].kind !== 'followup') continue;
-      if (index >= 0) entries[index] = preserveItemTiming(entry, entries[index]);
-      else entries.push(entry);
+      const previous = entries[index];
+      if (previous && entry.kind === 'followup' && previous.role === 'user' && previous.kind !== 'followup') continue;
+      if (previous && previous.id !== entry.id) positions.delete(previous.id);
+      entries[index] = preserveItemTiming(entry, previous);
+      positions.set(entry.id, index);
     }
     const pending = view.pending;
     if (pending) {
@@ -761,7 +768,7 @@
     }
     content.append(list); return content;
   }
-  function drawPlanLayout() {
+  function drawPlanLayout(userInitiated = false) {
     const expanded = planNarrow.matches ? planDrawerOpen : planExpanded;
     $('workshop-editor').setAttribute('data-plan-expanded', String(expanded));
     $('workshop-editor').setAttribute('data-sidechat-open', String(sidechatOpen && expanded));
@@ -777,12 +784,12 @@
     $('workshop-prototype-toggle').setAttribute('aria-expanded', String(expanded && prototypeOpen));
     $('workshop-prototype-toggle').setAttribute('aria-label', expanded && prototypeOpen ? '折叠原型预览' : '展开原型预览');
     fitPrototype();
-    syncSidechatVisibility();
+    syncSidechatVisibility(userInitiated === true);
   }
-  function drawExecutionPlan(view) {
+  function drawExecutionPlan(view, entries) {
     drawPrototype(view);
     drawPlanLayout();
-    const entry = view ? executionPlan(view, mergedEntries(view)) : null;
+    const entry = view ? executionPlan(view, entries ?? mergedEntries(view)) : null;
     panelBadge('plan',entry?.plan.length || 0,'个计划任务');
     const identity = view ? key(view.computer, view.app.id, view.thread) + ':' + (view.operationInfo?.turnId || entry?.turnId || '') : '';
     const signature = JSON.stringify([identity, view?.historyLoaded, entry]);
@@ -814,7 +821,7 @@
     sidechatOpen = true;
     prototypeOpen = false;
     if (planNarrow.matches) planDrawerOpen = !close; else planExpanded = !close;
-    drawPlanLayout();
+    drawPlanLayout(true);
   });
   function closePlanDrawer() {
     if (!planDrawerOpen) return;
@@ -834,6 +841,7 @@
     view.artifacts = [...new Map([...view.artifacts, ...artifacts].map(artifact => [artifact.id, artifact])).values()];
   }
   function artifactPlacement(view, entries) {
+    if (!view.artifacts.length) return new Map();
     const byEntry = new Map(), project = artifactPath(view.app.path || '').replace(/\/$/, '') + '/';
     const candidates = entries.filter(entry => entry.role === 'assistant' && !['fileChange','commandExecution'].includes(entry.kind)).map(entry => {
       const references = [];
@@ -938,7 +946,7 @@
     message.append(node('div', '执行记录', 'workshop-role'));
     for (const item of items) {
       const record = node('div', undefined, 'workshop-tool-entry'), details = node('details');
-      const first = (item.text || '工具执行').split('\n')[0];
+      const first = (item.text || '工具执行').split('\n', 1)[0];
       const summary = item.kind === 'commandExecution'
         ? first.replace(/^"([^"]+)"/, (_, executable) => executable.replace(/\\/g, '/').split('/').at(-1)) : first;
       details.open = openRecords.has(item.id);
@@ -950,84 +958,124 @@
     }
     message.append(group); return message;
   }
+  function renderTranscriptRow(view, entry, cards, turn) {
+    if (entry.kind === 'executionGroup') {
+      view.openCommands ||= new Set();
+      return executionGroup(view, entry.items, view.openCommands);
+    }
+    const message = node('article', undefined, 'workshop-message ' + (entry.role || 'notice'));
+    message.append(node('div', entry.role === 'user' ? '你' : entry.role === 'assistant' ? 'Codex' : '执行记录', 'workshop-role'));
+    if (entry.kind === 'plan' && entry.plan?.length) {
+      const details = node('details'); view.openPlans ||= new Set(); details.open = view.openPlans.has(entry.id);
+      details.addEventListener('toggle', () => { if (details.open) view.openPlans.add(entry.id); else view.openPlans.delete(entry.id); });
+      details.append(node('summary', `执行计划 · ${entry.plan.filter(step => step.status === 'completed').length}/${entry.plan.length}`), planSteps(entry));
+      message.append(details);
+    } else if (['fileChange', 'plan'].includes(entry.kind)) {
+      const details = node('details'); details.append(node('summary', (entry.text || '工具执行').split('\n')[0].slice(0, 110)), node('pre', entry.text)); message.append(details);
+    } else {
+      const source = messageText(entry), caption = source.match(/(?:^|\n)\[图片 × ([1-3])\]$/);
+      const count = entry.role === 'user' ? Number(caption?.[1] || 0)
+        : entry.kind === 'imageGeneration' && entry.state === 'completed' && caption ? 1 : 0;
+      const text = count ? source.slice(0, caption.index) : source;
+      if (text) {
+        if (entry.role === 'assistant') {
+          view.markdown ||= new Map();
+          let rendered = view.markdown.get(entry.id);
+          if (rendered?.text !== text) {
+            rendered = {text, element:window.hakoWorkshopMarkdown.render(text)};
+            view.markdown.set(entry.id, rendered);
+          }
+          message.append(rendered.element);
+        } else message.append(node('div', text, 'workshop-message-text'));
+      }
+      if (count) {
+        const images = node('div', undefined, 'workshop-message-images');
+        for (let index = 0; index < count; index++) images.append(messageImage(view, entry, index));
+        message.append(images);
+      }
+      if (entry.localAttachments?.length) {
+        const images = node('div', undefined, 'workshop-message-images');
+        for (const file of entry.localAttachments) images.append(localImage(view, file, 'workshop-message-image'));
+        message.append(images);
+      }
+    }
+    if (entry.truncated) message.append(node('small', '内容已截断'));
+    for (const question of entry.questions || []) {
+      message.append(node('p', question.title));
+    }
+    if (entry.kind === 'followup' && !entry.localPending) {
+      message.append(node('small', stateName(entry.state)));
+      const followup = view.followups.find(item => item.id === entry.id);
+      if (followup && ['queued', 'paused'].includes(followup.state)) {
+        message.append(button('立即追加', () => mutateFollowup(view, followup, 'steer')),
+          button('编辑', () => mutateFollowup(view, followup, 'update', entry.text.replace(/\n\[图片 × \d\]$/, ''))),
+          button('取消', () => mutateFollowup(view, followup, 'cancel')));
+      }
+    }
+    pendingDelivery(message, view, entry);
+    if (cards) message.append(artifactCards(view, cards));
+    const metadata = turn ? completionMetadata(turn) : null;
+    if (metadata) message.append(metadata);
+    return message;
+  }
+  // Cache only the mounted transcript. Rows own handlers for their conversation.
+  let mountedView = null, mountedRows = new Map();
+  function resetTranscript() {
+    mountedView = null;
+    mountedRows.clear();
+    $('workshop-transcript').replaceChildren($('workshop-history-more'));
+  }
+  function sameRow(old, entry, cards, turn) {
+    if (!old || old.turn !== turn || entry.localPending || entry.kind === 'followup') return false;
+    if (cards?.length !== old.cards?.length ||
+        cards?.some(({artifact, title}, i) => artifact !== old.cards[i].artifact || title !== old.cards[i].title)) return false;
+    if (entry.kind === 'executionGroup') {
+      const items = old.entry.items;
+      return items?.length === entry.items.length && items.every((item, i) => item === entry.items[i]);
+    }
+    return entry === old.entry;
+  }
   function drawTranscript(view, keepBottom = true) {
     const target = $('workshop-transcript');
-    const atBottom = target.scrollHeight - target.clientHeight - target.scrollTop < 100;
     const oldHeight = target.scrollHeight, oldTop = target.scrollTop;
+    const atBottom = oldHeight - target.clientHeight - oldTop <= 8;
     const entries = mergedEntries(view);
     const footers = completedTurnFooters(view, entries);
     const artifacts = artifactPlacement(view, entries);
-    const rows = executionRows(entries);
-    target.replaceChildren($('workshop-history-more'), ...rows.map(entry => {
-      if (entry.kind === 'executionGroup') {
-        view.openCommands ||= new Set();
-        return executionGroup(view, entry.items, view.openCommands);
+    const next = new Map();
+    for (const entry of executionRows(entries)) {
+      const id = entry.kind === 'executionGroup' ? entry.items[0].id : entry.id;
+      const old = mountedView === view && mountedRows.get(id);
+      const cards = artifacts.get(id), turn = footers.get(id);
+      next.set(id, sameRow(old, entry, cards, turn) ? old :
+        {entry, cards, turn, element:renderTranscriptRow(view, entry, cards, turn)});
+    }
+    if (mountedView !== view || !mountedRows.size) {
+      target.replaceChildren($('workshop-history-more'), ...Array.from(next.values(), row => row.element));
+    } else {
+      // Leave unchanged nodes attached so selections, expanded tools and
+      // browser scroll anchors survive deltas and prepended history pages.
+      for (const [id, row] of mountedRows) {
+        if (next.get(id) !== row) target.removeChild(row.element);
       }
-      const message = node('article', undefined, 'workshop-message ' + (entry.role || 'notice'));
-      message.append(node('div', entry.role === 'user' ? '你' : entry.role === 'assistant' ? 'Codex' : '执行记录', 'workshop-role'));
-      if (entry.kind === 'plan' && entry.plan?.length) {
-        const details = node('details'); view.openPlans ||= new Set(); details.open = view.openPlans.has(entry.id);
-        details.addEventListener('toggle', () => { if (details.open) view.openPlans.add(entry.id); else view.openPlans.delete(entry.id); });
-        details.append(node('summary', `执行计划 · ${entry.plan.filter(step => step.status === 'completed').length}/${entry.plan.length}`), planSteps(entry));
-        message.append(details);
-      } else if (['fileChange', 'plan'].includes(entry.kind)) {
-        const details = node('details'); details.append(node('summary', (entry.text || '工具执行').split('\n')[0].slice(0, 110)), node('pre', entry.text)); message.append(details);
-      } else {
-        const source = messageText(entry), caption = source.match(/(?:^|\n)\[图片 × ([1-3])\]$/);
-        const count = entry.role === 'user' ? Number(caption?.[1] || 0)
-          : entry.kind === 'imageGeneration' && entry.state === 'completed' && caption ? 1 : 0;
-        const text = count ? source.slice(0, caption.index) : source;
-        if (text) {
-          if (entry.role === 'assistant') {
-            view.markdown ||= new Map();
-            let rendered = view.markdown.get(entry.id);
-            if (rendered?.text !== text) {
-              rendered = {text, element:window.hakoWorkshopMarkdown.render(text)};
-              view.markdown.set(entry.id, rendered);
-            }
-            message.append(rendered.element);
-          } else message.append(node('div', text, 'workshop-message-text'));
-        }
-        if (count) {
-          const images = node('div', undefined, 'workshop-message-images');
-          for (let index = 0; index < count; index++) images.append(messageImage(view, entry, index));
-          message.append(images);
-        }
-        if (entry.localAttachments?.length) {
-          const images = node('div', undefined, 'workshop-message-images');
-          for (const file of entry.localAttachments) images.append(localImage(view, file, 'workshop-message-image'));
-          message.append(images);
-        }
+      let index = 1;
+      for (const {element} of next.values()) {
+        const current = target.children[index++];
+        if (current !== element) target.insertBefore(element, current ?? null);
       }
-      if (entry.truncated) message.append(node('small', '内容已截断'));
-      for (const question of entry.questions || []) {
-        message.append(node('p', question.title));
-      }
-      if (entry.kind === 'followup' && !entry.localPending) {
-        message.append(node('small', stateName(entry.state)));
-        const followup = view.followups.find(item => item.id === entry.id);
-        if (followup && ['queued', 'paused'].includes(followup.state)) {
-          message.append(button('立即追加', () => mutateFollowup(view, followup, 'steer')),
-            button('编辑', () => mutateFollowup(view, followup, 'update', entry.text.replace(/\n\[图片 × \d\]$/, ''))),
-            button('取消', () => mutateFollowup(view, followup, 'cancel')));
-        }
-      }
-      pendingDelivery(message, view, entry);
-      if (artifacts.has(entry.id)) message.append(artifactCards(view, artifacts.get(entry.id)));
-      const turn = footers.get(entry.id), metadata = turn ? completionMetadata(turn) : null;
-      if (metadata) message.append(metadata);
-      return message;
-    }));
+    }
+    mountedView = view; mountedRows = next;
     if (!entries.length) target.append(node('p', view.thread ? (view.historyLoaded ? '会话暂无消息。' : '正在读取历史消息…') : '写下第一条消息，开始这个项目的新会话。', 'empty'));
     if (keepBottom && atBottom) target.scrollTop = target.scrollHeight;
     if (!keepBottom) target.scrollTop = oldTop + target.scrollHeight - oldHeight;
     $('workshop-history-more').hidden = !view.historyCursor;
-    drawExecutionPlan(view);
-    drawQuestionPanel(view);
+    drawExecutionPlan(view, entries);
+    drawQuestionPanel(view, false, entries);
   }
-  function questionGroups(view) {
+  function questionGroups(view, entries) {
     if (!view) return [];
-    const entries = mergedEntries(view), answered = new Set(entries.filter(entry => entry.role === 'user' && !entry.localPending).map(entry => entry.questionId).filter(Boolean));
+    entries ??= mergedEntries(view);
+    const answered = new Set(entries.filter(entry => entry.role === 'user' && !entry.localPending).map(entry => entry.questionId).filter(Boolean));
     const groups = new Map();
     for (const approval of view.approvals || []) if (approval.kind === 'question' && approval.questions?.length) {
       const id = JSON.stringify(['approval',view.operation,approval.id]);
@@ -1044,9 +1092,9 @@
     if (!view.questionDrafts.has(group.id)) view.questionDrafts.set(group.id, {values:[],busy:false,error:''});
     return view.questionDrafts.get(group.id);
   }
-  function drawQuestionPanel(view, side = false) {
+  function drawQuestionPanel(view, side = false, entries) {
     const prefix = side ? 'workshop-sidechat-question-' : 'workshop-question-', panel = $(prefix + 'panel');
-    const items = questionGroups(view).flatMap(group => group.questions.map((question,index) => ({group,question,index,id:JSON.stringify([group.id,question.id ?? index])})));
+    const items = questionGroups(view, entries).flatMap(group => group.questions.map((question,index) => ({group,question,index,id:JSON.stringify([group.id,question.id ?? index])})));
     panel.hidden = !items.length || !!view?.archived;
     panel.questionView = view; panel.questionItems = items;
     if (panel.hidden) { panel.questionItem = null; panel.questionSignature = ''; $(prefix + 'answer').value = ''; return; }
@@ -1258,7 +1306,7 @@
     try {
       // Read only the head page's metadata. Opening this tip must not merge
       // messages, load older pages, or change the transcript's scroll position.
-      const result = await call(view.computer,'history.read',{threadId:thread});
+      const result = await call(view.computer,'history.read',{threadId:thread},true,true);
       if (generation !== epoch || thread !== view.thread) return;
       if (result.threadId && result.threadId !== thread) throw new Error('会话不一致');
       updateContextUsage(view,result.contextUsage);
@@ -1315,7 +1363,7 @@
     }
   }
   $('workshop-compact').addEventListener('click',compactContext);
-  function drawControls(view) {
+  function drawControls(view, updateQuestions = true) {
     selectSidechat(view);
     drawWorktree(view);
     drawCurrentModel(view);
@@ -1341,7 +1389,7 @@
     $('workshop-session-name').disabled = !!view?.thread;
     $('workshop-system-prompt').disabled = !!view?.thread;
     drawPrediction(view);
-    drawQuestionPanel(view);
+    if (updateQuestions) drawQuestionPanel(view);
   }
   function drawConversation() {
     const view = selected;
@@ -1353,7 +1401,7 @@
     if (!view) {
       planDrawerOpen = false; drawExecutionPlan(null);
       approvalSignature = '';
-      $('workshop-transcript').replaceChildren($('workshop-history-more'));
+      resetTranscript();
       for (const id of ['workshop-approvals', 'workshop-attachments']) $(id).replaceChildren();
       $('workshop-transcript').append(node('p', '选择左侧项目，打开会话或开始新的任务。', 'empty'));
       $('workshop-history-more').hidden = true; $('workshop-message').value = ''; error(''); return;
@@ -1389,7 +1437,7 @@
     if (current(view)) {
       const read = view.state === 'completed' && (view.latestCompletionId = page.operation.turnId) && markRead(view, view.latestCompletionId);
       $('workshop-title').textContent = view.title;
-      drawControls(view); drawTranscript(view); drawApprovals(view);
+      drawControls(view, false); drawTranscript(view); drawApprovals(view);
       if (previousState !== view.state || read || boundThread || titleChanged) drawProjects();
       if (page.operation.message) error(page.operation.message);
     }
@@ -1733,7 +1781,7 @@
       } catch (e) { if (enabled && generation === epoch) failed(e.message); }
     };
     image.addEventListener('load', () => {
-      const target = $('workshop-transcript'), atBottom = target.scrollHeight - target.clientHeight - target.scrollTop < 100;
+      const target = $('workshop-transcript'), atBottom = target.scrollHeight - target.clientHeight - target.scrollTop <= 8;
       image.hidden = false; status.hidden = true; tile.disabled = false;
       if (current(view) && atBottom) target.scrollTop = target.scrollHeight;
     });
@@ -1845,7 +1893,7 @@
     sideVersion++; sideSource?.close(); sideSource = null; clearTimeout(sideReconnect); sideReconnect = null;
   }
   function resetSidechats() { stopSideStream(); sideParents.clear(); sideParent = null; sideWasVisible = false; $('workshop-sidechat-message').value = ''; $('workshop-sidechat-transcript').replaceChildren(); drawSidechat(); }
-  function syncSidechatVisibility() {
+  function syncSidechatVisibility(userInitiated = false) {
     const visible = sideVisible();
     if (!visible) {
       if (sideWasVisible && sideParent?.child) sideParent.child.resumed = false;
@@ -1854,17 +1902,17 @@
     }
     sideWasVisible = true;
     drawSidechat();
-    if (!sideParent.loaded && !sideParent.loading && !sideParent.invalid) void loadSideList(sideParent);
+    if (!sideParent.loaded && !sideParent.loading && !sideParent.invalid) void loadSideList(sideParent, false, userInitiated);
     const child = sideParent.child;
-    if (child && !child.resumed && !child.syncing) void resumeSide(child);
+    if (child && !child.resumed && !child.syncing) void resumeSide(child, userInitiated);
   }
-  async function loadSideList(state, more = false) {
+  async function loadSideList(state, more = false, userInitiated = more) {
     if (state.loading || state.invalid || !current(state.view) || !online()) return;
     if (more && !state.cursor) return;
     state.loading = true; state.error = ''; drawSidechat();
     const generation = epoch, cursor = more ? state.cursor : null;
     try {
-      const result = await call(state.view.computer, 'sidechat.list', {applicationId:state.view.app.id, threadId:state.view.thread, ...(cursor ? {cursor} : {})});
+      const result = await call(state.view.computer, 'sidechat.list', {applicationId:state.view.app.id, threadId:state.view.thread, ...(cursor ? {cursor} : {})}, true, userInitiated);
       if (generation !== epoch) return;
       if (more && result.nextCursor && (result.nextCursor === cursor || state.cursors.has(result.nextCursor))) throw new Error('侧聊列表游标未前进，请刷新后重试。');
       if (!more) state.cursors.clear();
@@ -1877,12 +1925,12 @@
     } catch (e) { if (generation === epoch) { state.error = e.message; state.loaded = true; } }
     finally { state.loading = false; if (state === sideParent) { drawSidechat(); syncSidechatVisibility(); } }
   }
-  function chooseSideChild(state, child) {
+  function chooseSideChild(state, child, userInitiated = false) {
     if (state === sideParent) stopSideStream();
     state.child = child; child.resumed = false;
     if (state === sideParent) { $('workshop-sidechat-message').value = child.draft; $('workshop-sidechat-transcript').scrollTop = 0; }
     try { saveSide(state); } catch { child.error = '无法保存侧聊草稿，请检查浏览器存储空间或权限。'; }
-    if (state === sideParent) { drawSidechat(); syncSidechatVisibility(); }
+    if (state === sideParent) { drawSidechat(); syncSidechatVisibility(userInitiated); }
   }
   function drawSidechat() {
     drawSideActivity();
@@ -1950,12 +1998,12 @@
     if (thread === child.owner.view.thread || child.thread && child.thread !== thread) throw new Error('侧聊会话标识不一致，请刷新列表核对。');
     if (!child.thread) { child.owner.children.delete('new'); child.thread = thread; child.owner.children.set(thread, child); }
   }
-  async function loadSideHistory(child, more = false) {
+  async function loadSideHistory(child, more = false, userInitiated = more) {
     if (!child.thread || child.loading || more && !child.historyCursor) return;
     const state = child.owner, generation = epoch, oldHeight = $('workshop-sidechat-transcript').scrollHeight, oldTop = $('workshop-sidechat-transcript').scrollTop;
     child.loading = true;
     try {
-      const result = await call(state.view.computer, 'history.read', {threadId:child.thread, ...(more ? {cursor:child.historyCursor} : {})});
+      const result = await call(state.view.computer, 'history.read', {threadId:child.thread, ...(more ? {cursor:child.historyCursor} : {})}, true, userInitiated);
       if (generation !== epoch) return;
       if (result.threadId && result.threadId !== child.thread || result.parentThreadId && result.parentThreadId !== state.view.thread) throw new Error('侧聊历史不属于当前会话。');
       if (more && result.nextCursor && result.nextCursor === child.historyCursor) throw new Error('侧聊消息游标未前进，请重试。');
@@ -1990,12 +2038,12 @@
       applySidePage(child,page);
     } while (page.hasMore);
   }
-  async function resumeSide(child) {
+  async function resumeSide(child, userInitiated = false) {
     if (!sideCurrent(child) || !online() || child.syncing || child.sending) return;
     child.syncing = true; child.resumed = true;
     const version = sideVersion; drawSidechat();
     try {
-      if (child.thread) await loadSideHistory(child);
+      if (child.thread) await loadSideHistory(child, false, userInitiated);
       if (!sideCurrent(child) || version !== sideVersion) return;
       if (child.operation) await readSideOperation(child,version);
       if (sideCurrent(child) && version === sideVersion && child.operation && running(child.state)) watchSide(child);
@@ -2110,15 +2158,15 @@
   $('workshop-sidechat-new').addEventListener('click', () => { if (sideParent && !$('workshop-sidechat-new').disabled) { chooseSideChild(sideParent,sideChild(sideParent)); $('workshop-sidechat-message').focus(); } });
   $('workshop-sidechat-session').addEventListener('change', () => {
     const child = sideParent?.children.get($('workshop-sidechat-session').value);
-    if (child) chooseSideChild(sideParent,child);
+    if (child) chooseSideChild(sideParent,child,true);
   });
-  async function refreshSidechat() {
+  async function refreshSidechat(userInitiated = false) {
     const state = sideParent;
     if (!state || !sideVisible() || !online()) return;
-    await loadSideList(state);
+    await loadSideList(state, false, userInitiated);
     if (state === sideParent && state.child) { state.child.resumed = false; syncSidechatVisibility(); }
   }
-  $('workshop-sidechat-refresh').addEventListener('click', refreshSidechat);
+  $('workshop-sidechat-refresh').addEventListener('click', () => refreshSidechat(true));
   $('workshop-sidechat-list-more').addEventListener('click', () => { if (sideParent) void loadSideList(sideParent,true); });
   $('workshop-sidechat-compose').addEventListener('submit', event => { event.preventDefault(); void sendSide(); });
   sideSendRetry.addEventListener('click', () => sendSide(true));
@@ -2139,7 +2187,7 @@
     catch (e) { child.error = e.message; }
     finally { child.stopping = false; if (sideCurrent(child)) { drawSidechat(); syncSidechatVisibility(); } }
   });
-  document.addEventListener('visibilitychange',syncSidechatVisibility);
+  document.addEventListener('visibilitychange', () => syncSidechatVisibility());
   window.addEventListener('pagehide',stopSideStream);
   setInterval(() => {
     if (sideParent) void refreshSideActivity(sideParent);
@@ -2170,7 +2218,7 @@
       $('workshop-preview-dialog').close(); $('workshop-preview-frame').removeAttribute('src');
       $('workshop-connection-editor').close(); $('workshop-connection-dialog').close(); $('workshop-settings-dialog').close(); $('workshop-worktree-dialog').close();
       worktreeView = null; worktreeStates.clear(); $('workshop-more-menu').open = false; $('workshop-connection-token').value = '';
-      $('workshop-transcript').replaceChildren($('workshop-history-more'));
+      resetTranscript();
       for (const id of ['workshop-projects', 'workshop-approvals', 'workshop-attachments']) $(id).replaceChildren();
       $('workshop-message').value = ''; error('');
       drawConversation();
@@ -2372,7 +2420,7 @@
   });
   $('workshop-sidebar').addEventListener('scroll', () => {
     const sidebar = $('workshop-sidebar');
-    if (catalogCursor && !catalogBusy && sidebar.scrollTop + sidebar.clientHeight >= sidebar.scrollHeight - 48) void refreshCatalog(true, false);
+    if (catalogCursor && !catalogBusy && sidebar.scrollTop + sidebar.clientHeight >= sidebar.scrollHeight - 48) void refreshCatalog(true);
   });
   $('workshop-history-more').addEventListener('click', () => { if (selected) void loadHistory(selected, true); });
   $('workshop-model').addEventListener('change', () => { if (selected) { selected.model = $('workshop-model').value; selected.effort = ''; selected.tier = ''; persistSettings(selected); } drawModelDetails(); });

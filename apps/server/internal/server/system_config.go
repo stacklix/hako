@@ -43,16 +43,16 @@ func (s *Server) databaseSchemas(ctx context.Context) []databaseInfo {
 	}
 
 	investmentSchema, err := dbschema.Inspect(ctx, s.investment)
-	investment := describe("投资记账", "investment.sqlite", investmentSchema, err)
-	investment.ExpectedVersion = investmentSchemaVersion
+	ledger := describe("个人账本", ledgerPath(s.config.Database), investmentSchema, err)
+	ledger.ExpectedVersion = investmentSchemaVersion
 	finance := databaseInfo{Name: "金融数据", File: filepath.Base(s.config.Database) + ".finance.sqlite", Status: "disabled", ExpectedVersion: dbschema.CurrentVersion}
 	if s.finance != nil {
 		schema, err := dbschema.Inspect(ctx, s.finance.db)
 		finance = describe(finance.Name, finance.File, schema, err)
 	}
 	finance.ExpectedVersion = financeMonitorSchemaVersion
-	main.ID, notifications.ID, investment.ID, finance.ID = "main", "notifications", "investment", "finance"
-	return []databaseInfo{main, notifications, investment, finance}
+	main.ID, notifications.ID, ledger.ID, finance.ID = "main", "notifications", "ledger", "finance"
+	return []databaseInfo{main, notifications, ledger, finance}
 }
 
 var errDatabaseNotFound = errors.New("database_not_found")
@@ -62,7 +62,7 @@ func (s *Server) queryDatabase(ctx context.Context, database, sql string, limit,
 	switch database {
 	case "main":
 		return dbschema.Query(ctx, s.store.db, sql, limit, offset)
-	case "investment":
+	case "ledger":
 		return dbschema.Query(ctx, s.investment, sql, limit, offset)
 	case "finance":
 		if s.finance != nil {

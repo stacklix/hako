@@ -112,6 +112,20 @@ struct LanguageModelStreamAccumulator {
     let format: LanguageModelFormat
     private(set) var content = LanguageModelStreamContent()
     private(set) var finished = false
+    private(set) var inputTokens: Int?
+    private(set) var outputTokens: Int?
+
+    private mutating func measure(_ raw: Any?) {
+        guard let usage = raw as? [String: Any] else { return }
+        func count(_ key: String) -> Int? {
+            guard let n = usage[key] as? Int, (0...100_000_000).contains(n) else { return nil }
+            return n
+        }
+        if let n = count(format == .openAI ? "prompt_tokens" : "input_tokens"), n > 0 {
+            inputTokens = n + (count("cache_read_input_tokens") ?? 0) + (count("cache_creation_input_tokens") ?? 0)
+        }
+        if let n = count(format == .openAI ? "completion_tokens" : "output_tokens") { outputTokens = n }
+    }
     private var stopReason: String?
     private var started = false
     private var calls: [Int: (id: String, name: String, arguments: String)] = [:]
@@ -135,13 +149,39 @@ struct LanguageModelStreamAccumulator {
         guard let object = try JSONSerialization.jsonObject(with: Data(event.utf8)) as? [String: Any] else {
             throw LanguageModelError.unreadable
         }
-        if object["error"] != nil {
-            throw LanguageModelError.invalid("模型服务在返回过程中报告错误，请重试。")
+        let type = object["type"] as? String
+        if let error = object["error"], !(error is NSNull) {
+            throw streamError(error as? [String: Any] ?? object)
+        }
+        if type == "error" {
+            throw streamError(object)
         }
         switch format {
-        case .openAI: try appendOpenAI(object)
+        case .openAI:
+            measure(object["usage"])
+            try appendOpenAI(object)
         case .responses: try appendResponses(object)
         case .anthropic: try appendAnthropic(object)
+        }
+    }
+
+    // Provider messages can echo request data. Only present recognized error categories.
+    private func streamError(_ error: [String: Any]) -> LanguageModelError {
+        let code = error["code"] as? String
+        let type = error["type"] as? String
+        let param = error["param"] as? String
+        if code == "invalid_function_parameters" || code == "invalid_tool_schema" ||
+            param == "tools" || param?.hasPrefix("tools[") == true {
+            return .invalid("模型服务拒绝了工具定义，请检查工具参数或所选模型的工具调用支持。")
+        }
+        switch code ?? type {
+        case "context_length_exceeded": return .invalid("请求超出模型上下文长度，请缩短内容或新开会话。")
+        case "rate_limit_exceeded", "rate_limit_error": return .invalid("模型请求频率受限，请稍后重试。")
+        case "insufficient_quota": return .invalid("模型服务额度不足，请检查账户额度。")
+        case "invalid_api_key", "authentication_error", "permission_error": return .invalid("模型服务拒绝了认证，请检查 API Token 和模型权限。")
+        case "invalid_request_error": return .invalid("模型服务拒绝了请求参数，请检查模型和接口配置。")
+        case "server_error", "overloaded_error": return .invalid("模型服务暂时不可用，请稍后重试。")
+        default: return .invalid("模型服务在返回过程中报告错误，请重试。")
         }
     }
 
@@ -179,13 +219,15 @@ struct LanguageModelStreamAccumulator {
         case "response.completed":
             guard let response = object["response"] as? [String: Any], response["status"] as? String == "completed",
                   let output = response["output"] as? [[String: Any]] else { throw LanguageModelError.unreadable }
+            measure(response["usage"])
             responseOutput = output
             content.text = output.filter { $0["type"] as? String == "message" }
                 .flatMap { $0["content"] as? [[String: Any]] ?? [] }
                 .compactMap { $0["text"] as? String ?? $0["refusal"] as? String }.joined(separator: "\n")
             finished = true
         case "response.failed":
-            throw LanguageModelError.invalid("模型服务未能完成回复，请稍后重试或检查模型权限。")
+            let response = object["response"] as? [String: Any]
+            throw streamError(response?["error"] as? [String: Any] ?? [:])
         case "response.incomplete":
             throw LanguageModelError.invalid("模型回复未完整生成，可能已达到输出上限。请降低推理强度、缩小请求范围后重试。")
         default: break
@@ -194,7 +236,9 @@ struct LanguageModelStreamAccumulator {
 
     private mutating func appendAnthropic(_ object: [String: Any]) throws {
         switch object["type"] as? String {
-        case "message_start": started = true
+        case "message_start":
+            measure((object["message"] as? [String: Any])?["usage"])
+            started = true
         case "content_block_start":
             guard let index = object["index"] as? Int, index >= 0, index < 128, blocks[index] == nil,
                   let block = object["content_block"] as? [String: Any] else { throw LanguageModelError.unreadable }
@@ -230,6 +274,7 @@ struct LanguageModelStreamAccumulator {
                 blocks[index]?["input"] = parsed
             }
         case "message_delta":
+            measure(object["usage"])
             if let reason = (object["delta"] as? [String: Any])?["stop_reason"] as? String {
                 guard ["end_turn", "tool_use", "stop_sequence", "refusal"].contains(reason) else {
                     throw LanguageModelError.invalid("模型回复未完整生成，请缩小请求范围后重试。")

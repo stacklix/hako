@@ -202,24 +202,19 @@ extension InvestmentBook {
         return ends
     }
 
-    func investmentBalance(_ account: InvestmentAccount, on day: Date) -> Decimal? {
-        // Composition rows must use the same confirmed date and inputs as the total.
-        guard let date = lastCompleteSnapshotDay(through: day),
-              let saved = dailySnapshots?.accountValues?[account.id]?[date],
-              let holdings = saved.holdings else { return nil }
-        return closingValuationBook(on: date).convert(saved.cash + holdings, from: account.currency, to: .cny, on: date)
+    // Callers rendering the current portfolio already have its prepared CNY total.
+    // A nil total means a price or FX rate is missing, not a zero balance.
+    func currentBalance(on day: Date, investment: Decimal?, updatedAt: Date? = nil) -> InvestmentBalanceSnapshot {
+        let started = earliest.map { $0 <= day } == true
+        return makeBalanceSnapshot(on: day, investment: investment, updatedAt: updatedAt,
+                                   investmentDay: started && investment != nil ? day : nil)
     }
 
-    func balanceSnapshot(on day: Date, today: Date = Self.day(), updatedAt: Date? = nil) -> InvestmentBalanceSnapshot {
+    func balanceSnapshot(on day: Date, today: Date = Self.day()) -> InvestmentBalanceSnapshot {
         if day == today {
-            let confirmed = lastCompleteSnapshotDay(through: day)
-            let first = [earliest, dailySnapshots?.values.keys.min()].compactMap { $0 }.min()
-            let investment = confirmed.flatMap { dailySnapshots?.values[$0]?.value }
-                ?? (first.map { $0 <= day } == true ? nil : 0)
-            return makeBalanceSnapshot(on: day, investment: investment, updatedAt: updatedAt, investmentDay: confirmed)
+            return currentBalance(on: day, investment: portfolio(on: day)?.value)
         }
-        let investment = historicalInvestment(on: day)
-        return makeBalanceSnapshot(on: day, investment: investment, updatedAt: updatedAt)
+        return makeBalanceSnapshot(on: day, investment: historicalInvestment(on: day))
     }
 
     /// Daily trends use daily valuations; frozen month-end balances belong to monthly comparisons.
@@ -278,7 +273,7 @@ extension InvestmentBook {
             updates[account.category] = max(updates[account.category] ?? record.recordedAt, record.recordedAt)
         }
         if day == today {
-            updates[.investments] = lastCompleteSnapshotDay(through: day)
+            updates[.investments] = earliest.flatMap { $0 <= day ? day : nil }
         } else {
             updates[.investments] = investmentMonthEndValues.keys.filter { $0 <= day }.max()
         }

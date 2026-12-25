@@ -17,7 +17,7 @@ internal sealed partial class WorkshopLocalServer
         ? "Access-Control-Allow-Origin: " + origin + "\r\nVary: Origin\r\nAccess-Control-Expose-Headers: ETag\r\n" : "";
 
     private async Task ServeBrowserAsync(NetworkStream stream, string method, string path, Dictionary<string, string> headers,
-        CancellationToken token, WorkshopLocalConnectionLog.Connection trace)
+        WorkshopPairing.Access? access, CancellationToken token, WorkshopLocalConnectionLog.Connection trace)
     {
         async Task Reply(int status, object value)
         {
@@ -58,7 +58,7 @@ internal sealed partial class WorkshopLocalServer
             await ServeBrowserEventsAsync(stream, data, headers, token, trace);
             return;
         }
-        CodexJson.Keys(data, "id", "method", "params");
+        CodexJson.Keys(data, "id", "method", "params", "userInitiated");
         var id = CodexJson.Text(data, "id");
         if (id.Length is 0 or > 80 || !data.TryGetProperty("params", out var parameters) || parameters.ValueKind != JsonValueKind.Object)
         { await Reply(400, new { error = new WorkshopError("invalid_request", "工坊请求无效。") }); return; }
@@ -83,6 +83,9 @@ internal sealed partial class WorkshopLocalServer
                 await Reply(200, new { kind = "result", id, result = new { } });
                 return;
             }
+            // Only an explicit action in the authenticated request body counts as usage.
+            if (access != null && data.TryGetProperty("userInitiated", out var action) && action.ValueKind == JsonValueKind.True)
+                pairing!.RecordBrowserAction(access, headers);
             object? result = command == "connection.open"
                 ? new { protocol = WorkshopProtocol.Name, computerId = computerId() ?? localId }
                 : await dispatcher.CallAsync(command, parameters, token);

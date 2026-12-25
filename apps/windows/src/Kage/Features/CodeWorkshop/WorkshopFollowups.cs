@@ -38,7 +38,10 @@ internal sealed partial class CodeWorkshop
         job.InputMessage + (job.ImageIds.Length > 0 ? $"\n[图片 × {job.ImageIds.Length}]" : ""), "user", job.State, QuestionId: job.QuestionId));
     private static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    public Task<object?> QueueAsync(JsonElement parameters, CancellationToken token)
+    public Task<object?> QueueAsync(JsonElement parameters, CancellationToken token) =>
+        QueueCoreAsync(parameters, token, steer: false);
+
+    private Task<object?> QueueCoreAsync(JsonElement parameters, CancellationToken token, bool steer)
     {
         CodexJson.Keys(parameters, "operationId", "requestId", "message", "imageIds", "questionId", "reasoningEffort", "collaborationMode", "notificationChannel");
         var channel = NotificationChannel(parameters);
@@ -89,10 +92,10 @@ internal sealed partial class CodeWorkshop
                 InputMessage = message, ImageIds = images, Model = current.Model, Permission = current.Permission,
                 ServiceTier = current.ServiceTier, ReasoningEffort = reasoningEffort.Length > 0 ? reasoningEffort : current.ReasoningEffort,
                 CollaborationMode = collaborationMode.Length > 0 ? collaborationMode : current.CollaborationMode,
-                State = paused ? "paused" : "queued",
+                State = steer ? "steering" : paused ? "paused" : "queued",
                 QueueOrder = Math.Max(DateTime.UtcNow.Ticks, Group(root).Max(value => value.QueueOrder) + 1) };
             Persist(job); jobs.Add(id, job); AppendFollowup(job);
-            if (!paused) job.Worker = Task.Run(() => ExecuteQueuedAsync(job, predecessor));
+            if (!paused && !steer) job.Worker = Task.Run(() => ExecuteQueuedAsync(job, predecessor));
             return Task.FromResult<object?>(FollowupSummary(job));
         }
     }
@@ -184,6 +187,11 @@ internal sealed partial class CodeWorkshop
             Persist(job); AppendFollowup(job);
             if (action != "steer") return FollowupSummary(job);
         }
+        return await DeliverSteerAsync(job, current);
+    }
+
+    private async Task<object?> DeliverSteerAsync(WorkshopJob job, WorkshopJob current, WorkshopJob? source = null)
+    {
         // The original command continues even if the phone disconnects.
         await current.Control.WaitAsync(stopping.Token);
         try
@@ -192,7 +200,8 @@ internal sealed partial class CodeWorkshop
             string turnId;
             lock (gate)
             {
-                if (current.State is not ("running" or "waiting") || current.StopRequested || current.Server is null || current.TurnId is null)
+                if (source is not null && (source.StopRequested || source.State is not ("running" or "waiting")) ||
+                    current.State is not ("running" or "waiting") || current.StopRequested || current.Server is null || current.TurnId is null)
                 {
                     job.State = "paused"; Persist(job); AppendFollowup(job); return FollowupSummary(job);
                 }

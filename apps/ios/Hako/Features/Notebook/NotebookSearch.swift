@@ -44,18 +44,16 @@ struct NotebookCommons: Decodable {
             "action": "query", "format": "json", "formatversion": "2", "generator": "search",
             "gsrnamespace": "6", "gsrlimit": "12", "gsrsearch": term + " filemime:image/jpeg",
             "prop": "imageinfo", "iiprop": "url|mime|extmetadata|size", "iiurlwidth": "960",
-            "iiextmetadatafilter": "Artist|LicenseShortName|Categories"
+            "iiextmetadatafilter": "Artist|LicenseShortName"
         ]
         return endpoint.appending(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) })
     }
 
-    func results(_ data: Data, term: String) throws -> [WebSearchSource] {
+    func results(_ data: Data) throws -> [WebSearchSource] {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["error"] == nil else { throw HakoError(message: "图片搜索服务暂时不可用，请稍后重试。") }
         let query = object["query"] as? [String: Any]
         let pages = query?["pages"] as? [[String: Any]] ?? []
-        let transport = ["railway station", "metro station", "train station", "车站", "火车", "地铁", "站台"]
-        let wantsTransit = term.contains("站") || term.localizedCaseInsensitiveContains("station")
         var seen = Set<URL>()
         var hits = [WebSearchSource]()
         for page in pages.sorted(by: { ($0["index"] as? Int ?? 0) < ($1["index"] as? Int ?? 0) }) {
@@ -67,9 +65,6 @@ struct NotebookCommons: Decodable {
                   WebSearchSource.valid(source), source.host == endpoint.host, seen.insert(source).inserted,
                   let meta = image["extmetadata"] as? [String: [String: Any]] else { continue }
             func field(_ key: String) -> String { meta[key]?["value"] as? String ?? "" }
-            let tags = (title + " " + field("Categories")).lowercased()
-            if ["ai-generated", "ai generated", "generated with ai", "midjourney", "stable diffusion", "illustrations", "maps of "].contains(where: tags.contains) { continue }
-            if !wantsTransit && transport.contains(where: tags.contains) { continue }
             let author = field("Artist").replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
                 .replacingOccurrences(of: "&amp;", with: "&").notebookTrimmed
             let license = field("LicenseShortName").notebookTrimmed

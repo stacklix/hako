@@ -170,7 +170,7 @@ func New(config Config) (*Server, error) {
 	s.notificationRoutes()
 	if s.investment, err = openInvestmentDB(config.Database); err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("open investment database: %w", err)
+		return nil, fmt.Errorf("open ledger database: %w", err)
 	}
 	s.investmentRoutes()
 	if err := s.startNotifications(); err != nil {
@@ -203,7 +203,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut && r.URL.Path == financeWatchlistPath {
 		limit = 2 << 20
 	}
-	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/consilium/api/connection-backups/") {
+	if r.Method == http.MethodPut && (strings.HasPrefix(r.URL.Path, "/consilium/api/connection-backups/") || strings.HasPrefix(r.URL.Path, "/api/v1/connection-backups/")) {
 		limit = connectionBackupBodyLimit
 	}
 	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/requests") &&

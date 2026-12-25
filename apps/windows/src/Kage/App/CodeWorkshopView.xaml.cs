@@ -11,11 +11,15 @@ namespace Kage.Shell;
 public partial class CodeWorkshopView : UserControl
 {
     private readonly AgentRuntime runtime;
+    private readonly System.Windows.Threading.DispatcherTimer statusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private (int Port, bool Recovering)? displayedStatus;
     public CodeWorkshopView(AgentRuntime runtime)
     {
         this.runtime = runtime;
         InitializeComponent();
-        Loaded += (_, _) => RefreshPairing();
+        statusTimer.Tick += (_, _) => RefreshListener();
+        Loaded += (_, _) => { RefreshPairing(); statusTimer.Start(); };
+        Unloaded += (_, _) => statusTimer.Stop();
     }
 
     public void Load(AgentSettings settings)
@@ -35,8 +39,17 @@ public partial class CodeWorkshopView : UserControl
         Browsers.SelectedIndex = browsers.Length > 0 ? 0 : -1;
         RevokeBrowser.IsEnabled = browsers.Length > 0;
         PairStatus.Text = "手机" + (pairing.PhonePaired ? "已配对" : "未配对") + " · 网页 " + browsers.Length + " 个授权";
+        RefreshListener(force: true);
+    }
+
+    private void RefreshListener(bool force = false)
+    {
         var port = runtime.Workshop.Port;
-        ListeningStatus.Text = port > 0
+        var recovering = runtime.Workshop.Recovering;
+        if (!force && displayedStatus == (port, recovering)) return;
+        displayedStatus = (port, recovering);
+        ListeningStatus.Text = recovering ? "工坊监听中断，正在自动重试。"
+            : port > 0
             ? "工坊端口 " + port + " · 局域网地址 " + string.Join("、", AgentLanEndpoint.Addresses())
             : "尚未启用工坊端口，请先填写并保存配置。";
     }

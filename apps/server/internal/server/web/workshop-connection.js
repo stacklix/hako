@@ -160,8 +160,8 @@
     if (frame.kind !== 'result' || frame.id !== data.id) throw new Error('工坊响应与请求不匹配。');
     return frame.result;
   }
-  async function handshake(config) {
-    const result = await json(config, 'workshop/v1/browser', {id:crypto.randomUUID(), method:'connection.open', params:{}});
+  async function handshake(config, userInitiated = false) {
+    const result = await json(config, 'workshop/v1/browser', {id:crypto.randomUUID(), method:'connection.open', params:{}, userInitiated});
     if (result?.protocol !== 'hako.workshop/1' || typeof result.computerId !== 'string' || !result.computerId) throw new Error('此地址不支持网页工坊直连，请更新 Agent。');
     if (result.computerId !== grant(config).computerId) throw new Error('此地址对应的执行电脑已改变，请重新配对。');
     return result;
@@ -175,7 +175,7 @@
     get authFailure() { return authFailure; },
     async browserID(value) { return (await grantID(grant(normalize(value)).key)).slice(0, 8); },
     pair, normalize, list, load, select, save, forget, close, exportBackup, importBackup,
-    test:async value => handshake(normalize(value)),
+    test:async value => handshake(normalize(value), true),
     async connect() {
       if (!profile) profile = load();
       if (!profile) return [];
@@ -196,7 +196,9 @@
       return list().map(item => ({id:item.id, name:item.name, online:item.id === config.id && !failure,
         checked:item.id === config.id, selected:item.id === config.id, ...(item.id === config.id && failure ? {error:failure} : {})}));
     },
-    call(pc, method, params) { return json(current(pc), 'workshop/v1/browser', {id:crypto.randomUUID(), method, params}); },
+    call(pc, method, params, userInitiated = false) {
+      return json(current(pc), 'workshop/v1/browser', {id:crypto.randomUUID(), method, params, userInitiated});
+    },
     async upload(pc, file) {
       const bytes = await file.blob.arrayBuffer();
       const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');

@@ -23,8 +23,8 @@ import Combine
     private var lastWindowSize: (columns: Int, rows: Int)?
     private var passwordDetector = DeviceSSHPasswordDetector()
 
-    func connect(agentID: String, credentials: DeviceSSHCredentials, probe: Bool = false) {
-        guard !connecting, !connected, credentials.isValid,
+    func connect(agentID: String, credentials: DeviceSSHCredentials, probe: Bool = false, powerShell: Bool = false) {
+        guard !connecting, !connected, (powerShell ? !probe : credentials.isValid),
               agentID.range(of: #"\A[A-Za-z0-9_-]{1,80}\z"#, options: .regularExpression) != nil else { return }
         let ticket = UUID()
         generation = ticket
@@ -40,7 +40,7 @@ import Combine
         connecting = true
         deadline = Task {
             do { try await Task.sleep(for: .seconds(25)) } catch { return }
-            if generation == ticket { end("SSH 连接超时。") }
+            if generation == ticket { end("终端连接超时。") }
         }
         reader = Task {
             do {
@@ -51,7 +51,7 @@ import Combine
                 self.socket = socket
                 let greeting = String(decoding: hello, as: UTF8.self)
                 guard greeting == "terminal_transport_ready" else { end(Self.status(greeting)); return }
-                let login: [String: Any] = [
+                let login: [String: Any] = powerShell ? ["shell": "powershell", "columns": columns, "rows": rows] : [
                     "username": credentials.username, "password": credentials.password,
                     "fingerprint": credentials.fingerprint, "columns": columns, "rows": rows,
                     "host": credentials.host, "port": credentials.port, "authentication": credentials.authentication.rawValue,
@@ -64,6 +64,11 @@ import Combine
                     let event = try await socket.receive()
                     guard !Task.isCancelled, generation == ticket, client.requestContext == context else { throw CancellationError() }
                     switch event {
+                    case .string("powershell_ready") where powerShell && connecting:
+                        deadline?.cancel()
+                        connecting = false
+                        connected = true
+                        resize(columns: columns, rows: rows)
                     case .string("ssh_ready") where connecting && !credentials.fingerprint.isEmpty:
                         deadline?.cancel()
                         connecting = false
@@ -71,13 +76,13 @@ import Combine
                         resize(columns: columns, rows: rows)
                     case .data(let bytes) where connected && bytes.count <= 4096:
                         display.append(bytes)
-                        updatePasswordPrompt(bytes)
+                        if !powerShell { updatePasswordPrompt(bytes) }
                     case .string("ssh_tested") where probe && connecting && !credentials.fingerprint.isEmpty:
                         end(nil)
                         testSucceeded = true
                         return
                     case .string(let status):
-                        if connecting, credentials.fingerprint.isEmpty,
+                        if !powerShell, connecting, credentials.fingerprint.isEmpty,
                            let fingerprint = DeviceSSHCredentials.offeredFingerprint(status) {
                             end(nil)
                             pendingHostKey = fingerprint
@@ -85,7 +90,7 @@ import Combine
                         }
                         end(Self.status(status)); return
                     default:
-                        end("SSH 终端返回了无效消息。"); return
+                        end("终端返回了无效消息。"); return
                     }
                 }
             } catch {
@@ -96,7 +101,7 @@ import Combine
                 }
                 end((error as? ServerHTTPError)?.status == 404
                     ? "Hako 服务端暂不支持 SSH 终端，请先更新服务端。"
-                    : "SSH 终端连接已断开。")
+                    : "终端连接已断开。")
             }
         }
     }
@@ -109,7 +114,7 @@ import Combine
             control = false
         }
         guard data.count <= 131_072 else { message = "单次粘贴最多 128 KB。"; return }
-        guard input.append(data) else { message = "待发送的 SSH 输入过多，请稍后再粘贴。"; return }
+        guard input.append(data) else { message = "待发送的终端输入过多，请稍后再粘贴。"; return }
         passwordPrompt = nil
         passwordTargetOverride = nil
         passwordDetector.reset()
@@ -135,7 +140,7 @@ import Combine
         socket.socket.sendPing { [weak self] error in
             guard error != nil else { return }
             Task { @MainActor in
-                if let self, self.generation == ticket { self.end("SSH 终端连接已断开，请重新连接。") }
+                if let self, self.generation == ticket { self.end("终端连接已断开，请重新连接。") }
             }
         }
     }
@@ -181,7 +186,7 @@ import Combine
                 }
                 if generation == ticket { writer = nil }
             } catch {
-                if !Task.isCancelled, generation == ticket { end("SSH 输入发送失败，请重新连接。") }
+                if !Task.isCancelled, generation == ticket { end("终端输入发送失败，请重新连接。") }
             }
         }
     }
@@ -211,6 +216,9 @@ import Combine
 
     private static func status(_ code: String) -> String {
         switch code {
+        case "powershell_denied": return "设备未授权本机 PowerShell，请更新 Kage 和 Hako 服务端，并检查设备配对或 Hako 登录。"
+        case "powershell_failed": return "本机 PowerShell 启动或运行失败，请检查设备上的 PowerShell 和伪控制台。"
+        case "powershell_ended": return "PowerShell 会话已结束。"
         case "ssh_login": return "Hako 服务端仍在使用旧版终端协议，请先部署新版服务端，再更新 Kage。当前尚未进行 SSH 账号密码验证。"
         case "agent_offline": return "设备离线，请先连接 Windows Agent。"
         case "ssh_unsupported": return "设备尚未支持多会话终端，请更新 Kage 和 Hako 服务端。"

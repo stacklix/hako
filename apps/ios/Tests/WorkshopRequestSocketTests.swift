@@ -81,6 +81,7 @@ import FoundationNetworking
         do { try WorkshopSocketFrame.requireWelcome(Data(#"{"type":"ready"}"#.utf8)); preconditionFailure("Device handshake accepted by Workshop") }
         catch { }
         try await checkHTTP(welcome: welcome)
+        try await checkHTTPRecovery()
         let privateError = NSError(domain: NSURLErrorDomain, code: -1005, userInfo: [NSLocalizedDescriptionKey: "secret-token-and-message"])
         precondition(!WorkshopSocketDiagnostics.error(privateError).contains("secret"))
         let multiplex = WorkshopTestSocket()
@@ -197,20 +198,55 @@ import FoundationNetworking
         client.close()
         do { _ = try await active.value; preconditionFailure("close must cancel in-flight HTTP") } catch {}
         precondition(disconnects == 1)
+        var renewals = 0
         let timed = WorkshopRequestSocket(context: { "slow" }, open: { preconditionFailure("unexpected WebSocket") },
-            post: wire.post, requestTimeout: .milliseconds(40))
-        let expired = (0..<8).map { _ in Task { try await timed.send("history.read") } }
+            post: wire.post, renewHTTP: { renewals += 1 }, requestTimeout: .milliseconds(40))
+        let expired = (0..<8).map { _ in Task { try await timed.send("turn.start") } }
         for task in expired {
             do { _ = try await task.value; preconditionFailure("expected timeout") }
             catch { precondition((error as? URLError)?.code == .timedOut) }
         }
         try await until { wire.posts.count == 22 }
+        precondition(renewals == 1, "Concurrent timeouts must retire only the stalled pool")
         let recovered = Task { try await timed.send("history.read") }
         try await until { wire.posts.count == 23 }
         try wire.respond(22)
         _ = try await recovered.value
         timed.close()
         print("PASS: HTTP concurrency, timeout, response binding, no replay and push failure isolation")
+    }
+
+    static func checkHTTPRecovery() async throws {
+        var renewals = 0
+        var ids = Set<String>()
+        var route = "original"
+        var failure = URLError.Code.networkConnectionLost
+        var recover = true
+        let client = WorkshopRequestSocket(context: { route }, open: { preconditionFailure() }, post: { data in
+            let frame = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            let id = frame["id"] as! String
+            precondition(ids.insert(id).inserted)
+            precondition((frame["params"] as? [String: Int])?["cursor"] == 7)
+            if failure == .cancelled { route = "changed"; throw URLError(.timedOut) }
+            if !recover || ids.count == 1 { throw URLError(failure) }
+            precondition(renewals == 1)
+            return try JSONSerialization.data(withJSONObject: ["kind":"result", "id":id, "result":["ok":true]])
+        }, renewHTTP: { renewals += 1 })
+        _ = try await client.send("operation.read", params: ["cursor":7])
+        precondition(ids.count == 2)
+        recover = false
+        failure = .timedOut
+        do { _ = try await client.send("history.read", params: ["cursor":7]); preconditionFailure() }
+        catch let error as URLError { precondition(error.code == .timedOut) }
+        precondition(ids.count == 4, "History recovery must stop after a single retry")
+        failure = .badServerResponse
+        do { _ = try await client.send("operation.read", params: ["cursor":7]); preconditionFailure() }
+        catch let error as URLError { precondition(error.code == .badServerResponse) }
+        precondition(ids.count == 5 && renewals == 3)
+        failure = .cancelled
+        do { _ = try await client.send("history.read", params: ["cursor":7]); preconditionFailure() }
+        catch is CancellationError {}
+        precondition(ids.count == 6 && renewals == 3, "A retry must not cross routes")
     }
 
     static func checkDownloads() async throws {

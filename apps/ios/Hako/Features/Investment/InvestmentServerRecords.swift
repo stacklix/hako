@@ -354,9 +354,10 @@ struct InvestmentServerRecords {
                              batch: InvestmentSnapshotBatch) -> [InvestmentServerRow] {
         guard let snapshots = book.dailySnapshots else { return [] }
         if let id = batch.accountID {
-            guard let first = book.account(id)?.earliest else { return [] }
+            guard let account = book.account(id), let first = account.earliest else { return [] }
+            let last = account.snapshotDay(on: snapshots.through)
             return (snapshots.accountValues?[id] ?? [:]).sorted { $0.key < $1.key }.compactMap { date, value in
-                guard date >= first, date <= snapshots.through, batch.window.contains(date) else { return nil }
+                guard date >= first, date <= last, batch.window.contains(date) else { return nil }
                 var row = ["account_id": id.uuidString, "snapshot_date": day.string(from: date),
                            "cash_native": string(value.cash)!, "status": value.holdings == nil ? "partial" : "complete"]
                 row["holdings_native"] = string(value.holdings)
@@ -402,8 +403,9 @@ struct InvestmentServerRecords {
             date = InvestmentBook.addDays(1, to: date)
         }
         for (id, history) in (snapshots.accountValues ?? [:]).sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
-            guard let first = book.account(id)?.earliest else { continue }
-            for (date, value) in history.sorted(by: { $0.key < $1.key }) where date >= first && date <= snapshots.through {
+            guard let account = book.account(id), let first = account.earliest else { continue }
+            let last = account.snapshotDay(on: snapshots.through)
+            for (date, value) in history.sorted(by: { $0.key < $1.key }) where date >= first && date <= last {
                 var row = ["account_id": id.uuidString, "snapshot_date": day.string(from: date),
                            "cash_native": string(value.cash)!, "status": value.holdings == nil ? "partial" : "complete"]
                 row["holdings_native"] = string(value.holdings)

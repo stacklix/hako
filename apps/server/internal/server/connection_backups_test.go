@@ -42,6 +42,38 @@ func TestConnectionBackupAuthorizationAndIsolation(t *testing.T) {
 	}
 }
 
+func TestNativeAndWebConnectionBackupsShareTheSameRecord(t *testing.T) {
+	f := newFixture(t, true)
+	a := loginAdmin(f)
+	const path = "/api/v1/connection-backups/terminal/PC"
+	first := backupEnvelope("terminal", "PC", "web-encrypted-configuration")
+	if code, _ := f.call("GET", path, nil, ""); code != 401 {
+		t.Fatal(code)
+	}
+	if code, _ := f.call("PUT", path, first, ""); code != 401 {
+		t.Fatal(code)
+	}
+	a.call("PUT", "connection-backups/terminal/PC", first, 200)
+	code, data := f.call("GET", path, nil, f.tokens.AccessToken)
+	var saved connectionBackup
+	if code != 200 || json.Unmarshal(data, &saved) != nil || saved.Envelope.Ciphertext != first.Ciphertext {
+		t.Fatal("native client cannot read the Web backup", code)
+	}
+	second := backupEnvelope("terminal", "PC", "native-encrypted-configuration")
+	if code, _ := f.call("PUT", path, second, f.tokens.AccessToken); code != 200 {
+		t.Fatal(code)
+	}
+	if json.Unmarshal(a.call("GET", "connection-backups/terminal/PC", nil, 200), &saved) != nil || saved.Envelope.Ciphertext != second.Ciphertext {
+		t.Fatal("Web cannot read native replacement")
+	}
+	if code, _ := f.call("GET", "/api/v1/connection-backups/terminal/other", nil, f.tokens.AccessToken); code != 404 {
+		t.Fatal("scope leak", code)
+	}
+	if code, _ := f.call("PUT", path, backupEnvelope("workshop", "all", "wrong-scope-configuration"), f.tokens.AccessToken); code != 400 {
+		t.Fatal(code)
+	}
+}
+
 func TestConnectionBackupUnconditionalReplacementAndPersistence(t *testing.T) {
 	f := newFixture(t, false)
 	a := loginAdmin(f)

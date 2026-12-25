@@ -44,7 +44,7 @@ public sealed class AgentConnection : IAsyncDisposable
         if (dataDirectory is not null) diagnostics = LocalRpcLog.ForProfile(dataDirectory, "connection");
     }
 
-    internal static object ModuleManifest(object? workshop) => new { workshop };
+    internal static object ModuleManifest(object? workshop) => new { workshop, localPowerShell = new { version = 1 } };
 
     public async Task StartAsync(AgentSettings settings)
     {
@@ -258,7 +258,8 @@ public sealed class AgentConnection : IAsyncDisposable
                                 if (ssh.ContainsKey(openingSshID) || ssh.Count >= AgentSshTunnel.MaxSessions)
                                     await SendAsync(socket, new { type = "ssh_closed", id = openingSshID }, connection.Token);
                                 else ssh.Add(openingSshID, new AgentSshTunnel(openingSshID,
-                                    (frame, cancellation) => SendAsync(socket, frame, cancellation), connection.Token));
+                                    (frame, cancellation) => SendAsync(socket, frame, cancellation), connection.Token,
+                                    webAdmin: root.TryGetProperty("webAdmin", out var admin) && admin.ValueKind == JsonValueKind.True));
                                 break;
                             case "ssh_data":
                                 var inputSshID = root.GetProperty("id").GetString()!;

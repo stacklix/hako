@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 enum InvestmentTrendStyle {
@@ -41,101 +40,57 @@ struct InvestmentChartTabs<Option: Hashable>: View {
     }
 }
 
-struct InvestmentCurrentAllocation: View {
-    let details: [InvestmentAllocationItem]
-    let currency: InvestmentCurrency
-    let day: Date
-    let overview: Bool
-    @State private var selectedID: String?
-    private var positive: [InvestmentAllocationItem] { details.filter { ($0.value ?? 0) > 0 } }
-    private var total: Decimal { positive.reduce(0) { $0 + ($1.value ?? 0) } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(overview ? "账户资产占比" : "投资总额占比").font(.headline)
-                Spacer(minLength: 6)
-                Text(InvestmentText.date(day)).font(.caption2).foregroundStyle(.secondary)
-            }
-            if details.contains(where: { $0.value == nil }) {
-                Text("部分估值不完整，暂无法展示完整占比。").font(.caption).foregroundStyle(.secondary)
-            } else if total > 0 {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { pie; legend }
-                    VStack(alignment: .leading, spacing: 12) { HStack { Spacer(); pie; Spacer() }; legend }
-                }
-                if details.contains(where: { ($0.value ?? 0) < 0 }) {
-                    Text("负值未计入资产占比。").font(.caption2).foregroundStyle(.secondary)
-                }
-            } else { Text("暂无正值资产可展示占比。").font(.caption).foregroundStyle(.secondary) }
-        }
-        .onChange(of: positive.map(\.id)) { _, ids in
-            if let selectedID, !ids.contains(selectedID) { self.selectedID = nil }
-        }
-    }
-
-    private var pie: some View {
-        Chart {
-            ForEach(Array(positive.enumerated()), id: \.element.id) { index, detail in
-                SectorMark(angle: .value("资产", NSDecimalNumber(decimal: detail.value ?? 0).doubleValue),
-                           innerRadius: .ratio(0.65),
-                           outerRadius: .ratio(selectedID == nil || selectedID == detail.id ? 1 : 0.92))
-                    .foregroundStyle(InvestmentTrendStyle.category(index))
-                    .opacity(selectedID == nil || selectedID == detail.id ? 1 : 0.3)
-                    .accessibilityLabel(detail.name)
-                    .accessibilityValue(InvestmentText.money(detail.value, currency))
-            }
-        }.chartLegend(.hidden).frame(width: 136, height: 136)
-    }
-
-    private var legend: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(positive.enumerated()), id: \.element.id) { index, detail in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        selectedID = selectedID == detail.id ? nil : detail.id
-                    }
-                } label: {
-                    HStack(alignment: .top, spacing: 7) {
-                        RoundedRectangle(cornerRadius: 2).fill(InvestmentTrendStyle.category(index))
-                            .frame(width: 7, height: 7).padding(.top, 4)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(detail.name).font(.caption.weight(selectedID == detail.id ? .semibold : .regular))
-                            Text(InvestmentText.money(detail.value, currency) + " · " +
-                                 ((detail.value ?? 0) / total).formatted(.percent.precision(.fractionLength(1))))
-                                .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(selectedID == detail.id ? .isSelected : [])
-                .accessibilityHint(selectedID == detail.id ? "再次点击取消高亮" : "高亮饼图中的对应扇区")
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 struct InvestmentPerformanceTreemap: View {
-    let details: [InvestmentPerformanceDetail]
-    let currency: InvestmentCurrency
-    let start: Date
-    let end: Date
-    let overview: Bool
+    private struct Item {
+        let id: String
+        let name: String
+        let gain: Decimal?
+    }
+
+    private let details: [Item]
+    private let currency: InvestmentCurrency
+    private let start: Date?
+    private let end: Date
+    private let overview: Bool
     @State private var selectedID: String?
-    private var values: [(String, Decimal)] { details.compactMap { detail in detail.periodGain.map { (detail.id, $0) } } }
-    private var selected: InvestmentPerformanceDetail? {
-        selectedID.flatMap { id in details.first { $0.id == id } }
-            ?? details.filter { $0.periodGain != nil }.max { abs($0.periodGain ?? 0) < abs($1.periodGain ?? 0) }
+
+    init(details: [InvestmentPerformanceDetail], currency: InvestmentCurrency, start: Date, end: Date, overview: Bool) {
+        self.details = details.map { Item(id: $0.id, name: $0.name, gain: $0.periodGain) }
+        self.currency = currency
+        self.start = start
+        self.end = end
+        self.overview = overview
+    }
+
+    init(allocation: [InvestmentAllocationItem], currency: InvestmentCurrency, day: Date) {
+        details = allocation.map { Item(id: $0.id, name: $0.name, gain: $0.gain) }
+        self.currency = currency
+        start = nil
+        end = day
+        overview = false
+    }
+
+    private var gainLabel: String { start == nil ? "累计盈亏" : "区间盈亏" }
+    private var values: [(String, Decimal)] { details.compactMap { detail in detail.gain.map { (detail.id, $0) } } }
+    private var selected: Item? {
+        if let selectedID, let item = details.first(where: { $0.id == selectedID }),
+           let gain = item.gain, gain != 0 { return item }
+        return details.filter { ($0.gain ?? 0) != 0 }.max { abs($0.gain ?? 0) < abs($1.gain ?? 0) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Divider()
-            Text(overview ? "区间账户盈亏" : "区间标的盈亏").font(.headline)
-            Text(InvestmentText.date(start) + " — " + InvestmentText.date(end)).font(.caption2).foregroundStyle(.secondary)
+            if let start {
+                Divider()
+                Text(overview ? "区间账户盈亏" : "区间标的盈亏").font(.headline)
+                Text(InvestmentText.date(start) + " — " + InvestmentText.date(end)).font(.caption2).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("累计盈亏热力图").font(.headline)
+                    Spacer(minLength: 6)
+                    Text(InvestmentText.date(end)).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
             if values.contains(where: { $0.1 != 0 }) {
                 GeometryReader { geometry in
                     let rectangles = InvestmentProfitRectangle.layout(values, width: Double(geometry.size.width), height: Double(geometry.size.height))
@@ -146,22 +101,23 @@ struct InvestmentPerformanceTreemap: View {
                         }
                     }
                 }.frame(height: 224)
-            } else { Text("所选区间暂无可用盈亏。").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100) }
+                    .clipShape(RoundedRectangle(cornerRadius: start == nil ? 7 : 0))
+            } else { Text(start == nil ? "暂无可展示的累计盈亏。" : "所选区间暂无可用盈亏。").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100) }
             HStack(spacing: 12) {
                 key("盈利", color: InvestmentTrendStyle.tint(1)); key("亏损", color: InvestmentTrendStyle.tint(-1))
                 Spacer(minLength: 0)
                 Text("面积按盈亏金额绝对值").font(.caption2).foregroundStyle(.secondary)
             }
             if let selected {
-                Text(selected.name + " · 区间盈亏 " + InvestmentText.money(selected.periodGain, currency, signed: true))
-                    .font(.caption).foregroundStyle(InvestmentTrendStyle.tint(selected.periodGain)).monospacedDigit()
+                Text(selected.name + " · " + gainLabel + " " + InvestmentText.money(selected.gain, currency, signed: true))
+                    .font(.caption).foregroundStyle(InvestmentTrendStyle.tint(selected.gain)).monospacedDigit()
             }
-            let zero = details.filter { $0.periodGain == 0 }.map(\.name)
-            if !zero.isEmpty { Text("本区间无盈亏：" + zero.joined(separator: "、")).font(.caption2).foregroundStyle(.secondary) }
-            if details.contains(where: { $0.periodGain == nil }) {
-                Text("部分项目缺少区间起点或期末估值，未计入面积。").font(.caption2).foregroundStyle(.secondary)
+            let zero = details.filter { $0.gain == 0 }.map(\.name)
+            if start != nil, !zero.isEmpty { Text("本区间无盈亏：" + zero.joined(separator: "、")).font(.caption2).foregroundStyle(.secondary) }
+            if details.contains(where: { $0.gain == nil }) {
+                Text(start == nil ? "估值不完整的标的未计入面积。" : "部分项目缺少区间起点或期末估值，未计入面积。").font(.caption2).foregroundStyle(.secondary)
             }
-        }.padding(.top, 5)
+        }.padding(.top, start == nil ? 0 : 5)
     }
 
     private func tile(_ rectangle: InvestmentProfitRectangle) -> some View {
@@ -175,10 +131,10 @@ struct InvestmentPerformanceTreemap: View {
                 }
             }.padding(5).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .foregroundStyle(HakoStyle.adaptive(0xffffff, 0xf2f2f4)).background(InvestmentTrendStyle.tile(rectangle.amount))
-                .overlay { if selectedID == rectangle.id { Rectangle().strokeBorder(Color.primary, lineWidth: 2).padding(2) } }
+                .overlay { if selectedID == rectangle.id { Rectangle().strokeBorder(Color.white, lineWidth: 2).padding(2) } }
                 .clipped().contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityElement(children: .ignore)
-            .accessibilityLabel(name + "，区间盈亏 " + InvestmentText.money(rectangle.amount, currency, signed: true))
+            .accessibilityLabel(name + "，" + gainLabel + " " + InvestmentText.money(rectangle.amount, currency, signed: true))
             .accessibilityAddTraits(selectedID == rectangle.id ? .isSelected : [])
     }
 

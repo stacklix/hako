@@ -26,6 +26,11 @@ import UIKit
     let agentID: String
     private let account: String
     private let storage: any SecretStorage
+    private let authentication: any AuthenticatedServerAccess
+    private let syncOrigin: String
+    private let syncOwner: String
+    @Published private(set) var synchronizing = false
+    @Published private(set) var syncStatus = "与 Sora Web 共用密码加密的连接备份"
     @Published private(set) var configuration = DeviceSSHConfiguration()
     @Published private(set) var sessions: [DeviceSSHSession] = []
     @Published var selectedID: UUID?
@@ -38,9 +43,13 @@ import UIKit
     var liveSessions: [DeviceSSHSession] { sessions.filter(\.isLive) }
     var onlineCount: Int { sessions.filter { $0.terminal.connected }.count }
 
-    init(agentID: String, account: String, storage: (any SecretStorage)? = nil) {
+    init(agentID: String, account: String, storage: (any SecretStorage)? = nil,
+         authentication: (any AuthenticatedServerAccess)? = nil) {
         self.agentID = agentID; self.account = account
         self.storage = storage ?? SecureStorage.namespace("me.stackli.hako.devices.ssh.connections")
+        let access = authentication ?? AuthenticatedServerService.shared
+        self.authentication = access
+        self.syncOrigin = access.serverURL; self.syncOwner = access.username
     }
 
     func load() {
@@ -59,6 +68,75 @@ import UIKit
         guard loaded, next.isValid else { throw CocoaError(.coderInvalidValue) }
         try storage.save(JSONEncoder().encode(next), account: account, accessibility: .whenUnlocked)
         configuration = next; error = nil
+    }
+
+    enum BackupOperation: String, Identifiable {
+        case save, pull
+        var id: String { rawValue }
+        var title: String { self == .save ? "保存配置到后台" : "从后台拉取" }
+    }
+    func synchronize(_ operation: BackupOperation, password: String) async throws {
+        load()
+        guard loaded, !synchronizing else { throw HakoError(message: "请先读取连接，或等待当前备份操作完成。") }
+        guard authentication.serverURL == syncOrigin, authentication.username == syncOwner,
+              authentication.authenticated, !authentication.logoutPending else {
+            throw HakoError(message: "请先登录主应用的 Hako 服务，再访问连接备份。")
+        }
+        guard !password.isEmpty, password.utf16.count <= 1024 else { throw HakoError(message: "请输入备份密码（最多 1024 个字符）。") }
+        let context = authentication.requestContext
+        func check() throws {
+            try Task.checkCancellation()
+            guard authentication.requestContext == context, authentication.serverURL == syncOrigin,
+                  authentication.username == syncOwner, authentication.authenticated, !authentication.logoutPending else { throw CancellationError() }
+        }
+        synchronizing = true
+        defer { synchronizing = false }
+        do {
+            try check()
+            let path = "/api/v1/connection-backups/terminal/" + agentID
+            var input: [String: Any] = ["operation": operation == .save ? "encrypt" : "decrypt",
+                "owner": syncOwner, "kind": "terminal", "scope": agentID, "password": password]
+            let local = configuration
+            if operation == .save {
+                input["payload"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(DeviceTerminalBackupPayload(local)))
+                syncStatus = "正在加密连接配置…"
+                let envelope = try await DeviceTerminalBackupCrypto.run(input)
+                try check()
+                syncStatus = "正在保存加密备份…"
+                _ = try await authentication.send(path, method: "PUT", body: envelope, logSource: .devices)
+                try check()
+                syncStatus = "已保存到后台，可在 Sora Web 使用同一密码拉取"
+            } else {
+                syncStatus = "正在读取后台备份…"
+                let data = try await authentication.send(path, method: "GET", body: nil, logSource: .devices)
+                try check()
+                guard data.count <= 1_500_000,
+                      let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let envelope = saved["envelope"] as? [String: Any] else { throw CocoaError(.coderReadCorrupt) }
+                input["envelope"] = envelope
+                syncStatus = "正在解密连接配置…"
+                let result = try await DeviceTerminalBackupCrypto.run(input)
+                try check()
+                guard configuration == local else { throw HakoError(message: "本机连接已改变，请重新拉取，尚未覆盖本机配置。") }
+                let payload = try JSONDecoder().decode(DeviceTerminalBackupPayload.self, from: JSONSerialization.data(withJSONObject: result))
+                try save(payload.importing(into: local))
+                syncStatus = "已从后台导入 \(payload.connections.count) 个连接"
+            }
+        } catch let failure as ServerHTTPError {
+            let message: String
+            if failure.code == "connection_backup_not_found" {
+                message = "后台还没有当前设备的连接备份，请先在这里或 Sora Web 保存。"
+            } else if failure.code == "agent_not_found" {
+                message = "Hako 服务中未登记当前目标设备，请核对所选设备。"
+            } else if failure.status == 404 {
+                message = "当前服务尚未开放原生登录的连接备份接口；Sora Web 的备份仍可使用，请部署新版服务端。"
+            } else { message = failure.localizedDescription }
+            syncStatus = message
+            throw HakoError(message: message)
+        } catch {
+            syncStatus = error is CancellationError ? "操作已取消，本机配置未覆盖" : "备份操作未完成，本机连接已保留"
+            throw error
+        }
     }
 
     func saveConnection(_ value: DeviceSSHConnection, asDefault: Bool) throws {
@@ -88,6 +166,7 @@ import UIKit
 
     @discardableResult func open(_ connection: DeviceSSHConnection, newSession: Bool = false) -> DeviceSSHSession? {
         error = nil
+        guard connection.canConnect else { error = "请补充此连接的 SSH 登录凭据。"; return nil }
         if !newSession, let current = selected, current.connection.id == connection.id, current.isLive { return current }
         if !newSession, let existing = liveSessions.last(where: { $0.connection.id == connection.id }) { selectedID = existing.id; return existing }
         guard liveSessions.count < 8 else { error = "当前设备最多同时打开 8 个终端会话。"; return nil }
@@ -99,7 +178,7 @@ import UIKit
         observers[session.id] = session.terminal.objectWillChange
             .debounce(for: .milliseconds(15), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.revision &+= 1 }
-        session.terminal.connect(agentID: agentID, credentials: connection.credentials)
+        session.terminal.connect(agentID: agentID, credentials: connection.credentials, powerShell: connection.isPowerShell)
         return session
     }
 
@@ -111,7 +190,7 @@ import UIKit
         }
         session.terminal.disconnect()
         session.setFingerprint(credentials.fingerprint)
-        session.terminal.connect(agentID: agentID, credentials: credentials)
+        session.terminal.connect(agentID: agentID, credentials: credentials, powerShell: session.connection.isPowerShell)
     }
 
     func trust(_ fingerprint: String, session: DeviceSSHSession) throws {
@@ -142,6 +221,7 @@ import UIKit
     }
 
     func passwordTarget(for session: DeviceSSHSession) -> DeviceSSHPasswordTarget? {
+        guard !session.connection.isPowerShell else { return nil }
         guard let prompt = session.terminal.passwordPrompt else { return nil }
         if let override = session.terminal.passwordTargetOverride { return override }
         var connection = session.connection
@@ -212,7 +292,8 @@ import UIKit
         }.store(in: &subscriptions)
     }
     func store(agentID: String, account: String) -> DeviceSSHTerminalStore {
-        let key = agentID + "\n" + account
+        let access = AuthenticatedServerService.shared
+        let key = agentID + "\n" + account + "\n" + access.serverURL + "\n" + access.username
         if let value = stores[key] { return value }
         let value = DeviceSSHTerminalStore(agentID: agentID, account: account); stores[key] = value; return value
     }

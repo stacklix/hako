@@ -194,9 +194,8 @@ struct InvestmentHoldingView: View {
     var body: some View {
         InvestmentScroll {
             if let current = store.book.account(account.id),
-               let ledger = try? store.book.ledger(current, includeRows: true) {
-                let position = ledger.positions[asset.id] ?? InvestmentPosition()
-                positionCard(position)
+               let prepared = store.presentation.accounts[account.id], prepared.ledger != nil {
+                positionCard(prepared)
                     .disabled(current.isArchived)
                 if current.isArchived {
                     Text("账户已归档；如需修改交易，请先在账户管理中撤销归档。")
@@ -232,22 +231,20 @@ struct InvestmentHoldingView: View {
         }
     }
 
-    private func positionCard(_ currentPosition: InvestmentPosition) -> some View {
+    private func positionCard(_ prepared: InvestmentPresentation.Account) -> some View {
         let insurance = asset.kind == .insurance
         let termDeposit = asset.kind.isTermDeposit
-        let prepared = store.presentation.accounts[account.id]
-        let closedPosition = prepared?.valuationLedger?.positions[asset.id]
-        let quote = prepared?.valuationQuotes[asset.id]
-        let value = prepared?.allocation.first { $0.id == asset.id.uuidString }?.value
-        let gain = closedPosition.flatMap { p in value.map { $0 - p.netCost + p.realized } }
-        let rate = closedPosition.flatMap { p in p.netCost > 0 ? value.map { ($0 - p.netCost + (insurance ? p.realized : 0)) / p.netCost } : nil }
-        let sinceEntry = closedPosition?.lastEntry.flatMap { entry in quote.map { ($0.price / entry - 1) * asset.priceDirection } }
+        let holding = prepared.ledger?.positions[asset.id]
+        let currentPosition = holding ?? InvestmentPosition()
+        let quote = prepared.valuationQuotes[asset.id]
+        let value = prepared.holdingValues[asset.id]
+        let gain = value.map { $0 - currentPosition.netCost + currentPosition.realized }
+        let rate = currentPosition.netCost > 0 ? value.map { ($0 - currentPosition.netCost + (insurance ? currentPosition.realized : 0)) / currentPosition.netCost } : nil
+        let sinceEntry = currentPosition.lastEntry.flatMap { entry in quote.map { ($0.price / entry - 1) * asset.priceDirection } }
         return InvestmentCard {
-            if let position = closedPosition {
+            if let position = holding {
                 let description = "\(asset.kindLabel) · \(InvestmentText.number(position.quantity)) \(asset.historyUnit)"
                 InvestmentTitle("持仓概况", subtitle: asset.kind.usesBalance ? asset.kindLabel : asset.displayCode + " · " + description)
-                Text(prepared?.valuationDay.map { "持仓快照 · " + InvestmentText.date($0) } ?? "暂无完整持仓快照")
-                    .font(.caption2).foregroundStyle(.secondary)
                 InvestmentMetric(title: asset.kind == .wealth ? "理财余额" : asset.kind == .generic ? "标的余额" : (termDeposit ? "存款余额" : (insurance ? "保单现金价值" : "持仓估值")),
                                  value: InvestmentText.money(value, account.currency), prominent: true)
                 HStack(alignment: .top) {
@@ -300,7 +297,7 @@ struct InvestmentHoldingView: View {
                 }
             } else {
                 InvestmentTitle("持仓概况", subtitle: asset.kindLabel)
-                Text("该标的尚无完整持仓快照。")
+                Text("当前没有该标的的持仓。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
@@ -571,8 +568,8 @@ private struct InvestmentLifecycleActions: View {
             }
             Button("取消", role: .cancel) { }
         } message: {
-            Text(archivesAccount ? "全部数据会保留，定投将暂停，账户默认隐藏。之后可随时恢复。"
-                 : "账户将重新显示，已暂停的定投不会自动恢复。")
+            Text(archivesAccount ? "保留交易记录和历史盈亏。账户快照保存至归档当天，此后暂停定投并默认隐藏账户。"
+                 : "账户将重新显示，并补算归档期间缺少的账户快照。已暂停的定投不会自动恢复。")
         }
         .sheet(isPresented: $editingAsset) {
             if let assetID, let asset = store.book.asset(assetID) {
@@ -797,7 +794,7 @@ private struct InvestmentSnapshotSettings: View {
                 } else {
                     Text("暂无已结束的记账日。").foregroundStyle(.secondary)
                 }
-                Text("按北京时间截日，覆盖全部账户，包括已归档账户；今天尚未结束，不生成今天的日终快照。")
+                Text("按北京时间计算至昨天。已归档账户只计算至归档当天，之后组合沿用该账户的最终累计盈亏。")
                 Text("复用本机与服务端已有的历史行情和汇率，仅补查两处都缺少的数据。未能补齐的数据会保留为缺失，不用零值替代。")
             }
             Section {

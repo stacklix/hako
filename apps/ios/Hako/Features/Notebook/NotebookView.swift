@@ -20,12 +20,11 @@ struct NotebookCircleIcon: View {
 
 struct NotebookBackNavigation: ViewModifier {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.layoutDirection) private var direction
 
     func body(content: Content) -> some View {
         content
             .navigationBarBackButtonHidden()
-            .gesture(NotebookBackSwipe(direction: direction) { dismiss() })
+            .background(NotebookInteractivePop().allowsHitTesting(false))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: { NotebookCircleIcon(symbol: "chevron.backward") }
@@ -34,6 +33,66 @@ struct NotebookBackNavigation: ViewModifier {
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
+    }
+}
+
+// Hiding the back item can disable edge navigation. Keep UIKit's recognizer and
+// transition driver, and only change eligibility while this destination is visible.
+private struct NotebookInteractivePop: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restore()
+    }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        private weak var edge: UIGestureRecognizer?
+        private weak var previousDelegate: (any UIGestureRecognizerDelegate)?
+        private var wasEnabled = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            // Let the outgoing destination restore the same recognizer first.
+            DispatchQueue.main.async { [weak self] in self?.activate() }
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            restore()
+        }
+
+        private var activeNavigation: UINavigationController? {
+            guard let navigation = navigationController, navigation.viewControllers.count > 1,
+                  let top = navigation.topViewController, let view = viewIfLoaded, view.window != nil,
+                  view.isDescendant(of: top.view) else { return nil }
+            return navigation
+        }
+
+        private func activate() {
+            guard let gesture = activeNavigation?.interactivePopGestureRecognizer else { return }
+            if gesture.delegate !== self {
+                edge = gesture
+                previousDelegate = gesture.delegate
+                wasEnabled = gesture.isEnabled
+                gesture.delegate = self
+            }
+            gesture.isEnabled = true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let navigation = activeNavigation else { return false }
+            return navigation.transitionCoordinator == nil && navigation.presentedViewController == nil
+        }
+
+        func restore() {
+            if let edge, edge.delegate === self {
+                edge.delegate = previousDelegate
+                edge.isEnabled = wasEnabled
+            }
+            edge = nil
+            previousDelegate = nil
+        }
     }
 }
 
@@ -49,36 +108,13 @@ struct NotebookToolbarActions<Actions: View>: ToolbarContent {
     }
 }
 
-// Keep edge navigation local to this screen when replacing the system back item.
-private struct NotebookBackSwipe: UIGestureRecognizerRepresentable {
-    let direction: LayoutDirection
-    let back: () -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
-        let gesture = UIScreenEdgePanGestureRecognizer()
-        gesture.edges = direction == .leftToRight ? .left : .right
-        gesture.maximumNumberOfTouches = 1
-        return gesture
-    }
-
-    func handleUIGestureRecognizerAction(_ gesture: UIScreenEdgePanGestureRecognizer, context: Context) {
-        guard gesture.state == .ended, let view = gesture.view else { return }
-        let sign: CGFloat = direction == .leftToRight ? 1 : -1
-        let movement = gesture.translation(in: view)
-        let distance = movement.x * sign
-        guard distance > abs(movement.y) * 1.2 else { return }
-        if distance >= view.bounds.width * 0.22 || distance >= 24 && gesture.velocity(in: view).x * sign >= 600 {
-            back()
-        }
-    }
-}
-
 // Unsent attachments stay in memory, keyed by the same account and location as the book.
 private final class NotebookDrafts {
     struct Session {
         let thread: UUID
         let mode: NotebookMode
         let drafts: [UUID: AssistantComposerDraft]
+        let pageThreads: [UUID: UUID]
         let formats: [UUID: NotebookContentFormat?]
     }
     var sessions: [URL: Session] = [:]
@@ -118,7 +154,7 @@ private struct NotebookFormatPicker: View {
         .accessibilityLabel("新建笔记格式").accessibilityValue(label)
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(spacing: 0) {
-                option("自动（默认 Markdown）", nil)
+                option("自动（遵循笔记规范）", nil)
                 Divider()
                 option("Markdown", .markdown)
                 Divider()
@@ -147,6 +183,82 @@ private struct NotebookFormatPicker: View {
             }
             .font(.subheadline).padding(.vertical, 6)
             .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct NotebookFolderPicker: View {
+    let folders: Set<String>
+    @Binding var flatList: Bool
+    @Binding var selectedFolder: String?
+    @State private var options: Options?
+
+    // Keep the presented rows and selection independent of workspace refreshes.
+    private struct Options: Identifiable {
+        let id = UUID()
+        let paths: [String]
+        let flat: Bool
+        let selected: String?
+    }
+
+    var body: some View {
+        Button {
+            options = Options(paths: folders.sorted(), flat: flatList, selected: selectedFolder)
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: flatList ? selectedFolder ?? "全部笔记" : "目录视图")
+                    .font(.body).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The filter sits near the top of the page. Anchor the arrow above the
+        // choices so the popover uses the space below the filter.
+        .popover(item: $options, arrowEdge: .top) { snapshot in
+            ViewThatFits(in: .vertical) {
+                choices(snapshot).fixedSize(horizontal: false, vertical: true)
+                ScrollView { choices(snapshot) }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(idealWidth: 260, maxWidth: 260, maxHeight: 380)
+            .presentationCompactAdaptation(horizontal: .popover, vertical: .sheet)
+        }
+        .onChange(of: folders) {
+            if let options, !folders.isSuperset(of: options.paths) { self.options = nil }
+        }
+    }
+
+    private func choices(_ snapshot: Options) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            option("全部笔记", symbol: "list.bullet", selected: snapshot.flat && snapshot.selected == nil)
+            option("目录视图", symbol: "folder", selected: !snapshot.flat, flat: false)
+            if !snapshot.paths.isEmpty {
+                Divider().padding(.vertical, 6)
+                Text("文件夹").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 4)
+                ForEach(snapshot.paths, id: \.self) { path in
+                    option(path, symbol: "folder", selected: snapshot.selected == path, path: path)
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private func option(_ title: String, symbol: String, selected: Bool,
+                        flat: Bool = true, path: String? = nil) -> some View {
+        Button {
+            options = nil
+            flatList = flat
+            selectedFolder = path
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 22).accessibilityHidden(true)
+                Text(verbatim: title).lineLimit(2).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .padding(.vertical, 4).frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -214,27 +326,40 @@ private struct NotebookWorkspaceContent: View {
     let name: String
     let savedDrafts: NotebookDrafts
     @ObservedObject var store: NotebookStore
-    enum Tab: String, CaseIterable { case chat = "对话", notes = "笔记", review = "回顾" }
-    @State private var tab = Tab.chat
+    enum Tab: String, CaseIterable { case notes = "笔记", chat = "对话", review = "回顾" }
+    @State private var tab = Tab.notes
+    @State private var didCheckInitialSync = false
+    @Environment(\.scenePhase) private var phase
+    @State private var today = Date.now
+    @State private var taskIndex = NotebookTaskIndex()
+    @State private var snippets = NotebookSnippetCache()
+    @State private var pendingExpanded = false
+    @State private var pendingJump: UUID?
+    @ScaledMetric(relativeTo: .subheadline) private var pendingRowHeight: CGFloat = 52
     @State private var thread: UUID
     @State private var mode: NotebookMode
     @State private var draft: AssistantComposerDraft
     @State private var formats: NotebookDraftFormats
     @State private var drafts: [UUID: AssistantComposerDraft]
     @State private var photoImporter = AssistantPhotoImporter()
-    @State private var selectedPhotos: [PhotosPickerItem] = []
-    @State private var showsPhotos = false
     @State private var loadingPhoto = false
-    @State private var imagePreview: AssistantImageSelection?
-    @State private var drawing: NotebookMessage?
-    @State private var inserting: NotebookMessage?
     @State private var search = ""
     @State private var settings = false
     @State private var history = false
-    @State private var creating = false
+    @AppStorage("notebook.flatList") private var flatList = true
+    @AppStorage("notebook.flatOrder") private var flatOrder = NotebookFlatOrder.time
+    @State private var expandedFolders = Set<String>()
+    @Environment(\.dismiss) private var dismiss
+    @State private var creatingPage: NotebookPage?
+    @State private var selectedFolder: String?
+    @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var detail: UUID?
-    @State private var reviewing: NotebookMessage?
-    @State private var picker: NotebookPickTarget?
+    @State private var pageChat: NotebookPageChat?
+    @State private var pageThreads: [UUID: UUID]
+    @State private var afterChat: ChatDestination?
+    private enum ChatDestination { case note(UUID), review }
+    @State private var deletion = NotebookDeletion()
     @FocusState private var focused: Bool
 
     init(store: NotebookStore, name: String, savedDrafts: NotebookDrafts) {
@@ -250,8 +375,495 @@ private struct NotebookWorkspaceContent: View {
         _mode = State(initialValue: savedMode ?? store.book.conversationMode(id))
         _draft = State(initialValue: pending.removeValue(forKey: id) ?? .init())
         _drafts = State(initialValue: pending)
+        _pageThreads = State(initialValue: session?.pageThreads ?? [:])
         _formats = State(initialValue: NotebookDraftFormats(session?.formats ?? [id: store.book.conversationFormat(id)]))
     }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            notebookHeader
+            notebookTabs
+            Divider()
+            switch tab {
+            case .chat:
+                pendingMessages
+                NotebookConversation(store: store, thread: thread, sourcePageID: nil, formats: formats, taskIndex: taskIndex,
+                                     photoImporter: photoImporter, viewNote: { detail = $0 }, viewReview: { tab = .review },
+                                     mode: $mode, draft: $draft, pendingJump: $pendingJump,
+                                     loadingPhoto: $loadingPhoto, focused: $focused)
+            case .notes: notes
+            case .review:
+                if taskIndex.items.isEmpty && !store.markdownRevisions.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    NotebookReviewView(store: store, taskIndex: taskIndex, snippets: snippets, today: today,
+                                       showNotes: { tab = .notes }) { detail = $0 }
+                }
+            }
+        }
+        .background(HakoStyle.background)
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in today = .now }
+        .onChange(of: phase) { if phase == .active { today = .now } }
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            // Returning from a detail restarts this task. Edits already schedule their own sync.
+            guard !didCheckInitialSync else { return }
+            didCheckInitialSync = true
+            if store.working == nil && !store.syncing && store.autoSync { store.synchronize() }
+        }
+        .task(id: store.markdownRevisions) {
+            guard let updated = try? await taskIndex.updated(for: store.book.pages), !Task.isCancelled else { return }
+            taskIndex = updated
+        }
+        .onDisappear {
+            var pending = drafts
+            if !draft.isEmpty { pending[thread] = draft }
+            savedDrafts.sessions[store.scope.file] = pending.isEmpty ? nil : .init(thread: thread, mode: mode, drafts: pending, pageThreads: pageThreads, formats: formats.values)
+        }
+        .sheet(isPresented: $settings) { NotebookSettings(store: store) }
+        .fullScreenCover(item: $creatingPage) { NotebookEditor(store: store, page: $0) }
+        .sheet(isPresented: $history) { NotebookHistory(store: store) { select($0) } }
+        .navigationDestination(item: $detail) { id in
+            NotebookDetail(store: store, id: id) {
+                let unsent = pageThreads[id].flatMap { composerDraft(for: $0).wrappedValue.isEmpty ? nil : $0 }
+                let related = store.book.relatedThread(for: id) ?? unsent ?? UUID()
+                pageThreads[id] = related
+                if formats.values[related] == nil { formats[related] = store.book.conversationFormat(related) }
+                pageChat = NotebookPageChat(id: related, pageID: id)
+            }
+            .sheet(item: $pageChat, onDismiss: finishPageChat) { chat in
+                NotebookPageChatSheet(store: store, chat: chat, formats: formats, taskIndex: taskIndex,
+                                      draft: composerDraft(for: chat.id),
+                                      viewNote: { afterChat = .note($0); pageChat = nil },
+                                      viewReview: { afterChat = .review; pageChat = nil })
+            }
+        }
+        .alert("笔记本", isPresented: Binding(get: { pageChat == nil && store.error != nil }, set: { if !$0 { store.error = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(store.error ?? "") }
+    }
+
+    private func composerDraft(for id: UUID) -> Binding<AssistantComposerDraft> {
+        if id == thread { return $draft }
+        return Binding(get: { drafts[id] ?? .init() }, set: { drafts[id] = $0.isEmpty ? nil : $0 })
+    }
+
+    private func finishPageChat() {
+        defer { afterChat = nil }
+        switch afterChat {
+        case .note(let id): if detail != id { detail = id }
+        case .review: detail = nil; tab = .review
+        case nil: break
+        }
+    }
+
+    private func select(_ id: UUID) {
+        photoImporter.cancel()
+        loadingPhoto = false
+        if !draft.isEmpty { drafts[thread] = draft }
+        thread = id
+        if formats.values[id] == nil {
+            formats[id] = store.book.conversationFormat(id)
+        }
+        mode = store.book.conversationMode(id)
+        tab = .chat
+        draft = drafts.removeValue(forKey: id) ?? .init()
+    }
+
+    @ViewBuilder private var pendingMessages: some View {
+        let items = store.book.messages.filter { $0.awaitingOrganization && $0.id != store.working }
+        if !items.isEmpty {
+            VStack(spacing: 0) {
+                Button {
+                    pendingExpanded.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "tray")
+                        Text("待整理 · \(items.count)")
+                        Spacer()
+                        Image(systemName: pendingExpanded ? "chevron.up" : "chevron.down").font(.caption)
+                    }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).frame(minHeight: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(pendingExpanded ? "收起待整理消息" : "展开待整理消息")
+                if pendingExpanded {
+                    let rowHeight = max(48, pendingRowHeight.rounded(.up))
+                    let visibleRows = min(items.count, max(1, Int(156 / rowHeight)))
+                    List(items) { item in
+                        Button {
+                            focused = false
+                            if thread != item.thread { select(item.thread) }
+                            pendingJump = item.id
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(verbatim: item.summary).lineLimit(1)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline).frame(height: rowHeight).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(store.working != nil || loadingPhoto)
+                        .hakoFormRow()
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .listRowBackground(HakoStyle.card)
+                        .listRowSeparator(item.id == items.last?.id ? .hidden : .visible, edges: .bottom)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if store.working == nil {
+                                Button("废弃", role: .destructive) {
+                                    store.discardPending(item)
+                                }
+                                .buttonStyle(.automatic).tint(.red)
+                            }
+                        }
+                    }
+                    .listStyle(.plain).scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, rowHeight)
+                    .listRowSpacing(0)
+                    .contentMargins(.vertical, 0, for: .scrollContent)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: rowHeight * CGFloat(visibleRows))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 16).padding(.bottom, 10)
+                }
+                Divider()
+            }
+        }
+    }
+
+    private var notebookHeader: some View {
+        HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.backward").font(.title3.weight(.semibold))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("返回")
+            Text(verbatim: name).font(.title2).lineLimit(1).accessibilityAddTraits(.isHeader)
+            if tab == .notes, let repository = store.scope.repository { syncButton(isPrivate: repository.isPrivate) }
+            Spacer(minLength: 4)
+            switch tab {
+            case .chat:
+                Button { history = true } label: { NotebookCircleIcon(symbol: "clock.arrow.circlepath", compact: true) }
+                    .accessibilityLabel("历史对话").disabled(store.working != nil || loadingPhoto)
+                Button { select(UUID()) } label: { NotebookCircleIcon(symbol: "square.and.pencil", compact: true) }
+                    .accessibilityLabel("新对话").disabled(store.working != nil || loadingPhoto)
+            case .notes:
+                Button { settings = true } label: { NotebookCircleIcon(symbol: "slider.horizontal.3", compact: true) }
+                    .accessibilityLabel("笔记本设置").disabled(store.working != nil || store.syncing || loadingPhoto)
+                Menu {
+                    Button("手写笔记", systemImage: "square.and.pencil") {
+                        var page = NotebookPage(id: UUID())
+                        page.pendingFolder = selectedFolder
+                        creatingPage = page
+                    }
+                    Button("通过 AI 新建", systemImage: "sparkles") {
+                        select(UUID())
+                        mode = .create
+                    }
+                } label: { NotebookCircleIcon(symbol: "plus", compact: true) }
+                .accessibilityLabel("新建笔记")
+                .disabled(store.working != nil || loadingPhoto || store.loadFailed)
+            case .review:
+                EmptyView()
+            }
+        }
+        .buttonStyle(.plain).padding(.leading, 4).padding(.trailing, 14).frame(minHeight: 52)
+    }
+
+    private var notebookTabs: some View {
+        HStack(spacing: 0) {
+            ForEach(Tab.allCases, id: \.self) { item in
+                let selected = item == tab
+                Button { tab = item } label: {
+                    Label(item.rawValue, systemImage: item == .chat ? "ellipsis.bubble" : item == .notes ? "book.closed" : "clock.arrow.circlepath")
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : HakoStyle.muted)
+                        .padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 46)
+                        .overlay(alignment: .bottom) {
+                            if selected { Capsule().frame(width: 40, height: 3) }
+                        }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(.horizontal, 16).accessibilityElement(children: .contain).accessibilityLabel("笔记本")
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass").foregroundStyle(HakoStyle.muted)
+                TextField("搜索笔记标题和正文", text: $search)
+                    .font(.callout).focused($searchFocused).submitLabel(.search)
+                    .accessibilityLabel("搜索笔记标题和正文").autocorrectionDisabled()
+            }
+            .padding(.leading, 15).frame(maxWidth: .infinity, minHeight: 46)
+            .contentShape(Rectangle()).hakoFormInputFocusRegion(enabled: true)
+            .simultaneousGesture(TapGesture().onEnded { searchFocused = true })
+            if !search.isEmpty {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 46)
+                }.buttonStyle(.plain).accessibilityLabel("清除搜索")
+            }
+        }
+        .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .padding(.horizontal, 16).padding(.top, 16)
+    }
+
+    private func noteRow(_ page: NotebookPage) -> some View {
+        Button { detail = page.id } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if page.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("已置顶") }
+                    Text(verbatim: page.content?.title ?? "").font(.body).lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if page.localCopy { Text("仅本机 · 编辑后恢复同步").font(.caption).foregroundStyle(.orange) }
+            }
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint(page.format == .html ? "阅读富文本" : "阅读笔记")
+        .buttonStyle(.plain).hakoFormRow()
+        .swipeActions(edge: .leading) {
+            Button(page.pinned ? "取消置顶" : "置顶", systemImage: "pin") {
+                store.save { $0.pages[page.id]?.pinned.toggle() }
+            }.tint(.orange)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("删除", systemImage: "trash", role: .destructive) { deletion.request(page) }
+                .buttonStyle(.automatic).tint(.red)
+        }
+    }
+
+    private var notes: some View {
+        let all = store.book.folders
+        let searching = !search.notebookTrimmed.isEmpty
+        let flat = flatList || searching
+        let results = store.book.search(search, flatOrder: flat ? flatOrder : nil).filter { page in
+            guard flat, !searching, let selectedFolder else { return true }
+            return NotebookFolder.contains(page.folder, in: selectedFolder)
+        }
+        let rows = store.book.browserRows(results, flat: flat, expanded: expandedFolders)
+        return VStack(spacing: 0) {
+            searchBar
+            browserActions(folders: all, count: results.count, searching: searching)
+                .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 5)
+            Group {
+                switch store.syncResult {
+                case .notice(let message): Text(verbatim: message).foregroundStyle(.orange)
+                case .failed(let message): Text(verbatim: message).foregroundStyle(.red)
+                default: EmptyView()
+                }
+            }.font(.footnote).padding(.horizontal, 16)
+            List {
+                ForEach(rows) { row in
+                    Group {
+                        switch row {
+                        case .folder(let path, let count): folderRow(path, count: count)
+                        case .note(let page): noteRow(page)
+                        }
+                    }
+                    .listRowBackground(HakoStyle.card)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 15 + CGFloat(flat ? 0 : min(4, row.depth)) * 14,
+                                              bottom: 0, trailing: 14))
+                    .listRowSeparatorTint(HakoStyle.line)
+                }
+                if rows.isEmpty {
+                    ContentUnavailableView(searching ? "没有匹配的笔记" : "还没有笔记", systemImage: "book.closed",
+                                           description: Text(searching ? "试试其他关键词。" : "点右上角加号手写笔记或让 AI 新建。"))
+                        .hakoFormRow().listRowBackground(HakoStyle.card)
+                }
+            }
+            .listStyle(.insetGrouped).scrollContentBackground(.hidden)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onChange(of: all) {
+            expandedFolders.formIntersection(all)
+            if let selectedFolder, !all.contains(selectedFolder) { self.selectedFolder = nil }
+        }
+        .notebookDeleteConfirmation($deletion, store: store)
+    }
+
+    private func folderRow(_ path: String, count: Int) -> some View {
+        let open = expandedFolders.contains(path)
+        return HStack {
+            Button {
+                if open { expandedFolders.remove(path) } else { expandedFolders.insert(path) }
+            } label: {
+                HStack {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.caption).foregroundStyle(.secondary).frame(width: 12)
+                    Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                    Text(NotebookFolder.leaf(path)).font(.headline.weight(.medium))
+                    Spacer()
+                    Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(open ? "已展开" : "已收起")
+        }.hakoFormRow()
+    }
+
+    private func browserActions(folders: Set<String>, count: Int, searching: Bool) -> some View {
+        HStack(spacing: 8) {
+            if searching {
+                Text("搜索结果").font(.body).frame(minHeight: 44)
+            } else {
+                NotebookFolderPicker(folders: folders, flatList: $flatList, selectedFolder: $selectedFolder)
+            }
+            Text("\(count) 篇").font(.footnote).foregroundStyle(HakoStyle.muted).fixedSize()
+            Spacer(minLength: 0)
+            if flatList || searching {
+                Menu {
+                    Picker("排序", selection: $flatOrder) {
+                        Text("时间倒序").tag(NotebookFlatOrder.time)
+                        Text("时间正序").tag(NotebookFlatOrder.oldest)
+                        Text("标题排序").tag(NotebookFlatOrder.title)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: flatOrder == .oldest ? "arrow.up" : "line.3.horizontal.decrease")
+                        Text(flatOrder == .title ? "标题排序" : flatOrder == .time ? "时间倒序" : "时间正序")
+                    }.font(.subheadline).frame(minHeight: 44)
+                }.accessibilityLabel("排序").fixedSize()
+            } else {
+                let open = !folders.isEmpty && folders.isSubset(of: expandedFolders)
+                Button(open ? "全部收起" : "全部展开") { expandedFolders = open ? [] : folders }
+                    .font(.subheadline).frame(minHeight: 44).disabled(folders.isEmpty)
+            }
+        }.buttonStyle(.plain)
+    }
+
+    private func syncButton(isPrivate: Bool) -> some View {
+        let count = store.pendingFiles
+        let state: (label: String, color: Color)
+        if store.loadFailed { state = ("笔记加载失败", .red) }
+        else if !isPrivate { state = ("同步已暂停", .secondary) }
+        else if store.syncing { state = ("同步中", .blue) }
+        else if case .failed = store.syncResult { state = ("同步失败", .red) }
+        else if case .notice = store.syncResult { state = ("同步需要核对", .orange) }
+        else if count > 0 { state = ("\(count) 个待同步", .orange) }
+        else if case .completed = store.syncResult { state = ("已同步", .green) }
+        else { state = ("尚未同步", .secondary) }
+        return Button { store.synchronize() } label: {
+            Image(systemName: store.syncing ? "arrow.triangle.2.circlepath" : count == 0 && store.syncResult == .completed ? "checkmark.icloud" : "icloud")
+                .font(.body)
+                .foregroundStyle(state.color)
+                .symbolEffect(.rotate, options: .repeating, isActive: store.syncing && !reduceMotion)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("笔记本同步")
+        .accessibilityValue(state.label)
+        .disabled(store.syncing || !isPrivate || store.loadFailed)
+    }
+}
+
+private struct NotebookPageChat: Identifiable {
+    let id: UUID
+    let pageID: UUID
+}
+
+private struct NotebookPageChatSheet: View {
+    @ObservedObject var store: NotebookStore
+    let chat: NotebookPageChat
+    let formats: NotebookDraftFormats
+    let taskIndex: NotebookTaskIndex
+    @Binding var draft: AssistantComposerDraft
+    let viewNote: (UUID) -> Void
+    let viewReview: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode: NotebookMode
+    @State private var photoImporter = AssistantPhotoImporter()
+    @State private var pendingJump: UUID?
+    @State private var loadingPhoto = false
+    @StateObject private var capture = SheetPageCapture()
+    @FocusState private var focused: Bool
+
+    init(store: NotebookStore, chat: NotebookPageChat, formats: NotebookDraftFormats,
+         taskIndex: NotebookTaskIndex, draft: Binding<AssistantComposerDraft>,
+         viewNote: @escaping (UUID) -> Void, viewReview: @escaping () -> Void) {
+        self.store = store
+        self.chat = chat
+        self.formats = formats
+        self.taskIndex = taskIndex
+        _draft = draft
+        self.viewNote = viewNote
+        self.viewReview = viewReview
+        let previous = store.book.conversationMode(chat.id)
+        _mode = State(initialValue: previous.readOnly ? .reading(chat.pageID) : .page(chat.pageID))
+    }
+
+    var body: some View {
+        SettingsSheet(title: store.book.pages[chat.pageID]?.content?.title ?? "笔记对话", isBusy: loadingPhoto,
+                      detents: [.medium, .large], closePlacement: .topBarTrailing) {
+            NotebookConversation(store: store, thread: chat.id, sourcePageID: chat.pageID, formats: formats, taskIndex: taskIndex,
+                                 photoImporter: photoImporter, viewNote: viewNote, viewReview: viewReview,
+                                 mode: $mode, draft: $draft, pendingJump: $pendingJump,
+                                 loadingPhoto: $loadingPhoto, focused: $focused)
+                .background(HakoStyle.background)
+                .background(SheetPageCaptureHost(capture: capture).frame(width: 0, height: 0))
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { Task { await capturePage() } } label: { Image(systemName: "camera.viewfinder") }
+                            .accessibilityLabel("截取笔记页面")
+                            .accessibilityHint("将截图加入待发送图片，由你确认后发送")
+                            .disabled(!canCapture)
+                    }
+                }
+                .onChange(of: store.book.pages[chat.pageID]?.content == nil) {
+                    if store.book.pages[chat.pageID]?.content == nil { dismiss() }
+                }
+                .alert("笔记本", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+                    Button("好", role: .cancel) {}
+                } message: { Text(store.error ?? "") }
+        }
+    }
+
+    private var canCapture: Bool {
+        capture.available && !loadingPhoto && store.working == nil && draft.attachments.count < NotebookPhotos.limit
+    }
+
+    private func capturePage() async {
+        guard canCapture else { return }
+        loadingPhoto = true
+        defer { loadingPhoto = false }
+        do {
+            let png = try capture.capture()
+            let image = await Task.detached(priority: .userInitiated) { AssistantPhotoImporter.modelImage(png) }.value
+            guard let image else { throw HakoError(message: "截图处理失败，请重试。") }
+            guard !Task.isCancelled, draft.attachments.count < NotebookPhotos.limit else { return }
+            draft.attachments.append(.init(photoIdentifier: nil, data: image))
+        } catch { store.error = error.localizedDescription }
+    }
+}
+
+private struct NotebookConversation: View {
+    @ObservedObject var store: NotebookStore
+    let thread: UUID
+    let sourcePageID: UUID?
+    let formats: NotebookDraftFormats
+    let taskIndex: NotebookTaskIndex
+    let photoImporter: AssistantPhotoImporter
+    let viewNote: (UUID) -> Void
+    let viewReview: () -> Void
+    @Binding var mode: NotebookMode
+    @Binding var draft: AssistantComposerDraft
+    @Binding var pendingJump: UUID?
+    @Binding var loadingPhoto: Bool
+    @FocusState.Binding var focused: Bool
+    @AppStorage(NotebookStore.webDisabledKey) private var webDisabled = false
+    @State private var sharedMemory = false
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var showsPhotos = false
+    @State private var imagePreview: AssistantImageSelection?
+    @State private var selectedCall: NotebookProgress.Call?
+    @State private var drawing: NotebookMessage?
+    @State private var clipPreview: NotebookClipPreview.Target?
+    @State private var inserting: NotebookMessage?
+    @State private var reviewing: NotebookMessage?
+    @State private var picker: NotebookPickTarget?
 
     private var messages: [NotebookMessage] { store.book.messages.filter { $0.thread == thread } }
     private var activePage: NotebookPage? {
@@ -264,110 +876,53 @@ private struct NotebookWorkspaceContent: View {
     private var selectedPageExists: Bool { mode.targetID == nil || activePage != nil }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HakoUnderlineTabs(title: "笔记本", options: Tab.allCases, selection: $tab) { $0.rawValue }
-            Divider()
-            switch tab {
-            case .chat: conversation
-            case .notes: notes
-            case .review: NotebookReviewView(store: store) { detail = $0 }
+        conversation
+            .photosPicker(isPresented: $showsPhotos, selection: $selectedPhotos,
+                          maxSelectionCount: max(1, NotebookPhotos.limit - draft.attachments.count),
+                          selectionBehavior: .ordered, matching: .images)
+            .onChange(of: selectedPhotos) { _, items in
+                photoImporter.load(items, maximumCount: NotebookPhotos.limit, draft: $draft,
+                                   onLoading: { loadingPhoto = $0 }, onCompletion: { issue in
+                    selectedPhotos = []
+                    if let issue { store.error = issue }
+                })
             }
-        }
-        .background(HakoStyle.background)
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
-        // Keep the notes search toolbar from occupying space after "继续聊" pops the detail.
-        .toolbar(tab == .notes ? .automatic : .hidden, for: .bottomBar)
-        .toolbar {
-            NotebookToolbarActions {
-                if tab == .chat {
-                    Button { history = true } label: { NotebookCircleIcon(symbol: "clock.arrow.circlepath", compact: true) }
-                        .accessibilityLabel("历史对话").disabled(store.working != nil || loadingPhoto)
-                    Button { select(UUID()) } label: { NotebookCircleIcon(symbol: "square.and.pencil", compact: true) }
-                        .accessibilityLabel("新对话").disabled(store.working != nil || loadingPhoto)
-                } else {
-                    Button { creating = true } label: { NotebookCircleIcon(symbol: "plus", compact: true) }
-                        .accessibilityLabel("新建笔记")
-                }
-                if tab == .notes {
-                    Button { settings = true } label: { NotebookCircleIcon(symbol: "slider.horizontal.3", compact: true) }
-                        .accessibilityLabel("笔记本设置").disabled(store.working != nil || store.syncing || loadingPhoto)
+            .sheet(item: $selectedCall) { NotebookCallDetail(call: $0) }
+            .sheet(item: $imagePreview) { preview in
+                AssistantPhotoPreview(images: preview.images, selection: preview.index)
+            }
+            .sheet(item: $clipPreview) { target in
+                NotebookClipPreview(target: target) { article in
+                    clipPreview = nil
+                    store.retry(target.id, captured: article)
                 }
             }
-        }
-        .task {
-            if store.working == nil && !store.syncing && store.autoSync { store.synchronize() }
-        }
-        .onDisappear {
-            var pending = drafts
-            if !draft.isEmpty { pending[thread] = draft }
-            savedDrafts.sessions[store.scope.file] = pending.isEmpty ? nil : .init(thread: thread, mode: mode, drafts: pending, formats: formats.values)
-        }
-        .photosPicker(isPresented: $showsPhotos, selection: $selectedPhotos,
-                      maxSelectionCount: max(1, NotebookPhotos.limit - draft.attachments.count),
-                      selectionBehavior: .ordered, matching: .images)
-        .onChange(of: selectedPhotos) { _, items in
-            photoImporter.load(items, maximumCount: NotebookPhotos.limit, draft: $draft,
-                               onLoading: { loadingPhoto = $0 }, onCompletion: { issue in
-                selectedPhotos = []
-                if let issue { store.error = issue }
-            })
-        }
-        .sheet(item: $imagePreview) { preview in
-            AssistantPhotoPreview(images: preview.images, selection: preview.index)
-        }
-        .sheet(item: $drawing) { message in
-            NotebookDrawingSheet(store: store, message: message) {
-                drawing = nil
-            }
-        }
-        .sheet(isPresented: $settings) { NotebookSettings(store: store) }
-        .sheet(item: $inserting) { message in
-            NotebookImageDestination(store: store, message: message,
-                                     suggested: message.drawing?.destination?.id ?? message.mode.targetID ?? activePage?.id)
-        }
-        .sheet(isPresented: $history) { NotebookHistory(store: store) { select($0) } }
-        .sheet(item: $reviewing) { NotebookPreview(store: store, message: $0) }
-        .sheet(item: $picker) { target in
-            NotebookPagePicker(store: store, target: target) { choice in
-                switch target {
-                case .reference:
-                    mode = choice
-                case .suggestion(let id):
-                    if let target = mode.targetID, store.book.messages.last?.id == id,
-                       store.book.messages.last?.mode.targetID == target { mode = .automatic }
-                    store.retry(id, choice: choice)
+            .sheet(item: $drawing) { message in
+                NotebookDrawingSheet(store: store, message: message) {
+                    drawing = nil
                 }
             }
-        }
-        .fullScreenCover(isPresented: $creating) {
-            NotebookEditor(store: store, page: nil) { detail = $0 }
-        }
-        .onChange(of: selectedPageExists) {
-            if !selectedPageExists { mode = mode.readOnly ? .chat : .automatic }
-        }
-        .navigationDestination(item: $detail) { id in
-            NotebookDetail(store: store, id: id) {
-                select(UUID(), mode: .page(id))
-                detail = nil
+            .sheet(isPresented: $sharedMemory) { NotebookMemoryEditor(store: store) }
+            .sheet(item: $inserting) { message in
+                NotebookImageDestination(store: store, message: message,
+                                         suggested: message.drawing?.destination?.id ?? message.mode.targetID ?? activePage?.id)
             }
-        }
-        .alert("笔记本", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: { Text(store.error ?? "") }
-    }
-
-    private func select(_ id: UUID, mode: NotebookMode = .automatic) {
-        photoImporter.cancel()
-        loadingPhoto = false
-        selectedPhotos = []
-        if !draft.isEmpty { drafts[thread] = draft }
-        thread = id
-        if formats.values[id] == nil {
-            formats[id] = store.book.conversationFormat(id)
-        }
-        self.mode = mode == .automatic ? store.book.conversationMode(id) : mode
-        tab = .chat
-        draft = drafts.removeValue(forKey: id) ?? .init()
+            .sheet(item: $reviewing) { NotebookPreview(store: store, message: $0) }
+            .sheet(item: $picker) { target in
+                NotebookPagePicker(store: store, target: target) { choice in
+                    switch target {
+                    case .reference:
+                        mode = choice
+                    case .suggestion(let id):
+                        if let target = mode.targetID, store.book.messages.last?.id == id,
+                           store.book.messages.last?.mode.targetID == target { mode = .automatic }
+                        store.retry(id, choice: choice)
+                    }
+                }
+            }
+            .onChange(of: selectedPageExists, initial: true) {
+                if !selectedPageExists { mode = mode.readOnly ? .chat : .automatic }
+            }
     }
 
     private func preview(_ images: [Data], _ index: Int) {
@@ -379,7 +934,11 @@ private struct NotebookWorkspaceContent: View {
         return ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
-                    if turns.isEmpty {
+                    if turns.isEmpty, sourcePageID != nil {
+                        Label("想问这篇笔记什么？", systemImage: "book.closed")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    } else if turns.isEmpty {
                         VStack(spacing: 14) {
                             Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(.secondary)
                             Text(activePage?.content.map { "继续聊《" + $0.title + "》" } ?? "今天想记点什么？").font(.title3.bold())
@@ -404,77 +963,105 @@ private struct NotebookWorkspaceContent: View {
                         VStack(alignment: .leading, spacing: 14) {
                             NotebookUserMessage(message: message, photos: store.photos, preview: preview)
                             if store.working == message.id {
-                                NotebookLiveReply(stream: store.stream) { reader.scrollTo("end", anchor: .bottom) }
+                                NotebookLiveReply(stream: store.stream, selection: $selectedCall) { reader.scrollTo("end", anchor: .bottom) }
                             } else {
-                                if let thinking = message.thinking {
+                                if let receipts = message.toolReceipts {
+                                    NotebookToolHistory(calls: NotebookProgress.calls(receipts), selection: $selectedCall)
+                                }
+                                if let feedback = message.writeFeedback {
+                                    Text(verbatim: feedback)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else if message.proposal == nil, message.changeID == nil, let thinking = message.thinking {
                                     NotebookThinking(text: thinking, live: false)
                                 }
                                 response(message)
+                                if !message.pending, !webDisabled, message.webDisabled != true,
+                                   let clip = message.failedWebpage, NotebookWebClip.permits(clip.source) {
+                                    Button("打开网页提取", systemImage: "globe") {
+                                        focused = false
+                                        clipPreview = .init(id: message.id, url: clip.source)
+                                    }.disabled(store.working != nil)
+                                }
                                 if let sources = message.searchSources, !sources.isEmpty {
                                     NotebookSearchResults(sources: sources, preview: preview)
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .id(message.id)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }.padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onChange(of: turns.last?.id) { reader.scrollTo("end") }
+            .onChange(of: turns.last?.id) { if pendingJump == nil { reader.scrollTo("end") } }
             .onChange(of: store.working) { reader.scrollTo("end") }
-            .onChange(of: thread) { reader.scrollTo("end") }
+            .onChange(of: thread) { if pendingJump == nil { reader.scrollTo("end") } }
+            .onChange(of: pendingJump) { _, destination in
+                guard let destination else { return }
+                reader.scrollTo(destination, anchor: .top)
+                pendingJump = nil
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !draft.attachments.isEmpty {
-                AssistantAttachmentsView(attachments: $draft.attachments, loadingPhoto: loadingPhoto, preview: preview)
-                Text("图片会发给当前模型，保留在本机对话中，不同步到 GitHub。")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if !store.book.messages.contains(where: { $0.thread == thread }) {
-                Text("模型会收到消息、近期对话、相关笔记和待办，按需联网搜索。")
-                    .font(.caption).foregroundStyle(.secondary)
+    private func pageReference(_ title: String) -> some View {
+        Button {
+            if let sourcePageID {
+                mode = mode.readOnly ? .reading(sourcePageID) : .page(sourcePageID)
+            } else {
+                mode = mode.readOnly ? .chat : .automatic
             }
-            if loadingPhoto { ProgressView("正在读取图片…").font(.footnote) }
-            if draft.attachments.isEmpty, !loadingPhoto, let page = activePage, let content = page.content {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                    ForEach(content.html == nil ? NotebookMarkdown(content.body).questions : ["总结这篇笔记"], id: \.self) { question in
-                            AssistantShortcutButton(title: question) {
-                                let range: NotebookMode = mode.readOnly ? .reading(page.id) : .page(page.id)
-                                _ = store.send(question, thread: thread, mode: range)
-                            }
-                        }
-                    }
-                }.scrollIndicators(.hidden).disabled(store.working != nil)
-            }
-            HStack(spacing: 12) {
-                if let id = mode.targetID, let title = store.book.pages[id]?.content?.title {
-                    Button { mode = mode.readOnly ? .chat : .automatic } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: mode.readOnly ? "bubble.left" : "book.closed")
-                            Text((mode.readOnly ? "只读 · " : "") + title).lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }.font(.subheadline).frame(minHeight: 36)
-                    }.accessibilityLabel("取消引用《\(title)》")
-                } else {
-                    Button { mode = mode.readOnly ? .automatic : .chat } label: {
-                        Label("只聊不记", systemImage: mode.readOnly ? "checkmark.circle.fill" : "bubble.left")
-                            .font(.subheadline).frame(minHeight: 36)
-                    }.foregroundStyle(mode.readOnly ? HakoStyle.link : Color.secondary)
-                        .accessibilityValue(mode.readOnly ? "已开启" : "已关闭")
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "book.closed")
+                Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }.font(.footnote).frame(minHeight: 32).contentShape(Rectangle())
+        }
+        .accessibilityLabel("取消引用《\(title)》")
+    }
+
+    private var modeIndicators: some View {
+        HStack(spacing: 8) {
+            Label(mode.readOnly ? "只聊不记" : "可记笔记", systemImage: mode.readOnly ? "bubble.left" : "square.and.pencil")
+                .foregroundStyle(mode.readOnly ? HakoStyle.link : Color.secondary)
+            Label(webDisabled ? "网页已关闭" : "可查网页", systemImage: webDisabled ? "network.slash" : "globe")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var composerContext: some View {
+        let target = mode.targetID.flatMap { store.book.pages[$0]?.content }
+        return HStack(spacing: 10) {
+            if let target, mode.targetID != sourcePageID {
+                pageReference(target.title)
+                Spacer(minLength: 0)
+                modeIndicators.labelStyle(.iconOnly).fixedSize()
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    modeIndicators.fixedSize()
+                    modeIndicators.labelStyle(.iconOnly)
                 }
                 Spacer(minLength: 0)
-                if mode == .automatic || mode == .create {
-                    NotebookFormatPicker(formats: formats, thread: thread).layoutPriority(1)
-                } else if let id = mode.targetID, let format = store.book.pages[id]?.format {
-                    Text(format.rawValue).font(.caption).foregroundStyle(.secondary)
-                }
             }
+            if let target {
+                Text(target.format.rawValue).foregroundStyle(.secondary).lineLimit(1)
+            } else if mode == .automatic || mode == .create {
+                NotebookFormatPicker(formats: formats, thread: thread).layoutPriority(1)
+            }
+        }.font(.caption).frame(minHeight: 32)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !draft.attachments.isEmpty {
+                AssistantAttachmentsView(attachments: $draft.attachments, loadingPhoto: loadingPhoto, preview: preview)
+            }
+            if loadingPhoto { ProgressView("正在读取图片…").font(.footnote) }
+            composerContext
             HStack(alignment: .bottom, spacing: 6) {
                 let allowsPhotos = store.working == nil && !loadingPhoto && draft.attachments.count < NotebookPhotos.limit
                 Menu {
@@ -483,11 +1070,31 @@ private struct NotebookWorkspaceContent: View {
                         focused = false
                         picker = .reference(readOnly: mode.readOnly)
                     }
+                    Button("共享记忆", systemImage: "brain") {
+                        focused = false
+                        sharedMemory = true
+                    }
+                    Divider()
+                    Button("只聊不记", systemImage: mode.readOnly ? "checkmark" : "bubble.left") {
+                        mode.readOnly.toggle()
+                    }
+                    .accessibilityValue(mode.readOnly ? "已开启" : "已关闭")
+                    Button("允许搜索和读取网页", systemImage: webDisabled ? "globe" : "checkmark") {
+                        webDisabled.toggle()
+                    }
+                    .accessibilityValue(webDisabled ? "已关闭" : "已开启")
+                    if draft.attachments.isEmpty, let page = activePage, let revision = page.revision {
+                        ForEach(NotebookMarkdown.questions(for: taskIndex.items[revision] ?? []), id: \.self) { question in
+                            Button(question, systemImage: "checklist") {
+                                _ = store.send(question, thread: thread, mode: .reading(page.id))
+                            }
+                        }
+                    }
                 } label: {
                     NotebookCircleIcon(symbol: "plus")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("添加图片或引用笔记")
+                .accessibilityLabel("添加图片、引用笔记、共享记忆或设置对话模式和网页访问")
                 .accessibilityValue("已添加 \(draft.attachments.count) 张，最多 \(NotebookPhotos.limit) 张")
                 .disabled(store.working != nil || loadingPhoto)
                 AssistantInputBar(text: $draft.text, prompt: mode.readOnly ? "只聊天，不写入笔记" : "记点什么，或问问笔记…",
@@ -514,11 +1121,33 @@ private struct NotebookWorkspaceContent: View {
         }
     }
 
+    @ViewBuilder private func replyWithActions(_ message: NotebookMessage) -> some View {
+        NotebookReply(message).equatable()
+        if store.book.canAnswer(message, mode: mode) {
+            HStack(spacing: 12) {
+                Button("否") { answer(message, yes: false) }
+                    .buttonStyle(HakoActionButtonStyle(primary: false))
+                Button("是") { answer(message, yes: true) }
+                    .buttonStyle(HakoActionButtonStyle())
+            }
+            .disabled(store.working != nil || store.loadFailed || loadingPhoto)
+        }
+    }
+
+    private func answer(_ message: NotebookMessage, yes: Bool) {
+        guard message.thread == thread, store.book.canAnswer(message, mode: mode) else { return }
+        // Send only the chosen answer. Leave any unsent text and photos in the composer.
+        if store.send(yes ? "是" : "否", thread: thread, mode: mode,
+                      newNoteFormat: mode == .automatic || mode == .create ? formats[thread] : nil) {
+            focused = false
+        }
+    }
+
     @ViewBuilder private func response(_ message: NotebookMessage) -> some View {
         if let image = message.drawing {
             NotebookDrawingCard(message: message, drawing: image, photos: store.photos, preview: preview,
                                 linked: message.pageID.flatMap { store.book.pages[$0]?.content },
-                                insert: { focused = false; inserting = message }, viewNote: { detail = message.pageID },
+                                insert: { focused = false; inserting = message }, viewNote: { if let id = message.pageID { viewNote(id) } },
                                 generate: { profile in
                 focused = false
                 _ = store.generateImage(message, prompt: image.prompt, profile: profile, insert: image.destination != nil)
@@ -554,8 +1183,36 @@ private struct NotebookWorkspaceContent: View {
                 Button("重新选择") { picker = .suggestion(message.id) }.disabled(store.working != nil)
             }.font(.subheadline)
         } else if message.pending {
-            Button(message.mode.readOnly ? "未回复 · 重试" : "未整理 · 重试", systemImage: "arrow.clockwise") { store.retry(message.id) }
-                .disabled(store.working != nil)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 16) {
+                    Button(message.mode.readOnly ? "未回复 · 重试" : "未整理 · 重试", systemImage: "arrow.clockwise") { store.retry(message.id) }
+                    if message.awaitingOrganization {
+                        Button("废弃", role: .destructive) { store.discardPending(message) }
+                    }
+                }
+                if !webDisabled, message.webDisabled != true, let clip = message.failedWebpage,
+                   NotebookWebClip.permits(clip.source) {
+                    Button("打开网页提取", systemImage: "globe") {
+                        focused = false
+                        clipPreview = .init(id: message.id, url: clip.source)
+                    }
+                }
+            }.disabled(store.working != nil)
+        } else if let plan = message.organization {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("确认整理笔记", systemImage: "folder").font(.headline)
+                ForEach(plan.summary.indices, id: \.self) { index in
+                    Text(verbatim: plan.summary[index]).font(.subheadline)
+                }
+                Divider()
+                HStack {
+                    Button("放弃", role: .destructive) { store.discardPending(message) }
+                        .buttonStyle(HakoActionButtonStyle(primary: false))
+                    Button("确认整理") {
+                        store.save(sync: true) { try $0.confirmOrganization(plan, message: message.id) }
+                    }.buttonStyle(HakoActionButtonStyle())
+                }
+            }.modifier(NotebookResultCard()).disabled(store.working != nil)
         } else if let todo = message.todoProposal ?? message.todoReceipt {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
@@ -573,18 +1230,12 @@ private struct NotebookWorkspaceContent: View {
                     HStack {
                         Button("确认", systemImage: "checkmark") { store.save(sync: true) { try $0.applyTodo(change, message: message.id, confirm: false) } }
                         Spacer()
-                        Button("放弃", role: .destructive) {
-                            store.save { state in
-                                guard let i = state.messages.firstIndex(where: { $0.id == message.id }),
-                                      state.messages[i].todoProposal == change else { throw NotebookTodos.stale }
-                                state.messages[i].todoProposal = nil
-                                state.messages[i].reply = "已放弃建议，待办未变更。"
-                            }
-                        }
+                        Button("放弃", role: .destructive) { store.discardPending(message) }
+                            .disabled(store.working != nil)
                     }
                 } else if let change = message.todoReceipt {
                     HStack {
-                        Button("查看待办", systemImage: "checklist") { tab = .review }
+                        Button("查看待办", systemImage: "checklist") { viewReview() }
                         Spacer()
                         if store.book.todos.items.contains(change.after) {
                             NotebookUndoButton(todo: change) {
@@ -592,6 +1243,33 @@ private struct NotebookWorkspaceContent: View {
                             }.foregroundStyle(.secondary)
                         }
                     }
+                }
+            }.modifier(NotebookResultCard())
+        } else if message.drafts.count > 1 {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("\(message.drafts.count) 篇笔记待确认", systemImage: "doc.on.doc")
+                    .font(.subheadline.weight(.medium))
+                if let notice = message.clipNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+                HStack {
+                    Button("不保存") { store.save { try $0.discardSuggestion(message.id) } }
+                        .buttonStyle(HakoActionButtonStyle(primary: false))
+                    Button("预览并确认") { reviewing = message }.buttonStyle(HakoActionButtonStyle())
+                }
+            }.modifier(NotebookResultCard()).disabled(store.working != nil)
+        } else if let changes = message.batchChanges {
+            let pages = changes.keys.sorted { $0.uuidString < $1.uuidString }
+            VStack(alignment: .leading, spacing: 10) {
+                Label("已保存 \(pages.count) 篇笔记", systemImage: "checkmark.circle.fill").font(.subheadline)
+                ForEach(pages.indices, id: \.self) { index in
+                    if store.book.pages[pages[index]]?.content != nil {
+                        Button("查看笔记 \(index + 1)", systemImage: "doc.text") { viewNote(pages[index]) }
+                    }
+                }
+                if changes.allSatisfy({ store.book.pages[$0.key]?.revision == $0.value }) {
+                    Divider()
+                    Button("全部撤销", systemImage: "arrow.uturn.backward") {
+                        store.save(sync: true) { try $0.undo(message.id) }
+                    }.foregroundStyle(.secondary).disabled(store.working != nil)
                 }
             }.modifier(NotebookResultCard())
         } else if let proposal = message.proposal {
@@ -607,15 +1285,13 @@ private struct NotebookWorkspaceContent: View {
                         Spacer()
                         Text(note.format.rawValue)
                     }.font(.caption).foregroundStyle(.secondary)
-                    Text(verbatim: note.title).font(.headline).lineLimit(2).textSelection(.enabled)
-                    NotebookExcerpt(content: note, limit: 3).equatable()
                 } else {
-                    NotebookReply(message).equatable()
+                    replyWithActions(message)
                 }
                 Divider()
                 HStack {
                     Button(message.changeID == nil ? (page.content?.title ?? "查看笔记") : "查看笔记",
-                           systemImage: "doc.text") { detail = page.id }.lineLimit(1)
+                           systemImage: "doc.text") { viewNote(page.id) }.lineLimit(1)
                     Spacer()
                     if let change = page.changes.last, change.id == message.changeID {
                         NotebookUndoButton(note: change) {
@@ -625,92 +1301,8 @@ private struct NotebookWorkspaceContent: View {
                 }
             }.modifier(NotebookResultCard())
         } else {
-            NotebookReply(message).equatable()
+            replyWithActions(message)
         }
-    }
-
-    private var notes: some View {
-        let results = store.book.search(search)
-        let pending = store.book.messages.filter { !$0.mode.readOnly && ($0.pending || $0.proposal != nil || $0.todoProposal != nil || !$0.choices.isEmpty) && $0.id != store.working }
-        return List {
-            if !pending.isEmpty && search.isEmpty {
-                Section("待整理") {
-                    ForEach(pending) { item in
-                        Button { select(item.thread) } label: { Text(item.summary).lineLimit(2) }
-                            .disabled(store.working != nil).hakoFormRow()
-                    }
-                }
-            }
-            Section {
-                ForEach(results) { page in
-                    Button { detail = page.id } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                if page.pinned { Image(systemName: "pin.fill").font(.caption) }
-                                if page.format == .html {
-                                    Image(systemName: "doc.richtext").foregroundStyle(.secondary).accessibilityLabel("富文本")
-                                }
-                                Text(page.content?.title ?? "").font(.headline).lineLimit(2)
-                                Spacer()
-                                Text(page.updated, style: .date).font(.caption).foregroundStyle(.secondary)
-                            }
-                            if let content = page.content {
-                                NotebookExcerpt(content: content).equatable()
-                            }
-                            if page.localCopy { Text("仅本机 · 编辑后恢复同步").font(.caption).foregroundStyle(.orange) }
-                        }.padding(.vertical, 3).contentShape(Rectangle())
-                    }.buttonStyle(.plain).hakoFormRow()
-                        .swipeActions(edge: .leading) {
-                            Button(page.pinned ? "取消置顶" : "置顶", systemImage: "pin") {
-                                store.save { $0.pages[page.id]?.pinned.toggle() }
-                            }.tint(.orange)
-                        }
-                }
-                if results.isEmpty {
-                    ContentUnavailableView(search.isEmpty ? "还没有笔记" : "没有匹配的笔记", systemImage: "book.closed",
-                                           description: Text(search.isEmpty ? "在对话里记录，或点右上角的加号新建。" : "试试其他关键词。"))
-                        .hakoFormRow()
-                }
-            } header: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(search.isEmpty ? "全部笔记 · \(results.count) 篇" : "搜索结果 · \(results.count) 篇")
-                        if let repository = store.scope.repository {
-                            Spacer(minLength: 8)
-                            syncButton(isPrivate: repository.isPrivate)
-                        }
-                    }
-                    if case .notice(let message) = store.syncResult {
-                        Text(verbatim: message).font(.footnote).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-        .searchable(text: $search, prompt: "搜索标题和正文")
-        .scrollContentBackground(.hidden)
-    }
-
-    private func syncButton(isPrivate: Bool) -> some View {
-        let count = store.book.pendingFiles
-        let status: String
-        if store.syncing { status = "同步中" }
-        else if !isPrivate { status = "已暂停" }
-        else if count > 0 { status = "\(count) 个待同步" }
-        else if case .completed = store.syncResult { status = "已同步" }
-        else { status = "立即同步" }
-        return Button { store.synchronize() } label: {
-            HStack(spacing: 4) {
-                if store.syncing { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "arrow.triangle.2.circlepath") }
-                Text(status)
-            }
-            .font(.caption).frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("笔记本同步")
-        .accessibilityValue(status)
-        .disabled(store.syncing || !isPrivate || store.loadFailed)
     }
 }
 
@@ -736,7 +1328,6 @@ private struct NotebookPickRow: View {
                 Text(verbatim: text.excerpt).font(.caption).lineLimit(1).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }.frame(minHeight: 44).contentShape(Rectangle())
     }
 }
@@ -799,10 +1390,15 @@ private struct NotebookSuggestionCard: View {
                 Spacer()
                 Button(fresh ? "选已有笔记" : "换一篇", action: change).frame(minHeight: 32)
             }.font(.footnote)
+            if let folder = proposal.folder {
+                Label(folder, systemImage: "folder").font(.subheadline).foregroundStyle(.secondary)
+            }
             Button(action: review) {
                 HStack {
-                    Text(verbatim: proposal.text.title).font(.headline).multilineTextAlignment(.leading)
+                    Label(fresh ? "查看草稿" : "查看修改", systemImage: "doc.text")
+                        .font(.subheadline.weight(.medium))
                     Spacer(minLength: 6)
+                    Text(proposal.text.format.rawValue).font(.caption).foregroundStyle(.secondary)
                     Image(systemName: fresh && proposal.text.html == nil ? "pencil" : "chevron.right")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }.contentShape(Rectangle())
@@ -810,11 +1406,9 @@ private struct NotebookSuggestionCard: View {
             Divider()
             if !valid {
                 Text("笔记已有变化，请重新选择并生成建议。").foregroundStyle(.orange)
-            } else if let before = original?.content {
-                NotebookChangeSummary(before: before, after: proposal.text).equatable()
-            } else {
-                Text("正文预览 · " + proposal.text.format.rawValue).font(.caption).foregroundStyle(.secondary)
-                NotebookExcerpt(content: proposal.text, limit: 3).equatable()
+            }
+            if let notice = message.clipNotice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
                 Button("不保存") { store.save { try $0.discardSuggestion(message.id) } }
@@ -827,60 +1421,45 @@ private struct NotebookSuggestionCard: View {
     }
 }
 
-private struct NotebookChangeSummary: View, Equatable {
-    let before: NotebookText
-    let after: NotebookText
-
-    var body: some View {
-        let rows = NotebookDifference.rows(before, after)
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(rows.prefix(2).indices, id: \.self) { index in
-                let row = rows[index].snippet
-                if !row.old.isEmpty {
-                    Text(verbatim: row.old).lineLimit(2).strikethrough().foregroundStyle(.secondary)
-                }
-                Label {
-                    Text(verbatim: row.new.isEmpty ? "已移除" : row.new).lineLimit(2)
-                } icon: {
-                    Image(systemName: row.new.isEmpty ? "minus" : row.old.isEmpty ? "plus" : "arrow.right")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if rows.count > 2 { Text("另有 \(rows.count - 2) 处变更").font(.caption).foregroundStyle(.secondary) }
-        }.font(.subheadline)
+// Keep review summaries across tab switches, scoped to this workspace.
+private final class NotebookSnippetCache {
+    final class Entry {
+        let key: String
+        let text: AttributedString
+        init(key: String, text: AttributedString) {
+            self.key = key
+            self.text = text
+        }
     }
+
+    let values = NSCache<NSString, Entry>()
+    init() { values.countLimit = 128 }
 }
 
-// A short native preview keeps the scrolling list free of per-row web views.
-private struct NotebookExcerpt: View, Equatable {
-    let content: NotebookText
-    var limit = 2
-    private static let emphasis = try! NSRegularExpression(pattern: #"(?s)<(h[234]|strong|em|code|th)>(.*?)</\1>"#)
+private struct NotebookSnippet: View {
+    let change: NotebookChange
+    let cache: NotebookSnippetCache
+    @State private var rendered: NotebookSnippetCache.Entry?
 
     var body: some View {
-        Text(preview).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3).lineLimit(limit)
+        let key = change.id.uuidString
+        let entry = rendered?.key == key ? rendered : cache.values.object(forKey: key as NSString)
+        Text(entry?.text ?? AttributedString("…"))
+            .task(id: key) {
+                if let entry {
+                    if rendered !== entry { rendered = entry }
+                    return
+                }
+                let text = await Self.render(change)
+                guard !Task.isCancelled else { return }
+                let result = NotebookSnippetCache.Entry(key: key, text: text)
+                cache.values.setObject(result, forKey: key as NSString)
+                rendered = result
+            }
     }
 
-    private var preview: AttributedString {
-        let snippet = content.excerpt
-        var result = AttributedString(snippet.isEmpty ? (content.html == nil ? "" : "交互式富文本") : snippet)
-        let source = content.html ?? String(content.body.prefix(800))
-        guard !snippet.isEmpty, let html = AssistantHTML(source)?.fragment else { return result }
-        let start = String(html.prefix(1200))
-        var cursor = result.startIndex
-        for match in Self.emphasis.matches(in: start, range: NSRange(start.startIndex..., in: start)) {
-            guard let tag = Range(match.range(at: 1), in: start),
-                  let span = Range(match.range, in: start) else { continue }
-            let text = AssistantHTML.streamingText(String(start[span]))
-            guard !text.isEmpty, let range = result[cursor...].range(of: text) else { continue }
-            switch start[tag] {
-            case "em": result[range].inlinePresentationIntent = .emphasized
-            case "code": result[range].inlinePresentationIntent = .code
-            default: result[range].inlinePresentationIntent = .stronglyEmphasized
-            }
-            cursor = range.upperBound
-        }
-        return result
+    @concurrent private static func render(_ change: NotebookChange) async -> AttributedString {
+        AttributedString(change.reviewSummary)
     }
 }
 
@@ -953,26 +1532,121 @@ private struct NotebookThinking: View {
     }
 }
 
+private struct NotebookCallDetail: View {
+    let call: NotebookProgress.Call
+    @State private var showsResult = false
+
+    var body: some View {
+        SettingsSheet(title: "工具调用详情") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(call.tool.label).font(.headline)
+                Text(verbatim: call.tool.rawValue).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                Picker("查看内容", selection: $showsResult) {
+                    Text("调用参数").tag(false)
+                    Text("返回结果").tag(true)
+                }
+                .pickerStyle(.segmented)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if showsResult {
+                            Text(verbatim: call.summary).font(.subheadline).foregroundStyle(.secondary)
+                            if let output = call.output {
+                                Text(verbatim: output.isEmpty ? "（空结果）" : output)
+                            } else {
+                                Text("这次调用仅保留了结果摘要。").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        } else if let arguments = call.arguments {
+                            Text(verbatim: arguments)
+                        } else {
+                            Text("这次调用没有保存参数。").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.footnote.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(showsResult)
+            }
+            .padding()
+        }
+    }
+}
+
+private struct NotebookToolHistory: View {
+    let calls: [NotebookProgress.Call]
+    @Binding var selection: NotebookProgress.Call?
+    @State private var expanded = false
+
+    var body: some View {
+        if let last = calls.last {
+            VStack(alignment: .leading, spacing: 6) {
+                if calls.count == 1 {
+                    detailButton(last)
+                } else {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "wrench.and.screwdriver")
+                            Text("工具调用 \(calls.count) 次 · \(last.tool.label)")
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+                        }.padding(.vertical, 4).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(expanded ? "已展开" : "已收起")
+                    if expanded {
+                        ForEach(Array(calls.enumerated()), id: \.element.id) { index, call in
+                            detailButton(call, number: index + 1).padding(.leading, 20)
+                        }
+                    }
+                }
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func detailButton(_ call: NotebookProgress.Call, number: Int? = nil) -> some View {
+        Button { selection = call } label: {
+            HStack(spacing: 6) {
+                if let number {
+                    Text("\(number). \(call.tool.label)")
+                } else {
+                    Label("已调用工具 · \(call.tool.label)", systemImage: "wrench.and.screwdriver")
+                }
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("查看调用参数和返回结果")
+    }
+}
+
 private struct NotebookLiveReply: View {
     @ObservedObject var stream: NotebookLiveStream
+    @Binding var selection: NotebookProgress.Call?
     let follow: () -> Void
 
     var body: some View {
         let content = stream.content
         let text = content.text
         VStack(alignment: .leading, spacing: 10) {
+            NotebookToolHistory(calls: stream.tools, selection: $selection)
+            if !stream.activity.isEmpty || (text.isEmpty && content.thinking.isEmpty) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: stream.activity.isEmpty ? "正在处理…" : stream.activity)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
             if !content.thinking.isEmpty {
                 NotebookThinking(text: content.thinking, live: text.isEmpty)
             }
             if !text.isEmpty {
                 NotebookReplyBody(source: text, streaming: true)
-            } else if content.thinking.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在整理…").font(.footnote).foregroundStyle(.secondary)
-                }
             }
         }
+        .onChange(of: stream.activity) { follow() }
         .onChange(of: content.text) { follow() }
         .onChange(of: content.thinking.isEmpty) { follow() }
     }
@@ -1047,20 +1721,17 @@ private struct NotebookDrawingSheet: View {
             }.scrollDismissesKeyboard(.interactively)
         }
         .onAppear(perform: reload)
-        .sheet(isPresented: $settings, onDismiss: reload) { LanguageModelSettingsSheet() }
+        .sheet(isPresented: $settings, onDismiss: reload) { LanguageModelSelectionSheet(scope: .notebook, allowsImages: true) }
     }
 
-    private func reload() { profile = try? LanguageModelProfiles.load().active }
+    private func reload() { profile = try? LanguageModelProfiles.load().profile(for: .notebook) }
 }
 
 private struct NotebookImageDestination: View {
     @ObservedObject var store: NotebookStore
     let message: NotebookMessage
     @Environment(\.dismiss) private var dismiss
-    @State private var create: Bool
     @State private var selected: NotebookPage?
-    @State private var title = ""
-    @State private var format = NotebookContentFormat.markdown
     @State private var query = ""
     @State private var failure: String?
 
@@ -1069,66 +1740,46 @@ private struct NotebookImageDestination: View {
         self.message = message
         let page = suggested.flatMap { store.book.pages[$0] }
         _selected = State(initialValue: page?.content == nil ? nil : page)
-        _create = State(initialValue: store.book.visible.isEmpty)
     }
 
     private var valid: Bool {
         if store.working != nil || store.loadFailed { return false }
-        if create { return !title.notebookTrimmed.isEmpty && !title.contains(where: \.isNewline) }
         guard let selected, let content = selected.content, selected.revision == store.book.pages[selected.id]?.revision
         else { return false }
         return !content.images.contains { $0.id == message.id }
     }
 
     var body: some View {
-        SettingsSheet(title: "插入笔记", hasChanges: create && !title.isEmpty, saveEnabled: valid,
+        SettingsSheet(title: "插入笔记", saveEnabled: valid,
                       onSave: insert, saveAccessibilityLabel: "确认插入图片") {
             Form {
                 Section {
-                    Picker("插入位置", selection: $create) {
-                        Text("已有笔记").tag(false)
-                        Text("新建笔记").tag(true)
-                    }.pickerStyle(.segmented).hakoFormRow()
-                } footer: {
-                    Text(store.scope.repository == nil ? "图片保存在当前笔记本，删除对话不影响笔记。" :
-                        "图片和笔记会一起同步到当前私有仓库，删除对话不影响笔记。")
-                }
-                if create {
-                    Section {
-                        HakoFormTextInput(title: "笔记标题", placeholder: "输入标题", text: $title, lineLimit: 1...1)
-                        Picker("格式", selection: $format) {
-                            ForEach(NotebookContentFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.hakoFormRow()
-                    }
-                } else {
-                    Section {
-                        HakoFormTextInput(title: "搜索笔记", placeholder: "标题或正文", text: $query, lineLimit: 1...1)
-                        if let selected, let content = selected.content {
-                            if selected.revision != store.book.pages[selected.id]?.revision {
-                                Text("笔记已变更，请重新选择。").foregroundStyle(.secondary).hakoFormRow()
-                            } else if content.images.contains(where: { $0.id == message.id }) {
-                                Text("《\(content.title)》中已有这张图片。").foregroundStyle(.secondary).hakoFormRow()
-                            } else {
-                                Text("追加到《\(content.title)》末尾").foregroundStyle(.secondary).hakoFormRow()
-                            }
+                    HakoFormTextInput(title: "搜索笔记", placeholder: "标题或正文", text: $query, lineLimit: 1...1)
+                    if let selected, let content = selected.content {
+                        if selected.revision != store.book.pages[selected.id]?.revision {
+                            Text("笔记已变更，请重新选择。").foregroundStyle(.secondary).hakoFormRow()
+                        } else if content.images.contains(where: { $0.id == message.id }) {
+                            Text("《\(content.title)》中已有这张图片。").foregroundStyle(.secondary).hakoFormRow()
+                        } else {
+                            Text("追加到《\(content.title)》末尾").foregroundStyle(.secondary).hakoFormRow()
                         }
                     }
-                    let results = store.book.search(query)
-                    Section("选择笔记 · \(results.count) 篇") {
-                        if results.isEmpty { Text("没有找到相关笔记").foregroundStyle(.secondary).hakoFormRow() }
-                        ForEach(results) { page in
-                            if let content = page.content {
-                                Button { selected = page } label: {
-                                    HStack {
-                                        Text(verbatim: content.title).multilineTextAlignment(.leading)
-                                        Spacer()
-                                        Text(content.format.rawValue).font(.caption).foregroundStyle(.secondary)
-                                        if selected?.id == page.id {
-                                            Image(systemName: "checkmark").foregroundStyle(HakoStyle.link)
-                                        }
-                                    }.frame(minHeight: 36).contentShape(Rectangle())
-                                }.buttonStyle(.plain).hakoFormRow()
-                            }
+                }
+                let results = store.book.search(query)
+                Section("选择笔记 · \(results.count) 篇") {
+                    if results.isEmpty { Text(store.book.visible.isEmpty ? "可以先在对话中让 AI 新建笔记。" : "没有找到相关笔记").foregroundStyle(.secondary).hakoFormRow() }
+                    ForEach(results) { page in
+                        if let content = page.content {
+                            Button { selected = page } label: {
+                                HStack {
+                                    Text(verbatim: content.title).multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Text(content.format.rawValue).font(.caption).foregroundStyle(.secondary)
+                                    if selected?.id == page.id {
+                                        Image(systemName: "checkmark").foregroundStyle(HakoStyle.link)
+                                    }
+                                }.frame(minHeight: 36).contentShape(Rectangle())
+                            }.buttonStyle(.plain).hakoFormRow()
                         }
                     }
                 }
@@ -1140,9 +1791,8 @@ private struct NotebookImageDestination: View {
     }
 
     private func insert() {
-        guard valid else { return }
-        let target = create ? nil : selected
-        if store.insertImage(message, into: target?.id ?? UUID(), revision: target?.revision, newTitle: title, format: format) {
+        guard valid, let selected, let revision = selected.revision, let content = selected.content else { return }
+        if store.insertImage(message, into: selected.id, revision: revision, newTitle: content.title, format: content.format) {
             dismiss()
         } else {
             failure = store.error
@@ -1220,7 +1870,7 @@ private struct NotebookDrawingCard: View {
                     }
                 }
                 .onAppear(perform: reloadProfile)
-                .sheet(isPresented: $settings, onDismiss: reloadProfile) { LanguageModelSettingsSheet() }
+                .sheet(isPresented: $settings, onDismiss: reloadProfile) { LanguageModelSelectionSheet(scope: .notebook, allowsImages: true) }
             } else if !loaded {
                 ProgressView("读取图片…")
             } else if drawing.status == .complete {
@@ -1237,7 +1887,7 @@ private struct NotebookDrawingCard: View {
         }
     }
 
-    private func reloadProfile() { profile = try? LanguageModelProfiles.load().active }
+    private func reloadProfile() { profile = try? LanguageModelProfiles.load().profile(for: .notebook) }
 }
 
 private struct NotebookUserMessage: View {
@@ -1248,19 +1898,19 @@ private struct NotebookUserMessage: View {
     @State private var failed = false
 
     var body: some View {
-        let text = failed ? message.summary + "（图片不可用）" : message.input
+        let text = failed ? message.summary + "（图片不可用）" : images.isEmpty ? message.summary : message.input
         Group {
             if message.photoCount == nil {
-                Text(verbatim: text).lineSpacing(3).textSelection(.enabled)
+                NotebookWebLinks.text(text).lineSpacing(3).textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(HakoStyle.link.opacity(0.11), in: UnevenRoundedRectangle(
                         topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
                     .padding(.leading, 32).frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                AssistantUserMessage(text: images.isEmpty && !failed ? message.summary : text,
-                                     images: images, preview: preview)
+                AssistantUserMessage(text: text, images: images, formattedText: NotebookWebLinks.text(text), preview: preview)
             }
         }
+            .tint(HakoStyle.link)
             .task(id: message.id) {
                 guard message.photoCount != nil, images.isEmpty else { return }
                 do {
@@ -1353,17 +2003,21 @@ private struct NotebookSearchResults: View {
 private struct NotebookReplyBody: View {
     let source: String
     var streaming = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         if AssistantHTML.containsHTML(source.notebookTrimmed) {
             if streaming {
-                Text(verbatim: AssistantHTML.streamingText(source))
+                NotebookWebLinks.text(AssistantHTML.streamingText(source))
                     .font(.subheadline).lineSpacing(3)
             } else if let html = AssistantHTML(source) {
-                AssistantReplyView(html: html)
+                AssistantReplyView(html: html, onWebLink: { url in
+                    if NotebookWebLinks.permits(url) { openURL(url) }
+                })
             }
         } else {
-            NotebookMarkdownView(blocks: NotebookMarkdown.replyBlocks(source), allowsLinks: false)
+            NotebookMarkdownView(blocks: NotebookMarkdown.replyBlocks(source), conversation: true)
+                .tint(HakoStyle.link)
         }
     }
 }
@@ -1389,13 +2043,13 @@ private struct NotebookReply: View, Equatable {
                     if line.hasPrefix("- ") || line.hasPrefix("• ") {
                         HStack(alignment: .firstTextBaseline, spacing: 9) {
                             Image(systemName: "circle").font(.footnote).foregroundStyle(.secondary)
-                            Text(verbatim: String(line.dropFirst(2)))
+                            NotebookWebLinks.text(String(line.dropFirst(2)))
                         }
                     } else if line.hasPrefix("**"), line.hasSuffix("**") {
                         Text(verbatim: String(line.dropFirst(2).dropLast(2))).font(.subheadline.weight(.semibold))
                             .padding(.top, index == 0 ? 0 : 5)
                     } else {
-                        Text(verbatim: line)
+                        NotebookWebLinks.text(line)
                     }
                 }
             }
@@ -1410,106 +2064,178 @@ private struct NotebookReply: View, Equatable {
 
 private struct NotebookReviewView: View {
     @ObservedObject var store: NotebookStore
+    let taskIndex: NotebookTaskIndex
+    let snippets: NotebookSnippetCache
+    let today: Date
+    let showNotes: () -> Void
     let open: (UUID) -> Void
-    @Environment(\.scenePhase) private var phase
-    @State private var today = Date.now
     @State private var addingTask = false
     @State private var showCompleted = false
 
     var body: some View {
-        let review = NotebookReview(book: store.book, today: today)
-        List {
-            Section {
-                if review.updates.isEmpty {
-                    Text("暂无更新").foregroundStyle(.secondary).hakoFormRow()
-                }
-                ForEach(review.updates) { update in
-                    Button { open(update.pageID) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(update.change.after?.title ?? "").font(.headline).lineLimit(2)
-                                HStack(spacing: 6) {
-                                    Text(update.change.date, format: .dateTime.month().day().hour().minute())
-                                    Text(update.change.source == .undo ? "已撤销" : update.change.source.rawValue)
-                                }.font(.caption).foregroundStyle(.secondary)
-                                Text(verbatim: update.change.reviewSummary)
-                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).hakoFormRow()
-                }
-            } header: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("今日回顾").font(.title2.bold()).foregroundStyle(.primary)
-                    Text("今天修改了 \(review.modifiedToday) 篇笔记，还有 \(review.remaining) 项待办。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Text("最近更新").padding(.top, 18)
-                }
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
-                if review.remaining == 0 {
-                    Text("暂无未完成待办").foregroundStyle(.secondary).hakoFormRow()
-                } else {
-                    taskRows(review, completed: false)
-                }
-            } header: {
+        let review = NotebookReview(book: store.book, today: today, index: taskIndex)
+        let completed = review.simple.count + review.checklists.reduce(0) { $0 + $1.items.count } - review.remaining
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                reviewHeader(review)
                 HStack {
-                    Text("待办清单")
-                    Spacer()
+                    Text("待办清单").font(.headline)
+                    Spacer(minLength: 8)
                     Button { addingTask = true } label: {
-                        Image(systemName: "plus").font(.body.weight(.medium))
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel("新增待办")
+                        Label("添加", systemImage: "plus")
+                            .font(.caption).foregroundStyle(HakoStyle.muted)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("新增待办")
+                }.padding(.top, 28)
+                if review.remaining == 0 {
+                    emptyRow(completed > 0 ? "全部完成" : "暂无待办").padding(.top, 10)
+                } else {
+                    ForEach(review.rows(completed: false, today: today)) { row in
+                        taskRow(row)
+                    }
+                    Text("\(review.remaining) 项未完成").font(.caption2).foregroundStyle(HakoStyle.muted)
+                        .padding(.top, 10)
                 }
-            }
-            let completed = review.simple.count + review.checklists.reduce(0) { $0 + $1.items.count } - review.remaining
-            if completed > 0 {
-                Section {
-                    DisclosureGroup("已完成（\(completed)）", isExpanded: $showCompleted) {
-                        taskRows(review, completed: true)
+                if completed > 0 {
+                    Button { showCompleted.toggle() } label: {
+                        HStack {
+                            Text("已完成（\(completed)）")
+                            Spacer()
+                            Image(systemName: showCompleted ? "chevron.down" : "chevron.right").font(.caption)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).font(.subheadline).foregroundStyle(HakoStyle.muted)
+                    .accessibilityValue(showCompleted ? "已展开" : "已收起")
+                    .padding(.top, 16)
+                    if showCompleted {
+                        ForEach(review.rows(completed: true, today: today)) { row in
+                            taskRow(row)
+                        }
                     }
                 }
-            }
-        }
-        .sheet(isPresented: $addingTask) { NotebookTaskEditor(store: store) }
-        .scrollContentBackground(.hidden)
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in today = .now }
-        .onChange(of: phase) { if phase == .active { today = .now } }
-    }
-
-    @ViewBuilder private func taskRows(_ review: NotebookReview, completed: Bool) -> some View {
-        let groups = Dictionary(grouping: review.simple.filter { $0.done == completed }, by: \.day)
-        let now = NotebookDay.key(today)
-        let days = groups.keys.sorted { a, b in
-            if (a < now) != (b < now) { return a >= now }
-            return a < now ? a > b : a < b
-        }
-        ForEach(days, id: \.self) { day in
-            Text(day == now ? "今天" : day).font(.headline).hakoFormRow()
-            ForEach(groups[day] ?? []) { item in
-                NotebookTaskRow(store: store, target: .simple(item)).hakoFormRow()
-            }
-        }
-        ForEach(review.checklists) { group in
-            let items = group.items.filter { $0.done == completed }
-            if !items.isEmpty {
-                Button { open(group.id) } label: {
-                    HStack {
-                        Text(group.page.content?.title ?? "").font(.headline)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).hakoFormRow()
-                ForEach(items) { item in
-                    NotebookTaskRow(store: store, target: .note(group.page, item)).hakoFormRow()
+                HStack {
+                    Text("最近更新").font(.headline)
+                    Spacer(minLength: 8)
+                    Button(action: showNotes) {
+                        HStack(spacing: 3) {
+                            Text("全部笔记")
+                            Image(systemName: "chevron.right").font(.caption2)
+                        }
+                        .font(.caption).foregroundStyle(HakoStyle.muted)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }.padding(.top, 28)
+                if review.updates.isEmpty {
+                    emptyRow("暂无更新").padding(.top, 10)
+                }
+                ForEach(review.updates) { update in
+                    updateCard(update).padding(.top, 10)
                 }
             }
+            .padding(.horizontal, 22).padding(.top, 24).padding(.bottom, 28)
+            .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .top)
         }
+        .foregroundStyle(HakoStyle.text)
+        .sheet(isPresented: $addingTask) { NotebookTaskEditor(store: store) }
+    }
+
+    private func reviewHeader(_ review: NotebookReview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(today.formatted(.dateTime.month().day()) + " · " + today.formatted(.dateTime.weekday(.wide)))
+                .font(.caption).foregroundStyle(HakoStyle.muted)
+            Text("今日回顾").font(.title.weight(.semibold)).tracking(-0.6)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Text("更新了 \(review.modifiedToday) 篇笔记")
+                    Circle().fill(HakoStyle.muted).frame(width: 3, height: 3).accessibilityHidden(true)
+                    Text("\(review.remaining) 项待办")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("更新了 \(review.modifiedToday) 篇笔记")
+                    Text("\(review.remaining) 项待办")
+                }
+            }.font(.footnote).foregroundStyle(HakoStyle.muted)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func updateCard(_ update: NotebookReview.Update) -> some View {
+        Button { open(update.pageID) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: update.change.after?.title ?? "").font(.subheadline.weight(.semibold))
+                    .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                NotebookSnippet(change: update.change, cache: snippets)
+                    .font(.footnote).foregroundStyle(HakoStyle.muted).lineSpacing(2).lineLimit(2, reservesSpace: true)
+                if update.change.source == .assistant {
+                    Label("AI 整理", systemImage: "sparkle").font(.caption2)
+                        .foregroundStyle(HakoStyle.adaptive(0x6553b5, 0xc0b1fa))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(HakoStyle.adaptive(0xeeeaf9, 0x302a40), in: RoundedRectangle(cornerRadius: 5))
+                } else {
+                    Text(update.change.source == .undo ? "已撤销" : update.change.source.rawValue)
+                        .font(.caption2).foregroundStyle(HakoStyle.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine).accessibilityHint("查看笔记详情")
+    }
+
+    private func taskDay(_ day: String) -> String {
+        guard let date = NotebookDay.date(day) else { return day }
+        let calendar = Calendar.current
+        let label = NotebookDay.display(date, today: today)
+        if calendar.isDate(date, inSameDayAs: today) { return label + " · 今天" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), calendar.isDate(date, inSameDayAs: yesterday) {
+            return label + " · 昨天"
+        }
+        return label
+    }
+
+    private func emptyRow(_ title: String) -> some View {
+        Text(title).font(.subheadline).foregroundStyle(HakoStyle.muted)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(16)
+            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func taskRow(_ row: NotebookReview.TaskRow) -> some View {
+        let top: CGFloat = row.first ? 16 : 0
+        let bottom: CGFloat = row.last ? 16 : 0
+        return VStack(alignment: .leading, spacing: 0) {
+            if !row.first { Rectangle().fill(HakoStyle.line).frame(height: 0.5) }
+            switch row.item {
+            case .simple(let todo):
+                if row.first {
+                    Text(taskDay(todo.day)).font(.caption2).foregroundStyle(HakoStyle.muted)
+                        .padding(.top, 13).padding(.bottom, 7)
+                }
+                taskRow(.simple(todo))
+            case .note(let page, let task):
+                if row.first {
+                    Button { open(page.id) } label: {
+                        HStack(spacing: 8) {
+                            Text(page.content?.title ?? "").font(.caption.weight(.medium))
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption2)
+                        }
+                        .foregroundStyle(HakoStyle.muted).frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint("查看待办所在笔记")
+                }
+                taskRow(.note(page, task))
+            }
+        }
+        .padding(.horizontal, 16)
+        .background(HakoStyle.card, in: UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                                              bottomTrailingRadius: bottom, topTrailingRadius: top))
+        .padding(.top, row.first ? 10 : 0)
+    }
+
+    private func taskRow(_ target: NotebookTaskTarget) -> some View {
+        NotebookTaskRow(store: store, target: target).font(.subheadline)
+            .padding(.leading, -10).padding(.vertical, 6)
     }
 }

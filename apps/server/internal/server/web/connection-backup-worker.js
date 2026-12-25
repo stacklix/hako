@@ -1,7 +1,7 @@
 'use strict';
 // hash-wasm 4.12.0 is vendored locally; no password or configuration is sent to
 // a CDN. A fresh worker is terminated after every operation.
-importScripts('/consilium/connection-backup-argon.js');
+importScripts('connection-backup-argon.js');
 (() => {
   const encoder = new TextEncoder(), maxBytes = 1024 * 1024;
   const params = {memoryKiB:65536, iterations:3, parallelism:4};

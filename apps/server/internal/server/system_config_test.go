@@ -52,6 +52,9 @@ func TestAdminDatabaseSchemas(t *testing.T) {
 		expected := dbschema.CurrentVersion
 		if want == "investment_daily_snapshots" {
 			expected = investmentSchemaVersion
+			if db.ID != "ledger" || db.Name != "个人账本" || db.File != "ledger.sqlite" {
+				t.Fatalf("unexpected ledger metadata: %+v", db)
+			}
 		}
 		if want == "finance_monitor_rules" {
 			expected = financeMonitorSchemaVersion
@@ -103,8 +106,10 @@ func TestAdminDatabaseQuery(t *testing.T) {
 	admin.call("POST", "system/databases/missing/query", body, 404)
 	admin.call("POST", "system/databases/notifications/query", body, 409)
 	admin.call("POST", "system/databases/access/query", body, 404)
-	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM preview"}, 400)
-	admin.call("POST", "system/databases/investment/query", map[string]any{"sql": "SELECT * FROM investment_accounts"}, 200)
+	admin.call("POST", "system/databases/investment/query", body, 404)
+	admin.call("POST", "system/databases/ledger/query", map[string]any{"sql": "SELECT * FROM preview"}, 400)
+	admin.call("POST", "system/databases/ledger/query", map[string]any{"sql": "SELECT * FROM investment_accounts"}, 200)
+	admin.call("POST", "system/databases/ledger/query", map[string]any{"sql": "SELECT * FROM investment_expenses"}, 200)
 	item, err := financeJSON(map[string]string{"symbol": "private-symbol"})
 	if err != nil {
 		t.Fatal(err)

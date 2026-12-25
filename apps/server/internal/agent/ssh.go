@@ -15,10 +15,11 @@ const TerminalProtocol = 2
 // Only transport kind, size and stream ID are interpreted here. SSH payloads
 // remain opaque and are validated by the device and calling client.
 type SSHFrame struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
-	Kind int    `json:"kind,omitempty"`
-	Data []byte `json:"data,omitempty"`
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Kind     int    `json:"kind,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	WebAdmin bool   `json:"webAdmin,omitempty"`
 }
 
 type agentSSH struct {
@@ -53,7 +54,7 @@ func (c *Connection) publishSSH(message Message) {
 	}
 }
 
-func (c *Connection) OpenSSH(ctx context.Context) (*SSHChannel, func(), error) {
+func (c *Connection) OpenSSH(ctx context.Context, webAdmin bool) (*SSHChannel, func(), error) {
 	tunnel := &agentSSH{id: c.newID(), input: make(chan Message, 64), done: make(chan struct{})}
 	var once sync.Once
 	tunnel.close = func() {
@@ -87,7 +88,7 @@ func (c *Connection) OpenSSH(ctx context.Context) (*SSHChannel, func(), error) {
 		return nil, nil, net.ErrClosed
 	default:
 	}
-	if err := c.Send(SSHFrame{Type: "ssh_open", ID: tunnel.id}); err != nil {
+	if err := c.Send(SSHFrame{Type: "ssh_open", ID: tunnel.id, WebAdmin: webAdmin}); err != nil {
 		c.Close()
 		tunnel.close()
 		return nil, nil, err

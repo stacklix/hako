@@ -65,7 +65,9 @@ extension InvestmentAgentAction {
         var context = book
         return actions.map { action in
             let form = action.form(in: context).persistentReferences(in: context, base: book)
+            let keys = form.fields.filter(\.unresolved).map(\.key)
             var result: [String: Any] = ["operation": form.title, "missing": form.missing,
+                "missing_keys": keys,
                 "groups": form.groups.map { group in
                     ["title": group.title, "fields": group.fields.map { field -> [String: Any] in
                         var row: [String: Any] = ["key": field.key, "label": field.label, "required": field.required,
@@ -75,6 +77,13 @@ extension InvestmentAgentAction {
                         return row
                     }] as [String: Any]
                 }]
+            if keys.contains("asset_id") {
+                result["suggestion"] = action.kind == .addEvent && action.text("event_type") == "buy"
+                    ? "使用已登记的 ID 或 search_instruments 返回的唯一 asset_id。未登记时用完整代码即可随买入登记。"
+                    : "从已登记标的中选择唯一 ID，不能用模糊名称。"
+            } else if keys.contains("account_id") {
+                result["suggestion"] = "使用账户目录中的 account_id，重名请核对币种和账户类型。"
+            }
             if action.kind == .quote, let asset = try? action.asset(in: context), !asset.kind.supportsManualQuote {
                 result["validation_error"] = Self.manualQuoteUnavailableMessage
             }
@@ -260,13 +269,22 @@ extension InvestmentAgentAction {
                                         required: true, value: decimal(original?.price)))
                     if selected.isStockConnect { inputs.append(field("settled_amount", "清算金额（CNY）", required: true, value: decimal(original?.settledAmount))) }
                     if selected.kind.supportsTradeFees && !selected.isStockConnect && eventKind != .opening {
-                        inputs.append(field("fee", "交易费用（\(settlement)，选填）", value: decimal(original?.fee)))
+                        inputs.append(field("fee", "交易费用（\(settlement)，选填）",
+                                            value: kind == .addEvent ? "0" : decimal(original?.fee)))
                     }
                     if selected.kind.usesMargin && eventKind != .sell {
                         inputs.append(field("margin", "每手初始保证金" + "（\(settlement)）", required: true, value: decimal(original?.margin)))
                     }
                 }
                 if kind == .addEvent { inputs.append(field("auto_fund", "自动转入本次所需现金")) }
+            } else if let eventKind, [.buy, .sell, .opening].contains(eventKind) {
+                // The instrument determines trade units and required settlement fields.
+                // Keep supplied values while resolving it, without demanding a cash amount.
+                for key in ["quantity", "price", "fee", "settled_amount", "margin", "auto_fund"] where text(key) != nil {
+                    if let definition = fields.first(where: { $0.key == key }) {
+                        inputs.append(field(key, definition.label))
+                    }
+                }
             } else if let eventKind {
                 if eventKind == .insuranceWithdrawal {
                     inputs.append(field("amount", "提取金额（\(currency)）", required: true, value: decimal(original?.amount)))

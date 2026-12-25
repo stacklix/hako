@@ -106,9 +106,10 @@ struct InvestmentProfitCalendarData: Sendable {
                         var hasMissingAccount = false
                         for account in book.accounts {
                             guard let first = account.earliest, InvestmentBook.day(first) <= date else { continue }
-                            let saved = book.dailySnapshots?.accountValues?[account.id]?[date]
+                            let required = account.snapshotDay(on: date)
+                            let saved = book.dailySnapshots?.accountValues?[account.id]?[required]
                             if saved?.holdings == nil || saved?.gain == nil {
-                                missing[account.id, default: []].append(date)
+                                missing[account.id, default: []].append(required)
                                 hasMissingAccount = true
                             }
                         }
@@ -118,7 +119,7 @@ struct InvestmentProfitCalendarData: Sendable {
                         guard let dates = missing[account.id] else { return nil }
                         let duplicate = book.accounts.contains { $0.id != account.id && $0.name == account.name }
                         let name = account.name + (duplicate ? "（" + account.currency.rawValue + "）" : "")
-                        return MissingSnapshot(accountID: account.id, accountName: name, dates: dates)
+                        return MissingSnapshot(accountID: account.id, accountName: name, dates: Set(dates).sorted())
                     }
                     if !portfolio.isEmpty {
                         details.append(MissingSnapshot(accountID: nil, accountName: "总账", dates: portfolio))

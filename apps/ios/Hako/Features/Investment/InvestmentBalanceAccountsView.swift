@@ -18,7 +18,7 @@ struct InvestmentBalanceAccountsView: View {
     var body: some View {
         let book = store.book
         let today = InvestmentBook.day()
-        let snapshot = book.balanceSnapshot(on: today, today: today)
+        let snapshot = book.currentBalance(on: today, investment: store.presentation.total?.value)
         let accounts = book.balanceSheet?.accounts ?? []
         let categories = InvestmentBalanceCategory.allCases.filter { category in
             mode == .update || (category == .investments ? !book.accounts.isEmpty : accounts.contains { $0.category == category })
@@ -34,7 +34,7 @@ struct InvestmentBalanceAccountsView: View {
             }
             ForEach(categories) { category in
                 if category == .investments {
-                    investments(book, total: snapshot.investment, today: today)
+                    investments(book, total: snapshot.investment)
                 } else {
                     manual(category, accounts: accounts.filter { $0.category == category },
                            total: snapshot.manual[category, default: 0], today: today)
@@ -49,7 +49,7 @@ struct InvestmentBalanceAccountsView: View {
         }
     }
 
-    private func investments(_ book: InvestmentBook, total: Decimal?, today: Date) -> some View {
+    private func investments(_ book: InvestmentBook, total: Decimal?) -> some View {
         InvestmentCard {
             HStack {
                 Text("投资理财").font(.headline)
@@ -62,7 +62,7 @@ struct InvestmentBalanceAccountsView: View {
             }
             ForEach(book.accounts) { account in
                 Divider()
-                accountRow(account.name, amount: book.investmentBalance(account, on: today))
+                accountRow(account.name, amount: store.presentation.accounts[account.id]?.convertedValues[.cny])
                     .accessibilityElement(children: .combine)
             }
             if total == nil {

@@ -1,5 +1,63 @@
 import Foundation
 
+// Shared by the Markdown and HTML readers. Only a user scroll starts tracking.
+struct NotebookReadingScroll {
+    private var anchor: CGFloat?
+    private(set) var showsButton = false
+
+    static func offset(_ y: CGFloat, height: CGFloat, viewport: CGFloat, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        // Ignore elastic overscroll, especially the rebound at the end of a note.
+        max(0, min(y + top, height + top + bottom - viewport))
+    }
+
+    mutating func begin(at y: CGFloat) { anchor = y }
+    mutating func end() { anchor = nil }
+
+    mutating func update(_ y: CGFloat) {
+        if y < 80 {
+            showsButton = false
+            if anchor != nil { anchor = y }
+            return
+        }
+        guard let start = anchor else { return }
+        if showsButton {
+            if y - start >= 10 { showsButton = false }
+            anchor = showsButton ? min(start, y) : y
+        } else {
+            if start - y >= 14 { showsButton = true }
+            anchor = showsButton ? y : max(start, y)
+        }
+    }
+}
+
+enum NotebookWebLinks {
+    static func permits(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else { return false }
+        return url.user == nil && url.password == nil
+    }
+
+    // Match against the displayed string, so wrapping and Markdown markers never
+    // change offsets. Keep balanced parentheses in paths and trim prose punctuation.
+    static func matches(in text: String) -> [(range: Range<String.Index>, url: URL)] {
+        let pattern = #/(?i)(?:https?://|www\.)[^\s<>"“”，。；！？、【】（）《》「」『』：`]+/#
+        return text.matches(of: pattern).compactMap { match in
+            var raw = text[match.range]
+            var parentheses = raw.filter { $0 == ")" }.count - raw.filter { $0 == "(" }.count
+            var brackets = raw.filter { $0 == "]" }.count - raw.filter { $0 == "[" }.count
+            while let last = raw.last {
+                if last == ")", parentheses > 0 { parentheses -= 1 }
+                else if last == "]", brackets > 0 { brackets -= 1 }
+                else if !".,;:!?…'’".contains(last) { break }
+                raw = raw.dropLast()
+            }
+            let prefix = raw.prefix(4).lowercased() == "www." ? "https://" : ""
+            guard let url = URL(string: prefix + raw), permits(url) else { return nil }
+            return (raw.startIndex..<raw.endIndex, url)
+        }
+    }
+}
+
 enum NotebookFormat: String, CaseIterable {
     case heading = "二级标题", bold = "粗体", bullet = "列表", task = "待办", quote = "引用"
 
@@ -58,14 +116,10 @@ struct NotebookMarkdown {
 
     func values(_ field: Field) -> [String] { lines.filter { $0.field == field }.map(\.text) }
 
-    func answer(_ question: String) -> String? {
-        guard question == "还有哪些待办？" else { return nil }
-        let pending = tasks.filter { !$0.done }.map(\.title)
-        return pending.isEmpty ? "这篇笔记没有未完成的待办。" : pending.map { "• " + $0 }.joined(separator: "\n")
-    }
+    var questions: [String] { Self.questions(for: tasks) }
 
-    var questions: [String] {
-        tasks.isEmpty ? ["总结这篇笔记"] : ["还有哪些待办？", "总结这篇笔记"]
+    static func questions(for tasks: [NotebookTaskItem]) -> [String] {
+        tasks.isEmpty ? [] : ["还有哪些待办？"]
     }
 
     private static func fenceMarker(_ text: String) -> String? {
@@ -187,7 +241,7 @@ struct NotebookMarkdown {
 extension NotebookText {
     // Render only the start of the saved revision. Keep the original source intact for editing and sync.
     var excerpt: String {
-        let start = String(body.prefix(800)).replacing(#/!\[[^\]\n]*\]\(images/ai-[^)]+\)/#, with: "[AI 生成图片]")
+        let start = String(body.prefix(800)).replacing(#/!\[[^\]\n]*\]\(images/ai-[^)]+\)/#, with: "[笔记配图]")
         let text = html == nil ? AssistantHTML.streamingText(start) : start
         var lines = text.split(whereSeparator: \.isNewline).map { String($0).notebookTrimmed }.filter { !$0.isEmpty }
         if lines.first == title.notebookTrimmed { lines.removeFirst() }

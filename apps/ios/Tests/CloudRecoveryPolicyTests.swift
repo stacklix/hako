@@ -2,7 +2,7 @@ import Foundation
 
 @main struct CloudRecoveryPolicyTests {
     static func main() throws {
-        let scopes = WorkshopBackup.scopes + InvestmentBackup.scopes + QinglongBackup.scopes
+        let scopes = WorkshopBackup.scopes + InvestmentBackup.scopes + FinanceDataBackup.scopes
             + [HakoBackupScope(root: "HakoLogs", requiresHistory: true), HakoBackupScope(root: "ShortcutHistory", requiresHistory: true)]
         let key = "hako.appearance"
         let now = Date(timeIntervalSince1970: 100)
@@ -43,7 +43,8 @@ import Foundation
         precondition(HakoBackupPolicy.included("WorkshopCommands/account.prompts.json", directory: false, history: false, scopes: scopes))
         precondition(!HakoBackupPolicy.included("WorkshopCommands/account.json", directory: false, history: true, scopes: scopes))
         precondition(HakoBackupPolicy.included("InvestmentAgent/account.plist.draft", directory: false, history: false, scopes: scopes))
-        precondition(HakoBackupPolicy.included("QinglongAssistant/account.plist", directory: false, history: false, scopes: scopes))
+        precondition(HakoBackupPolicy.included("FinanceDataAssistant/account.plist", directory: false, history: false, scopes: scopes))
+        precondition(!HakoBackupPolicy.included("QinglongAssistant/account.plist", directory: false, history: false, scopes: scopes))
         precondition(!HakoBackupPolicy.included("Hako/InvestmentCache/account.json", directory: false, history: true, scopes: scopes))
         for root in ["ShortcutHistory", "HakoLogs"] {
             precondition(!HakoBackupPolicy.included(root + "/events.json", directory: false, history: false, scopes: scopes))

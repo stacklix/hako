@@ -3,41 +3,65 @@ import SwiftUI
 
 struct InvestmentReferenceView: View {
     private enum Tab: String, CaseIterable {
-        case home = "概览", market = "市场", watch = "自选", calendar = "日历"
+        case home = "概览", market = "市场", watch = "自选", calendar = "日历", assistant = "数据助手"
         var icon: String {
-            switch self { case .home: "chart.line.uptrend.xyaxis"; case .market: "chart.bar.xaxis"; case .watch: "star"; case .calendar: "calendar" }
+            switch self { case .home: "chart.line.uptrend.xyaxis"; case .market: "chart.bar.xaxis"; case .watch: "star"; case .calendar: "calendar"; case .assistant: "sparkle.magnifyingglass" }
         }
     }
     @StateObject private var store = InvestmentReferenceStore.shared
     @StateObject private var monitor = FinanceMonitorStore.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var tab = Tab.home
     @State private var market = "A"
     @State private var showsSettings = false
     @State private var showsAdd = false
+    @State private var sorting: ReferenceWatchOrder?
     @State private var selected: ReferenceWatch?
     @State private var history: ReferenceHistory?
     @State private var moreIndices = false
-    @State private var watchMarket = "全部"
+    @State private var watchTag: UUID?
+    @State private var managesTags = false
+    @State private var watchCycle = ReferenceHistoryRange.threeYears
     @State private var relatedOnly = false
     @State private var error: String?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("金融数据").font(.system(size: 28, weight: .bold)).tracking(-0.7)
+                Text("金融数据").font(.system(size: 28, weight: .bold)).tracking(-0.7).fixedSize()
                 Spacer()
                 if store.isLoading { ProgressView().accessibilityLabel("正在更新金融数据") }
-            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
-            ReferenceScreen {
-                if let issue = store.storageError { Text(issue).font(.caption).foregroundStyle(.red) }
-                switch tab {
-                case .home: home
-                case .market: markets
-                case .watch: watches
-                case .calendar: calendar
+                if tab == .watch {
+                    ViewThatFits(in: .horizontal) {
+                        watchActions.fixedSize()
+                        watchActions.labelStyle(.titleOnly).fixedSize()
+                        watchActions.labelStyle(.iconOnly)
+                    }
                 }
-            }.refreshable { await refresh(force: true) }
+            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
+            if tab == .assistant {
+                FinanceDataAssistantView(store: store)
+            } else {
+                ScrollViewReader { proxy in
+                    ReferenceScreen {
+                        if let issue = store.storageError { Text(issue).font(.caption).foregroundStyle(.red) }
+                        switch tab {
+                        case .home: home
+                        case .market: markets
+                        case .watch: watches
+                        case .calendar: calendar
+                        case .assistant: EmptyView()
+                        }
+                    }
+                    .refreshable { await refresh(force: true) }
+                    .sheet(item: $sorting) { original in
+                        ReferenceWatchOrderSheet(store: store, original: original) {
+                            proxy.scrollTo("watch-filters", anchor: .top)
+                        }
+                    }
+                }
+            }
         }
         .background(HakoStyle.background)
         .safeAreaInset(edge: .bottom, spacing: 0) { tabs }
@@ -45,7 +69,8 @@ struct InvestmentReferenceView: View {
         .toolbarBackground(HakoStyle.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if tab != .assistant {
+              ToolbarItem(placement: .topBarTrailing) {
                 Button { monitor.openNotifications = true } label: {
                     Image(systemName: "tray.full").overlay(alignment: .topTrailing) {
                         if monitor.unreadCount > 0 { Circle().fill(.red).frame(width: 7, height: 7).offset(x: 4, y: -3) }
@@ -56,13 +81,18 @@ struct InvestmentReferenceView: View {
                 Button { showsSettings = true } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("金融数据设置")
             }
+            }
         }
         .sheet(isPresented: $showsSettings) { ReferenceSettingsView(store: store) }
         .sheet(isPresented: $monitor.openNotifications) { FinanceNotificationCenter(monitor: monitor) }
         .sheet(isPresented: $showsAdd, onDismiss: {
             Task { await store.refreshWatch() }
-        }) { ReferenceAddStockView(store: store) }
-        .sheet(item: $selected) { ReferenceStockDetail(store: store, item: $0) }
+        }) { ReferenceAddStockView(store: store, filter: $watchTag) }
+        .sheet(isPresented: $managesTags) { ReferenceTagManager(store: store) }
+        .onChange(of: store.watchTags.tags.map(\.id)) { _, ids in
+            if let watchTag, !ids.contains(watchTag) { self.watchTag = nil }
+        }
+        .navigationDestination(item: $selected) { ReferenceStockDetail(store: store, item: $0, initialAnalysisRange: watchCycle) }
         .sheet(item: $history) { ReferenceHistoryDetail(store: store, item: $0) }
         .task(id: "\(tab.rawValue)|\(market)|\(scenePhase == .active)|\(monitor.scopeKey)") {
             if scenePhase == .active { await refresh(); await monitor.refresh() }
@@ -76,6 +106,7 @@ struct InvestmentReferenceView: View {
         }
         .onChange(of: store.scopeKey) { _, _ in
             showsAdd = false; selected = nil; history = nil
+            managesTags = false; watchTag = nil; sorting = nil
         }
         .alert("操作未完成", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("好") { error = nil } } message: { Text(error ?? "") }
     }
@@ -90,6 +121,7 @@ struct InvestmentReferenceView: View {
         case .market: await store.refreshMarket(market, force: force)
         case .watch: await store.refreshWatch(force: force)
         case .calendar: await store.refreshCalendar(force: force)
+        case .assistant: await store.activate()
         }
     }
     private var tabs: some View {
@@ -109,20 +141,22 @@ struct InvestmentReferenceView: View {
 
     private var home: some View {
         Group {
-            heading("A 股指数")
-            indexGrid(Array(ReferenceIndex.china.prefix(moreIndices ? 7 : 4)))
+            indexOverviewHeading("A 股指数")
+            indexOverviewGrid(Array(ReferenceIndex.china.prefix(moreIndices ? 7 : 4)))
             Button(moreIndices ? "收起更多指数" : "更多指数 · 科创50 / 中证500 / 中证1000") { moreIndices.toggle() }
-                .font(.caption).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            heading("美股指数")
-            indexGrid(ReferenceIndex.usa)
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            indexOverviewHeading("美股指数")
+            indexOverviewGrid(ReferenceIndex.usa)
             heading("常用数据")
             VStack(spacing: 12) {
                 treasuryRow(china: true)
                 treasuryRow()
-                metric("国际现货黄金", id: "gold", field: "close", unit: "", kind: "USD / 金衡盎司", change: store.value("gold", "percent_change"), target: .gold)
-                metric("美元 / 在岸人民币", id: "USD/CNY", field: "close", unit: "", kind: "CNY / USD", digits: 4, target: .exchangeRate)
-                metric("VIX 波动率", id: "vix", field: "close", unit: "", kind: "日终波动率指数", change: store.value("vix", "pct_change"), target: .vix)
-                metric("上海黄金 Au99.99", id: "domesticGold", field: "close", unit: "", kind: "人民币 / 克 · 日终", target: .domesticGold)
+                overviewGrid {
+                    metricTile(.gold, caption: "USD / 金衡盎司", changeField: "percent_change")
+                    metricTile(.exchangeRate, caption: "CNY / USD")
+                    metricTile(.vix, caption: "日终波动率指数", changeField: "pct_change")
+                    metricTile(.domesticGold, caption: "人民币 / 克 · 日终")
+                }
             }
             heading("国内宏观数据")
             ReferenceCard {
@@ -163,6 +197,72 @@ struct InvestmentReferenceView: View {
                     .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
             }
             Button { tab = .calendar } label: { ReferencePageRow(title: "接下来关注", symbol: "calendar", subtitle: "宏观发布、A 股自选财报与分红日期") }.buttonStyle(.plain)
+        }
+    }
+    private func indexOverviewHeading(_ title: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.headline)
+            Spacer(minLength: 8)
+            Text("年初至今").font(.caption2).foregroundStyle(.secondary)
+        }.padding(.top, 6)
+    }
+    private func overviewGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10, alignment: .top), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 10, content: content)
+    }
+    private func overviewTile<Footer: View>(_ item: ReferenceHistory, @ViewBuilder footer: () -> Footer) -> some View {
+        let value = store.value(item.base.id, item.field)
+        return Button { history = item } label: {
+            ReferenceCard {
+                HStack(spacing: 4) {
+                    Text(item.title).font(.subheadline.weight(.medium))
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    ReferenceChevron()
+                }
+                Text(ReferenceFormatting.number(value, digits: item.digits)).font(.title2.weight(.semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                footer()
+            }.contentShape(RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("查看\(item.title)历史走势")
+    }
+    private func metricTile(_ item: ReferenceHistory, caption: String, changeField: String? = nil) -> some View {
+        let id = item.base.id
+        return overviewTile(item) {
+            Text(caption).font(.caption).foregroundStyle(.secondary)
+            if let changeField, let change = store.value(id, changeField) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        metricDate(id)
+                        Spacer(minLength: 0)
+                        delta(change).fontWeight(.semibold)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        metricDate(id)
+                        delta(change).fontWeight(.semibold)
+                    }
+                }
+            } else {
+                metricDate(id)
+            }
+        }
+    }
+    private func indexOverviewGrid(_ entries: [ReferenceIndex]) -> some View {
+        overviewGrid {
+            ForEach(entries) { index in
+                let yearReturn = store.indexReturns[index.id]?.first { $0.range == .yearToDate }?.value
+                overviewTile(.index(index)) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text("今年").font(.caption).foregroundStyle(.secondary)
+                        delta(yearReturn).fontWeight(.semibold)
+                    }
+                    if store.errors[index.id] != nil || store.errors["history-" + index.id] != nil {
+                        Text("更新失败，显示已缓存数据").font(.caption2).foregroundStyle(.orange)
+                    }
+                }
+            }
         }
     }
     private func indexGrid(_ entries: [ReferenceIndex]) -> some View {
@@ -325,40 +425,132 @@ struct InvestmentReferenceView: View {
         }.sorted { ($0["pct_change"]?.number ?? 0) > ($1["pct_change"]?.number ?? 0) }
     }
 
+    private var visibleStocks: [ReferenceWatch] {
+        store.watchTags.filtered(store.watch, by: watchTag)
+    }
+
+    private var watchActions: some View {
+        HStack(spacing: 8) {
+            Button {
+                let tag = store.watchTags.tags.first { $0.id == watchTag }
+                sorting = ReferenceWatchOrder(tag: tag, items: visibleStocks)
+            } label: {
+                Label("排序", systemImage: "arrow.up.arrow.down")
+                    .padding(.horizontal, 11).padding(.vertical, 8)
+                    .background(HakoStyle.card, in: Capsule())
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("股票排序")
+            .disabled(visibleStocks.count < 2)
+            Button { showsAdd = true } label: {
+                Label("添加", systemImage: "plus").foregroundStyle(HakoStyle.link)
+                    .padding(.horizontal, 11).padding(.vertical, 8)
+                    .background(HakoStyle.link.opacity(0.12), in: Capsule())
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+        }
+        .font(.subheadline.weight(.medium)).buttonStyle(.plain).disabled(store.syncingWatch)
+    }
+
     private var watches: some View {
         Group {
-            HStack {
-                Picker("自选分组", selection: $watchMarket) { Text("全部").tag("全部"); Text("A 股").tag("A"); Text("港股通").tag("HK"); Text("美股").tag("US") }.pickerStyle(.segmented)
-                Button { showsAdd = true } label: { Image(systemName: "plus") }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("添加自选股票")
-                    .disabled(store.syncingWatch)
-            }
+            ReferenceTagFilters(tags: store.watchTags.tags, selection: $watchTag, managesTags: $managesTags)
+                .id("watch-filters")
             if let issue = store.watchError {
                 Text(issue).font(.caption).foregroundStyle(.red)
             }
-            let items = store.watch.filter { watchMarket == "全部" || $0.marketGroup == watchMarket }
-            if items.isEmpty && !store.syncingWatch && store.watchError == nil { ContentUnavailableView("还没有自选股票", systemImage: "star", description: Text("从 A 股、港股通或美股目录添加股票和 ETF。")) }
+            let items = visibleStocks
+            let dividendMembers = store.watchTags.highDividendMembers
+            if items.isEmpty && !store.syncingWatch && store.watchError == nil {
+                ContentUnavailableView {
+                    Label(watchTag == nil ? "还没有自选股票" : "该标签下还没有股票", systemImage: watchTag == nil ? "star" : "tag")
+                } description: {
+                    Text(watchTag == nil ? "从 A 股、港股通或美股目录添加股票和 ETF。" : "添加股票，或在股票详情中选择此标签。")
+                } actions: {
+                    Button("添加") { showsAdd = true }
+                }
+            }
             ForEach(items) { item in
-                Button { selected = item } label: {
-                    ReferenceCard {
+                let archive = store.cycles[item.quoteID]
+                let cycle = archive?.fetchedAt == store.snapshots[item.history.id]?.fetchedAt ? archive?.summaries[watchCycle] : nil
+                ReferenceCard {
+                    Button { selected = item } label: {
                         HStack {
                             ReferenceTitle(item.displayName, subtitle: item.displaySubtitle)
                             Spacer()
+                            if let cycle, !dynamicTypeSize.isAccessibilitySize {
+                                CycleSparkline(cycle: cycle).frame(maxWidth: 100).frame(height: 38)
+                                Spacer()
+                            }
                             VStack(alignment: .trailing, spacing: 4) {
                                 Text(ReferenceFormatting.number(store.value(item.quoteID, "close"))).font(.title3.weight(.semibold)).monospacedDigit()
                                 delta(store.value(item.quoteID, item.usesTushare ? "pct_chg" : "percent_change"))
                             }
                             ReferenceChevron()
                         }
-                        ReferenceReturnPeriods(values: store.stockReturns[item.quoteID])
-                        source(item.quoteID, zone: item.quoteZone)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Button { selected = item } label: {
+                        ReferenceReturnPeriods(values: store.stockReturns[item.quoteID]).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Divider()
+                    HStack(spacing: 8) {
+                        Menu {
+                            Picker("自选列表周期", selection: $watchCycle) {
+                                ForEach(ReferenceHistoryRange.cycles) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(watchCycle == .all ? "历史" : watchCycle.rawValue)
+                                Image(systemName: "chevron.down").font(.caption2)
+                            }.font(.caption.weight(.semibold)).foregroundStyle(HakoStyle.link)
+                                .padding(6).background(HakoStyle.link.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+                        }.accessibilityLabel("全部自选股的周期，\(watchCycle.rawValue)")
+                        Button { selected = item } label: {
+                            if let cycle {
+                                CycleSummaryLine(cycle: cycle)
+                            } else {
+                                Text(store.cycleErrors[item.quoteID] ?? (store.loadingCycles.contains(item.quoteID) ? "正在加载历史…" : "暂无周期数据"))
+                                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+                            }
+                        }.buttonStyle(.plain)
                     }
-                }.buttonStyle(.plain)
+                    if dividendMembers.contains(item.id) { dividendLine(item) }
+                    source(item.quoteID, zone: item.quoteZone)
+                }
             }
-            Text("自选按 Hako 账号同步，下拉可刷新。行情提供商和凭据由 App 管理。")
+            Text("周期同步切换，按前复权日收盘价计算。自选和标签按 Hako 账号同步，下拉可刷新。")
                 .font(.caption).foregroundStyle(.secondary)
+                .task(id: CycleListKey(range: watchCycle, dates: items.map { store.cycles[$0.quoteID]?.fetchedAt }, ids: items.map(\.id))) {
+                    guard watchCycle == .tenYears || watchCycle == .all else { return }
+                    for item in items {
+                        guard !Task.isCancelled else { return }
+                        await store.extendCycle(item, range: watchCycle)
+                    }
+                }
         }
     }
 
+    private func dividendLine(_ item: ReferenceWatch) -> some View {
+        let status = store.dividendStatus(for: item)
+        let value = status.value.map { ReferenceFormatting.number($0) + "%" } ?? "—"
+        let note = status.loading ? "更新中" : status.failed ? (status.value == nil ? "获取失败" : "缓存") : status.source
+        return HStack(spacing: 6) {
+            Text("股息率 TTM").foregroundStyle(.secondary)
+            Text(value).fontWeight(.semibold).monospacedDigit()
+            Spacer(minLength: 0)
+            Text(note).font(.caption2).foregroundStyle(status.failed ? Color.orange : Color.secondary)
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("近 12 个月股息率，\(value)，\(note)")
+    }
+
+    private struct CycleListKey: Equatable {
+        let range: ReferenceHistoryRange
+        let dates: [Date?]
+        let ids: [UUID]
+    }
     private var calendar: some View {
         Group {
             Toggle("只看与自选有关的公司日程", isOn: $relatedOnly).font(.subheadline)
@@ -412,7 +604,7 @@ struct ReferenceSettingsView: View {
                         .font(.subheadline).hakoFormRow()
                     Text("无权限的美股基本面、分红明细和财报日历不发起请求。中国国债使用已接通的公开收益率数据。")
                         .font(.subheadline).hakoFormRow()
-                    Text("刷新失败保留上次成功数据并标记缓存。自选保存在当前设备；监控规则和金融通知保存在 Hako 服务器。")
+                    Text("刷新失败保留上次成功数据并标记缓存。自选和标签按 Hako 账号同步。监控规则和金融通知保存在 Hako 服务器。")
                         .font(.subheadline).hakoFormRow()
                 }
             }
@@ -548,6 +740,8 @@ private struct ReferenceCacheRecordsView: View {
 
 struct ReferenceAddStockView: View {
     @ObservedObject var store: InvestmentReferenceStore
+    @Binding var filter: UUID?
+    @State private var candidate: ReferenceCandidate?
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var market = "A"
@@ -575,17 +769,28 @@ struct ReferenceAddStockView: View {
                         let asset = result.market == "HK" && hongKongETF
                             ? ReferenceCandidate(name: result.name, symbol: result.symbol, market: "HK-ETF", exchange: result.exchange)
                             : result
-                        Button {
-                            Task {
-                                do { try await store.add(asset); dismiss() }
-                                catch is CancellationError { }
-                                catch { self.error = error.localizedDescription }
-                            }
-                        } label: { ReferenceTitle(asset.name, subtitle: asset.symbol + " · " + asset.marketLabel) }
+                        let item = asset.watch()
+                        let existing = store.watch.first { $0.matches(item) }
+                        Button { candidate = asset } label: {
+                            HStack {
+                                ReferenceTitle(asset.name, subtitle: asset.symbol + " · " + asset.marketLabel)
+                                Spacer()
+                                if existing != nil { Text("已自选").font(.caption).foregroundStyle(.secondary) }
+                                ReferenceChevron()
+                            }.contentShape(Rectangle())
+                        }
                         .disabled(store.syncingWatch).hakoFormRow()
                     }
                     if !query.isEmpty && !searching && results.isEmpty && error == nil { Text("未找到对应名称或代码").foregroundStyle(.secondary).hakoFormRow() }
                 }
+            }
+        }.sheet(item: $candidate) { asset in
+            let item = asset.watch()
+            ReferenceTagSelection(store: store, candidate: asset, existing: store.watch.first { $0.matches(item) },
+                                  filter: filter) { ids in
+                if let filter, !ids.contains(filter) { self.filter = nil }
+                candidate = nil
+                dismiss()
             }
         }.task(id: query + "|" + market) {
             results = []; error = nil; searching = false
@@ -626,6 +831,7 @@ struct ReferenceHistoryDetail: View {
 }
 
 private enum ReferenceHistoryChartTab: String {
+    case price = "股价"
     case pe = "PE"
     case percentile = "PE百分位"
     case dividend = "股息率"
@@ -640,15 +846,32 @@ struct ReferenceHistoryContent: View {
     @State private var series = ReferenceHistorySeries.empty
     @State private var preparing = false
     @State private var chartTab = ReferenceHistoryChartTab.pe
-    init(store: InvestmentReferenceStore, item: ReferenceHistory) {
+    @State private var analysisRange: ReferenceHistoryRange
+    @State private var showsHelp = false
+    init(store: InvestmentReferenceStore, item: ReferenceHistory, initialAnalysisRange: ReferenceHistoryRange = .threeYears) {
         self.store = store; self.item = item
-        _range = State(initialValue: item.defaultRange)
+        _range = State(initialValue: item.watch == nil ? item.defaultRange : .year)
+        _analysisRange = State(initialValue: initialAnalysisRange)
+        _chartTab = State(initialValue: item.watch == nil ? .pe : .price)
+    }
+    private var stockPrice: Bool { item.watch != nil && chartTab == .price }
+    private var requestedCycle: ReferenceHistoryRange {
+        ReferenceCycleArchive.requiredRange(chart: stockPrice ? range : .fiveYears, analysis: analysisRange)
+    }
+    private var archive: ReferenceCycleArchive? {
+        guard let stock = item.watch, let result = store.cycles[stock.quoteID],
+              result.fetchedAt == store.snapshots[query.id]?.fetchedAt else { return nil }
+        return result
+    }
+    private var rangeOptions: [ReferenceHistoryRange] {
+        stockPrice || item.watch == nil ? item.ranges : item.ranges.filter { $0 != .tenYears && $0 != .all }
     }
     private var query: ReferenceRequest { item.request() }
     private var points: [ReferenceHistoryPoint] { series.points }
     private var showsPEComparison: Bool { !series.comparison.isEmpty }
     private var selectionPoints: [ReferenceHistoryPoint] {
         switch chartTab {
+        case .price: points
         case .pe: showsPEComparison ? series.comparison.map(\.point) : points
         case .percentile: series.percentilePrices.map(\.point)
         case .dividend: series.dividendPrices.map(\.point)
@@ -664,6 +887,8 @@ struct ReferenceHistoryContent: View {
         let dividendAt: Date?
         let paymentsAt: Date?
         let range: ReferenceHistoryRange
+        let price: Bool
+        let priceHistoryReady: Bool
         let yearStart: Date
     }
     private var preparationKey: PreparationKey {
@@ -673,6 +898,7 @@ struct ReferenceHistoryContent: View {
               percentileAt: item.percentileRequest().flatMap { store.snapshots[$0.id]?.fetchedAt },
               dividendAt: item.dividendRequest().flatMap { store.snapshots[$0.id]?.fetchedAt },
               paymentsAt: item.dividendPaymentsRequest.flatMap { store.snapshots[$0.id]?.fetchedAt }, range: range,
+              price: stockPrice, priceHistoryReady: stockPrice && archive?.covers(range) == true,
               yearStart: ReferenceHistoryRange.yearToDate.start(endingAt: .now, marketTimeZone: item.base.dailyMarket?.zone))
     }
     private var focused: ReferenceHistoryPoint? {
@@ -683,15 +909,44 @@ struct ReferenceHistoryContent: View {
         series.latest
     }
 
+    private func stockSummary(_ stock: ReferenceWatch) -> some View {
+        Section {
+            HStack(alignment: .center) {
+                Text(ReferenceFormatting.number(store.value(stock.quoteID, "close")))
+                    .font(.largeTitle.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.7)
+                Spacer()
+                if let percent = store.value(stock.quoteID, stock.usesTushare ? "pct_chg" : "percent_change") {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        CyclePercentage(value: percent).font(.headline)
+                        Text("当日涨跌幅").font(.caption).foregroundStyle(.secondary)
+                    }.accessibilityElement(children: .combine)
+                }
+            }.hakoFormRow()
+            ReferenceReturnPeriods(values: store.stockReturns[stock.quoteID]).hakoFormRow()
+            Text(store.status(stock.quoteID, timeZone: stock.quoteZone, showsSource: true))
+                .font(.caption).foregroundStyle(.secondary).hakoFormRow()
+            if let current = store.watch.first(where: { $0.id == stock.id }) {
+                ReferenceStockTagRow(store: store, stock: current).hakoFormRow()
+            }
+        } header: {
+            Text([stock.displaySubtitle, stock.currency].filter { !$0.isEmpty }.joined(separator: " · "))
+        }
+    }
+
     var body: some View {
         Group {
+                if let stock = item.watch { stockSummary(stock) }
                 Section("历史走势 · " + item.unit) {
-                    HStack {
-                        Text("时间范围").font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        InvestmentTrendMenu(title: "选择时间范围", options: item.ranges, selection: $range, isExpanded: $showsRanges, usesOverlayHost: true) { $0.rawValue }
-                    }.hakoFormRow().zIndex(showsRanges ? 40 : 0)
                     if item.percentileRequest() != nil { chartTabs.hakoFormRow() }
+                    if item.watch != nil {
+                        StockRangePicker(title: "时间范围", options: rangeOptions, selection: $range)
+                    } else {
+                        HStack {
+                            Text("时间范围").font(.subheadline).foregroundStyle(.secondary)
+                            Spacer()
+                            InvestmentTrendMenu(title: "选择时间范围", options: rangeOptions, selection: $range, isExpanded: $showsRanges, usesOverlayHost: true) { $0.rawValue }
+                        }.hakoFormRow().zIndex(showsRanges ? 40 : 0)
+                    }
                     if let point = focused {
                         if item.isPriceInstrument { returnReadout(point).hakoFormRow() }
                         else { historyReadout(point).hakoFormRow() }
@@ -701,12 +956,16 @@ struct ReferenceHistoryContent: View {
                             .font(.subheadline).monospacedDigit().hakoFormRow()
                     }
                     if points.isEmpty {
-                        if preparing || store.loading.contains(query.id) { ProgressView("正在准备历史数据").hakoFormRow() }
-                        else { Text("所选范围暂无有效历史数据").foregroundStyle(.secondary).hakoFormRow() }
+                        if preparing || store.loading.contains(query.id) || loadingChartHistory {
+                            ProgressView("正在准备历史数据").hakoFormRow()
+                        } else if stockPrice, let stock = item.watch, archive?.covers(range) == false, let issue = store.cycleErrors[stock.quoteID] {
+                            Text(issue).foregroundStyle(.orange).font(.caption).hakoFormRow()
+                            Button("重新加载周期") { Task { await store.extendCycle(stock, range: range) } }.hakoFormRow()
+                        } else { Text("所选范围暂无有效历史数据").foregroundStyle(.secondary).hakoFormRow() }
                     } else {
                         if chartTab == .dividend { dividendContent }
                         else if chartTab == .percentile { percentileContent }
-                        else if showsPEComparison { peChart.hakoFormRow() }
+                        else if chartTab == .pe && showsPEComparison { peChart.hakoFormRow() }
                         else { historyChart.hakoFormRow() }
                         if let first = selectionPoints.first, let last = selectionPoints.last {
                             Text(ReferenceFormatting.date(first.period) + " 至 " + ReferenceFormatting.date(last.period))
@@ -717,15 +976,22 @@ struct ReferenceHistoryContent: View {
                         Text(issue).font(.caption).foregroundStyle(.orange).hakoFormRow()
                         Button("重新获取历史数据") { Task { await load(force: true) } }.hakoFormRow()
                     }
-                    if item.isPriceInstrument { peStatus }
+                    if item.isPriceInstrument && !stockPrice { peStatus }
+                }
+                .task(id: CycleRequest(id: item.id, fetchedAt: store.snapshots[query.id]?.fetchedAt, range: requestedCycle)) {
+                    if let stock = item.watch { await store.extendCycle(stock, range: requestedCycle) }
                 }
                 .task(id: store.scopeKey) { await load() }
                 .task(id: preparationKey) { await prepareSeries() }
                 .onChange(of: range) { _, _ in selectedDate = nil; showsRanges = false }
-                .onChange(of: chartTab) { _, _ in selectedDate = nil; showsRanges = false }
+                .onChange(of: chartTab) { _, _ in
+                    selectedDate = nil; showsRanges = false
+                    if !rangeOptions.contains(range) { range = .fiveYears }
+                }
                 .onChange(of: selectedDate) { _, _ in showsRanges = false }
                 .onDisappear { showsRanges = false }
                 .onReceive(NotificationCenter.default.publisher(for: HakoTokenVault.didSave)) { _ in Task { await load(force: true) } }
+                if let stock = item.watch { cycleSection(stock) }
                 if item.watch == nil, !points.isEmpty {
                     Section("历史数值 · " + item.unit) {
                         ForEach(series.recent) { point in
@@ -737,24 +1003,90 @@ struct ReferenceHistoryContent: View {
                 }
         }
     }
+    private struct CycleRequest: Equatable {
+        let id: String
+        let fetchedAt: Date?
+        let range: ReferenceHistoryRange
+    }
+    private var loadingChartHistory: Bool {
+        guard stockPrice, let stock = item.watch, archive?.covers(range) == false else { return false }
+        return store.loadingCycles.contains(stock.quoteID)
+    }
+
+    private func cycleSection(_ stock: ReferenceWatch) -> some View {
+        Section {
+            StockRangePicker(title: "分析周期", options: ReferenceHistoryRange.cycles, selection: $analysisRange)
+            if let cycle = archive?.summaries[analysisRange] {
+                HStack(alignment: .top, spacing: 12) {
+                    CycleMetric(top: true, cycle: cycle)
+                    Divider()
+                    CycleMetric(top: false, cycle: cycle)
+                }.padding(.vertical, 4).hakoFormRow()
+                HStack(spacing: 14) {
+                    Text("区间位置").fixedSize()
+                    CyclePosition(percent: cycle.position)
+                }.font(.subheadline).hakoFormRow()
+            } else if store.loadingCycles.contains(stock.quoteID) || store.loading.contains(query.id) {
+                ProgressView("正在计算高低点").font(.caption).hakoFormRow()
+            } else if let issue = store.cycleErrors[stock.quoteID] {
+                Text(issue).font(.caption).foregroundStyle(.orange).hakoFormRow()
+                Button("重新加载分析周期") {
+                    Task { await store.extendCycle(stock, range: analysisRange) }
+                }.hakoFormRow()
+            } else {
+                Text("所选周期暂无有效收盘价").font(.caption).foregroundStyle(.secondary).hakoFormRow()
+            }
+            Button("指标说明", systemImage: "info.circle") { showsHelp = true }
+                .font(.subheadline).foregroundStyle(.primary).hakoFormRow()
+                .sheet(isPresented: $showsHelp) {
+                    SettingsSheet(title: "指标说明") {
+                        Form {
+                            Section("周期高低点") {
+                                Text("分析周期与走势图的时间范围独立。使用分析周期内前复权日收盘价的最高值和最低值。同价时取最近一次。历史以来按行情提供商可返回的最早数据计算。").hakoFormRow()
+                            }
+                            Section("高点回撤与低点反弹") {
+                                Text("最新收盘价除以对应高点或低点后减 1。天数按两次收盘之间的自然日计算。").hakoFormRow()
+                            }
+                            Section("区间位置") {
+                                Text("以最低价为 0%，最高价为 100%。高低点相同时不计算区间位置。").hakoFormRow()
+                            }
+                        }
+                    }
+                }
+        } header: {
+            HStack {
+                Text("高低点分析")
+                Spacer()
+                Text("前复权收盘价").font(.caption)
+            }
+        }
+    }
+
     private func load(force: Bool = false) async {
         await store.refresh(item.detailRequests, force: force)
     }
-    private func returnReadout(_ point: ReferenceHistoryPoint) -> some View {
+    @ViewBuilder private func returnReadout(_ point: ReferenceHistoryPoint) -> some View {
         let change = selectedDate == nil ? series.rangeReturn : latestPoint.flatMap { ReferenceHistoryComparison.percentage(latest: $0.value, selected: point.value) }
         let start = selectedDate == nil ? series.returnBaseline : point
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(ReferenceFormatting.number(change, signed: true) + (change == nil ? "" : "%"))
-                .font(.title2.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(change == nil || change == 0 ? Color.secondary : change! > 0 ? Color.green : Color.red)
-            Text(selectedDate == nil ? range.rawValue + "涨跌幅" : "选中至最新")
-                .font(.caption).foregroundStyle(.secondary)
-            if let start, let latest = latestPoint {
-                Text(ReferenceFormatting.date(start.period) + " 至 " + ReferenceFormatting.date(latest.period))
+        if stockPrice && selectedDate == nil {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                CyclePercentage(value: change).font(.title3.weight(.semibold))
+                Text(range.rawValue + "涨跌幅")
+                Spacer(minLength: 4)
+                Text("前复权收盘价")
+            }.font(.caption).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                CyclePercentage(value: change).font(.title2.weight(.semibold))
+                Text(selectedDate == nil ? range.rawValue + "涨跌幅" : "选中至最新")
                     .font(.caption).foregroundStyle(.secondary)
-                if selectedDate != nil {
-                    Text(ReferenceFormatting.number(point.value, digits: item.digits) + " → " + ReferenceFormatting.number(latest.value, digits: item.digits) + " " + item.unit)
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if let start, let latest = latestPoint {
+                    Text(ReferenceFormatting.date(start.period) + " 至 " + ReferenceFormatting.date(latest.period))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if selectedDate != nil {
+                        Text(ReferenceFormatting.number(point.value, digits: item.digits) + " → " + ReferenceFormatting.number(latest.value, digits: item.digits) + " " + item.unit)
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
                 }
             }
         }
@@ -791,6 +1123,20 @@ struct ReferenceHistoryContent: View {
     private func prepareSeries() async {
         preparing = true
         let key = preparationKey, item = item, range = range, snapshot = store.snapshots[query.id]
+        if key.price {
+            let source = archive
+            series = .empty
+            guard let source, key.priceHistoryReady else {
+                preparing = false
+                return
+            }
+            let result = await Task.detached(priority: .userInitiated) {
+                ReferenceHistorySeries.price(source, range: range, zone: item.base.dailyMarket?.zone)
+            }.value
+            guard !Task.isCancelled, key == preparationKey else { return }
+            series = result; preparing = false
+            return
+        }
         let quote = item.isPriceInstrument ? store.snapshots[item.watch?.quoteID ?? item.base.id] : nil
         let valuation = item.peRequest().flatMap { store.snapshots[$0.id] }
         let percentileValuation = item.percentileRequest().flatMap { store.snapshots[$0.id] }
@@ -827,6 +1173,7 @@ struct ReferenceHistoryContent: View {
     }
     private var chartTabs: some View {
         HStack(alignment: .bottom, spacing: 12) {
+            if item.watch != nil { chartTabButton(.price) }
             chartTabButton(.pe)
             chartTabButton(.percentile)
             chartTabButton(.dividend)
@@ -1052,65 +1399,79 @@ struct ReferenceHistoryContent: View {
                 if singlePoint { PointMark(x: .value("日期", point.date), y: .value(item.unit, point.value)).foregroundStyle(.blue) }
             }
             if item.bars { RuleMark(y: .value("零", 0)).foregroundStyle(.secondary.opacity(0.5)) }
+            if stockPrice { cycleMarks }
             if selectedDate != nil, let point = focused {
                 RuleMark(x: .value("选中日期", point.date)).foregroundStyle(.secondary)
                 PointMark(x: .value("选中日期", point.date), y: .value(item.unit, point.value)).foregroundStyle(.blue)
             }
         }
         .chartYScale(domain: .automatic(includesZero: item.bars))
+        .chartYScale(range: .plotDimension(startPadding: stockPrice ? 30 : 0, endPadding: stockPrice ? 30 : 0))
         .chartOverlay { proxy in historyInteraction(proxy) }
         .frame(height: 230)
         .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai")!)
         .accessibilityLabel(item.title + "历史走势，单位" + item.unit)
+    }
+    @ChartContentBuilder private var cycleMarks: some ChartContent {
+        if let latest = series.latest {
+            RuleMark(y: .value("最新收盘", latest.value)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .foregroundStyle(.blue.opacity(0.45))
+        }
+        if let topPoint = series.cycle?.high {
+            PointMark(x: .value("高点日期", topPoint.date), y: .value("高点", topPoint.value))
+                .foregroundStyle(.red)
+                .annotation(position: .top, overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))) {
+                    Text("高 " + ReferenceFormatting.number(topPoint.value)).font(.caption2.weight(.medium))
+                }
+        }
+        if let bottomPoint = series.cycle?.low, bottomPoint != series.cycle?.high {
+            PointMark(x: .value("低点日期", bottomPoint.date), y: .value("低点", bottomPoint.value))
+                .foregroundStyle(.green)
+                .annotation(position: .bottom, overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))) {
+                    Text("低 " + ReferenceFormatting.number(bottomPoint.value)).font(.caption2.weight(.medium))
+                }
+        }
     }
 }
 
 struct ReferenceStockDetail: View {
     @ObservedObject var store: InvestmentReferenceStore
     let item: ReferenceWatch
+    var initialAnalysisRange: ReferenceHistoryRange = .threeYears
     @Environment(\.dismiss) private var dismiss
     @StateObject private var monitor = FinanceMonitorStore.shared
     @State private var error: String?
     @State private var removing = false
     @State private var monitorSheet: FinanceMonitorStockSheet?
     var body: some View {
-        SettingsSheet(title: item.displayName, isBusy: store.syncingWatch, onSave: { dismiss() }, saveAccessibilityLabel: "完成", showsCloseButton: false) {
-            Form {
-                Section {
-                    Text(ReferenceFormatting.number(store.value(item.quoteID, "close"))).font(.largeTitle.weight(.semibold)).monospacedDigit().hakoFormRow()
-                    ReferenceReturnPeriods(values: store.stockReturns[item.quoteID]).hakoFormRow()
-                    Text("股价走势及区间涨跌幅使用前复权日线。").font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    Text(store.status(item.quoteID, timeZone: item.quoteZone, showsSource: true)).font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    if let percent = store.value(item.quoteID, item.usesTushare ? "pct_chg" : "percent_change") {
-                        LabeledContent("涨跌幅", value: ReferenceFormatting.number(percent, signed: true) + "%").hakoFormRow()
-                    }
-                } header: { if !item.displaySubtitle.isEmpty { Text(item.displaySubtitle) } }
-                ReferenceHistoryContent(store: store, item: .stock(item))
-                if item.market == "A" {
-                    Section("估值与业绩") {
-                        detailRow("市盈率 TTM", id: "-valuation", key: "pe_ttm")
-                        detailRow("市净率", id: "-valuation", key: "pb")
-                        detailRow("近12月股息率 %", id: "-valuation", key: "dv_ttm")
-                        Text(store.status(item.quoteID + "-valuation")).font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                        detailRow("营业收入同比 %", id: "-financial", key: "or_yoy")
-                        detailRow("净利润同比 %", id: "-financial", key: "netprofit_yoy")
-                        Text(store.status(item.quoteID + "-financial")).font(.caption).foregroundStyle(.secondary).hakoFormRow()
-                    }
-                } else if item.isETF {
-                    Section { Text("ETF 不使用个股 PE 口径，支持查看价格历史。")
-                        .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
-                } else {
-                    Section { Text(item.marketGroup == "HK" ? "港股通支持查看报价与价格历史，暂未接入估值与业绩数据。" : "当前渠道未开放通用美股基本面权限，先展示报价与历史走势。")
-                        .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
+        Form {
+            ReferenceHistoryContent(store: store, item: .stock(item), initialAnalysisRange: initialAnalysisRange)
+            if item.market == "A" {
+                Section("估值与业绩") {
+                    detailRow("市盈率 TTM", id: "-valuation", key: "pe_ttm")
+                    detailRow("市净率", id: "-valuation", key: "pb")
+                    detailRow("近12月股息率 %", id: "-valuation", key: "dv_ttm")
+                    Text(store.status(item.quoteID + "-valuation")).font(.caption).foregroundStyle(.secondary).hakoFormRow()
+                    detailRow("营业收入同比 %", id: "-financial", key: "or_yoy")
+                    detailRow("净利润同比 %", id: "-financial", key: "netprofit_yoy")
+                    Text(store.status(item.quoteID + "-financial")).font(.caption).foregroundStyle(.secondary).hakoFormRow()
                 }
-                FinanceMonitorStockSections(watch: item, monitor: monitor, sheet: $monitorSheet)
-                if store.watch.contains(where: { $0.id == item.id }) {
-                    Section { Button("移出自选", role: .destructive) { removing = true }.disabled(store.syncingWatch).hakoFormRow() }
-                }
-                if let error { Section { Text(error).foregroundStyle(.red).hakoFormRow() } }
-            }.refreshable { await store.refreshDetail(item, force: true); await monitor.refresh(force: true) }
-            .investmentTrendMenuOverlay()
+            } else if item.isETF {
+                Section { Text("ETF 不使用个股 PE 口径，支持查看价格历史。")
+                    .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
+            } else {
+                Section { Text(item.marketGroup == "HK" ? "港股通支持查看报价与价格历史，暂未接入估值与业绩数据。" : "当前渠道未开放通用美股基本面权限，先展示报价与历史走势。")
+                    .font(.caption).foregroundStyle(.secondary).hakoFormRow() }
+            }
+            FinanceMonitorStockSections(watch: item, monitor: monitor, sheet: $monitorSheet)
+            if store.watch.contains(where: { $0.id == item.id }) {
+                Section { Button("移出自选", role: .destructive) { removing = true }.disabled(store.syncingWatch).hakoFormRow() }
+            }
+            if let error { Section { Text(error).foregroundStyle(.red).hakoFormRow() } }
         }
+        .navigationTitle(item.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await store.syncWatch(); await store.refreshDetail(item, force: true); await monitor.refresh(force: true) }
         .task { await store.refreshDetail(item) }
         .task { await monitor.refresh() }
         .sheet(item: $monitorSheet) { sheet in

@@ -15,7 +15,7 @@ import (
 )
 
 func TestFinanceDatabaseRejectsUnsupportedSchemaWithoutChangingRecords(t *testing.T) {
-	for _, version := range []int{1, 2, 3, financeMonitorSchemaVersion + 1} {
+	for _, version := range []int{1, 2, 3, 4, financeMonitorSchemaVersion + 1} {
 		t.Run(fmt.Sprintf("schema_%d", version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "main.sqlite")
 			db, err := sql.Open("sqlite", path+".finance.sqlite")
@@ -67,7 +67,7 @@ func TestFinanceCurrentSchemaReopensWithoutChangingHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.Exec(`INSERT INTO finance_watchlists VALUES('test',2,'[{"symbol":"TEST","target":"35"}]');
+	if _, err := f.db.Exec(`INSERT INTO finance_watchlists(owner,revision,items) VALUES('test',2,'[{"symbol":"TEST","target":"35"}]');
 		INSERT INTO finance_monitor_instruments VALUES('instrument','{"symbol":"TEST"}');
 		INSERT INTO finance_monitor_rules VALUES('rule','instrument',1,'lt',35000000,0,'{}');
 		INSERT INTO finance_monitor_checks VALUES('check','instrument','2026-12-11',0,0,'completed','worker','',101,2,'{}');
@@ -77,6 +77,10 @@ func TestFinanceCurrentSchemaReopensWithoutChangingHistory(t *testing.T) {
 		INSERT INTO finance_monitor_workers VALUES('worker',106,'2.0.0');
 		INSERT INTO finance_monitor_thresholds VALUES('instrument','2026-12-11','lt',35000000,'event');`, payload); err != nil {
 		t.Fatal(err)
+	}
+	var tags string
+	if err := f.db.QueryRow("SELECT tags FROM finance_watchlists WHERE owner='test'").Scan(&tags); err != nil || tags != "[]" {
+		t.Fatalf("expected empty tags, got %q: %v", tags, err)
 	}
 	schema, err := dbschema.Inspect(context.Background(), f.db)
 	if err != nil || schema.Version != financeMonitorSchemaVersion || len(schema.Tables) != 9 {

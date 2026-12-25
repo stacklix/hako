@@ -7,16 +7,64 @@ enum InvestmentInsuranceGainBasis: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-struct InvestmentAllocationItem: Identifiable {
+protocol InvestmentAllocationRow: Identifiable {
+    var name: String { get }
+    var value: Decimal? { get }
+    var gain: Decimal? { get }
+    var colorIndex: Int { get }
+    var isArchived: Bool { get }
+    var gainRate: Decimal? { get }
+}
+
+extension InvestmentAllocationRow {
+    func gainWeight(losses: Bool) -> Decimal? {
+        gain.map { losses ? max(0, -$0) : max(0, $0) }
+    }
+}
+
+struct InvestmentAllocationTotals {
+    let assets: Decimal?
+    let profits: Decimal?
+    let losses: Decimal?
+
+    init<Row: InvestmentAllocationRow>(_ rows: [Row]) {
+        assets = rows.contains { $0.value == nil } ? nil : rows.reduce(0) { $0 + max(0, $1.value ?? 0) }
+        let missingGain = rows.contains { $0.gain == nil }
+        profits = missingGain ? nil : rows.reduce(0) { $0 + ($1.gainWeight(losses: false) ?? 0) }
+        losses = missingGain ? nil : rows.reduce(0) { $0 + ($1.gainWeight(losses: true) ?? 0) }
+    }
+
+    func gainShare(_ gain: Decimal?) -> Decimal? {
+        guard let gain, gain != 0, let total = gain < 0 ? losses : profits, total > 0 else { return nil }
+        return abs(gain) / total
+    }
+}
+
+struct InvestmentAllocationItem: InvestmentAllocationRow {
     let id: String
     let name: String
     let value: Decimal?
+    let gain: Decimal?
+    let colorIndex: Int
+    var isArchived: Bool { false }
+    var gainRate: Decimal? { nil }
 }
 
 // Prepared once per book change, away from the main actor. View interactions
 // such as opening a sheet must not replay the ledger or sort holdings again.
 struct InvestmentPresentation {
-    struct AccountAnalysis: Identifiable {
+    static func rankHoldings(_ assets: [InvestmentAsset], values: [UUID: Decimal]) -> [InvestmentAsset] {
+        return assets.sorted { lhs, rhs in
+            switch (values[lhs.id], values[rhs.id]) {
+            case let (a?, b?) where a != b: return a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return (lhs.code, lhs.id.uuidString) < (rhs.code, rhs.id.uuidString)
+            }
+        }
+    }
+
+    struct AccountAnalysis: InvestmentAllocationRow {
         let id: UUID
         let name: String
         let isArchived: Bool
@@ -25,9 +73,8 @@ struct InvestmentPresentation {
         let gainCNY: Decimal?
         let gainRate: Decimal?
 
-        func gainWeight(losses: Bool) -> Decimal? {
-            gainCNY.map { losses ? max(0, -$0) : max(0, $0) }
-        }
+        var value: Decimal? { valueCNY }
+        var gain: Decimal? { gainCNY }
     }
     struct DailyAccountGain: Identifiable {
         let id: UUID
@@ -52,9 +99,9 @@ struct InvestmentPresentation {
         var ledger: InvestmentLedger?
         var error: String?
         var value: InvestmentValuation?
-        var valuationDay: Date?
-        var valuationLedger: InvestmentLedger?
+        var holdingsTotal: Decimal?
         var valuationQuotes: [UUID: InvestmentQuote] = [:]
+        var holdingValues: [UUID: Decimal] = [:]
         var convertedValues: [InvestmentCurrency: Decimal] = [:]
         var dailyGain: Decimal?
         var holdings: [InvestmentAsset] = []
@@ -73,7 +120,6 @@ struct InvestmentPresentation {
         var records: [Transaction]
     }
     let day: Date
-    var confirmedDay: Date?
     var accounts: [UUID: Account] = [:]
     var total: InvestmentValuation?
     var dollars: Decimal?
@@ -89,9 +135,7 @@ struct InvestmentPresentation {
 
     init(book: InvestmentBook, day: Date = InvestmentBook.day()) {
         self.day = day
-        confirmedDay = book.lastCompleteSnapshotDay(through: day)
         var liveAccountGains: [UUID: Decimal] = [:]
-        var dailyValues: [UUID: InvestmentValuation] = [:]
         var dailyAssets: [UUID: [DailyAssetGain]] = [:]
         var dailyCashGains: [UUID: Decimal] = [:]
         for account in book.accounts {
@@ -101,36 +145,43 @@ struct InvestmentPresentation {
                 let previousLedger = try book.ledger(account, through: previousDay)
                 let previous = book.value(previousLedger, on: previousDay, requiresDailyPrices: true,
                                           allowsProvisionalUSBaseline: day == InvestmentBook.day())
-                let daily = book.value(ledger, on: day, requiresDailyPrices: day < InvestmentBook.day())
-                dailyValues[account.id] = daily
-                liveAccountGains[account.id] = daily.flatMap { now in previous.map { now.gain - $0.gain } }
                 dailyAssets[account.id] = Self.dailyAssetGains(book: book, account: account, ledger: ledger,
                                                              previous: previousLedger, on: day)
                 dailyCashGains[account.id] = ledger.cashIncome - previousLedger.cashIncome
-                let valuationDay = book.lastCompleteSnapshotDay(through: day, accountID: account.id)
-                let closing = valuationDay.map { book.closingValuationBook(on: $0) }
-                let closingLedger = valuationDay.flatMap { try? book.ledger(account, through: $0) }
-                let confirmed = valuationDay.flatMap { book.dailySnapshots?.accountValues?[account.id]?[$0] }.flatMap { saved in
-                    saved.holdings.flatMap { holdings in saved.gain.map { InvestmentValuation(value: saved.cash + holdings, gain: $0) } }
+                let holdings = ledger.positions.keys.compactMap { book.asset($0) }
+                var valuationQuotes: [UUID: InvestmentQuote] = [:]
+                var holdingValues: [UUID: Decimal] = [:]
+                for asset in holdings {
+                    guard let position = ledger.positions[asset.id] else { continue }
+                    holdingValues[asset.id] = book.positionValue(position, asset: asset, on: day)
+                    if !asset.kind.usesBalance {
+                        valuationQuotes[asset.id] = book.positionQuote(for: asset, on: day, requiresDailyPrices: false, position: position)
+                    }
                 }
-                let holdings = (closingLedger?.positions.keys.map { $0 } ?? []).compactMap { book.asset($0) }.sorted { $0.code < $1.code }
-                let valuationQuotes = Dictionary(uniqueKeysWithValues: holdings.compactMap { asset in
-                    valuationDay.flatMap { date in closing?.positionQuote(for: asset, on: date, requiresDailyPrices: true,
-                                          position: closingLedger?.positions[asset.id]) }.map { (asset.id, $0) }
-                })
+                let holdingsTotal = holdingValues.count == ledger.positions.count ? holdingValues.values.reduce(Decimal.zero, +) : nil
+                let current = holdingsTotal.map { holdings in
+                    let equity = ledger.cash + holdings
+                    return InvestmentValuation(value: equity, gain: equity - ledger.flows)
+                }
+                liveAccountGains[account.id] = current.flatMap { now in previous.map { now.gain - $0.gain } }
                 let convertedValues = Dictionary(uniqueKeysWithValues: InvestmentCurrency.allCases.compactMap { currency in
-                    valuationDay.flatMap { date in confirmed.flatMap { closing?.convert($0.value, from: account.currency, to: currency, on: date) } }
+                    current.flatMap { book.convert($0.value, from: account.currency, to: currency, on: day) }
                         .map { (currency, $0) }
                 })
-                let allocation = holdings.map { asset in
-                    InvestmentAllocationItem(id: asset.id.uuidString, name: asset.name,
-                        value: valuationDay.flatMap { date in closingLedger?.positions[asset.id].flatMap {
-                            closing?.positionValue($0, asset: asset, on: date, requiresDailyPrices: true)
-                        } })
-                } + [InvestmentAllocationItem(id: "cash", name: "现金", value: closingLedger?.cash)]
-                accounts[account.id] = Account(ledger: ledger, value: confirmed, valuationDay: valuationDay,
-                    valuationLedger: closingLedger, valuationQuotes: valuationQuotes, convertedValues: convertedValues, dailyGain: nil,
-                    holdings: holdings, allocation: allocation,
+                let ordered = holdings.sorted { ($0.code, $0.id.uuidString) < ($1.code, $1.id.uuidString) }
+                var allocation = ordered.enumerated().compactMap { index, asset -> InvestmentAllocationItem? in
+                    guard let position = ledger.positions[asset.id] else { return nil }
+                    let value = holdingValues[asset.id]
+                    return InvestmentAllocationItem(id: asset.id.uuidString, name: asset.name, value: value,
+                        gain: value.map { $0 - position.netCost + position.realized }, colorIndex: index)
+                }
+                // Dividends and sale proceeds are already attributed to their instruments.
+                allocation.append(InvestmentAllocationItem(id: "cash", name: "现金", value: ledger.cash,
+                                                           gain: ledger.cashIncome, colorIndex: ordered.count))
+                accounts[account.id] = Account(ledger: ledger, value: current,
+                    holdingsTotal: holdingsTotal, valuationQuotes: valuationQuotes, holdingValues: holdingValues,
+                    convertedValues: convertedValues, dailyGain: nil,
+                    holdings: Self.rankHoldings(holdings, values: holdingValues), allocation: allocation,
                     transactions: Self.transactionDays(account, book: book, cashRows: ledger.cashRows))
             } catch {
                 accounts[account.id] = Account(error: error.localizedDescription,
@@ -139,7 +190,7 @@ struct InvestmentPresentation {
         }
         dailyAccountGains = book.accounts.enumerated().map { index, account in
             let gain = liveAccountGains[account.id]
-            let basis = dailyValues[account.id].flatMap { value in gain.map { value.value - $0 } }
+            let basis = accounts[account.id]?.value.flatMap { value in gain.map { value.value - $0 } }
             let rate = basis.flatMap { basis in basis > 0 ? gain.map { $0 / basis } : nil }
             return (index, DailyAccountGain(id: account.id, name: account.name, currency: account.currency,
                 isArchived: account.isArchived, gain: gain, rate: rate,
@@ -153,22 +204,26 @@ struct InvestmentPresentation {
             default: return left.0 < right.0
             }
         }.map(\.1)
-        total = book.portfolio(on: day)
-        allocation = book.accounts.map { account in
-            InvestmentAllocationItem(id: account.id.uuidString, name: account.name,
-                value: accounts[account.id]?.convertedValues[.cny])
+        // Reuse the same native amounts for the portfolio, account rows and charts.
+        let prepared = accounts
+        func aggregate(_ currency: InvestmentCurrency) -> InvestmentValuation? {
+            book.portfolio(on: day, currency: currency, requiresDailyPrices: false) { index in
+                prepared[book.accounts[index].id]?.value
+            }
         }
+        total = aggregate(.cny)
+        dollars = aggregate(.usd)?.value
         accountAnalysis = book.accounts.enumerated().map { index, account in
-            let current = accounts[account.id]?.value
-            let date = accounts[account.id]?.valuationDay
-            let closing = date.map { book.closingValuationBook(on: $0) }
+            let row = prepared[account.id]
             return AccountAnalysis(id: account.id, name: account.name, isArchived: account.isArchived,
-                colorIndex: index,
-                valueCNY: accounts[account.id]?.convertedValues[.cny],
-                gainCNY: date.flatMap { date in current.flatMap { closing?.convert($0.gain, from: account.currency, to: .cny, on: date) } },
-                gainRate: current?.gainRate)
+                colorIndex: index, valueCNY: row?.convertedValues[.cny],
+                gainCNY: row?.value.flatMap { book.convert($0.gain, from: account.currency, to: .cny, on: day) },
+                gainRate: row?.value?.gainRate)
         }
-        dollars = book.portfolio(on: day, currency: .usd)?.value
+        allocation = accountAnalysis.map { row in
+            InvestmentAllocationItem(id: row.id.uuidString, name: row.name, value: row.valueCNY,
+                                     gain: row.gainCNY, colorIndex: row.colorIndex)
+        }
         dailyGain = day == InvestmentBook.day() ? book.provisionalDailyGain(on: day) : book.dailyGains(from: day, through: day)[day]
         gainUsingInsurancePremiums = total?.gain
         for account in book.accounts {
@@ -441,7 +496,10 @@ extension InvestmentBook {
     }
 
     func snapshotBatchAccountIDs(in window: ClosedRange<Date>, state: InvestmentServerState) -> [UUID] {
-        var ids = accounts.filter { $0.earliest.map { $0 <= window.upperBound } ?? false }.map(\.id)
+        var ids = accounts.filter { account in
+            account.snapshotDay(on: window.lowerBound) == window.lowerBound &&
+                account.earliest.map { $0 <= window.upperBound } == true
+        }.map(\.id)
         let formatter = Self.snapshotDateFormatter()
         let old = (state.tables["investment_account_daily_snapshots"] ?? []).compactMap { row -> UUID? in
             guard let day = row["snapshot_date"].flatMap(formatter.date(from:)), window.contains(day) else { return nil }

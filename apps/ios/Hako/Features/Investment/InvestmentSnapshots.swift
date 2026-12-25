@@ -168,13 +168,14 @@ extension InvestmentBook {
                 histories.removeValue(forKey: account.id)
                 continue
             }
-            if let saved = histories[account.id], saved.keys.contains(where: { $0 < first }) {
-                histories[account.id] = saved.filter { $0.key >= first }
+            let last = account.snapshotDay(on: window.upperBound)
+            if let saved = histories[account.id], saved.keys.contains(where: { $0 < first || (window.contains($0) && $0 > last) }) {
+                histories[account.id] = saved.filter { $0.key >= first && (!window.contains($0.key) || $0.key <= last) }
                 calculated.insert(account.id)
             }
             let dirty = accountDirtyFrom[account.id]
             let pending = dates.filter { date in
-                guard date >= first else { return false }
+                guard date >= first, date <= last else { return false }
                 let saved = histories[account.id]?[date]
                 return rebuild || dirty.map { date >= $0 } == true || saved?.exact != true
                     || date < today && saved?.isComplete != true
@@ -222,7 +223,8 @@ extension InvestmentBook {
     private func aggregateAccountSnapshots(on day: Date, histories: [UUID: [Date: InvestmentAccountDay]]) -> InvestmentValuation? {
         var total = InvestmentValuation(value: 0, gain: 0)
         for account in accounts where account.earliest.map({ $0 <= day }) == true {
-            guard let saved = histories[account.id]?[day], let holdings = saved.holdings, let gain = saved.gain else { return nil }
+            guard let saved = histories[account.id]?[account.snapshotDay(on: day)],
+                  let holdings = saved.holdings, let gain = saved.gain else { return nil }
             let value = saved.cash + holdings
             if value == 0, gain == 0 { continue }
             guard let rate = rateToCNY(account.currency, on: day, requiresDailyPrice: true) else { return nil }
@@ -290,10 +292,11 @@ extension InvestmentBook {
             if Task.isCancelled { return nil }
             var complete = true
             for (account, first) in active where first <= day {
-                guard histories[account.id]?[day]?.isComplete != true else { continue }
-                if !requireInputs { return day }
+                let required = account.snapshotDay(on: day)
+                guard histories[account.id]?[required]?.isComplete != true else { continue }
+                if !requireInputs { return required }
                 complete = false
-                if let ledger = try? ledger(account, through: day),
+                if required == day, let ledger = try? ledger(account, through: day),
                    value(ledger, on: day, requiresDailyPrices: true) != nil { return day }
             }
             if complete, snapshots.values[day]?.valueUSD == nil {
@@ -326,7 +329,8 @@ extension InvestmentBook {
             for account in accounts {
                 guard let first = account.earliest,
                       let history = dailySnapshots?.accountValues?[account.id] else { continue }
-                accountValues[account.id] = history.filter { $0.key >= first && $0.key <= end }
+                let last = account.snapshotDay(on: end)
+                accountValues[account.id] = history.filter { $0.key >= first && $0.key <= last }
             }
         }
         let history = portfolioHistory(on: Self.days(in: start...end), requiresDailyPrices: true) { date, id, value in
@@ -354,25 +358,19 @@ extension InvestmentBook {
         guard end >= today, let earliest, earliest <= today else { return result }
         var snapshots = result ?? InvestmentDailySnapshots(through: previous, values: [:], hasUSD: true, accountValues: [:])
         let closing = closingValuationBook(on: today)
-        var complete = true
         for account in accounts where account.earliest.map({ $0 <= today }) == true {
+            guard account.snapshotDay(on: today) == today else { continue }
             guard let ledger = try? closing.ledger(account, through: today) else {
                 snapshots.accountValues?[account.id]?.removeValue(forKey: today)
-                complete = false
                 continue
             }
             let ready = closing.canCloseSnapshot(ledger, on: today, now: now)
             let value = ready ? closing.value(ledger, on: today, requiresDailyPrices: true) : nil
-            if value == nil { complete = false }
             if snapshots.accountValues == nil { snapshots.accountValues = [:] }
             snapshots.accountValues?[account.id, default: [:]][today] = .init(
                 cash: ledger.cash, holdings: value.map { $0.value - ledger.cash }, gain: value?.gain)
         }
-        snapshots.values.removeValue(forKey: today)
-        if complete, var value = closing.portfolio(on: today, requiresDailyPrices: true) {
-            value.valueUSD = value.value == 0 ? 0 : closing.rateToCNY(.usd, on: today, requiresDailyPrice: true).map { value.value / $0 }
-            snapshots.values[today] = value
-        }
+        snapshots.values[today] = closing.aggregateAccountSnapshots(on: today, histories: snapshots.accountValues ?? [:])
         snapshots.through = today
         return snapshots
     }
@@ -386,7 +384,7 @@ extension InvestmentBook {
     func closingSnapshotAccountIDs(now: Date) -> Set<UUID> {
         let today = Self.day(now)
         let pending = accounts.filter { account in
-            guard account.earliest.map({ $0 <= today }) == true else { return false }
+            guard account.earliest.map({ $0 <= today }) == true, account.snapshotDay(on: today) == today else { return false }
             let saved = dailySnapshots?.accountValues?[account.id]?[today]
             return saved?.holdings == nil || saved?.gain == nil
         }
@@ -449,7 +447,7 @@ extension InvestmentBook {
         let historical = dailySnapshotReport(through: previous)
         let hasHistory = earliest.map { $0 <= previous } == true
         let failure = hasHistory ? historical.failureMessage : nil
-        let active = accounts.filter { $0.earliest.map { $0 <= day } == true }
+        let active = accounts.filter { $0.earliest.map { $0 <= day } == true && $0.snapshotDay(on: day) == day }
         guard !active.isEmpty else { return (historical.message, failure) }
         let complete = active.filter { account in
             guard let saved = dailySnapshots?.accountValues?[account.id]?[day] else { return false }
@@ -522,8 +520,9 @@ extension InvestmentBook {
 
     func lastCompleteSnapshotDay(through day: Date = Self.day(), accountID: UUID? = nil) -> Date? {
         if let id = accountID {
+            let last = account(id)?.snapshotDay(on: day) ?? day
             return dailySnapshots?.accountValues?[id]?.filter {
-                $0.key <= day && $0.value.holdings != nil && $0.value.gain != nil
+                $0.key <= last && $0.value.holdings != nil && $0.value.gain != nil
             }.keys.max()
         }
         return dailySnapshots?.values.filter { $0.key <= day && $0.value.valueUSD != nil }.keys.max()

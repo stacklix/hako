@@ -48,6 +48,9 @@ extension VLogsOperation {
         return try rows.map { VLogsFacet(value: $0[field] ?? "", count: try VLogsAggregate.count($0["hits"])) }
             .sorted { $0.count == $1.count ? $0.value < $1.value : $0.count > $1.count }
     }
+    @concurrent func overviewUserAgents(query: String, window: VLogsWindow) async throws -> VLogsUserAgentInventory {
+        try await VLogsUserAgentInventory(agents: overviewValues(field: "user_agent", query: query, window: window))
+    }
     private func aggregateRows(query: String, window: VLogsWindow) async throws -> [[String: String]] {
         let rows = try await rows(query: query, window: window, limit: 10_001)
         guard rows.count < 10_001 else { throw VLogsFailure(message: "统计分组超过 10000 项，请缩小时间范围或来源后重试。") }

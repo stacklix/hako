@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'">
+<title>Connection backup</title>
+<script>
+'use strict';
+window.hakoBackup = (input, source) => new Promise(resolve => {
+  let worker, address, timer, finished = false;
+  const finish = result => {
+    if (finished) return;
+    finished = true; clearTimeout(timer); worker?.terminate();
+    if (address) URL.revokeObjectURL(address);
+    input.password = ''; window.hakoBackupCancel = null;
+    resolve(result);
+  };
+  window.hakoBackupCancel = () => finish({error:'操作已取消，本机配置未修改。'});
+  try {
+    address = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+    worker = new Worker(address);
+    timer = setTimeout(() => finish({error:'加解密超时，请重试。'}), 60000);
+    worker.onmessage = event => finish(event.data);
+    worker.onerror = event => {event.preventDefault(); finish({error:'无法运行连接备份加密组件。'});};
+    worker.postMessage(input);
+  } catch {finish({error:'无法启动连接备份加密组件。'});}
+});
+</script>

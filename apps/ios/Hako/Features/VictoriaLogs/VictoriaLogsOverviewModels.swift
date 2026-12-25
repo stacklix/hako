@@ -41,6 +41,7 @@ enum VLogsTimelineGrouping: String, CaseIterable, Identifiable, Sendable {
         case .status:
             if status == "101" { return "101 升级" }
             guard let code = Int(status), (100..<600).contains(code) else { return "其他" }
+            if code == VLogsStatusCode.clientClosedRequest { return "499 客户端断开" }
             return "\(code / 100)xx"
         }
     }

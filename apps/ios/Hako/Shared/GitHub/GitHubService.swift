@@ -72,7 +72,7 @@ struct GitHubService: GitHubRemoteRepository {
     private struct Commit: Decodable {
         struct File: Decodable {
             struct Object: Decodable {
-                struct Entry: Decodable { let name: String; let type: String }
+                struct Entry: Decodable { let name: String; let type: String; let mode: Int }
                 let text: String?
                 let isBinary: Bool?
                 let isTruncated: Bool?
@@ -106,7 +106,7 @@ struct GitHubService: GitHubRemoteRepository {
       repository(owner: $owner, name: $name) {
         ref(qualifiedName: $ref) { target { ... on Commit {
           oid
-          tree { entries { name type } }
+          tree { entries { name type mode } }
         } } }
       }
     }
@@ -116,7 +116,7 @@ struct GitHubService: GitHubRemoteRepository {
       repository(owner: $owner, name: $name) {
         ref(qualifiedName: $ref) { target { ... on Commit {
           oid
-          file(path: $path) { object { ... on Tree { entries { name type } } } }
+          file(path: $path) { object { ... on Tree { entries { name type mode } } } }
         } } }
       }
     }
@@ -204,7 +204,7 @@ struct GitHubService: GitHubRemoteRepository {
         }
         let listing = root ? head.tree?.entries : head.file?.object?.entries
         if listing == nil && (root || head.file != nil) { throw HakoError(message: "GitHub 指定路径不是可读取的目录。") }
-        let entries = (listing ?? []).map { GitHubDirectorySnapshot.Entry(name: $0.name, kind: $0.type) }
+        let entries = (listing ?? []).map { GitHubDirectorySnapshot.Entry(name: $0.name, kind: $0.mode == 0o120000 ? "symlink" : $0.type) }
         return GitHubDirectorySnapshot(head: head.oid, entries: entries)
     }
 
@@ -257,20 +257,24 @@ struct GitHubService: GitHubRemoteRepository {
     }
 
     func commit(files: [String: String], expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult {
-        try await commit(data: files.mapValues { Data($0.utf8) }, expectedHead: expectedHead, message: message)
+        try await commit(data: files.mapValues { Data($0.utf8) }, deleting: [], expectedHead: expectedHead, message: message)
     }
 
-    func commit(data files: [String: Data], expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult {
-        guard !files.isEmpty else { return .unchanged }
+    func commit(data files: [String: Data], deleting: Set<String>, expectedHead: String, message: GitHubCommitMessage) async throws -> GitHubCommitResult {
+        guard !files.isEmpty || !deleting.isEmpty else { return .unchanged }
+        guard deleting.isDisjoint(with: files.keys) else { throw HakoError(message: "GitHub 提交路径重复。") }
         try files.keys.forEach { try validate(path: $0) }
+        try deleting.forEach { try validate(path: $0) }
         guard !expectedHead.isEmpty else { throw HakoError(message: "GitHub 提交缺少快照标识。") }
         let repository = try settings.repository()
         var description = ["headline": message.headline]
         if let body = message.body { description["body"] = body }
         let additions = files.keys.sorted().map { ["path": $0, "contents": files[$0]!.base64EncodedString()] }
+        var changes = ["additions": additions]
+        if !deleting.isEmpty { changes["deletions"] = deleting.sorted().map { ["path": $0] } }
         let input: [String: Any] = [
             "branch": ["repositoryNameWithOwner": "\(repository.owner)/\(repository.name)", "branchName": settings.branch],
-            "expectedHeadOid": expectedHead, "message": description, "fileChanges": ["additions": additions]
+            "expectedHeadOid": expectedHead, "message": description, "fileChanges": changes
         ]
         let response = try await graphql(Self.commitMutation, variables: ["input": input], as: MutationData.self)
         if let errors = response.errors, !errors.isEmpty {

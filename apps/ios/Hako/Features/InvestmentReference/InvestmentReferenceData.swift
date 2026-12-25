@@ -869,12 +869,145 @@ enum ReferenceCatalog {
     }
 }
 
+struct ReferenceWatchOrder: Identifiable, Sendable {
+    let id = UUID()
+    let tag: ReferenceWatchTag?
+    let items: [ReferenceWatch]
+}
+
 struct ReferenceWatchlist: Codable, Equatable, Sendable {
     let revision: Int64
     var items: [ReferenceWatch]
+    var tags: [ReferenceWatchTag]
+
+    mutating func add(_ item: ReferenceWatch, tagIDs: Set<UUID>, expected: ReferenceWatchTags) throws {
+        if let existing = items.first(where: { $0.matches(item) }) {
+            guard existing.isETF == item.isETF else { throw ReferenceFailure.invalid("该代码已按另一种标的类型添加。") }
+            throw ReferenceFailure.invalid("该股票已在自选中，请重新打开后编辑标签。")
+        }
+        if !tagIDs.isEmpty {
+            try editTags(expected: expected) { try $0.assign(tagIDs, to: item.id) }
+        }
+        items.append(item)
+    }
+
+    mutating func reorder(_ ids: [UUID], from original: ReferenceWatchOrder) throws {
+        let expected = original.items.map(\.id)
+        guard ids.count == expected.count, Set(ids).count == ids.count, Set(ids) == Set(expected) else {
+            throw ReferenceFailure.invalid("股票排序不完整，请重新排序。")
+        }
+        let members: Set<UUID>?
+        if let tag = original.tag {
+            guard let current = tags.first(where: { $0.id == tag.id }) else {
+                throw ReferenceFailure.invalid("该标签已删除，排序未保存。")
+            }
+            members = current.members
+        } else {
+            members = nil
+        }
+        // Rearrange only visible slots, using the latest records so edits to notes and targets survive.
+        let slots = items.indices.filter { members?.contains(items[$0].id) ?? true }
+        guard slots.map({ items[$0].id }) == expected else {
+            throw ReferenceFailure.invalid("其他设备已更新股票或顺序，请关闭后重新排序。")
+        }
+        let byID = Dictionary(uniqueKeysWithValues: slots.map { (items[$0].id, items[$0]) })
+        for (slot, id) in zip(slots, ids) {
+            if let stock = byID[id] { items[slot] = stock }
+        }
+    }
+
+    mutating func editTags(expected: ReferenceWatchTags, _ change: (inout ReferenceWatchTags) throws -> Void) throws {
+        guard ReferenceWatchTags(tags: tags) == expected else {
+            throw ReferenceFailure.invalid("其他设备已更新标签，已刷新自选。请核对后重试。")
+        }
+        var catalog = expected
+        try change(&catalog)
+        guard let builtin = expected.tags.first(where: { $0.isHighDividend }),
+              catalog.tags.contains(where: { $0.id == builtin.id && $0.isHighDividend }) else {
+            throw ReferenceFailure.invalid("内置标签「高股息」不能删除或改名。")
+        }
+        tags = catalog.tags
+    }
 }
 
-struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
+struct ReferenceWatchTag: Identifiable, Codable, Equatable, Sendable {
+    static let highDividend = Self(id: UUID(uuidString: "8123f851-7450-4ddb-8a94-5e7160685fa5")!,
+                                   name: "高股息", tint: .orange)
+    var isHighDividend: Bool { name == Self.highDividend.name }
+
+    enum Tint: String, CaseIterable, Codable, Sendable {
+        case blue = "蓝色", orange = "橙色", purple = "紫色", teal = "青色"
+        case red = "红色", pink = "粉色", green = "绿色"
+    }
+    let id: UUID
+    var name: String
+    var tint: Tint
+    var members: Set<UUID> = []
+}
+
+// Membership follows the watch UUID, not the ticker or the editable tag name.
+struct ReferenceWatchTags: Equatable, Sendable {
+    var tags: [ReferenceWatchTag]
+
+    init(tags: [ReferenceWatchTag] = []) {
+        self.tags = tags
+        if !tags.contains(where: { $0.isHighDividend }) { self.tags.append(.highDividend) }
+    }
+
+    var highDividendMembers: Set<UUID> {
+        tags.first(where: { $0.isHighDividend })?.members ?? []
+    }
+
+    func tags(for stockID: UUID) -> [ReferenceWatchTag] {
+        tags.filter { $0.members.contains(stockID) }
+    }
+
+    func filtered(_ items: [ReferenceWatch], by tagID: UUID?) -> [ReferenceWatch] {
+        guard let tagID, let tag = tags.first(where: { $0.id == tagID }) else { return items }
+        return items.filter { tag.members.contains($0.id) }
+    }
+
+    func nameError(_ input: String, excluding id: UUID?) -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "请输入标签名称。" }
+        if name.count > 12 { return "标签名称最多 12 个字符。" }
+        if let id, tags.contains(where: { $0.id == id && $0.isHighDividend }), name != ReferenceWatchTag.highDividend.name {
+            return "内置标签「高股息」不能改名。"
+        }
+        if name == "全部" || tags.contains(where: { $0.id != id && $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            return "标签名称已存在，请换一个名称。"
+        }
+        return nil
+    }
+
+    mutating func put(id: UUID, name: String, tint: ReferenceWatchTag.Tint) throws {
+        if let issue = nameError(name, excluding: id) { throw ReferenceFailure.invalid(issue) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = tags.firstIndex(where: { $0.id == id }) {
+            tags[index].name = trimmed
+            tags[index].tint = tint
+        } else {
+            tags.append(.init(id: id, name: trimmed, tint: tint))
+        }
+    }
+
+    mutating func assign(_ ids: Set<UUID>, to stockID: UUID) throws {
+        guard ids.isSubset(of: Set(tags.map(\.id))) else {
+            throw ReferenceFailure.invalid("标签已变化，请重新选择。")
+        }
+        for index in tags.indices {
+            if ids.contains(tags[index].id) { tags[index].members.insert(stockID) }
+            else { tags[index].members.remove(stockID) }
+        }
+    }
+
+    mutating func retainMembers(in items: [ReferenceWatch]) {
+        let ids = Set(items.map(\.id))
+        for index in tags.indices { tags[index].members.formIntersection(ids) }
+    }
+}
+
+struct ReferenceWatch: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     let name: String
     let symbol: String
@@ -938,10 +1071,20 @@ struct ReferenceWatch: Codable, Identifiable, Equatable, Sendable {
               fallback == nil || period >= fallback!.period else { return fallback }
         return .init(period: period, date: date, value: value)
     }
+    var valuation: ReferenceRequest? {
+        guard market == "A" else { return nil }
+        return ReferenceCatalog.table(quoteID + "-valuation", name, "daily_basic",
+                                      fields: "ts_code,trade_date,pe_ttm,pb,dv_ttm", params: ["ts_code": symbol])
+    }
+    func dividendYield(in valuation: ReferenceSnapshot?) -> Double? {
+        guard market == "A", let row = valuation?.latest, row["ts_code"]?.text == symbol,
+              let value = row["dv_ttm"]?.number, value >= 0 else { return nil }
+        return value
+    }
     var fundamentals: [ReferenceRequest] {
-        guard market == "A" else { return [] }
+        guard let valuation else { return [] }
         return [
-            ReferenceCatalog.table(quoteID + "-valuation", name, "daily_basic", fields: "ts_code,trade_date,pe_ttm,pb,dv_ttm", params: ["ts_code": symbol]),
+            valuation,
             ReferenceCatalog.table(quoteID + "-financial", name, "fina_indicator", fields: "ts_code,ann_date,end_date,roe,netprofit_yoy,or_yoy", params: ["ts_code": symbol], date: "end_date"),
             ReferenceCatalog.table(quoteID + "-dividend", name, "dividend", fields: "ts_code,end_date,ann_date,div_proc,record_date,ex_date,pay_date,cash_div_tax", params: ["ts_code": symbol, "limit": "20"], date: "ann_date", statusPolicy: .collection)
         ]
@@ -954,6 +1097,9 @@ struct ReferenceCandidate: Identifiable, Sendable {
     let market: String
     let exchange: String
     var id: String { market + "|" + symbol }
+    func watch() -> ReferenceWatch {
+        ReferenceWatch(id: UUID(), name: name, symbol: symbol, market: market, exchange: exchange)
+    }
     var marketLabel: String { market == "HK-ETF" ? "港股通 ETF" : market == "A-ETF" ? "A 股 ETF" : market == "US-ETF" ? "美股 ETF" : market == "HK" ? "港股通" : market == "A" ? "A 股" : "美股" }
 }
 
@@ -1060,7 +1206,9 @@ struct ReferenceLoan {
 enum ReferenceHistoryRange: String, CaseIterable, Identifiable, Sendable {
     case month = "1月", quarter = "3月", halfYear = "半年", year = "1年", threeYears = "3年", fiveYears = "5年", yearToDate = "今年", all = "历史以来"
     var id: Self { self }
-    var months: Int? { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60; case .yearToDate, .all: nil } }
+    case tenYears = "10年"
+    static let cycles: [Self] = [.year, .threeYears, .fiveYears, .tenYears, .all]
+    var months: Int? { switch self { case .month: 1; case .quarter: 3; case .halfYear: 6; case .year: 12; case .threeYears: 36; case .fiveYears: 60; case .tenYears: 120; case .yearToDate, .all: nil } }
     func start(endingAt latest: Date, now: Date = .now, marketTimeZone: TimeZone? = nil, monthly: Bool = false) -> Date {
         // Market date keys are represented at Beijing midnight throughout the
         // archive. Only the current-year lookup uses the exchange's clock.
@@ -1084,6 +1232,7 @@ struct ReferenceHistoryPoint: Identifiable, Equatable, Sendable {
 
 enum ReferenceHistoryComparison {
     static func baseline(latest: ReferenceHistoryPoint, history: [ReferenceHistoryPoint], range: ReferenceHistoryRange, now: Date = .now, marketTimeZone: TimeZone? = nil) -> ReferenceHistoryPoint? {
+        if range == .all { return history.first }
         let target = range.start(endingAt: latest.date, now: now, marketTimeZone: marketTimeZone)
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
         let oldest = calendar.date(byAdding: .day, value: -14, to: target)!
@@ -1102,6 +1251,7 @@ enum ReferenceHistoryComparison {
 }
 
 struct ReferenceHistorySeries: Sendable {
+    var cycle: ReferenceCycle?
     let latest: ReferenceHistoryPoint?
     let returnBaseline: ReferenceHistoryPoint?
     let points: [ReferenceHistoryPoint]
@@ -1112,6 +1262,17 @@ struct ReferenceHistorySeries: Sendable {
     let dividendPrices: [ReferenceDividendPricePoint]
     let dividendPayments: [ReferenceDividendPayment]
     var rangeReturn: Double? { latest.flatMap { latest in returnBaseline.flatMap { ReferenceHistoryComparison.percentage(latest: latest.value, selected: $0.value) } } }
+    static func price(_ archive: ReferenceCycleArchive, range: ReferenceHistoryRange,
+                      zone: TimeZone?, now: Date = .now) -> Self {
+        guard archive.covers(range), let latest = archive.daily.last else { return .empty }
+        let start = range.start(endingAt: latest.date, now: now, marketTimeZone: zone)
+        let prices = archive.daily.filter { $0.date >= start }
+        let baseline = ReferenceHistoryComparison.baseline(latest: latest, history: archive.daily, range: range,
+                                                           now: now, marketTimeZone: zone)
+        return .init(cycle: archive.summaries[range] ?? ReferenceCycle(prices),
+                     latest: latest, returnBaseline: baseline, points: prices, recent: [], comparison: [],
+                     percentiles: [], percentilePrices: [], dividendPrices: [], dividendPayments: [])
+    }
     static let empty = Self(latest: nil, returnBaseline: nil, points: [], recent: [], comparison: [], percentiles: [], percentilePrices: [], dividendPrices: [], dividendPayments: [])
     static func prepare(_ item: ReferenceHistory, snapshot: ReferenceSnapshot?, quote: ReferenceSnapshot? = nil, valuation: ReferenceSnapshot? = nil, percentileValuation: ReferenceSnapshot? = nil, dividendValuation: ReferenceSnapshot? = nil, payments: ReferenceSnapshot? = nil, range: ReferenceHistoryRange, now: Date = .now) -> Self {
         let points = item.points(in: snapshot, range: range, now: now)
@@ -1128,7 +1289,9 @@ struct ReferenceHistorySeries: Sendable {
         }
         let dividends = ReferenceDividendPricePoint.prepare(prices: points, valuation: dividendValuation, symbol: item.watch?.symbol)
         let paid = ReferenceDividendPayment.prepare(snapshot: payments, prices: dividends.map(\.point), symbol: item.watch?.symbol, now: now)
-        return .init(latest: latest, returnBaseline: baseline, points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison, percentiles: percentiles, percentilePrices: paired, dividendPrices: dividends, dividendPayments: paid)
+        return .init(cycle: item.watch == nil ? nil : ReferenceCycle(points), latest: latest, returnBaseline: baseline,
+                     points: points, recent: Array(points.reversed().prefix(60)), comparison: comparison,
+                     percentiles: percentiles, percentilePrices: paired, dividendPrices: dividends, dividendPayments: paid)
     }
 }
 
@@ -1287,9 +1450,10 @@ struct ReferenceHistory: Identifiable, Sendable {
     var supportsAllHistory: Bool { base.vendor == .tushare && base.endpoint == "margin" }
     var defaultRange: ReferenceHistoryRange { supportsAllHistory ? .all : isPriceInstrument ? .yearToDate : .year }
     var ranges: [ReferenceHistoryRange] {
+        if watch != nil { return [.yearToDate, .month, .quarter, .halfYear] + ReferenceHistoryRange.cycles }
         if supportsAllHistory { return [.all, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears] }
         if isPriceInstrument { return [.yearToDate, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears] }
-        return monthly ? [.year, .threeYears, .fiveYears] : ReferenceHistoryRange.allCases.filter { $0 != .yearToDate && $0 != .all }
+        return monthly ? [.year, .threeYears, .fiveYears] : [.month, .quarter, .halfYear, .year, .threeYears, .fiveYears]
     }
     var isPriceInstrument: Bool { watch != nil || base.endpoint == "index_daily" || base.endpoint == "index_global" }
     var detailRequests: [ReferenceRequest] {
@@ -1400,6 +1564,7 @@ struct ReferenceHistory: Identifiable, Sendable {
         }.sorted { $0.date < $1.date }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = formatter.timeZone
         guard let latest = all.last else { return [] }
+        if range == .all { return all }
         let rangeStart = range.start(endingAt: latest.date, now: now, marketTimeZone: base.dailyMarket?.zone, monthly: monthly)
         let start = calendar.date(byAdding: .day, value: -baselineBufferDays, to: rangeStart)!
         return all.filter { $0.date >= start }
@@ -1440,6 +1605,91 @@ struct ReferenceHistory: Identifiable, Sendable {
 
 // Rebuild a complete window when the anchor date changes. Appending a newly
 // adjusted close to yesterday's factors would corrupt ex-dividend returns.
+struct ReferenceCycle: Sendable {
+    typealias Point = ReferenceHistoryPoint
+    let high: Point
+    let low: Point
+    let latest: Point
+    let first: Point
+    let spark: [Point]
+    var drawdown: Double? { ReferenceHistoryComparison.percentage(latest: latest.value, selected: high.value) }
+    var rebound: Double? { ReferenceHistoryComparison.percentage(latest: latest.value, selected: low.value) }
+    var position: Double? {
+        guard high.value > low.value else { return nil }
+        return (latest.value - low.value) / (high.value - low.value) * 100
+    }
+
+    init?(_ points: [Point]) {
+        guard let start = points.first, let end = points.last else { return nil }
+        first = start; latest = end
+        let top = points.reduce(start) { $0.value > $1.value ? $0 : $1 }
+        let bottom = points.reduce(start) { $0.value < $1.value ? $0 : $1 }
+        high = top; low = bottom
+        let step = max(1, points.count / 72)
+        spark = points.enumerated().compactMap { index, point in
+            index % step == 0 || point == top || point == bottom || point == end ? point : nil
+        }
+    }
+}
+
+struct ReferenceCycleArchive: Sendable {
+    typealias Point = ReferenceHistoryPoint
+    let daily: [Point]
+    let summaries: [ReferenceHistoryRange: ReferenceCycle]
+    let complete: Bool
+    let fetchedAt: Date
+    let source: String
+    static var calendar: Calendar {
+        var cal = Calendar(identifier: .iso8601)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        return cal
+    }
+
+    // Both selectors use the same paged history. Only the two longest ranges
+    // require fetching anything beyond the initial five-year snapshot.
+    static func requiredRange(chart: ReferenceHistoryRange, analysis: ReferenceHistoryRange) -> ReferenceHistoryRange {
+        if chart == .all || analysis == .all { return .all }
+        if chart == .tenYears || analysis == .tenYears { return .tenYears }
+        return .fiveYears
+    }
+
+    func covers(_ range: ReferenceHistoryRange) -> Bool {
+        (range != .tenYears && range != .all) || summaries[range] != nil
+    }
+
+    init(points: [Point], fetchedAt: Date, source: String, complete: Bool = false) {
+        self.fetchedAt = fetchedAt; self.source = source; self.complete = complete
+        daily = points
+        var values: [ReferenceHistoryRange: ReferenceCycle] = [:]
+        if let latest = points.last, let first = points.first {
+            for range in ReferenceHistoryRange.cycles {
+                let start = range.start(endingAt: latest.date)
+                if !complete && (range == .all || (range == .tenYears && first.date > start)) { continue }
+                values[range] = ReferenceCycle(points.filter { $0.date >= start })
+            }
+        }
+        summaries = values
+    }
+
+    // Every older page ends on a known trading day. Some providers normalize
+    // adjustment factors to that page's last close. Rebase before joining.
+    func extending(_ page: [(String, Double)], stock: ReferenceWatch, from: String) throws -> Self {
+        guard let anchor = daily.first else { throw ReferenceFailure.empty(stock.name) }
+        let snapshot = try ForwardDailySeries.build(page, watch: stock, source: source, from: from, through: anchor.period)
+        let points = ReferenceHistory.stock(stock).points(in: snapshot, range: .all)
+        guard let overlap = points.last, overlap.period == anchor.period, points.count == page.count else {
+            throw ReferenceFailure.invalid("历史分页缺少衔接交易日，无法校准复权价格。")
+        }
+        let ratio = anchor.value / overlap.value
+        let earlier = try points.dropLast().map { point in
+            let price = point.value * ratio
+            guard price > 0, price.isFinite else { throw ReferenceFailure.malformed(source) }
+            return Point(period: point.period, date: point.date, value: price)
+        }
+        return Self(points: earlier + daily, fetchedAt: fetchedAt, source: source, complete: earlier.isEmpty)
+    }
+}
+
 enum ForwardDailySeries {
     static func build(_ values: [(String, Double)], watch: ReferenceWatch, source: String,
                       from: String, through: String, now: Date = .now) throws -> ReferenceSnapshot {

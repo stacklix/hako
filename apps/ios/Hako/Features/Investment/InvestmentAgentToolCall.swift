@@ -6,10 +6,14 @@ enum InvestmentAgentToolPresentation: AssistantToolPresentation {
     typealias Record = InvestmentAgentToolCall
     static func title(_ name: String) -> String {
         switch name {
+        case "read_expenses": "查询日常支出"
+        case "read_tool_history": "回读会话工具结果"
+        case "dismiss_unfinished_form": "放弃未完成表单"
+        case "propose_expenses": "生成支出草稿"
         case "read_ledger": "查询账本"
         case "search_instruments": "搜索标的与合约"
-        case "inspect_entry_form": "核对表单"
-        case "propose_changes": "生成记账草稿"
+        case "load_skills": "加载记账技能"
+        case "propose_changes": "核对投资表单与草稿"
         case "offer_ledger_export": "准备账本导出"
         default: "调用工具"
         }
@@ -17,9 +21,13 @@ enum InvestmentAgentToolPresentation: AssistantToolPresentation {
 
     static func icon(_ name: String) -> String {
         switch name {
+        case "read_expenses": "receipt"
+        case "read_tool_history": "clock.arrow.circlepath"
+        case "dismiss_unfinished_form": "doc.badge.minus"
+        case "propose_expenses": "doc.badge.plus"
         case "read_ledger": "externaldrive"
         case "search_instruments": "magnifyingglass"
-        case "inspect_entry_form": "checklist"
+        case "load_skills": "wrench.and.screwdriver"
         case "propose_changes": "doc.badge.plus"
         case "offer_ledger_export": "square.and.arrow.up"
         default: "wrench.and.screwdriver"
@@ -38,6 +46,9 @@ enum InvestmentAgentToolPresentation: AssistantToolPresentation {
 
     static func outputs(_ record: Record) -> [AssistantToolField] {
         let payload = record.payload
+        if record.name == "read_tool_history" {
+            return [.init(label: "历史资料", value: payload["content"] as? String ?? "仅查询当前会话，未重新访问账本。")]
+        }
         if payload["status"] as? String == "pending_user_confirmation" {
             return [.init(label: "生成结果", value: payload["summary"] as? String ?? "已生成草稿"),
                     .init(label: "调用结束时", value: "草稿待确认，尚未写入账本。")]
@@ -56,12 +67,20 @@ enum InvestmentAgentToolPresentation: AssistantToolPresentation {
                 if let error = form["validation_error"] as? String, !error.isEmpty {
                     fields.append(.init(label: operation + " · 校验问题", value: error))
                 }
+                if let hint = form["suggestion"] as? String { fields.append(.init(label: "核对建议", value: hint)) }
             }
+            if payload["repeated"] as? Bool == true { fields.append(.init(label: "核对结果", value: "参数未变化，已提示助手停止重复核对。")) }
             return fields.isEmpty ? [.init(label: "校验结果", value: "表单检查通过，资料完整。")] : fields
         }
         if let rows = payload["rows"] as? [[String: Any]] {
             var fields = [AssistantToolField(label: "本次返回", value: "\(rows.count) 条记录")]
+            if let match = payload["match"] as? String,
+               let status = ["registered": "已登记", "unregistered": "未登记", "ambiguous": "需核对标的",
+                             "incomplete": "目录查询不完整", "not_found": "未找到标的"][match] {
+                fields.append(.init(label: "标的匹配", value: status))
+            }
             if let total = payload["total"] as? Int { fields.append(.init(label: "匹配总数", value: "\(total) 条")) }
+            if let amount = payload["amount"] as? String { fields.append(.init(label: "匹配支出", value: "¥" + amount)) }
             let names = rows.prefix(5).compactMap { row in
                 row["display_code"] as? String ?? row["display_name"] as? String ?? row["name"] as? String ?? row["symbol"] as? String
             }
@@ -86,8 +105,8 @@ enum InvestmentAgentToolPresentation: AssistantToolPresentation {
     }
 
     static func resolves(_ earlier: Record, with later: Record) -> Bool {
-        guard ["inspect_entry_form", "propose_changes"].contains(earlier.name),
-              ["inspect_entry_form", "propose_changes"].contains(later.name),
+        guard earlier.name == "propose_changes",
+              later.name == "propose_changes",
               let before = (AssistantToolJSON.decode(earlier.arguments) as? [String: Any])?["actions"] as? [[String: Any]],
               let after = (AssistantToolJSON.decode(later.arguments) as? [String: Any])?["actions"] as? [[String: Any]],
               !before.isEmpty else { return false }
@@ -136,6 +155,18 @@ extension AssistantToolCall where Presentation == InvestmentAgentToolPresentatio
         if let section = args["section"] as? String {
             append("查询范围", ["overview": "投资账户汇总", "holdings": "持仓", "balance": "资产负债汇总"][section]
                 ?? InvestmentAgentProposal.sections.first { $0.name == section }?.title ?? section)
+        }
+        if let index = args["id"] as? Int { append("结果序号", String(index)) }
+        append("查询月份", args["month"] as? String)
+        append("记账日期", args["day"] as? String)
+        append("分类", args["category"] as? String)
+        append("标签", args["tag"] as? String)
+        if let modules = args["skills"] as? [String] {
+            let names = ["expenses": "日常支出", "ledger": "投资账本", "market": "行情目录", "export": "导出"]
+            append("技能", modules.map { names[$0] ?? InvestmentAgentAction.Kind(rawValue: $0)?.title ?? $0 }.joined(separator: "、"))
+        }
+        if let changes = args["changes"] as? [[String: Any]] {
+            append("支出变更", "\(changes.count) 笔")
         }
         append("搜索关键词", args["query"] as? String)
         append("账户", account(args["account_id"] as? String))

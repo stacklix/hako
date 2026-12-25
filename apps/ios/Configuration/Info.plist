@@ -13,8 +13,10 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>连接你配置的局域网设备和服务，查询设备数据并使用内网连接。</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>读取当前 Wi-Fi 名称，判断是否使用应用更新与子应用配置的局域网地址。</string>
+    <string>在指南针中显示当前经纬度、海拔和定位精度，并通过系统地点服务联网解析城市地区；读取当前 Wi-Fi 名称，判断是否使用你配置的局域网地址。</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>将你选择保存的会话图片添加到本地相册。</string>
+    <string>将你选择保存的二维码或会话图片添加到本地相册。</string>
+    <key>NSMotionUsageDescription</key>
+    <string>读取设备运动和气压计数据，在指南针中显示倾斜角与当前环境气压。</string>
 </dict>
 </plist>

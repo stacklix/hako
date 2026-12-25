@@ -46,7 +46,7 @@ jobs:
         run: bash scripts/test-swift.sh diagnostics
       - name: Test read-only storage inspection and typecheck the storage settings
         run: bash scripts/test-swift.sh storage
-      - name: Test random string generation
+      - name: Test handy tool generation
         run: bash scripts/test-swift.sh random-string
       - name: Test notification management models and validation
         run: bash scripts/test-swift.sh notifications
@@ -68,6 +68,8 @@ jobs:
         run: bash scripts/test-swift.sh applications
       - name: Test application ordering
         run: bash scripts/test-swift.sh application-order
+      - name: Test compass readings and native iOS UI
+        run: bash scripts/test-swift.sh compass
       - name: Test TP-LINK router protocol and transport
         run: bash scripts/test-swift.sh router
       - name: Test iCloud recovery policies

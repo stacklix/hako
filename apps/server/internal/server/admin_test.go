@@ -202,7 +202,7 @@ func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 	f := newFixture(t, true)
 	a := loginAdmin(f)
 	var spaPolicy string
-	for _, route := range []string{"/consilium/", "/consilium/agents", "/consilium/agents/overview", "/consilium/agents/terminal", "/consilium/applications", "/consilium/workshop", "/consilium/notifications/channels", "/consilium/investment/accounts", "/consilium/system/data"} {
+	for _, route := range []string{"/consilium/", "/consilium/agents", "/consilium/agents/overview", "/consilium/agents/terminal", "/consilium/agents/files", "/consilium/applications", "/consilium/workshop", "/consilium/notifications/channels", "/consilium/investment/accounts", "/consilium/system/data"} {
 		status, data, res := a.request("GET", route, nil, "", "")
 		policy := res.Header.Get("Content-Security-Policy")
 		if status != 200 || !bytes.Contains(data, []byte(`id="terminal-resume"`)) || !strings.Contains(policy, "frame-src 'self' blob:") || !strings.Contains(policy, "https: wss:") {
@@ -213,7 +213,7 @@ func TestAdminEmbeddedPagesAndNoSecrets(t *testing.T) {
 		}
 		spaPolicy = policy
 	}
-	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/style.css", "/consilium/sora-logo.svg", "/consilium/marked.js", "/consilium/workshop-markdown.js", "/consilium/workshop-image-markup.js", "/consilium/workshop-diagrams.js", "/consilium/mermaid.js", "/consilium/mermaid-LICENSE.txt"} {
+	for _, path := range []string{"/consilium/", "/consilium/agents", "/consilium/app.js", "/consilium/device-files.js", "/consilium/device-files.css", "/consilium/style.css", "/consilium/sora-logo.svg", "/consilium/marked.js", "/consilium/workshop-markdown.js", "/consilium/workshop-image-markup.js", "/consilium/workshop-diagrams.js", "/consilium/mermaid.js", "/consilium/mermaid-LICENSE.txt"} {
 		status, data, res := a.request("GET", path, nil, "", "")
 		if status != 200 || len(data) == 0 || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") || res.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("embedded page or headers missing", path)

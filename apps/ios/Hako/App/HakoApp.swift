@@ -53,7 +53,6 @@ import SwiftUI
 }
 
 struct HomeView: View {
-    private typealias Category = HakoApplications.Category
     private typealias Application = HakoApplications.Application
 
     private enum Destination: Hashable {
@@ -68,7 +67,7 @@ struct HomeView: View {
     @State private var path: [Destination] = []
     @State private var loginLink: HakoLoginLink?
     @AppStorage(HakoApplicationOrder.storageKey) private var applicationOrderData = Data()
-    @State private var category = Category.development
+    @State private var selectedTab: HakoHomeTab?
     @State private var versionWarning: String?
     @State private var lastVersionWarning: String?
     private struct HakoLoginLink: Identifiable { let id = UUID(); let payload: String }
@@ -76,20 +75,18 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("你的日常，收进一个盒子。")
-                            .font(.system(size: 22, weight: .semibold)).tracking(-0.5)
-                        Text("HAKO · 个人工具箱")
-                            .font(.system(size: 11)).tracking(1.1).foregroundStyle(HakoStyle.muted)
-                    }
-                    .padding(.bottom, 23)
-                    categoryTabs
-                    applications
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("你的日常，收进一个盒子。")
+                        .font(.system(size: 22, weight: .semibold)).tracking(-0.5)
+                    Text("HAKO · 个人工具箱")
+                        .font(.system(size: 11)).tracking(1.1).foregroundStyle(HakoStyle.muted)
                 }
-                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 28)
+                .padding(.bottom, 23)
+                applicationBrowser
             }
+            .padding(.horizontal, 20).padding(.top, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(HakoStyle.background)
             .foregroundStyle(HakoStyle.text)
             .navigationTitle("Hako")
@@ -245,70 +242,63 @@ struct HomeView: View {
         }
     }
 
-    private var categoryTabs: some View {
-        HStack(spacing: 25) {
-            ForEach(Category.allCases, id: \.self) { option in
-                Button { category = option } label: {
+    @ViewBuilder private var applicationBrowser: some View {
+        let order = HakoApplicationOrder(data: applicationOrderData)
+        let tabs = HakoHomeTab.visibleTabs(in: order)
+        if let first = tabs.first {
+            let tab = selectedTab.flatMap { tabs.contains($0) ? $0 : nil } ?? first
+            VStack(alignment: .leading, spacing: 0) {
+                categoryTabs(tabs, selected: tab)
+                applications(tab, orderedApplications: tab.applications(in: order))
+            }
+        }
+    }
+
+    private func categoryTabs(_ tabs: [HakoHomeTab], selected tab: HakoHomeTab) -> some View {
+        let hasFavorites = tabs.contains(.favorites)
+        return HStack(spacing: hasFavorites ? 0 : 25) {
+            ForEach(tabs, id: \.self) { option in
+                if hasFavorites && option != .favorites { Spacer(minLength: 2) }
+                Button { selectedTab = option } label: {
                     Text(option.title)
-                        .font(.system(size: 14, weight: category == option ? .semibold : .regular))
-                        .foregroundStyle(category == option ? HakoStyle.text : HakoStyle.muted)
+                        .font(.system(size: 14, weight: tab == option ? .semibold : .regular))
+                        .foregroundStyle(tab == option ? HakoStyle.text : HakoStyle.muted)
+                        .lineLimit(1).minimumScaleFactor(0.85)
                         .padding(.horizontal, 1).frame(minHeight: 44)
                         .overlay(alignment: .bottom) {
-                            Rectangle().fill(category == option ? HakoStyle.text : .clear).frame(height: 2)
+                            Rectangle().fill(tab == option ? HakoStyle.text : .clear).frame(height: 2)
                         }
+                        .frame(minWidth: hasFavorites ? 44 : nil).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(category == option ? .isSelected : [])
+                .accessibilityAddTraits(tab == option ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            if !hasFavorites { Spacer(minLength: 0) }
         }
         .background(alignment: .bottom) { Rectangle().fill(HakoStyle.line).frame(height: 1) }
         .accessibilityElement(children: .contain).accessibilityLabel("子应用分类")
     }
 
-    private var orderedApplications: [Application] {
-        HakoApplicationOrder(data: applicationOrderData)
-            .applications(in: category.rawValue, available: category.applications.map(\.rawValue))
-            .compactMap(Application.init(rawValue:))
-    }
-
-    private var applications: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                Text(category.title).font(.system(size: 13, weight: .medium)).foregroundStyle(HakoStyle.text)
-                Spacer()
-                Text("\(category.applications.count) 个应用").font(.system(size: 12))
-            }
-            .foregroundStyle(HakoStyle.muted)
-            .padding(.top, 20)
-
-            if category.applications.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "building.columns")
-                        .font(.system(size: 34, weight: .light)).foregroundStyle(HakoStyle.muted)
-                        .padding(.bottom, 6).accessibilityHidden(true)
-                    Text("暂无金融应用").font(.system(size: 17, weight: .semibold))
-                    Text("后续金融应用将收录在这里。")
-                        .font(.system(size: 13)).foregroundStyle(HakoStyle.muted)
-                }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.vertical, 75)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(orderedApplications) { app in
-                        if app != orderedApplications.first {
-                            Rectangle().fill(HakoStyle.line).frame(height: 1).accessibilityHidden(true)
-                        }
-                        NavigationLink(value: Destination.application(app)) {
-                            applicationRow(app)
-                        }
-                        .buttonStyle(.plain)
+    private func applications(_ tab: HakoHomeTab, orderedApplications: [Application]) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(orderedApplications) { app in
+                    if app != orderedApplications.first {
+                        Rectangle().fill(HakoStyle.line).frame(height: 1).accessibilityHidden(true)
                     }
+                    NavigationLink(value: Destination.application(app)) {
+                        applicationRow(app)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 14))
             }
+            .padding(.horizontal, 16)
+            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.bottom, 28)
         }
+        .scrollIndicators(.hidden)
+        .padding(.top, 20)
+        .id(tab)
     }
 
     private func applicationRow(_ app: Application) -> some View {

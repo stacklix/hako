@@ -6,6 +6,8 @@ import FoundationNetworking
 extension VictoriaLogsTests {
     static func composedFilters() throws {
         precondition(VLogsStatusCode.classes == ["1xx", "2xx", "3xx", "4xx", "5xx"])
+        let clientErrors = try VLogsFilterValue(values: ["4xx"]).expression(.statuses)
+        precondition(clientErrors == "(status:range[400,499))")
         var statuses = VLogsFilterValue(values: ["5xx"])
         try statuses.addStatus(" 401 ")
         try statuses.addStatus("404")

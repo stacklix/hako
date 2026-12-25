@@ -109,7 +109,12 @@ struct NotificationsView: View {
                     Section(push.source) {
                         Text(push.title).font(.headline)
                         if !push.subtitle.isEmpty { Text(push.subtitle).foregroundStyle(.secondary) }
-                        if !push.body.isEmpty { Text(push.body) }
+                        if !push.body.isEmpty {
+                            if let html = AssistantHTML(AssistantMarkdown.render(push.body)) {
+                                AssistantReplyView(html: html, separatesListItems: false)
+                                    .hakoFormRow()
+                            }
+                        }
                     }
                     Section("收到时间") {
                         Text(push.receivedAt, format: .dateTime.year().month().day().hour().minute().second())

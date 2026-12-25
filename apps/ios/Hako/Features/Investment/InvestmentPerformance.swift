@@ -94,7 +94,7 @@ extension InvestmentBook {
         while date <= today, !Task.isCancelled { dates.append(date); date = Self.addDays(1, to: date) }
         dates.removeAll { date in
             guard date >= Self.day() else { return false }
-            if let target { return dailySnapshots?.accountValues?[target.id]?[date]?.holdings == nil }
+            if let target { return dailySnapshots?.accountValues?[target.id]?[target.snapshotDay(on: date)]?.holdings == nil }
             return dailySnapshots?.values[date] == nil
         }
         var scoped = self
@@ -118,7 +118,7 @@ extension InvestmentBook {
                 if accountStarts[index].map({ day < $0 }) ?? true {
                     native = .init(value: 0, gain: 0)
                 } else if usesServerSnapshots {
-                    native = dailySnapshots?.accountValues?[account.id]?[day].flatMap { saved in
+                    native = dailySnapshots?.accountValues?[account.id]?[account.snapshotDay(on: day)].flatMap { saved in
                         saved.holdings.flatMap { holdings in saved.gain.map { InvestmentValuation(value: saved.cash + holdings, gain: $0) } }
                     }
                 } else {

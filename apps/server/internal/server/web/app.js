@@ -96,8 +96,9 @@ const notificationPages = {overview:'工作台', channels:'通知渠道', messag
 const investmentPages = {overview:'总览', accounts:'账户', 'balance-sheet':'资产负债'};
 const adminPages = {
   '/consilium/workshop': {id: 'workshop', title: '代码工坊', description: '连接执行电脑，在项目中继续你的编程会话。'},
-  '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '查看连接状态，打开终端或调用设备能力。'},
-  '/consilium/agents/terminal': {id: 'agents', view: 'terminal', title: '设备管理 · 终端', description: '选择设备，通过 Agent 通道连接 SSH；切换页面后会话继续保持。'},
+  '/consilium/agents': {id: 'agents', title: '设备管理 · 总览', description: '查看连接状态，管理文件，打开终端或调用设备能力。'},
+  '/consilium/agents/files': {id: 'agents', view: 'files', title: '设备管理 · 文件管理', description: '浏览 Kage 的 Windows 用户目录，预览和编辑 256 KB 以内的文本文件。'},
+  '/consilium/agents/terminal': {id: 'agents', view: 'terminal', title: '设备管理 · 终端', description: '打开 Kage 本机 PowerShell 或连接 SSH，切换页面后会话继续保持。'},
   '/consilium/applications': {id: 'applications', title: '应用管理', description: '管理第三方应用的登录方式、数据权限和密钥。'},
   '/consilium/system': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'},
   '/consilium/system/data': {id: 'system', title: '系统管理 · 数据管理', description: '浏览数据库与表数据，执行 SQL 查询。'}
@@ -137,8 +138,11 @@ function showNotificationFrame(visible) {
 function showPage() {
   const agents = currentPage === 'agents';
   const terminal = agents && adminPage.view === 'terminal';
-  $('agents-page').hidden = !agents || terminal;
-  $('agent-actions').hidden = !agents || terminal;
+  const files = agents && adminPage.view === 'files';
+  $('agents-page').hidden = !agents || terminal || files;
+  $('agent-actions').hidden = !agents || terminal || files;
+  $('files-page').hidden = !files;
+  if (files && agentListing) window.hakoFiles.updateAgents(agentListing.agents);
   $('application-actions').hidden = currentPage !== 'applications';
   $('terminal-page').hidden = !terminal;
   document.body.classList.toggle('is-terminal-management', terminal);
@@ -155,7 +159,7 @@ function showPage() {
   for (const link of document.querySelectorAll('#main-navigation [aria-current]')) link.removeAttribute('aria-current');
   $('nav-' + currentPage).setAttribute('aria-current', navigationGroups[currentPage] ? 'true' : 'page');
   if (currentPage === 'applications') $('nav-agents').setAttribute('aria-current', 'true');
-  if (agents) $('nav-agents-' + (terminal ? 'terminal' : 'overview')).setAttribute('aria-current', 'page');
+  if (agents) $('nav-agents-' + (adminPage.view || 'overview')).setAttribute('aria-current', 'page');
   if (notificationPage) $('nav-notifications-' + notificationPage).setAttribute('aria-current', 'page');
   if (investmentPage) $('nav-investment-' + investmentPage).setAttribute('aria-current', 'page');
   if (currentPage === 'system') $('nav-system-data').setAttribute('aria-current', 'page');
@@ -247,6 +251,7 @@ function loggedIn(yes) {
     resetInvestment();
     window.hakoWorkshop?.reset();
     window.hakoTerminal?.reset();
+    window.hakoFiles?.reset();
     agentListing = null;
     $('agent-list').replaceChildren();
     $('agent-search').value = '';
@@ -258,17 +263,20 @@ function loggedIn(yes) {
   }
 }
 async function api(path, method = 'GET', data, passive = false, signal) {
+  const session = csrf;
   const headers = { 'Content-Type':'application/json' };
   if (passive) headers['X-Hako-Passive'] = '1';
   if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf;
   const response = await fetch('/consilium/api/' + path, { method, headers, credentials:'same-origin', cache:'no-store', body:data === undefined ? undefined : JSON.stringify(data), signal:signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) });
+  // Only the first 401 for the current signed-in session can restart login.
+  if (response.status === 401 && session && session === csrf && !path.startsWith('login/')) {
+    loggedIn(false);
+    notice(messages.admin_login_required);
+    void startQr();
+    throw new Error(messages.admin_login_required, {cause:'admin_login_required'});
+  }
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && path !== 'session' && !path.startsWith('login/')) {
-      loggedIn(false);
-      notice(messages.admin_login_required);
-      startQr();
-    }
     throw new Error(messages[result.error] || result.message || '操作失败，请稍后重试。', { cause: result.error });
   }
   return result;
@@ -309,9 +317,11 @@ function agentCard(agent) {
   const actions = node('div', undefined, 'card-actions');
   const terminal = action('终端', () => window.hakoTerminal.open(agent), 'terminal-action');
   terminal.disabled = !agent.online;
+  const files = action('文件管理', () => window.hakoFiles.open(agent));
+  files.disabled = !agent.online || !window.hakoFiles.supports(agent);
   const invoke = action('调用能力', () => showCommands(agent));
   invoke.disabled = !agent.online || !hasCapabilities || !agent.capabilities.length;
-  actions.append(terminal, invoke);
+  actions.append(terminal, files, invoke);
 
   const details = node('details', undefined, 'registry-details');
   const fingerprint = node('div', undefined, 'key-fingerprint');
@@ -379,6 +389,7 @@ async function refresh() {
     if (csrf !== session) return;
     agentListing = result;
     window.hakoTerminal?.updateAgents(agentListing.agents);
+    if (!$('files-page').hidden) window.hakoFiles.updateAgents(agentListing.agents);
     $('updated').textContent = '状态更新于 ' + date(agentListing.updatedAt);
     drawAgents();
   } finally { refreshing = false; }

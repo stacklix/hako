@@ -50,6 +50,82 @@ internal static class AgentDirectChecks
             && response.Headers.CacheControl?.NoStore == true, "Health endpoint did not return non-cacheable JSON with HTTP 200");
         Check(await response.Content.ReadAsStringAsync() == "{\"status\":\"ok\"}", "Health endpoint exposed unexpected data");
     }
+    private static async Task CheckListenerRecovery(WorkshopDispatcher dispatcher, string directory, HttpClient http)
+    {
+        var logs = Path.Combine(directory, "recovery");
+        var attempts = 0;
+        TcpListener? original = null;
+        var rebound = new TaskCompletionSource<TcpListener>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ValueTask<TcpClient> Accept(TcpListener listener, CancellationToken token)
+        {
+            original ??= listener;
+            if (++attempts <= 3)
+                return ValueTask.FromException<TcpClient>(new SocketException((int)SocketError.ConnectionReset));
+            rebound.TrySetResult(listener);
+            return listener.AcceptTcpClientAsync(token);
+        }
+        await using (var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, isolatedFixture: true,
+            bindAddress: IPAddress.IPv6Any, profileDirectory: logs, acceptClient: Accept))
+        {
+            var port = server.Port;
+            Check(!server.IsListening, "Failed accept was reported as listening");
+            var replacement = await rebound.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(replacement != original && ((IPEndPoint)replacement.LocalEndpoint).Port == port,
+                "Persistent accept failures did not rebind the original port");
+            await CheckHealth(http, $"http://127.0.0.1:{port}");
+            await CheckHealth(http, $"http://[::1]:{port}");
+            Check(server.IsListening, "Recovered listener was reported as offline");
+            using var socket = await Open(port, "/workshop/v1");
+            await Send(socket, new { id = "list", kind = "call", method = "computers.list", @params = new { } });
+            Check((await Receive(socket)).TryGetProperty("result", out _), "Workshop call failed after rebind");
+        }
+        var text = File.ReadAllText(Path.Combine(logs, "logs", "workshop-local-connection.jsonl"));
+        Check(text.Contains("listener_failed") && text.Contains("ConnectionReset") && text.Contains("listener_recovered"),
+            "Listener diagnostics omitted failure type or recovery");
+
+        // Lose a peer before its address is read, then fail one accept while
+        // another client is connected. Neither case should replace the listener.
+        var calls = 0;
+        TcpListener? initial = null;
+        var retried = new TaskCompletionSource<TcpListener>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ValueTask<TcpClient> Reset(TcpListener listener, CancellationToken token)
+        {
+            initial ??= listener;
+            switch (++calls)
+            {
+                case 1:
+                    var broken = new TcpClient();
+                    broken.Client.Dispose();
+                    return ValueTask.FromResult(broken);
+                case 3: throw new SocketException((int)SocketError.ConnectionAborted);
+                case 4: retried.TrySetResult(listener); break;
+            }
+            return listener.AcceptTcpClientAsync(token);
+        }
+        await using (var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, isolatedFixture: true,
+            bindAddress: IPAddress.Loopback, profileDirectory: logs, acceptClient: Reset))
+        {
+            using var live = await Open(server.Port, "/workshop/v1");
+            Check(await retried.Task.WaitAsync(TimeSpan.FromSeconds(3)) == initial, "Transient error replaced the listener");
+            await CheckHealth(http, $"http://127.0.0.1:{server.Port}");
+            await Send(live, new { id = "live", kind = "call", method = "computers.list", @params = new { } });
+            Check((await Receive(live)).TryGetProperty("result", out _), "Accept error interrupted a live WebSocket");
+        }
+        Check(File.ReadAllText(Path.Combine(logs, "logs", "workshop-local-connection.jsonl")).Contains("client_failed"),
+            "Peer lost before handshake did not produce a diagnostic");
+
+        var accepts = 0;
+        var stopped = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, isolatedFixture: true,
+            bindAddress: IPAddress.Loopback, acceptClient: (_, _) => {
+                Interlocked.Increment(ref accepts);
+                throw new InvalidOperationException("Listener stopped");
+            });
+        await stopped.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        var before = accepts;
+        await Task.Delay(200);
+        Check(!stopped.IsListening && accepts == before, "Shutdown restarted a listener during retry");
+    }
+
     private static async Task CheckRejected(HttpClient http, HttpRequestMessage request)
     {
         using (request)
@@ -222,6 +298,7 @@ internal static class AgentDirectChecks
             await WorkshopPairingChecks.RunAsync(dispatcher, directory, id);
             await using var server = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, isolatedFixture: true, bindAddress: IPAddress.IPv6Any, profileDirectory: directory);
             using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
+            await CheckListenerRecovery(dispatcher, directory, http);
             await using var deviceDispatcher = new AgentDispatcher(new SystemMetrics());
             var endpoint = new AgentLanEndpoint(deviceDispatcher);
             await using (var devices = new WorkshopLocalServer(dispatcher, 0, () => "PC", directory, lan: endpoint, deviceOnly: true, bindAddress: IPAddress.IPv6Any))

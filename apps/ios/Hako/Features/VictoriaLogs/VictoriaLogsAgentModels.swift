@@ -155,6 +155,8 @@ typealias VLogsAgentFiles = AssistantConversationFiles<VLogsAgentConversation, V
 enum VLogsAgentToolPresentation: AssistantToolPresentation {
     static func title(_ name: String) -> String {
         switch name {
+        case "load_skills": "加载技能"
+        case "read_tool_history": "回读会话工具结果"
         case "count_logs": "统计请求数量"
         case "query_logs": "检索日志"
         case "analyze_logs": "统计与对比分析"
@@ -165,6 +167,7 @@ enum VLogsAgentToolPresentation: AssistantToolPresentation {
     }
     static func icon(_ name: String) -> String { name == "analyze_logs" ? "chart.xyaxis.line" : "doc.text.magnifyingglass" }
     static func summary(_ record: VLogsAgentToolCall) -> String {
+        if let names = record.payload["loaded"] as? [String] { return names.joined(separator: "、") }
         if let total = record.payload["total_matches"] as? NSNumber { return total.stringValue + " 条匹配" }
         return record.inputs.map(\.value).prefix(2).joined(separator: " · ")
     }

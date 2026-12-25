@@ -255,7 +255,7 @@ struct VLogsSummary: Equatable, Sendable {
     var success: Int64 { count { (200..<300).contains(Int($0) ?? -1) } }
     var upgraded: Int64 { count { $0 == "101" } }
     var errors: Int64 { count { (500..<600).contains(Int($0) ?? -1) } }
-    var clientErrors: Int64 { count { (400..<500).contains(Int($0) ?? -1) } }
+    var clientErrors: Int64 { count { VLogsStatusCode.clientErrors.contains(Int($0) ?? -1) } }
 }
 
 struct VLogsRecord: Identifiable, Equatable, Sendable {

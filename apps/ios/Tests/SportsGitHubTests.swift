@@ -47,7 +47,7 @@ private final class SportsMockProtocol: URLProtocol {
             if (payload["query"] as! String).contains("HakoDirectory") {
                 precondition(vars["path"] as? String == "data/sports")
                 precondition(vars["ref"] as? String == "refs/heads/master")
-                return try json(["data": ["repository": ["ref": ["target": ["oid": "pinned-head", "file": ["object": ["entries": [["name": "2026.csv", "type": "blob"], ["name": "ignore.txt", "type": "blob"]]]]]]]]])
+                return try json(["data": ["repository": ["ref": ["target": ["oid": "pinned-head", "file": ["object": ["entries": [["name": "2026.csv", "type": "blob", "mode": 0o100644], ["name": "ignore.txt", "type": "blob", "mode": 0o100644]]]]]]]]])
             }
             precondition(vars["oid"] as? String == "pinned-head")
             precondition((payload["query"] as! String).contains("history(first: 1, path: $path)"))

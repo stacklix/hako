@@ -28,6 +28,7 @@ internal sealed class CodexAppServer : IAsyncDisposable
     private readonly object disposalGate = new();
     private Task? disposal;
     internal bool IsConnected => Volatile.Read(ref disconnected) == 0;
+    internal string SidechatInstance { get; } = Guid.NewGuid().ToString("N");
     public event Action<JsonElement>? Event;
 
     private CodexAppServer(ProcessStartInfo start, Func<string, TimeSpan>? timeout)

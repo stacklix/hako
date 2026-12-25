@@ -75,6 +75,7 @@ internal sealed class WorkshopJob
     [JsonIgnore] public List<JsonElement> PendingEvents { get; } = new();
     [JsonIgnore] public WorkshopArtifactStream ArtifactStream { get; } = new();
     [JsonIgnore] public string Outcome { get; set; } = "completed";
+    [JsonIgnore] public TaskCompletionSource<bool> TurnAccepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     [JsonIgnore] public bool Active => State is "starting" or "running" or "waiting" or "stopping" or "finishing";
 }
 
@@ -116,9 +117,8 @@ internal sealed partial class CodeWorkshop
         if (TerminalState(job.State) && job.FinishedAt == 0)
             job.FinishedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Directory.CreateDirectory(storage);
-        var temporary = JobPath(job.Id) + ".tmp";
-        File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(job, WorkshopProtocol.Json));
-        File.Move(temporary, JobPath(job.Id), true);
+        // Readers can briefly hold the previous record open during replacement.
+        CommandHost.Save(JobPath(job.Id), JsonSerializer.SerializeToUtf8Bytes(job, WorkshopProtocol.Json));
         SignalChange();
     }
 
@@ -310,6 +310,7 @@ internal sealed partial class CodeWorkshop
                             options["threadId"] = job.ParentThreadId;
                             options["excludeTurns"] = true;
                             options["deferGoalContinuation"] = true;
+                            SidechatMcp.Configure(options, server.SidechatInstance);
                             options["threadSource"] = "hako-sidechat";
                         }
                         lock (gate) job.AcquiringThreadWriter = true;
@@ -319,25 +320,12 @@ internal sealed partial class CodeWorkshop
                         if (!Guid.TryParse(createdId, out _) || createdId == job.ParentThreadId) throw new InvalidDataException("Codex 未返回独立会话 ID。");
                         lock (gate)
                         {
-                            // Keep ownership/relationship even if later initialization fails.
                             job.ThreadId = createdId;
                             catalogPages.Clear();
                             Persist(job);
                         }
                         if (job.ParentThreadId is not null)
-                        {
-                            // Do not let the inherited goal start work in the side conversation.
-                            await server.RequestAsync("thread/goal/clear", new { threadId = createdId }, stopping.Token);
-                            var inherited = await server.RequestAsync("thread/turns/list", new { threadId = createdId, limit = 1,
-                                sortDirection = "desc", itemsView = "summary" }, stopping.Token);
-                            job.InheritedTurnId = CodexJson.Text(CodexJson.Items(CodexJson.Field(inherited, "data")).FirstOrDefault(), "id");
-                        }
-                        lock (gate)
-                        {
-                            job.ThreadId = createdId;
-                            catalogPages.Clear();
-                            Persist(job);
-                        }
+                            await InitializeSidechatForkAsync(server, job, createdId);
                         if (name.Length > 0)
                         {
                             startupStage = "设置会话名称";
@@ -348,6 +336,12 @@ internal sealed partial class CodeWorkshop
                     {
                         startupStage = "读取会话";
                         var thread = await ThreadAsync(job.ThreadId, false, stopping.Token);
+                        if (SidechatRoot(job.ThreadId) is { } root && CodexJson.Text(thread, "forkedFromId") is { Length: > 0 } origin)
+                        {
+                            if (origin != root.ParentThreadId)
+                                throw new WorkshopException("codex_sidechat_invalid", "侧聊来源与主会话不一致。");
+                            SidechatMcp.Configure(options, server.SidechatInstance);
+                        }
                         var cwd = CodexJson.Text(thread, "cwd");
                         if (ApplicationFor(cwd)?.Id != job.ApplicationId) throw new WorkshopException("codex_workspace_invalid", "会话与所选应用不一致，请刷新会话列表。");
                         if (job.Cwd.Length > 0 && !string.Equals(NormalizeWorkspacePath(job.Cwd), NormalizeWorkspacePath(cwd), StringComparison.OrdinalIgnoreCase))
@@ -365,6 +359,8 @@ internal sealed partial class CodeWorkshop
                             startupStage = "恢复会话";
                             lock (gate) job.AcquiringThreadWriter = true;
                             settings = await server.RequestAsync("thread/resume", options, stopping.Token);
+                            if (SidechatRoot(job.ThreadId) is { InheritedTurnId: null } incomplete)
+                                await InitializeSidechatForkAsync(server, incomplete, job.ThreadId);
                         }
                     }
                     worker.Bind(job.ThreadId!, settings);
@@ -389,8 +385,7 @@ internal sealed partial class CodeWorkshop
                         input.AddRange(images.Select(image => (object)new { type = "localImage", path = UploadPath(image) }));
                         var turnOptions = new Dictionary<string, object> { ["threadId"] = job.ThreadId!, ["clientUserMessageId"] = job.Id, ["input"] = input };
                         if (SidechatRoot(job.ThreadId) is not null)
-                            turnOptions["additionalContext"] = new Dictionary<string, object> { ["hako.sidechat"] = new {
-                                kind = "application", value = "这是基于主会话创建时上下文的独立侧聊。只讨论用户当前的问题，不继续执行主会话的开发、构建或部署任务。需要修改主任务时，请给出可发回主会话的建议。本会话使用只读权限。" } };
+                            turnOptions["additionalContext"] = SidechatContext();
                         if (model.Length > 0) turnOptions["model"] = model;
                         if (serviceTier.Length > 0) turnOptions["serviceTier"] = serviceTier;
                         if (job.ReasoningEffort.Length > 0) turnOptions["effort"] = job.ReasoningEffort;
@@ -487,6 +482,7 @@ internal sealed partial class CodeWorkshop
             throw new InvalidDataException("Codex 轮次与本次消息不一致。");
         job.TurnId = turnId;
         Persist(job);
+        job.TurnAccepted.TrySetResult(true);
         var pending = job.PendingEvents.ToArray();
         job.PendingEvents.Clear();
         foreach (var entry in pending) Receive(job, entry);
@@ -505,9 +501,19 @@ internal sealed partial class CodeWorkshop
     {
         lock (gate)
         {
-            if (!job.Active) return;
             var method = CodexJson.Text(message, "method");
             var parameters = CodexJson.Field(message, "params");
+            if (method == "item/tool/call" && message.TryGetProperty("id", out var toolId) && job.Server is { } server)
+            {
+                // Defer early calls until turn/start or a matching clientId binds this turn.
+                if (job.Submitted && job.State == "running" && !job.StopRequested && job.TurnId is null &&
+                    job.ThreadId == CodexJson.Text(parameters, "threadId") && job.PendingEvents.Count < 512)
+                    job.PendingEvents.Add(message.Clone());
+                else
+                    _ = Task.Run(() => HandleSidechatToolAsync(job, server, toolId, parameters));
+                return;
+            }
+            if (!job.Active) return;
             if (method == "hako/connectionClosed")
             { job.Completed.TrySetException(new IOException("Codex 连接中断。")); return; }
             if (method is "thread/closed" or "thread/archived" && CodexJson.Text(parameters, "threadId") == job.ThreadId)
@@ -543,6 +549,9 @@ internal sealed partial class CodeWorkshop
                 }
             }
             if (notifiedTurn != job.TurnId) return;
+            if (method == "item/started" && job.Server is { } owner && SidechatMcp.IsSendItem(CodexJson.Field(parameters, "item")) &&
+                SidechatRoot(job.ThreadId) is not null)
+                _ = Task.Run(() => HandleSidechatMcpAsync(job, owner, parameters));
             if (message.TryGetProperty("id", out var rpcId))
             {
                 var kind = method switch
@@ -608,11 +617,11 @@ internal sealed partial class CodeWorkshop
                     {
                         entry = WithItemTiming(entry, parameters, job.TurnId);
                         if (method == "item/completed" && entry.Role == "assistant" && !string.IsNullOrWhiteSpace(entry.Text))
-                            job.ReplySummary = NotificationText(entry.Text, 240);
+                            job.ReplySummary = NotificationText(entry.Text, 240, preserveLineBreaks: true);
                         if (method == "item/completed" && entry.Questions is { Length: > 0 } &&
                             job.QuestionNotifications.TryAdd(entry.Id, new WorkshopQuestionNotice {
                                 CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                                Summary = NotificationText(string.Join(" ", entry.Questions.Select(question => question.Title)), 240) }))
+                                Summary = NotificationText(string.Join("\n", entry.Questions.Select(question => question.Title)), 240, preserveLineBreaks: true) }))
                             Persist(job);
                         Append(job, entry);
                     }

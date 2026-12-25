@@ -257,12 +257,12 @@ struct FinanceMonitorEventView: View {
                     }.hakoFormRow()
                 }
             }.refreshable { await monitor.refresh(force: true); loaded = await monitor.event(id: event.id, force: true) }
+            .navigationDestination(item: $stock) { ReferenceStockDetail(store: .shared, item: $0) }
         }
         .task { await monitor.markRead(event); loaded = await monitor.event(id: event.id, force: true) }
         .confirmationDialog("重新发送 Bark？", isPresented: Binding(get: { retry != nil }, set: { if !$0 { retry = nil } }), titleVisibility: .visible) {
             Button("重新发送") { if let retry { Task { do { try await monitor.retry(delivery: retry) } catch { self.error = error.localizedDescription } } }; retry = nil }
         } message: { Text("结果未确认时，之前的推送可能已经到达。请先核对设备，重发可能产生重复通知。") }
-        .sheet(item: $stock) { ReferenceStockDetail(store: .shared, item: $0) }
     }
 }
 

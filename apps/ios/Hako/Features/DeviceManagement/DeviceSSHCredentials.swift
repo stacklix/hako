@@ -15,12 +15,14 @@ struct DeviceSSHCredentials: Codable, Equatable {
     var privateKeyPath = "~/.ssh/id_ed25519"
     var privateKeyPassphrase = ""
 
-    var isValid: Bool {
+    var isValid: Bool { valid(allowMissingPassword: false) }
+    var isValidForSaving: Bool { valid(allowMissingPassword: true) }
+    private func valid(allowMissingPassword: Bool) -> Bool {
         Self.validHost(host) && (1...65535).contains(port) &&
         (1...256).contains(username.utf8.count) &&
         !username.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
         password.utf8.count <= 4096 && privateKeyPassphrase.utf8.count <= 4096 &&
-        (authentication == .password ? !password.isEmpty :
+        (authentication == .password ? (allowMissingPassword || !password.isEmpty) :
             (1...2048).contains(privateKeyPath.utf8.count) &&
             !privateKeyPath.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)) &&
         (fingerprint.isEmpty || Self.validFingerprint(fingerprint))
@@ -48,11 +50,17 @@ struct DeviceSSHCredentials: Codable, Equatable {
 }
 
 struct DeviceSSHConnection: Codable, Equatable, Identifiable {
+    enum Shell: String, Codable { case powershell }
     var id = UUID()
     var name = ""
     var credentials = DeviceSSHCredentials()
+    var shell: Shell?
+    var isPowerShell: Bool { shell == .powershell }
+    var address: String { isPowerShell ? "本机 PowerShell" : credentials.address }
     var isValid: Bool { (1...80).contains(name.utf8.count) &&
-        !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) && credentials.isValid }
+        !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) &&
+        (isPowerShell ? credentials == DeviceSSHCredentials() : credentials.isValidForSaving) }
+    var canConnect: Bool { isValid && (isPowerShell || credentials.isValid) }
 }
 
 struct DeviceSSHPasswordTarget: Codable, Equatable, Hashable {
@@ -106,7 +114,7 @@ struct DeviceSSHConfiguration: Codable, Equatable {
         connections.count <= 32 && Set(connections.map(\.id)).count == connections.count &&
         connections.allSatisfy(\.isValid) &&
         (defaultID == nil || connections.contains { $0.id == defaultID }) &&
-        accountPasswords.count <= 128 && accountPasswords.allSatisfy {
+        accountPasswords.count <= 128 && Set(accountPasswords.map(\.id)).count == accountPasswords.count && accountPasswords.allSatisfy {
             $0.target.isValid && DeviceSSHAccountPassword.validPassword($0.password)
         }
     }

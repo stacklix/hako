@@ -37,7 +37,7 @@ import Combine
     @Published private(set) var timelineLoading = false
     @Published private(set) var timelineError: String?
     @Published private(set) var overviewStreams: [VLogsStream]?
-    @Published private(set) var overviewUserAgents: [VLogsFacet]?
+    @Published private(set) var overviewUserAgents: VLogsUserAgentInventory?
     @Published private(set) var inventoryLoading = false
     @Published private(set) var inventoryError: String?
     @Published private(set) var sources: [VLogsFacet] = []
@@ -228,7 +228,7 @@ import Combine
         do {
             let operation = try await Self.client(connection).operation()
             if inventory == .userAgents {
-                let result = try await operation.overviewValues(field: "user_agent", query: selected.sourceExpression, window: window)
+                let result = try await operation.overviewUserAgents(query: selected.sourceExpression, window: window)
                 try Task.checkCancellation()
                 guard token == inventoryID, generation == revision, selected.sources == query.sources, selected.range == query.range, overviewMetrics?.window == window else { return }
                 overviewUserAgents = result

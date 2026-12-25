@@ -69,7 +69,7 @@ internal static class AgentLanChecks
         finally { directory.Delete(true); }
     }
 
-    private static async Task CheckPairingAsync(string directory, WorkshopDispatcher workshop, HttpClient http, AgentSshLogin? login = null)
+    private static async Task CheckPairingAsync(string directory, WorkshopDispatcher workshop, HttpClient http, AgentSshLogin? login = null, bool powerShell = false)
     {
         var dispatcher = new Dispatcher();
         var clock = new PairingClock();
@@ -205,22 +205,23 @@ internal static class AgentLanChecks
             return Encoding.UTF8.GetString(plain, 1, plain.Length - 1);
         }
         if (await Read(1) != "terminal_transport_ready") throw new Exception("Terminal handshake failed");
-        if (login == null)
+        if (login == null && !powerShell)
         {
             await Write(1, "{}"u8.ToArray());
             if (await Read(1) != "ssh_invalid_login") throw new Exception("Invalid terminal login accepted");
         }
         else
         {
-            await Write(1, JsonSerializer.SerializeToUtf8Bytes(login, AgentConnection.Json));
-            if (await Read(1) != "ssh_ready") throw new Exception("Paired terminal login failed");
+            await Write(1, powerShell ? JsonSerializer.SerializeToUtf8Bytes(new { shell = "powershell", columns = 80, rows = 24 }) :
+                JsonSerializer.SerializeToUtf8Bytes(login, AgentConnection.Json));
+            if (await Read(1) != (powerShell ? "powershell_ready" : "ssh_ready")) throw new Exception("Paired terminal login failed");
             await Write(1, JsonSerializer.SerializeToUtf8Bytes(new { columns = 95, rows = 30 }));
-            await Write(2, "paired-session\r"u8.ToArray());
+            await Write(2, powerShell ? "Write-Output ('paired-' + 'session')\r"u8.ToArray() : "paired-session\r"u8.ToArray());
             var output = "";
             while (!output.Contains("paired-session", StringComparison.Ordinal)) output += await Read(2);
         }
         pairing.Revoke();
-        if (login != null)
+        if (login != null || powerShell)
         {
             try
             {
@@ -288,6 +289,9 @@ internal static class AgentLanChecks
             Console.WriteLine("LAN query roundtrip, authentication, action boundary, expiry and tamper checks passed.");
             await CheckSecretsAsync(directory, lan, store, http);
             await CheckPairingAsync(directory, workshop, http);
+            var powerShellDirectory = Path.Combine(directory, "powershell");
+            Directory.CreateDirectory(powerShellDirectory);
+            await CheckPairingAsync(powerShellDirectory, workshop, http, powerShell: true);
         }
         finally
         {

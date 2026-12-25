@@ -29,15 +29,17 @@ internal sealed partial class CodeWorkshop
         if (job.NotificationChannel != "browser" || approval.Kind != "question") return;
         job.QuestionNotifications.TryAdd(approval.Id, new() {
             CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), IsApproval = true,
-            Summary = NotificationText(string.Join(" ", approval.Questions.Select(question => question.Question)), 240)
+            Summary = NotificationText(string.Join("\n", approval.Questions.Select(question => question.Question)), 240, preserveLineBreaks: true)
         });
     }
-    internal static string NotificationText(string value, int limit)
+    internal static string NotificationText(string value, int limit, bool preserveLineBreaks = false)
     {
         // The excerpt comes from an assistant message, never tool output or input.
         value = Regex.Replace(value, "visualize[^\\r\\n]*?", "");
-        value = Regex.Replace(value, @"\s+", " ").Trim();
-        var runes = value.EnumerateRunes().Where(rune => !Rune.IsControl(rune)).Take(limit + 1).ToArray();
+        value = preserveLineBreaks ? value.Replace("\r\n", "\n").Replace('\r', '\n').Trim()
+            : Regex.Replace(value, @"\s+", " ").Trim();
+        var runes = value.EnumerateRunes().Where(rune => !Rune.IsControl(rune)
+            || preserveLineBreaks && rune.Value is '\n' or '\t').Take(limit + 1).ToArray();
         return string.Concat(runes.Take(runes.Length > limit ? limit - 1 : limit).Select(rune => rune.ToString())).Trim()
             + (runes.Length > limit ? "…" : "");
     }
@@ -48,7 +50,7 @@ internal sealed partial class CodeWorkshop
         var question = questionId.Length > 0 ? job.QuestionNotifications[questionId] : null;
         return new(question is null ? job.Id : job.RootId ?? job.Id, question is null ? job.State : "input_required",
             question?.CreatedAt ?? job.FinishedAt, project.Length > 0 ? project : "未命名项目",
-            session.Length > 0 ? session : "未命名会话", question?.Summary ?? NotificationText(job.ReplySummary, 240), questionId, job.ThreadId ?? "");
+            session.Length > 0 ? session : "未命名会话", question?.Summary ?? NotificationText(job.ReplySummary, 240, preserveLineBreaks: true), questionId, job.ThreadId ?? "");
     }
     internal static bool TerminalState(string state) => state is "completed" or "failed" or "interrupted" or "unknown";
     private static string NotificationChannel(JsonElement parameters)

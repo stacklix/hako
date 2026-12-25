@@ -18,6 +18,7 @@ struct InvestmentPerformanceTests {
         try accountAndHoldingHistory()
         try transfersAndCurrencyChanges()
         try serverSnapshotGapsStayMissing()
+        archivedGainsCarryForward()
         try provisionalUSPricesOnlyChangeToday()
         try oldProvisionalUSPricesDoNotRepeatToday()
         try overdrawnLedgerRemainsVisible()
@@ -26,6 +27,21 @@ struct InvestmentPerformanceTests {
         treemapPreservesAreaAndSign()
         rangeBoundaries()
         print("Investment performance checks passed")
+    }
+    static func archivedGainsCarryForward() {
+        let account = InvestmentAccount(name: "归档", currency: .cny, events: [
+            .init(day: day(1), kind: .deposit, amount: 100),
+            .init(day: day(2), kind: .adjustment, amount: -10),
+            .init(day: day(2), kind: .withdrawal, amount: -90)
+        ], type: .securities, archivedAt: day(2))
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account], usesServerSnapshots: true)
+        book.dailySnapshots = book.makeDailySnapshots(through: day(4), rebuild: true)
+        let history = book.performanceHistory(accountID: account.id, from: day(1), through: day(4))
+        equal(history.samples.last?.gain, -10)
+        equal(history.samples.last?.value, 0)
+        let portfolio = book.performanceHistory(from: day(1), through: day(4))
+        equal(portfolio.categories.first?.samples.last?.gain, -10)
+        precondition(book.dailySnapshots?.accountValues?[account.id]?.count == 2)
     }
     static func fundingIsNotPerformance() {
         let points = InvestmentPerformanceHistory.normalized([

@@ -9,7 +9,7 @@ import ImageIO
 extension LanguageModelConfiguration {
     var supportsImageAPI: Bool {
         guard format != .anthropic else { return false }
-        return LanguageModelPreset.matching(self).map { $0.provider == .openAI } ?? true
+        return LanguageModelProvider.matching(self).map { $0 == .openAI } ?? true
     }
 
     var generationModel: String? {
@@ -72,15 +72,36 @@ struct LanguageModelMedia {
         return data
     }
 
-    static func modelIDs(_ data: Data) throws -> [String] {
+    static func modelList(_ data: Data) throws -> [LanguageModelInfo] {
         struct ListResponse: Decodable {
-            struct Entry: Decodable { let id: String }
+            struct Entry: Decodable {
+                let id: String
+                let contextWindow: Int?
+
+                enum CodingKeys: String, CodingKey { case id, context_length, max_input_tokens }
+
+                init(from decoder: any Decoder) throws {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    id = try fields.decode(String.self, forKey: .id)
+                    // Read provider context/input capacity, never the output limit max_tokens.
+                    let capacity = (try? fields.decode(Int.self, forKey: .context_length)) ??
+                        (try? fields.decode(Int.self, forKey: .max_input_tokens))
+                    contextWindow = capacity.flatMap { $0 > 0 ? $0 : nil }
+                }
+            }
             let data: [Entry]
         }
         guard data.count <= 4_000_000, let list = try? JSONDecoder().decode(ListResponse.self, from: data)
         else { throw LanguageModelError.unreadable }
-        return Set(list.data.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }).sorted()
+        var models: [String: LanguageModelInfo] = [:]
+        for entry in list.data {
+            let id = entry.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { continue }
+            // Conflicting duplicate capacities use the smaller advertised limit.
+            let capacity = [models[id]?.contextWindow, entry.contextWindow].compactMap { $0 }.min()
+            models[id] = LanguageModelInfo(id: id, contextWindow: capacity)
+        }
+        return models.values.sorted { $0.id < $1.id }
     }
 
     static func imageData(_ data: Data) throws -> Data {
@@ -107,8 +128,8 @@ struct LanguageModelMedia {
         return image
     }
 
-    @concurrent func models() async throws -> [String] {
-        try Self.modelIDs(await send(modelsRequest()))
+    @concurrent func models() async throws -> [LanguageModelInfo] {
+        try Self.modelList(await send(modelsRequest()))
     }
 
     @concurrent func generate(prompt: String, test: Bool = false) async throws -> Data {

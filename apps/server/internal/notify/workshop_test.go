@@ -100,7 +100,11 @@ func TestWorkshopNotificationContentAndBounds(t *testing.T) {
 		func(e *WorkshopTerminal) { e.ProjectName = strings.Repeat("中", 81) },
 		func(e *WorkshopTerminal) { e.SessionName = strings.Repeat("中", 121) },
 		func(e *WorkshopTerminal) { e.Summary = strings.Repeat("🛠", 241) },
-		func(e *WorkshopTerminal) { e.Summary = "injected\ntext" },
+		func(e *WorkshopTerminal) { e.Summary = "injected\x00text" },
+		func(e *WorkshopTerminal) { e.Summary = "injected\x1btext" },
+		func(e *WorkshopTerminal) { e.Summary = "injected\rtext" },
+		func(e *WorkshopTerminal) { e.ProjectName = "project\nname" },
+		func(e *WorkshopTerminal) { e.SessionName = "session\tname" },
 		func(e *WorkshopTerminal) { e.Summary = "\xff" },
 	} {
 		bad := terminalFor(2, "completed")
@@ -113,6 +117,26 @@ func TestWorkshopNotificationContentAndBounds(t *testing.T) {
 	noReply.Summary = ""
 	if err := s.EnqueueWorkshop(noReply, "console", nowMS()-1000); err != nil {
 		t.Fatal(err)
+	}
+}
+func TestWorkshopNotificationPreservesMarkdownWhitespace(t *testing.T) {
+	s, _ := workshopGateway(t)
+	event := terminalFor(0, "completed")
+	event.Summary = "已完成。\n\n- **第一项**\n  - 子项\n\t代码缩进\n- 第二项"
+	if err := s.EnqueueWorkshop(event, "console", nowMS()-1000); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := one(s.db, "SELECT payload FROM direct_push")
+	var decoded struct {
+		APS struct {
+			Alert struct{ Body string }
+		}
+	}
+	if err := json.Unmarshal([]byte(str(row, "payload")), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.APS.Alert.Body != "任务已完成。\n"+event.Summary {
+		t.Fatal("notification payload lost Markdown line breaks or indentation")
 	}
 }
 func fmtUUID(i int) string {

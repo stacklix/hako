@@ -96,7 +96,10 @@ struct InvestmentBalanceCalendar: View {
                   let interval = calendar.dateInterval(of: .month, for: start) else { return nil }
             let last = min(InvestmentBook.addDays(-1, to: interval.end), today)
             guard last >= earliest else { return nil }
-            return Month(index: index, snapshot: book.balanceSnapshot(on: last, today: today))
+            let snapshot = last == today
+                ? book.currentBalance(on: today, investment: store.presentation.total?.value)
+                : book.balanceSnapshot(on: last, today: today)
+            return Month(index: index, snapshot: snapshot)
         }
     }
 

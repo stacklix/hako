@@ -1,23 +1,11 @@
 import SwiftUI
 
 struct InvestmentFlowView: View {
-    private enum Sheet: Identifiable {
-        case create, details(InvestmentFlow.Record), entry(InvestmentFlowEntryRequest)
-        var id: String {
-            switch self {
-            case .create: "create"
-            case .details(let record): "details-" + record.primary.event.id.uuidString
-            case .entry(let request): request.id.uuidString
-            }
-        }
-    }
-
     @ObservedObject var store: InvestmentStore
     @State private var filter = InvestmentFlow.Filter()
     @State private var records: [InvestmentFlow.Record] = []
     @State private var preparedVersion: UUID?
-    @State private var sheet: Sheet?
-    @State private var nextEntry: InvestmentFlowEntryRequest?
+    @State private var selectedRecord: InvestmentFlow.Record?
     @State private var showsDates = false
 
     var body: some View {
@@ -51,7 +39,7 @@ struct InvestmentFlowView: View {
                         InvestmentCard {
                             ForEach(Array(day.records.enumerated()), id: \.element.id) { index, record in
                                 if index > 0 { Divider() }
-                                Button { sheet = .details(record) } label: { InvestmentFlowRow(record: record) }
+                                Button { selectedRecord = record } label: { InvestmentFlowRow(record: record) }
                                     .buttonStyle(.plain)
                             }
                         }
@@ -63,6 +51,8 @@ struct InvestmentFlowView: View {
             .padding(.horizontal, 20).padding(.vertical, 12)
             .frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .top)
         }
+        .background(HakoStyle.background)
+        .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await store.refreshLedger() }
         .task(id: store.bookVersion) {
@@ -77,19 +67,8 @@ struct InvestmentFlowView: View {
         .onChange(of: store.visibleAccounts.map(\.id)) { _, ids in
             if let id = filter.accountID, !ids.contains(id) { filter.accountID = nil }
         }
-        .sheet(item: $sheet, onDismiss: {
-            if let request = nextEntry { nextEntry = nil; sheet = .entry(request) }
-        }) { item in
-            switch item {
-            case .create:
-                InvestmentFlowEntryPicker(store: store, preferredAccountID: filter.accountID) { request in
-                    filter = .init(period: .all)
-                    nextEntry = request
-                    sheet = nil
-                }
-            case .details(let record): InvestmentFlowDetails(store: store, original: record)
-            case .entry(let request): InvestmentFlowEntryEditor(store: store, request: request)
-            }
+        .sheet(item: $selectedRecord) { record in
+            InvestmentFlowDetails(store: store, original: record)
         }
         .sheet(isPresented: $showsDates) {
             InvestmentFlowDateFilter(start: filter.start, end: filter.end) { start, end in
@@ -105,11 +84,9 @@ struct InvestmentFlowView: View {
                 Text("每一笔投资，都有迹可循").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Button { sheet = .create } label: { Label("记一笔", systemImage: "plus") }
-                .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
-                .background(HakoStyle.text, in: RoundedRectangle(cornerRadius: 10))
-                .foregroundStyle(HakoStyle.card).buttonStyle(.plain)
-                .disabled(store.saving || store.loadError != nil || !store.book.accounts.contains { !$0.isArchived })
+            InvestmentFlowEntryButton(store: store, preferredAccountID: filter.accountID) {
+                filter = .init(period: .all)
+            }
         }
     }
 
@@ -195,7 +172,7 @@ struct InvestmentFlowView: View {
         ContentUnavailableView {
             Label(filter.isDefault ? "本月暂无流水" : "没有符合条件的流水", systemImage: "list.bullet.rectangle")
         } description: {
-            Text(store.visibleAccounts.isEmpty ? "请先在投资记账设置中添加账户。" : "可调整账户、类型或时间范围，或记下第一笔交易。")
+            Text(store.visibleAccounts.isEmpty ? "请先到总览页的设置中添加或显示账户。" : "可调整账户、类型或时间范围，或记下第一笔交易。")
         } actions: {
             Button("查看全部时间") { filter = .init(period: .all) }
                 .disabled(store.visibleAccounts.isEmpty)
@@ -315,7 +292,7 @@ private struct InvestmentFlowDetails: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if record.isArchived {
-                        Text("已归档账户的流水仅供查阅；如需修改，请先在设置中撤销归档。")
+                        Text("已归档账户的流水仅供查阅。如需修改，请先在总览页的设置中撤销归档。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Button("编辑流水") { editing = record.primary.event }

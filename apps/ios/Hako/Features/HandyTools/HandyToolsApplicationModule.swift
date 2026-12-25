@@ -27,7 +27,11 @@ struct HandyTool: Identifiable {
         HandyTool(id: "randomString", title: "随机字符串", subtitle: "自定义长度与字符类型，一键生成并复制",
                   symbol: "shuffle", content: { AnyView(HandyToolsRandomStringView()) }),
         HandyTool(id: "qrScanner", title: "二维码扫描器", subtitle: "扫描二维码，获取并复制文本",
-                  symbol: "qrcode.viewfinder", content: { AnyView(HandyToolsQRScannerView()) })
+                  symbol: "qrcode.viewfinder", content: { AnyView(HandyToolsQRScannerView()) }),
+        HandyTool(id: "qrGenerator", title: "二维码生成器", subtitle: "将文本或网址生成二维码，保存到相册",
+                  symbol: "qrcode", content: { AnyView(HandyToolsQRCodeView()) }),
+        HandyTool(id: "rsaKeys", title: "RSA 密钥", subtitle: "生成密钥对，或从私钥生成公钥",
+                  symbol: "key", content: { AnyView(HandyToolsRSAView()) })
     ]
 
     var page: HakoPinnedPage {

@@ -57,8 +57,12 @@ struct InvestmentProfitChart: View {
                 Text("此时间范围缺少可用的估值记录。")
                     .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 150)
             }
-            Text("累计盈亏包含持仓浮盈亏、已实现盈亏及分红，扣除交易费用。切换范围不将累计盈亏归零。")
+            Text("累计盈亏包含持仓浮盈亏和已实现盈亏，已扣除交易费用。切换范围不将累计盈亏归零。")
                 .font(.caption2).foregroundStyle(.secondary)
+            if asset.kind.supportsCashDividends {
+                Text("持仓期间的现金分红已冲减成本，清仓后到账的分红计入已实现收益。")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             Text(asset.kind.usesBalance
                  ? "按已记录余额和实际收支计算，支取利息计入盈亏；不按约定利率预估未到账利息。"
                  : (asset.kind.isManual ? "按截至所选日期已录入的估值计算，缺少估值时不补值。"

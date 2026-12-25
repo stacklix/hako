@@ -13,6 +13,15 @@ private final class Counter: @unchecked Sendable {
     }
 
     static func main() async throws {
+        let burst = (0..<65).map { entry("cmd-\($0)", "命令 \($0)\n详情", kind: "commandExecution", role: "") }
+        let notice = entry("error-task", "待确认", kind: "notice", role: "")
+        let layout = WorkshopTranscriptLayout.initial(entries: burst + [notice], followups: [], revision: 1)
+        precondition(layout.groups.allSatisfy { $0.entries.count <= 16 })
+        precondition(layout.visibleGroups(excludingNotice: nil).flatMap(\.entries) == burst + [notice])
+        precondition(layout.visibleGroups(excludingNotice: notice.id).flatMap(\.entries) == burst)
+        precondition(layout.visibleGroups(excludingNotice: burst[0].id) == layout.groups)
+        precondition(entry("log", "\r\n\n首行\n" + String(repeating: "长日志\n", count: 5000)).recordSummary == "首行")
+        precondition(entry("empty", "\n\n").recordSummary == "查看详情")
         let activity = WorkshopAgentActivity(agentId: "child", name: "Pascal", action: "spawnAgent",
             task: "核对价格精度", state: "running", summary: "")
         let assignment = WorkshopEntry(kind: "subagents", id: "assignment", text: "", role: "", state: "", truncated: false,

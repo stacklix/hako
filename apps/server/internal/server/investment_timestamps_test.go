@@ -11,18 +11,28 @@ import (
 
 func insertAuditTestRow(t *testing.T, db *sql.DB, table investmentTable) {
 	t.Helper()
-	columns := table.storageKeys()
-	if table.name == "investment_books" || table.name == "market_trading_calendars" {
-		columns = strings.Fields(table.keys)
-	}
+	columns := table.auditKeys()
 	values := make([]any, len(columns))
 	for i := range values {
 		values[i] = "test"
 	}
-	if table.name == "market_trading_calendars" {
+	switch table.name {
+	case "investment_expense_budgets":
+		columns = append(columns, "cents", "auto_repeat")
+		values = append(values, 1000, 0)
+	case "investment_expense_state":
+		columns = append(columns, "revision")
+		values = append(values, 0)
+	case "investment_expense_labels":
+		columns = append(columns, "kind", "name", "icon", "color")
+		values = append(values, "tag", "周末", "tag", "#A2845E")
+	case "investment_expenses":
+		columns = append(columns, "day", "clock", "cents", "category", "note")
+		values = append(values, "2025-01-01", "08:30:00", 100, "meal", "早餐")
+	case "market_trading_calendars":
 		columns = strings.Fields("market year trading_days source updated_at updated_by revision")
 		values = []any{"CN_A", 2026, strings.Repeat("1", 365), "test", "2026-01-01T00:00:00Z", "test", 1}
-	} else if table.name == "investment_books" {
+	case "investment_books":
 		columns = append(columns, "id")
 		values = append(values, "book")
 	}

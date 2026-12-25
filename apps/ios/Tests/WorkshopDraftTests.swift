@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Combine)
+import Combine
+#endif
 
 private final class DraftWrites: @unchecked Sendable {
     private let lock = NSLock()
@@ -57,6 +60,10 @@ private final class DraftWrites: @unchecked Sendable {
         #endif
         var textState = WorkshopComposerText()
         let composingID = textState.editorID
+        textState.update(" \t\n　", editorID: composingID)
+        precondition(!textState.hasContent)
+        textState.update("  你", editorID: composingID)
+        precondition(textState.hasContent)
         textState.update("持仓标题行单独出来，不要放在 section 内部，画原型", editorID: composingID)
         let renderedBeforeSending = textState
         precondition(textState.editorID == composingID)
@@ -74,6 +81,17 @@ private final class DraftWrites: @unchecked Sendable {
             "A stale acknowledgement/editor callback must preserve new typing and its identity")
         #if canImport(Combine)
         let editor = WorkshopComposerInput()
+        var changes = 0
+        let observation = editor.objectWillChange.sink { changes += 1 }
+        editor.updateText("拼", editorID: editor.editorID)
+        editor.updateText("拼音", editorID: editor.editorID)
+        precondition(changes == 1 && editor.text == "拼音")
+        editor.text = "外部替换"
+        precondition(changes == 2 && editor.replacementRevision == 1)
+        editor.updateText(" ", editorID: editor.editorID)
+        editor.updateText("", editorID: editor.editorID)
+        precondition(changes == 4)
+        observation.cancel()
         let originalEditor = editor.editorID
         editor.updateText("已发送的消息", editorID: originalEditor)
         let originalSnapshot = editor.snapshot

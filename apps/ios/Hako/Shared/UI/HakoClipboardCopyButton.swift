@@ -4,6 +4,7 @@ struct HakoClipboardCopyButton: View {
     let text: String
     let source: String
     var sensitive = false
+    var showsTitle = false
     @State private var copied = false
     var body: some View {
         Button {
@@ -11,8 +12,12 @@ struct HakoClipboardCopyButton: View {
                                expirationDate: sensitive ? Date.now.addingTimeInterval(120) : nil)
             copied = true
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(.secondary)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                if showsTitle { Text(copied ? "已复制" : "复制") }
+            }
+            .foregroundStyle(showsTitle ? Color.primary : Color.secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(text.isEmpty)
         .accessibilityLabel(copied ? "已复制" : "复制 " + source)

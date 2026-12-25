@@ -2,8 +2,8 @@ import Foundation
 
 @main struct WorkshopSidechatTests {
     static func main() throws {
-        conclusionDrafts()
         try messageDeliveryRules()
+        try fullReplyDelivery()
         let parent = UUID().uuidString.lowercased()
         let child = UUID().uuidString.lowercased()
         var receipt = WorkshopReceipt(id: UUID().uuidString.lowercased(), agentId: "computer", applicationId: "project",
@@ -25,6 +25,35 @@ import Foundation
         let sessions = try JSONDecoder().decode(List.self, from: data).sessions
         precondition(sessions[0].parentThreadId == parent && sessions[0].id == child)
         print("PASS: sidechat durable request identity, parent inheritance and independent continuation")
+    }
+
+    static func fullReplyDelivery() throws {
+        let reply = """
+        分类方案与说明。
+
+        | 分类 | 图标 |
+        | --- | --- |
+        | 旅行度假 | 🏖️ |
+
+        可发回主会话：
+        > 按以上方案实现，保留已有数据。
+
+        附加说明与 `代码` 均保留。
+        """
+        let receipt = WorkshopReceipt(id: "request", agentId: "computer", applicationId: "project",
+            originalThreadId: "main-thread", threadId: "main-thread", title: "Main", message: reply,
+            createdAt: .now, state: "pending")
+        let restored = try JSONDecoder().decode(WorkshopReceipt.self, from: JSONEncoder().encode(receipt))
+        precondition(restored.parameters["threadId"] as? String == "main-thread")
+        precondition(restored.parameters["parentThreadId"] == nil)
+        precondition(restored.parameters["message"] as? String == reply && restored.entry.text == reply)
+        let queued = WorkshopQueuedSend(id: "queued", operationId: "main-operation", message: reply, imageIds: [],
+                                       automaticSteer: WorkshopQueuedSteer(requestId: "steer"))
+        let restoredQueue = try JSONDecoder().decode(WorkshopQueuedSend.self, from: JSONEncoder().encode(queued))
+        precondition(restoredQueue.parameters["operationId"] as? String == "main-operation")
+        precondition(restoredQueue.parameters["message"] as? String == reply && restoredQueue.entry.text == reply)
+        precondition(restoredQueue.id == queued.id && restoredQueue.automaticSteer?.requestId == "steer")
+        print("PASS: full sidechat replies retain tables, quotes and explanations in durable main-thread and queued requests")
     }
 
     static func messageDeliveryRules() throws {
@@ -67,41 +96,5 @@ import Foundation
         preferences.recordChoice(unrelated, agentID: "other-computer", thread: parentID, applicationID: application)
         precondition(delivery(preferences) == .steer, "Another computer must not change this sidechat's parent policy")
         print("PASS: new/reopened sidechats follow live parent and global delivery rules while keeping independent settings")
-    }
-
-    static func conclusionDrafts() {
-        let introduction = "确定采用 **ECharts + Mermaid**，可以将以下需求发回主会话执行。"
-        let requirements = """
-        为 AI 笔记本的 HTML 富文本阅读器内置 ECharts 和 Mermaid。
-
-        - 两个库随 App 打包，支持完全离线使用。
-        - 阅读器提供全局 `echarts` 和 `mermaid` 对象。
-          - 保留 Markdown 编辑和 HTML 只读机制。
-        """
-        let quote = requirements.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
-        let handoff = "\(introduction)\n\n\(quote)\n\n当前侧聊为只读模式，尚未修改代码。"
-        precondition(WorkshopSidechatConclusion.draft(from: handoff) == requirements)
-        precondition(WorkshopSidechatConclusion.draft(from: "可以把下面的内容发送到主会话：\n> 第一段\n>\n> 第二段\n说明") == "第一段\n\n第二段")
-        for unchanged in [
-            "\(introduction)\n\n普通说明。\n> 另一个例子",
-            "不可以将以下需求发回主会话执行。\n> 不要发送",
-            "> \(introduction)\n> 这段是引用的聊天记录",
-            "```text\n\(introduction)\n> 示例\n```",
-            "\(handoff)\n\n给主会话的指令：\n> 另一条指令"
-        ] {
-            precondition(WorkshopSidechatConclusion.draft(from: unchanged) == unchanged)
-        }
-        let instruction = "请补齐重新部署入口。\n\n默认不拉取新镜像，执行前确认影响范围。"
-        let reply = "这里是设计分析和解释。\n\n可发回主会话：\n\n> 请补齐重新部署入口。\n>\n> 默认不拉取新镜像，执行前确认影响范围。\n\n这段是额外说明。"
-        precondition(WorkshopSidechatConclusion.draft(from: reply) == instruction)
-        precondition(WorkshopSidechatConclusion.draft(from: "分析\r\n\r\n### **可发回主会话：**\r\n\r\n> 只发送指令") == "只发送指令")
-        precondition(WorkshopSidechatConclusion.draft(from: "解释\n\n**给主会话的指令**\n\n第一项\n- 第二项") == "第一项\n- 第二项")
-        precondition(WorkshopSidechatConclusion.draft(from: "可发送到主会话:\n\n> 第一段\n\n> 第二段") == "第一段\n\n第二段")
-        precondition(WorkshopSidechatConclusion.draft(from: "发回主会话：\n> > 保留内层引用\n> `命令` 和 **强调**") == "> 保留内层引用\n`命令` 和 **强调**")
-        for unchanged in ["普通回复\n\n> 这是一条普通引用", "这里提到可发回主会话：但不是独立标题", "可发回主会话：\n\n", "可发回主会话：\n> ", "可发回主会话：\n第一项\n发送到主会话：\n第二项", "```text\n可发回主会话：\n> 示例\n```", "~~~~\n可发回主会话：\n> 示例\n~~~~"] {
-            precondition(WorkshopSidechatConclusion.draft(from: unchanged) == unchanged)
-        }
-        precondition(WorkshopSidechatConclusion.draft(from: "```\n可发回主会话：\n```\n\n可发回主会话：\n> 真正指令") == "真正指令")
-        print("PASS: sidechat handoff extracts explicit instructions, preserves formatting and ignores ambiguous text/code")
     }
 }

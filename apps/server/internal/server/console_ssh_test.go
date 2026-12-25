@@ -38,6 +38,7 @@ func TestConsoleSSHIsAuthenticatedOpaqueMultiplexedTransport(t *testing.T) {
 	defer first.Close()
 	readTerminalMessage(t, first, websocket.TextMessage, []byte("terminal_transport_ready"))
 	opening1 := readAgentFrame[agent.SSHFrame](t, peer)
+	if !opening1.WebAdmin { t.Fatal("trusted native terminal was not authorized for a local shell") }
 	second, _, err := dialConsoleAgentSocket(f, path, true, "")
 	if err != nil {
 		t.Fatal(err)

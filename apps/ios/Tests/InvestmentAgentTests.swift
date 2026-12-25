@@ -6,7 +6,73 @@ import FoundationNetworking
 @main
 struct InvestmentAgentTests {
     @MainActor
+    static func sharedTurnUsesTheSameHarness() async throws {
+        let created = ISO8601DateFormatter().date(from: "2026-12-31T15:59:00Z")!
+        let now = created.addingTimeInterval(120)
+        let share = InvestmentAgentHarness.sharedScreenshot(createdAt: created)
+        var catalog = InvestmentAgentCatalog()
+        try catalog.select(["skills": ["add_event", "market"]])
+        let app = try InvestmentAgentConversation.harness(now: now, sharedAt: created,
+            catalog: catalog, pending: nil, stale: false)
+        precondition(app.runtime.contains("2026-12-31") && app.runtime.contains("2027-01-01"))
+        precondition(!share.runtime.contains("2027-01-01") && !share.system.contains("本月17号"))
+        precondition(Set(share.tools.map(\.name)) == Set(["load_skills", "read_ledger", "search_instruments", "read_expenses"]))
+        let write = LanguageModelCall(id: "write", name: InvestmentAgentAction.toolName, arguments: [:])
+        do {
+            try share.validate([write])
+            preconditionFailure("Share cannot request changes")
+        } catch LanguageModelError.unreadable {}
+        for format in LanguageModelFormat.allCases {
+            let client = LanguageModelClient(configuration: .init(format: format))
+            let args = ["query": "159525", "asset_type": "etf"]
+            let payload = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+            let response: [String: Any]
+            switch format {
+            case .responses:
+                response = ["output": [["type": "function_call", "call_id": "lookup", "name": "search_instruments", "arguments": payload]]]
+            case .openAI:
+                response = ["choices": [["message": ["role": "assistant", "tool_calls": [
+                    ["id": "lookup", "type": "function", "function": ["name": "search_instruments", "arguments": payload]]]]]]]
+            case .anthropic:
+                response = ["content": [["type": "tool_use", "id": "lookup", "name": "search_instruments", "input": args]]]
+            }
+            let data = try JSONSerialization.data(withJSONObject: response)
+            let user = client.userMessage("本月17号买入", images: [Data([1, 2])])
+            var queries = 0, modelTurns = 0, checkpoints = 0
+            try await app.run(client: client, prior: [], exchange: [user], pendingResponse: data, sharedAt: created,
+                complete: { input, continuing in
+                    modelTurns += 1
+                    precondition(queries == 1 && input.count == 3 && continuing)
+                    let body = String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self)
+                    precondition(body.components(separatedBy: "本月17号买入").count == 2 && body.contains("159525.SZ"))
+                    return LanguageModelReply(message: ["role": "assistant", "content": "ok"], text: "ok", calls: [])
+                }, receive: { _ in }, execute: { call in
+                    queries += 1
+                    precondition(call.id == "lookup" && call.arguments?["query"] as? String == "159525")
+                    return "159525.SZ"
+                }, checkpoint: { _ in checkpoints += 1; return false })
+            precondition(modelTurns == 1 && queries == 1 && checkpoints == 2)
+        }
+        let client = LanguageModelClient(configuration: .init(format: .openAI))
+        var turns = 0
+        try await app.run(client: client, prior: [], exchange: [client.userMessage("录入交易")],
+            pendingResponse: nil, sharedAt: nil, complete: { _, _ in
+                turns += 1
+                precondition(turns == 1)
+                return LanguageModelReply(message: ["role": "assistant"], text: "", calls: [write])
+            }, receive: { _ in }, execute: { _ in "pending_user_confirmation" }, checkpoint: { _ in true })
+        precondition(turns == 1, "A staged preview must stop the loop")
+    }
+
+    @MainActor
     static func main() async throws {
+        try await adaptiveMemory()
+        try await sharedTurnUsesTheSameHarness()
+        try currentAndHistoricalValuations()
+        try expenseAgentPreviews()
+        try await expenseTurnContext()
+        try await progressiveTools()
+        try await assistedTrade()
         try previewChecksOnlyRelatedSourcesAndMergesSafely()
         try transferPreviewChecksBothAccounts()
         try persistedPreviewRetainsItsSourceAndOldPreviewIsDiscardable()
@@ -91,7 +157,7 @@ struct InvestmentAgentTests {
     @MainActor
     private static func recordsEveryToolAttemptAndItsOutcome() async throws {
         let (base, _) = try stockDraft()
-        let call = LanguageModelCall(id: "same-provider-id", name: "inspect_entry_form", arguments: ["actions": []])
+        let call = LanguageModelCall(id: "same-provider-id", name: "propose_changes", arguments: ["mode": "inspect", "actions": []])
         var updates: [InvestmentAgentToolCall] = []
         let ok = "{\"forms\":[{\"operation\":\"开空\",\"missing\":[]}]}"
         let missing = "{\"forms\":[{\"operation\":\"开空\",\"missing\":[\"账户\"]}]}"
@@ -130,7 +196,7 @@ struct InvestmentAgentTests {
 
     private static func toolFollowUpsKeepTheOriginalCheck() throws {
         func record(_ action: [String: String], missing: Bool = false) -> InvestmentAgentToolCall {
-            let call = LanguageModelCall(id: "same-provider-id", name: missing ? "inspect_entry_form" : "propose_changes", arguments: ["actions": [action]])
+            let call = LanguageModelCall(id: "same-provider-id", name: "propose_changes", arguments: ["mode": missing ? "inspect" : "preview", "actions": [action]])
             var value = InvestmentAgentToolCall(call: call, book: InvestmentClosingPriceFixtures.book())
             value.finish(result: missing ? #"{"forms":[{"operation":"开空","missing":["成交价"]}]}"#
                          : #"{"status":"pending_user_confirmation","summary":"1 笔交易"}"#, elapsed: 0.1)
@@ -240,7 +306,16 @@ struct InvestmentAgentTests {
         ]
         let history = Data("[[{\"role\":\"user\",\"content\":\"成交截图\"}]]".utf8)
         try file.save(.init(messages: messages, history: history, modelKey: "test", format: .openAI,
-                            proposal: proposal, canExport: false, commitStarted: true))
+                            proposal: proposal, canExport: false, commitStarted: false))
+        do {
+            try InvestmentAgentConversation.markCommitStarted(in: file, proposalID: UUID())
+            preconditionFailure("A different draft must not be submitted")
+        } catch InvestmentAgentCommitError.stale {}
+        try InvestmentAgentConversation.markCommitStarted(in: file, proposalID: proposal.id)
+        do {
+            try InvestmentAgentConversation.markCommitStarted(in: file, proposalID: proposal.id)
+            preconditionFailure("Do not submit an interrupted write again")
+        } catch InvestmentAgentCommitError.stale {}
         guard let saved = try file.load(), let draft = saved.proposal else { preconditionFailure("Missing saved conversation") }
         precondition(saved.messages.map(\.id) == messages.map(\.id) && saved.messages[0].images == messages[0].images)
         precondition(saved.messages[1].images.isEmpty)
@@ -394,6 +469,12 @@ struct InvestmentAgentTests {
         let first = LanguageModelProfile(name: "First", configuration: .init(model: "first-model", token: "first-token"))
         let initial = try LanguageModelProfiles.update(using: secrets) { try $0.upsert(first) }
         precondition(initial.active == first)
+        try LanguageModelProfiles.update(using: secrets) {
+            try $0.setModels("notebook-model", imageModel: nil, for: .notebook, expected: first)
+        }
+        let scoped = try LanguageModelProfiles.load(using: secrets)
+        precondition(scoped.profile(for: .notebook)?.configuration.model == "notebook-model")
+        precondition(scoped.active == first && scoped.profile(for: .investment) == first)
 
         let second = LanguageModelProfile(name: "Second", configuration: .init(format: .anthropic,
             baseURL: "https://api.anthropic.com/v1", model: "second-model", token: "second-token"))
@@ -409,8 +490,430 @@ struct InvestmentAgentTests {
         precondition(empty.entries.isEmpty && empty.active == nil)
     }
 
+    @MainActor
+    private static func progressiveTools() async throws {
+        var catalog = InvestmentAgentCatalog()
+        let now = ISO8601DateFormatter().date(from: "2026-12-19T01:00:00Z")!
+        func harness(_ page: String) throws -> InvestmentAgentHarness {
+            try InvestmentAgentConversation.harness(now: now, sharedAt: nil, catalog: catalog,
+                pending: nil, stale: false, page: page)
+        }
+        let first = try harness("支出")
+        precondition(first.tools.map(\.name) == ["load_skills"])
+        precondition(!first.system.contains("港股通"))
+        var samples: [String: Any] = [:]
+        func capture(_ key: String, _ app: InvestmentAgentHarness) {
+            samples[key] = ["system": app.system, "runtime": app.runtime, "tools": app.tools.map { $0.definition(for: .responses) }] as [String: Any]
+        }
+        capture("initial", first)
+        for (key, modules) in [("expense", ["expenses"]), ("trade", ["ledger", "market", "add_event"]),
+                               ("cash", ["ledger", "add_event"]), ("query", ["ledger"])] {
+            catalog = .init()
+            try catalog.select(["skills": modules])
+            let app = try harness(key == "expense" ? "支出" : "投资")
+            capture(key, app)
+            precondition(app.system == first.system && !app.system.contains("2026-12-19"))
+            if key == "trade" { precondition(app.runtime.contains("auto_fund") && !app.system.contains("auto_fund")) }
+            if key == "expense" {
+                precondition(app.tools.map(\.name) == ["load_skills", "read_expenses", "propose_expenses"])
+                precondition(!app.system.contains("港股通"))
+            }
+        }
+        let before = catalog.loaded
+        do { try catalog.select(["skills": ["expenses", "commit"]]); preconditionFailure() } catch {}
+        precondition(catalog.loaded == before)
+        let row = ["action": "add_event", "event_type": "buy"]
+        do { _ = try catalog.form(["mode": "preview", "actions": [row]]); preconditionFailure() } catch {}
+        try catalog.select(["skills": ["add_event"]])
+        precondition(catalog.loaded == ["ledger", "add_event"])
+        let inspection = try catalog.form(["mode": "inspect", "actions": [row]])
+        let preview = try catalog.form(["mode": "preview", "actions": [row]])
+        precondition(inspection.inspect && !preview.inspect && inspection.actions[0].values == preview.actions[0].values)
+        let cross = try harness("支出")
+        precondition(cross.tools.contains { $0.name == "propose_changes" })
+        let load = LanguageModelCall(id: "enable", name: "load_skills", arguments: ["skills": ["expenses"]])
+        let query = LanguageModelCall(id: "lookup", name: "read_expenses", arguments: ["month": "2026-12"])
+        do { try first.validate([query]); preconditionFailure() } catch LanguageModelError.unreadable {}
+        let share = InvestmentAgentHarness.sharedScreenshot(createdAt: now)
+        try share.validate([load])
+        let invalidLoad = LanguageModelCall(id: "other", name: "load_skills", arguments: ["skills": ["expenses", "add_event"]])
+        do { try share.validate([invalidLoad]); preconditionFailure() } catch LanguageModelError.unreadable {}
+        let rows = (1...40).map { ["id": "expense-\($0)", "note": "午餐", "day": "2026-12-18", "amount": "18.50"] }
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: ["rows": rows, "total": 40], options: [.sortedKeys]), as: UTF8.self)
+        for format in LanguageModelFormat.allCases {
+            let client = LanguageModelClient(configuration: .init(format: format))
+            let result = client.toolMessages([(query, text)])
+            let concise = InvestmentAgentHarness.compactHistory(result)
+            let wire = String(decoding: try JSONSerialization.data(withJSONObject: concise), as: UTF8.self)
+            precondition(wire.contains("lookup") && wire.contains("truncated") && !wire.contains("expense-40"))
+            let latest = InvestmentAgentHarness.compactHistory(result, keepLastBatch: true)
+            let originalData = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+            let latestData = try JSONSerialization.data(withJSONObject: latest, options: [.sortedKeys])
+            precondition(originalData == latestData)
+            if format == .responses { samples["history"] = ["before": result, "after": concise] }
+            var active = first
+            var turn = 0
+            try await first.run(client: client, prior: result, exchange: [client.userMessage("查支出")], pendingResponse: nil,
+                sharedAt: nil, current: { active }, complete: { messages, _ in
+                    turn += 1
+                    let calls = turn == 1 ? [load] : (turn == 2 ? [query] : [])
+                    return LanguageModelReply(message: ["role": "assistant"], text: "ok", calls: calls)
+                }, receive: { _ in }, execute: { call in
+                    if call.name == load.name {
+                        try catalog.select(call.arguments!)
+                        active = try harness("投资")
+                    } else { precondition(call.name == "read_expenses" && turn == 2) }
+                    return "{}"
+                }, checkpoint: { _ in false })
+            precondition(turn == 3)
+        }
+        if let path = ProcessInfo.processInfo.environment["HAKO_AGENT_CONTEXT_SAMPLE"] {
+            try JSONSerialization.data(withJSONObject: samples, options: [.sortedKeys,.withoutEscapingSlashes])
+                .write(to: URL(fileURLWithPath: path))
+        }
+        print("Progressive tools, cross-tab requests, disclosure boundaries and compact history passed")
+    }
+
+    @MainActor
+    private static func expenseTurnContext() async throws {
+        let now = InvestmentBook.snapshotDateFormatter().date(from: "2026-12-22")!
+        let category = ExpenseLabel(name: "居家生活", color: .teal, icon: "cart")
+        let tag = ExpenseLabel(name: "家庭", color: .blue, icon: "tag")
+        let old = ExpenseEntry(day: "2026-12-22", clock: "09:00:00", cents: 3380, categoryID: category.id,
+                               tagIDs: [tag.id], note: "私人备注")
+        var fetched: [String] = []
+        var version: Int64 = 12
+        func newTurn() -> ExpenseAgentTurn {
+            ExpenseAgentTurn { month in
+                fetched.append(month)
+                return ExpenseMonth(month: month, revision: version, categories: [category], tags: [tag],
+                                    entries: month == "2026-12" ? [old] : [])
+            }
+        }
+        let turn = newTurn()
+        let ledger = try await InvestmentAgentCatalog.selected(["skills": ["ledger"]], expenses: turn, date: now)
+        precondition(fetched.isEmpty)
+        let catalog = try await InvestmentAgentCatalog.selected(["skills": ["expenses"]], expenses: turn, date: now)
+        let directory = try turn.directory()!
+        let fields = try JSONSerialization.jsonObject(with: Data(directory.utf8)) as! [String: Any]
+        precondition(Set(fields.keys) == ["categories", "tags", "revision"] && fields["revision"] as? String == "12")
+        let app = try InvestmentAgentConversation.harness(now: now, sharedAt: nil, catalog: catalog,
+            pending: nil, stale: false, page: "支出", expenseDirectory: directory)
+        precondition(app.runtime.contains(category.name) && app.runtime.contains(tag.name) && !app.runtime.contains(old.note) && !app.system.contains(category.name))
+        let investment = try InvestmentAgentConversation.harness(now: now, sharedAt: nil, catalog: ledger,
+            pending: nil, stale: false, expenseDirectory: directory)
+        precondition(!investment.runtime.contains(category.name) && investment.system == app.system)
+        let args: [String: Any] = ["revision": "12", "changes": [
+            ["operation": "add", "day": old.day, "category": category.name, "amount": "33.80"]
+        ]]
+        let call = LanguageModelCall(id: "water", name: "propose_expenses", arguments: args)
+        let client = LanguageModelClient(configuration: .init(format: .openAI))
+        var calls = 0
+        try await app.run(client: client, prior: [], exchange: [client.userMessage("买桶装水花了 33.8")],
+            pendingResponse: nil, sharedAt: nil, complete: { _, _ in
+                LanguageModelReply(message: ["role": "assistant"], text: "", calls: [call])
+            }, receive: { _ in }, execute: { request in
+                calls += 1
+                let (revision, inputs) = try ExpenseAgentPlan.parse(request.arguments!)
+                let (plan, preview) = try await turn.prepare(inputs, revision: revision, now: now)
+                precondition(plan.revision == 12 && plan.changes.first?.entry?.categoryID == category.id)
+                precondition(preview[0].fields.contains { $0.id == "duplicate" })
+                return "{}"
+            }, checkpoint: { _ in true })
+        precondition(calls == 1 && fetched == ["2026-12"])
+        let data = try await turn.month("2026-12")
+        let query = try ExpenseAgentPlan.query(["month": data.month, "day": old.day], data: data)
+        precondition(query["total"] as? Int == 1 && fetched.count == 1)
+        version = 13
+        let move = ExpenseAgentPlan.Input(operation: .edit, id: old.id, month: data.month, day: "2026-11-30")
+        let conflict = try? await turn.prepare([move], revision: 12, now: now)
+        precondition(conflict == nil && fetched == ["2026-12", "2026-11"])
+        let (updated, _) = try await turn.prepare([move], revision: 13, now: now)
+        precondition(updated.revision == 13 && fetched.last == "2026-12" && fetched.count == 3)
+        let fresh = try await newTurn().month("2026-12")
+        precondition(fresh.revision == 13 && fetched.count == 4)
+        print("Expense directory, direct preview, local duplicate detection and turn-scoped reads passed")
+    }
+
+    @MainActor
+    private static func assistedTrade() async throws {
+        let account = InvestmentAccount(name: "示例证券", currency: .cny, type: .securities)
+        let asset = InvestmentAsset(name: "示例宽基ETF", code: "510300.SH", market: "SH", kind: .etf, currency: .cny)
+        let book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let base = snapshot(book)
+        let today = InvestmentBook.day()
+        let day = InvestmentBook.snapshotDateFormatter().string(from: today)
+        let catalog = InvestmentAgentCatalog.initial(page: "投资", pending: nil, continuingTrade: false)
+        let app = try InvestmentAgentConversation.harness(now: today, sharedAt: nil, catalog: catalog,
+            pending: nil, stale: false, page: "投资", book: book)
+        precondition(app.runtime.contains(account.name) && app.runtime.contains(account.id.uuidString) && !app.system.contains(account.id.uuidString))
+        precondition(app.tools.map(\.name) == ["load_skills", "read_ledger", "search_instruments", "propose_changes"])
+        let other = InvestmentAgentCatalog.initial(page: "支出", pending: nil, continuingTrade: false)
+        let hidden = try other.accountDirectory(in: book)
+        precondition(hidden == nil)
+        let trade = InvestmentAgentTradeContext()
+        trade.begin(base)
+        let query = ["query": "510300", "asset_type": "etf", "currency": "CNY"]
+        var calls = 0
+        let result = try await InvestmentAgentTools.search(query, base: base, context: trade) { _, _, _, _ in
+            calls += 1
+            return [asset]
+        }
+        let row = try JSONSerialization.jsonObject(with: Data(result.utf8)) as! [String: Any]
+        precondition(row["match"] as? String == "unregistered" && row["asset_id"] as? String == asset.code)
+        var buy = InvestmentAgentAction(kind: .addEvent, values: [
+            "account_id": account.id.uuidString, "asset_id": "510300", "event_type": "buy", "date": day,
+            "price": "4.120", "auto_fund": "true"
+        ])
+        let incomplete = try trade.expanded([buy], in: book)
+        let forms = InvestmentAgentAction.inspect(incomplete, in: book)
+        precondition(forms.last?["missing_keys"] as? [String] == ["quantity"])
+        let first = try trade.feedback(incomplete, forms: forms, inspect: false)!
+        let again = try trade.feedback(incomplete, forms: forms, inspect: true)!
+        let incompleteTask = InvestmentUnfinishedForm([buy], forms: forms, revision: base.revision)
+        precondition(incompleteTask.issues.count == 1 && incompleteTask.issues.first?["missing_keys"] == "quantity")
+        precondition(first.contains("quantity") && again.contains("停止重复"))
+        for format in LanguageModelFormat.allCases {
+            let client = LanguageModelClient(configuration: .init(format: format))
+            let searchCall = LanguageModelCall(id: "search", name: "search_instruments", arguments: query)
+            let formCall = LanguageModelCall(id: "inspect", name: "propose_changes", arguments: [:])
+            let wire = client.toolMessages([(searchCall, result), (formCall, first)])
+            let compact = InvestmentAgentHarness.compactHistory(wire)
+            let data = String(decoding: try JSONSerialization.data(withJSONObject: compact), as: UTF8.self)
+            precondition(data.contains(asset.code) && data.contains("unregistered") && data.contains(account.id.uuidString))
+            precondition(data.contains("quantity") && data.contains("4.120") && !data.contains("choices"))
+        }
+        trade.begin(base)
+        var canonical = query
+        canonical["query"] = asset.code
+        _ = try await InvestmentAgentTools.search(canonical, base: base, context: trade) { _, _, _, _ in
+            calls += 1
+            return [asset]
+        }
+        precondition(calls == 1)
+        buy.values["quantity"] = "400"
+        let actions = try trade.expanded([buy], in: book)
+        let checked = InvestmentAgentAction.inspect(actions, in: book)
+        let feedback = try trade.feedback(actions, forms: checked, inspect: false)
+        precondition(feedback == nil && InvestmentUnfinishedForm([buy], forms: checked, revision: base.revision).issues.isEmpty)
+        let proposal = try InvestmentAgentProposal(base: base, actions: actions)
+        precondition(actions.map(\.kind) == [.addAsset, .addEvent] && proposal.preview.items.count == 1)
+        let groups = proposal.preview.items[0].groups
+        precondition(groups.contains { $0.title.contains("将登记标的") && $0.title.contains(account.name) })
+        precondition(groups.flatMap(\.fields).contains { $0.id == "fee" && $0.after == "0" })
+        let events = proposal.book.accounts[0].events
+        precondition(events.count == 2 && events.first { $0.kind == .deposit }?.amount == 1648)
+        precondition(events.first { $0.kind == .buy }?.quantity == 400 && book.assets.isEmpty && book.accounts[0].events.isEmpty)
+        let batch = try trade.expanded([buy, buy], in: book)
+        precondition(batch.map(\.kind) == [.addAsset, .addEvent, .addEvent])
+        let explicit = try trade.expanded(actions, in: book)
+        precondition(explicit.count == 2)
+        let registered = snapshot(proposal.book)
+        trade.begin(registered)
+        let reused = try await InvestmentAgentTools.search(query, base: registered, context: trade) { _, _, _, _ in [asset] }
+        let existing = try trade.expanded([buy], in: registered.book)
+        precondition(reused.contains("\"match\":\"registered\"") && existing.count == 1)
+        precondition(existing[0].text("asset_id") == registered.book.assets.keys.first?.uuidString)
+        trade.begin(base)
+        var different = asset
+        different.id = UUID()
+        different.code = "159900.SZ"
+        different.market = "SZ"
+        var byName = query
+        byName["query"] = asset.name
+        let ambiguous = try await InvestmentAgentTools.search(byName, base: base, context: trade) { _, _, _, _ in [asset, different] }
+        let unresolved = try trade.expanded([buy], in: book)
+        precondition(ambiguous.contains("ambiguous") && unresolved.count == 1)
+        precondition(InvestmentAgentAction.inspect(unresolved, in: book)[0]["missing_keys"] as? [String] == ["asset_id"])
+        print("Trade directory, verified market identity, preview, fees, repeated feedback and cross-turn references passed")
+    }
+
+    @MainActor
+    private static func adaptiveMemory() async throws {
+        let env = InvestmentAgentHarness(now: .now, sharedAt: nil, tools: [], instructions: "")
+        var memory = InvestmentAgentMemory()
+        let buy = InvestmentAgentAction(kind: .addEvent, values: ["asset_id": "510300.SH", "price": "4.120"])
+        memory.unfinished = .init([buy], forms: [["missing_keys": ["quantity"]]], revision: 10)
+        let tool = LanguageModelCall(id: "local", name: "read_ledger", arguments: ["section": "holdings"])
+        var record = InvestmentAgentToolCall(call: tool, inputs: [])
+        let raw = try InvestmentAgentTools.json(["name": "测试🌟组合", "amount": "1648.00"])
+        record.finish(result: raw, elapsed: 0)
+        memory.remember(record)
+        memory.remember(record)
+        let records = [record.id: record]
+        let list = try memory.read([:], records: records, pageBytes: 7)
+        precondition(memory.references.count == 1 && list.contains("read_ledger"))
+        var recovered = "", offset = 0
+        repeat {
+            let response = try memory.read(["id": 1, "offset": offset], records: records, pageBytes: 7)
+            let page = AssistantToolJSON.decode(response) as! [String: Any]
+            recovered += page["content"] as! String
+            offset = page["next_offset"] as? Int ?? 0
+        } while offset > 0
+        precondition(raw == recovered)
+        for args in [["id": 2], ["id": 0], ["id": 1, "offset": Int.max], ["offset": -1]] {
+            do {
+                _ = try memory.read(args, records: records, pageBytes: 4)
+                preconditionFailure("Invalid historical lookup")
+            } catch LanguageModelError.invalid {}
+        }
+        let empty = InvestmentAgentMemory()
+        precondition(empty.tools.isEmpty && memory.tools.count == 2)
+        let original = InvestmentAgentConversation(messages: [.init(text: "首条", isUser: true)], history: Data("[]".utf8),
+            modelKey: "test", format: .openAI, proposal: nil, canExport: false, commitStarted: false, memory: memory)
+        let restored = try PropertyListDecoder().decode(InvestmentAgentConversation.self, from: PropertyListEncoder().encode(original))
+        let notes = try restored.memory!.notes(summary: "前文", revision: 11)
+        precondition(notes.contains("4.120") && notes.contains("quantity") && notes.contains("510300.SH") && notes.contains("true"))
+        precondition(restored.memory?.references == [record.id] && restored.messages.first?.text == "首条")
+        for format in LanguageModelFormat.allCases {
+            let client = LanguageModelClient(configuration: .init(format: format))
+            let prior = (0..<14).map { i in
+                [client.userMessage("第\(i)轮" + String(repeating: "内容", count: 225), images: i == 0 ? [Data([1, 2, 3])] : []),
+                 ["role": "assistant", "content": "已了解"]]
+            }
+            let current = [client.userMessage("400份")]
+            let roomy = try await AssistantWindow(64_000).prepare(prior: prior, current: current, memory: memory,
+                revision: 10, environment: env, client: client) { _, _, _ in preconditionFailure("Early compaction") }
+            precondition(roomy.folded == 0 && roomy.messages.count == 2 + 2 * prior.count)
+            let window = AssistantWindow(12000)
+            var batches = 0, pictures = 0
+            var material = ""
+            let result = try await window.prepare(prior: prior, current: current, memory: memory,
+                revision: 10, environment: env, client: client) { previous, text, images in
+                precondition(previous == (batches == 0 ? "" : "摘要\(batches)"))
+                precondition(!text.contains("base64") && !text.contains("AQID"))
+                batches += 1
+                material += text
+                pictures += images.count
+                return "摘要\(batches)"
+            }
+            precondition(result.folded > 4 && result.folded < prior.count && pictures == 1 && batches > 1)
+            let body = AssistantToolJSON.encode(result.messages)!
+            precondition(body.contains("400份") && body.contains("4.120") && body.contains("quantity") && body.contains("摘要"))
+            for i in prior.indices {
+                precondition(material.contains("第\(i)轮") == (i < result.folded))
+                precondition(body.contains("第\(i)轮") == (i >= result.folded))
+            }
+            var next = memory
+            next.summary = result.summary
+            let suffix = Array(prior.dropFirst(result.folded))
+            let stable = try await window.prepare(prior: suffix, current: current, memory: next, revision: 10,
+                environment: env, client: client) { _, _, _ in preconditionFailure("Repeated summary") }
+            precondition(stable.folded == 0)
+            next.usage = .init(estimated: roomy.estimated, reported: 18_500)
+            let calibrated = try await AssistantWindow(20_000).prepare(prior: prior, current: current, memory: next,
+                revision: 10, environment: env, client: client) { _, _, _ in "新摘要" }
+            precondition(calibrated.folded > 0)
+            do {
+                _ = try await window.prepare(prior: prior, current: current, memory: memory, revision: 10,
+                    environment: env, client: client) { _, _, _ in " " }
+                preconditionFailure("Invalid summary")
+            } catch LanguageModelError.unreadable {}
+            precondition(memory.summary.isEmpty && prior.count == 14)
+        }
+        print("Adaptive window, usage calibration, image-aware compaction, task restoration and scoped tool recall passed")
+    }
+
+    private static func expenseAgentPreviews() throws {
+        let date = InvestmentBook.snapshotDateFormatter().date(from: "2025-05-03")!
+        let food = ExpenseLabel(name: "餐饮", color: .blue, icon: "meal")
+        let tag = ExpenseLabel(name: "日常", color: .teal, icon: "tag")
+        let old = ExpenseEntry(day: "2025-05-01", clock: "12:00:00", cents: 650, categoryID: food.id, tagIDs: [tag.id], note: "午饭")
+        let data = ExpenseMonth(month: "2025-05", revision: 3, categories: [food], tags: [tag], entries: [old], budget: ExpenseBudget(total: 1500, categories: [food.id: 1000]))
+        let april = ExpenseMonth(month: "2025-04", revision: 3, categories: [food], tags: [tag], entries: [])
+        let months = [data.month: data, april.month: april]
+        let read = try ExpenseAgentPlan.query(["month": data.month, "tag": tag.name, "query": "午饭"], data: data)
+        precondition(read["amount"] as? String == "6.50" && read["total"] as? Int == 1 && read["revision"] as? String == "3")
+        let args: [String: Any] = ["revision": "3", "changes": [
+            ["operation": "add", "day": old.day, "amount": "6.50", "category": "餐饮", "tags": ["日常", "外卖", "外卖"]],
+            ["operation": "add", "day": "2025-04-30", "amount": "12.12", "tags": ["外卖"]]
+        ]]
+        let (revision, inputs) = try ExpenseAgentPlan.parse(args)
+        let (plan, preview) = try ExpenseAgentPlan.prepare(inputs, revision: revision, months: months, now: date)
+        precondition(plan.createTags.map(\.name) == ["外卖"] && plan.changes[0].entry?.tagIDs == [tag.id, plan.createTags[0].id])
+        precondition(plan.changes[1].entry?.tagIDs == [plan.createTags[0].id] && plan.changes[1].entry?.cents == 1212)
+        precondition(preview[0].fields.contains { $0.id == "duplicate" })
+        precondition(preview[0].fields.contains { $0.id == "category_budget" && $0.after == "本批记账后超支 ¥3.00" })
+        let (_, pair) = try ExpenseAgentPlan.prepare([inputs[0], inputs[0]], revision: 3, months: months, now: date)
+        precondition(pair.flatMap(\.fields).filter { $0.id == "month_budget" }.map(\.after) == ["本批记账后超支 ¥4.50"])
+        let base = snapshot(InvestmentBook())
+        let proposal = InvestmentAgentProposal(base: base, expenses: plan, preview: preview)
+        let restored = try JSONDecoder().decode(InvestmentAgentProposal.self, from: JSONEncoder().encode(proposal))
+        precondition(restored.restorable && !restored.destructive && restored.preview.items.count == 2)
+        let recorded = InvestmentAgentConversation.Message.recorded(restored)
+        precondition(recorded.receipt != nil && recorded.text.contains("外卖"))
+        let payload = try plan.payload()
+        precondition((payload["createTags"] as? [[String: Any]])?.first?["color"] as? String == "#30B0C7")
+        precondition(payload["action"] as? String == "applyEntries" && payload["revision"] as? Int64 == 3)
+        let changed = ExpenseAgentPlan.Input(operation: .edit, id: old.id, month: data.month, day: "2025-04-30", amount: "8.90")
+        let (edit, fields) = try ExpenseAgentPlan.prepare([changed], revision: 3, months: months, now: date)
+        precondition(edit.changes[0].entry?.note == old.note && edit.changes[0].entry?.clock == old.clock)
+        precondition(edit.changes[0].entry?.cents == 890 && fields[0].operation == .edit)
+        let deletion = ExpenseAgentPlan.Input(operation: .delete, id: old.id, month: data.month)
+        let (remove, removed) = try ExpenseAgentPlan.prepare([deletion], revision: 3, months: months, now: date)
+        let destructive = InvestmentAgentProposal(base: base, expenses: remove, preview: removed)
+        precondition(destructive.destructive && destructive.deletesOnly && remove.changes[0].entry == nil)
+        for invalid in [[deletion, changed], [.init(operation: .delete, id: "missing", month: data.month)],
+                        [.init(operation: .add, day: old.day, amount: "-3")],
+                        [.init(operation: .add, day: "2025-05-04", amount: "12")],
+                        [.init(operation: .add, day: old.day, amount: "12", category: "不存在")]] {
+            let result = try? ExpenseAgentPlan.prepare(invalid, revision: 3, months: months, now: date)
+            precondition(result == nil)
+        }
+        let conflict = try? ExpenseAgentPlan.prepare(inputs, revision: 2, months: months, now: date)
+        precondition(conflict == nil)
+        var catalog = InvestmentAgentCatalog()
+        try catalog.select(["skills": ["expenses"]])
+        let prompt = try InvestmentAgentConversation.harness(now: date, sharedAt: nil, catalog: catalog,
+            pending: proposal, stale: false, page: "支出").runtime
+        precondition(prompt.contains("支出") && prompt.contains("外卖") && prompt.contains("propose_expenses"))
+        print("Expense assistant: query, category and tag matching, multi-month batch, corrections, deletion, receipt and conflict checks passed")
+    }
+
     private static func snapshot(_ book: InvestmentBook) -> InvestmentAgentSnapshot {
         .init(book: book, session: UUID(), generation: 7, revision: 3, dirtyFrom: nil, tables: [:])
+    }
+
+    private static func currentAndHistoricalValuations() throws {
+        let today = InvestmentBook.day(), yesterday = InvestmentBook.addDays(-1, to: today)
+        let formatter = InvestmentBook.snapshotDateFormatter()
+        let account = InvestmentAccount(name: "现货", currency: .usd, type: .crypto)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        let coin = try book.register(.init(name: "TRON", code: "TRX", market: "", kind: .crypto, currency: .usd))
+        let balance = try book.register(.init(name: "余额", code: "BAL", market: "", kind: .generic, currency: .usd))
+        try book.post(.init(day: yesterday, kind: .opening, assetID: coin, quantity: 10, price: 2), accountID: account.id)
+        try book.post(.init(day: yesterday, kind: .opening, assetID: balance, quantity: 1, price: 40), accountID: account.id)
+        book.fx[.usd] = [.init(day: yesterday, price: 7, isDailyClose: true), .init(day: today, price: 8, isDailyClose: false)]
+        book.addQuotes([.init(day: yesterday, price: 2, isDailyClose: true),
+                        .init(day: today, price: 3, isDailyClose: false)], assetID: coin)
+        book.dailySnapshots = book.makeDailySnapshots(through: yesterday, rebuild: true)
+        try book.adjustSpotBalance(assetID: coin, accountID: account.id, balance: 12, on: today)
+        try book.adjustAssetBalance(assetID: balance, accountID: account.id, balance: 50, on: today)
+        func query(_ section: String, through: Date? = nil) throws -> [InvestmentServerRow] {
+            var args = ["section": section]
+            args["through"] = through.map { formatter.string(from: $0) }
+            let json = try InvestmentAgentTools.rows(args, base: snapshot(book))
+            let response = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+            return response["rows"] as! [InvestmentServerRow]
+        }
+        let now = try query("overview")[0]
+        let sheet = try query("balance")[0]
+        let positions = try query("holdings", through: today)
+        let spot = positions.first { $0["id"] == coin.uuidString }!
+        let other = positions.first { $0["id"] == balance.uuidString }!
+        precondition(now["date"] == formatter.string(from: today) && now["value_USD"] == "86" && now["value_CNY"] == "688")
+        precondition(now["gain_USD"] == "26" && sheet["assets"] == now["value_CNY"])
+        precondition(spot["latest_quote"] == "3" && spot["quote_date"] == now["date"])
+        precondition(spot["quantity"] == "12" && spot["market_value"] == "36" && spot["value_currency"] == "USD")
+        precondition(other["balance"] == "50" && other["market_value"] == "50" && other["quantity"] == nil)
+        let prior = try query("overview", through: yesterday)[0]
+        let priorSpot = try query("holdings", through: yesterday).first { $0["id"] == coin.uuidString }!
+        precondition(prior["value_USD"] == "60" && prior["value_CNY"] == "420")
+        precondition(priorSpot["quantity"] == "10" && priorSpot["market_value"] == "20" && priorSpot["latest_quote"] == "2")
+        book.quotes[coin] = nil
+        let missing = try query("overview")[0]
+        precondition(missing["status"] == "missing_valuation" && missing["value_CNY"] == nil)
+        print("Assistant valuation: current holdings, balances, FX, historical closes and missing quotes passed")
     }
 
     private static func proposedTransferIncludesBothSidesWithoutChangingBook() throws {
@@ -1384,8 +1887,10 @@ struct InvestmentAgentTests {
             // A shared screenshot's earlier tool-free reply is historical data.
             // Continuing in the app must send its current environment and real tools.
             let staleReply = "分享阶段仅能识别截图，不能访问账本。"
-            let activeTools = [InvestmentAgentAction.inspectTool, InvestmentAgentAction.tool]
-            let context = InvestmentAgentConversation.applicationEnvironment(toolNames: activeTools.map(\.name))
+            var catalog = InvestmentAgentCatalog()
+            try catalog.select(["skills": ["add_event", "ledger"]])
+            let activeTools = catalog.tools
+            let context = try InvestmentAgentConversation.harness(now: .now, sharedAt: nil, catalog: catalog, pending: nil, stale: false).system
             let oldContent: Any = format == .anthropic ? [["type": "text", "text": staleReply]] : staleReply
             let continued = try client.request(system: context,
                 messages: [["role": "assistant", "content": oldContent], client.userMessage("继续生成入账草稿")], tools: activeTools)

@@ -15,11 +15,19 @@ import Combine
     let scope: String
     @Published private(set) var threadId: String? { didSet { persistDraft() } }
     @Published private(set) var isArchived: Bool
-    private(set) var entries: [WorkshopEntry] = [] { didSet { schedulePresentation() } }
+    private(set) var entries: [WorkshopEntry] = [] {
+        didSet {
+            activePlan = WorkshopExecutionPlan.active(in: entries, operation: operation)
+            schedulePresentation()
+        }
+    }
+    private(set) var activePlan: WorkshopExecutionPlan?
     @Published private(set) var presentation = WorkshopTranscriptLayout()
     @Published private(set) var restoringCache = false
     @Published private(set) var artifacts: [WorkshopArtifact] = [] { didSet { schedulePresentation() } }
-    @Published private(set) var operation: WorkshopOperation?
+    @Published private(set) var operation: WorkshopOperation? {
+        didSet { activePlan = WorkshopExecutionPlan.active(in: entries, operation: operation) }
+    }
     @Published private(set) var approvals: [WorkshopApproval] = []
     @Published private(set) var historyCursor: String?
     @Published private(set) var busy = false
@@ -259,8 +267,8 @@ import Combine
     private func composerChanged() {
         guard !resettingComposer else { return }
         if !photos.isEmpty || editingMessageID != nil { composerInput.dismissPrediction() }
-        if draftReady { draftSendingID = nil }
-        persistDraft()
+        if draftSendingID != nil, draftReady { draftSendingID = nil }
+        else { persistDraft() }
     }
 
     private func clearSentDraft(_ message: String, imageIds: [String], id: String) {
@@ -382,7 +390,7 @@ import Combine
         composerInput.acceptPrediction()
     }
     var canEditMessages: Bool { canSubmitMessage && !busy && !hasMoreEvents }
-    var hasDraftInput: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty ||
+    var hasDraftInput: Bool { composerInput.snapshot.hasContent || !photos.isEmpty ||
         (editingMessageID != nil && followups.contains { $0.id == editingMessageID && !$0.imageIds.isEmpty }) }
     var canRetry: Bool {
         guard let receipt, receipt.id == operationId, receipt.state == "pending",
@@ -582,6 +590,7 @@ import Combine
     }
 
     func setReadingLatest(_ visible: Bool) {
+        guard readingLatest != visible else { return }
         readingLatest = visible
         markLatestRead()
     }
@@ -861,8 +870,9 @@ import Combine
     private func accept(_ result: WorkshopOperationPage, id: String) async throws {
         guard scope == store.scope, operationId == id, result.operation.id == id, result.cursor >= eventCursor else { throw CancellationError() }
         if operation != result.operation { operation = result.operation }
-        if let path = result.operation.cwd { cwd = path }
-        contextUsage = .newest(contextUsage, result.operation.contextUsage)
+        if let path = result.operation.cwd, cwd != path { cwd = path }
+        let usage = WorkshopContextUsage.newest(contextUsage, result.operation.contextUsage)
+        if usage != contextUsage { contextUsage = usage }
         if result.operation.active, error != nil { error = nil }
         if connectionIssue != nil || syncFailureStarted != nil { clearConnectionIssue() }
         if uncertain { uncertain = false }
@@ -1010,17 +1020,7 @@ import Combine
         await sendInput(prompt: text)
     }
 
-    // A return from a sidechat is a separate, durable send; keep the editor's draft intact.
-    func sendSidechatConclusion(_ text: String, delivery: WorkshopMessageDelivery? = nil) async -> Bool {
-        guard canSendPrompt else { return false }
-        let previous = Set(entries.map(\.id))
-        await sendInput(prompt: text, delivery: delivery)
-        guard entries.contains(where: { $0.role == "user" && !previous.contains($0.id) }) else { return false }
-        // Once a receipt exists, any retry belongs to the main conversation's existing controls.
-        return true
-    }
-
-    private func sendInput(prompt: String?, delivery: WorkshopMessageDelivery? = nil) async {
+    private func sendInput(prompt: String?) async {
         takeoverNotice = nil
         let message = (prompt ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = prompt == nil ? photos : []
@@ -1045,7 +1045,7 @@ import Combine
             let queued = WorkshopQueuedSend(id: UUID().uuidString.lowercased(), operationId: operationId,
                 message: message, imageIds: attachments.map(\.id), reasoningEffort: choice.reasoningEffort,
                 collaborationMode: choice.collaborationMode ?? .default,
-                automaticSteer: resume || (delivery ?? messageDelivery) == .steer
+                automaticSteer: resume || messageDelivery == .steer
                     ? WorkshopQueuedSteer(requestId: UUID().uuidString.lowercased()) : nil)
             do { try store.saveQueuedSend(queued) }
             catch { self.error = "无法保存排队消息，请重试。"; return }
@@ -1203,8 +1203,18 @@ import Combine
         catch {
             guard scope == store.scope else { return }
             if accepted || outbox.states[receipt.id] == nil { readFailed(error) }
+            else if submitted && WorkshopReadIssue.needsNewConnection(error) {
+                await checkLostReceipt(receipt.id, operation: receipt.id)
+            }
             else { outbox.failed(receipt.id, message: (submitted ? "发送结果尚未确认。" : "图片上传失败。") + error.localizedDescription, submitted: submitted) }
         }
+    }
+
+    private func checkLostReceipt(_ messageID: String, operation id: String) async {
+        outbox.failed(messageID, message: "暂未收到电脑回执，正在核对消息，请勿重复发送。", submitted: true)
+        guard !Task.isCancelled, operationId == id, !isArchived else { return }
+        do { try await poll(id) }
+        catch { readFailed(error) }
     }
 
     func checkResult() async {
@@ -1318,6 +1328,9 @@ import Combine
         catch {
             guard scope == store.scope else { return }
             if accepted || outbox.states[queued.id] == nil { readFailed(error) }
+            else if submitted && WorkshopReadIssue.needsNewConnection(error) {
+                await checkLostReceipt(queued.id, operation: queued.operationId)
+            }
             else { outbox.failed(queued.id, message: (submitted ? "排队结果尚未确认。" : "图片上传失败。") + error.localizedDescription, submitted: submitted) }
         }
     }

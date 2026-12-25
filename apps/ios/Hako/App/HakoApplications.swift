@@ -22,6 +22,7 @@ enum HakoApplications {
             SportsApplicationModule.module,
             UsageApplicationModule.module,
             NotebookApplicationModule.module,
+            CompassApplicationModule.module,
             NotificationManagementApplicationModule.module
         ]
         let applications = modules.compactMap(\.application)
@@ -87,6 +88,7 @@ enum HakoApplications {
         case mihomo = "Mihomo 管理"
         case victoriaLogs = "日志"
         case notebook = "AI 笔记本"
+        case compass = "指南针"
 
         var id: Self { self }
         var title: String { rawValue }

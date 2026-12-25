@@ -142,7 +142,6 @@ struct WorkshopSidechatSheet: View {
     @ObservedObject private var store: WorkshopStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @State private var transfer: WorkshopSidechatTransfer?
     @State private var pendingDeletion: WorkshopSession?
 
     init(model: WorkshopSidechats) {
@@ -155,7 +154,7 @@ struct WorkshopSidechatSheet: View {
             if let child = model.selected {
                 WorkshopConversationView(conversation: child, sidechatParent: model.parent,
                     showSidechatList: { model.selected = nil; Task { await model.refresh() } },
-                    newSidechat: { model.create() }, returnSidechat: { transfer = .init(text: $0) }, sidechatOverlayPresented: transfer != nil)
+                    newSidechat: { model.create() })
             } else {
                 VStack(spacing: 0) {
                     List {
@@ -217,9 +216,6 @@ struct WorkshopSidechatSheet: View {
         } message: { session in
             Text("将永久删除“\(session.title)”的侧聊记录和手机草稿。主会话及已发回主会话的内容保留。")
         }
-        .sheet(item: $transfer) { item in
-            WorkshopSidechatReturnView(parent: model.parent, text: item.text) { dismiss() }
-        }
     }
 
     private func sidechatRow(_ item: WorkshopSessionListItem) -> some View {
@@ -272,8 +268,6 @@ struct WorkshopCollaborationButtonIcon: View {
     }
 }
 
-struct WorkshopSidechatTransfer: Identifiable { let id = UUID(); let text: String }
-
 struct WorkshopSidechatParentStatus: View {
     @ObservedObject var parent: WorkshopConversation
     var body: some View {
@@ -286,89 +280,5 @@ struct WorkshopSidechatParentStatus: View {
             }
             Spacer(minLength: 0)
         }.font(.caption)
-    }
-}
-
-struct WorkshopSidechatReturnView: View {
-    @ObservedObject var parent: WorkshopConversation
-    @ObservedObject private var store: WorkshopStore
-    @State var text: String
-    let onSubmitted: () -> Void
-    private let initialText: String
-    @State private var delivery: WorkshopMessageDelivery?
-    @State private var sending = false
-    @State private var error: String?
-    @FocusState private var instructionFocused: Bool
-
-    init(parent: WorkshopConversation, text: String, onSubmitted: @escaping () -> Void) {
-        self.parent = parent
-        self.store = parent.store
-        let instruction = WorkshopSidechatConclusion.draft(from: text)
-        _text = State(initialValue: instruction)
-        initialText = instruction
-        self.onSubmitted = onSubmitted
-    }
-
-    var body: some View {
-        SettingsSheet(title: "发回主会话", hasChanges: text != initialText || delivery != nil, isBusy: sending) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if parent.operation?.active == true {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Picker("发送方式", selection: $delivery) {
-                                Text("跟随主会话（\(parent.messageDelivery.title)）").tag(Optional<WorkshopMessageDelivery>.none)
-                                ForEach(WorkshopMessageDelivery.allCases) { mode in Text(mode.title).tag(Optional(mode)) }
-                            }
-                            .pickerStyle(.menu)
-                            .padding(.horizontal, 18).padding(.vertical, 12)
-                            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 20))
-                            .disabled(sending)
-                            Text((delivery ?? parent.messageDelivery).detail)
-                                .font(.footnote).foregroundStyle(HakoStyle.muted)
-                                .padding(.horizontal, 18)
-                        }
-                    } else {
-                        Text("发送后会在主会话开启新一轮。")
-                            .font(.footnote).foregroundStyle(HakoStyle.muted)
-                            .padding(.horizontal, 18)
-                    }
-                    Button(sending ? "正在发送…" : "发送并返回主会话") {
-                        sending = true
-                        error = nil
-                        Task {
-                            let submitted = await parent.sendSidechatConclusion(text, delivery: delivery)
-                            sending = false
-                            if submitted { onSubmitted() }
-                            else { error = parent.error ?? "主会话暂时无法发送，请检查连接或任务状态后重试。" }
-                        }
-                    }.buttonStyle(HakoActionButtonStyle())
-                        .disabled(sending || !parent.canSendPrompt || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.utf16.count > 4000)
-                    if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("补充给 Codex 的指令")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .padding(.horizontal, 18)
-                        TextField("", text: $text, axis: .vertical)
-                            .focused($instructionFocused)
-                            .font(.subheadline).lineSpacing(5)
-                            .lineLimit(6...)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textFieldStyle(.plain)
-                            .accessibilityLabel("补充给 Codex 的指令")
-                            .disabled(sending)
-                            .padding(20)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(HakoStyle.card, in: RoundedRectangle(cornerRadius: 22))
-                    }
-                    .contentShape(Rectangle())
-                    .hakoFormInputFocusRegion(enabled: !sending)
-                    .simultaneousGesture(TapGesture().onEnded { if !sending { instructionFocused = true } })
-                    .onChange(of: sending) { _, value in if value { instructionFocused = false } }
-                }
-                .padding(20)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .background(HakoStyle.background)
-        }
     }
 }

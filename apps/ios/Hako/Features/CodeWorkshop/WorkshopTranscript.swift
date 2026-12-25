@@ -9,7 +9,7 @@ struct WorkshopTranscriptGeometry: Equatable {
     let visibleBottom: Double
 }
 
-struct WorkshopTranscriptKey: Codable, Equatable, Sendable {
+struct WorkshopTranscriptKey: Codable, Hashable, Sendable {
     let agentId: String
     let applicationId: String
     let threadId: String

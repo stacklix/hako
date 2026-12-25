@@ -80,6 +80,9 @@ func TestBrowserTerminalAuthenticationAndOpaqueTransport(t *testing.T) {
 	defer native.Close()
 	readTerminalMessage(t, native, websocket.TextMessage, []byte("terminal_transport_ready"))
 	nativeOpen := readAgentFrame[agent.SSHFrame](t, peer)
+	if !opening.WebAdmin || !nativeOpen.WebAdmin {
+		t.Fatal("authenticated browser and trusted native terminals must both permit a local shell")
+	}
 	writeAgentFrame(t, peer, agent.SSHFrame{Type: "ssh_data", ID: opening.ID, Kind: websocket.BinaryMessage, Data: []byte("browser\x1b[31m")})
 	readTerminalMessage(t, first, websocket.BinaryMessage, []byte("browser\x1b[31m"))
 	first.Close()

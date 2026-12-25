@@ -4,25 +4,159 @@ import FoundationNetworking
 #endif
 
 @main struct InvestmentReferenceTests {
+    private static func watchTagTests() throws {
+        let bank = ReferenceCandidate(name: "银行", symbol: "600000.SH", market: "A", exchange: "SH").watch()
+        let fund = ReferenceCandidate(name: "基金", symbol: "DEMO", market: "US-ETF", exchange: "XNAS").watch()
+        let items = [bank, fund]
+        precondition(bank.valuation?.fields.contains("dv_ttm") == true && fund.valuation == nil)
+        func yieldForBank(_ value: ReferenceValue, symbol: String = "600000.SH") -> Double? {
+            bank.dividendYield(in: .init(rows: [
+                ["ts_code": .text(symbol), "trade_date": .text("20250506"), "dv_ttm": value],
+                ["ts_code": .text(symbol), "trade_date": .text("20250430"), "dv_ttm": .number(8)]
+            ], fetchedAt: .now, source: "Test", dateField: "trade_date"))
+        }
+        precondition(yieldForBank(.number(4.56)) == 4.56 && yieldForBank(.number(0)) == 0)
+        precondition(yieldForBank(.null) == nil && yieldForBank(.number(-1)) == nil)
+        precondition(yieldForBank(.number(3), symbol: "000001.SZ") == nil)
+        var catalog = ReferenceWatchTags(tags: [])
+        let builtin = ReferenceWatchTag.highDividend
+        precondition(catalog.tags == [builtin] && catalog.highDividendMembers.isEmpty)
+        // The server can return no tags. Only an explicit selection adds a member.
+        var firstSync = ReferenceWatchlist(revision: 0, items: [], tags: [])
+        try firstSync.add(bank, tagIDs: [], expected: catalog)
+        precondition(firstSync.tags.isEmpty)
+        try firstSync.add(fund, tagIDs: [builtin.id], expected: catalog)
+        let wire = try JSONEncoder().encode(firstSync)
+        let received = try JSONDecoder().decode(ReferenceWatchlist.self, from: wire)
+        let synced = ReferenceWatchTags(tags: received.tags)
+        precondition(synced.tags.count == 1 && synced.tags.first?.id == builtin.id)
+        precondition(synced.highDividendMembers == [fund.id] && synced.tags(for: bank.id).isEmpty)
+        precondition(synced.filtered(received.items, by: builtin.id) == [fund])
+        print("Watch tags: empty server list, optional first selection and synced membership passed")
+        precondition(catalog.nameError(" 高股息 ", excluding: nil) != nil)
+        precondition((try? catalog.put(id: builtin.id, name: "改名", tint: .green)) == nil)
+        var list = ReferenceWatchlist(revision: 1, items: [], tags: catalog.tags)
+        try list.add(bank, tagIDs: [], expected: catalog)
+        precondition(list.items == [bank] && list.tags == [builtin])
+        precondition((try? list.editTags(expected: catalog) { $0.tags.removeAll() }) == nil)
+        precondition(list.tags == [builtin])
+        precondition((try? list.add(bank, tagIDs: [], expected: catalog)) == nil)
+        let first = UUID(), second = UUID()
+        try catalog.put(id: first, name: " 持仓 ", tint: .blue)
+        try catalog.put(id: second, name: "ETF", tint: .orange)
+        list.tags = catalog.tags
+        try list.add(fund, tagIDs: [first, second], expected: catalog)
+        precondition(list.items == items && list.tags.dropFirst().allSatisfy { $0.members == [fund.id] })
+        precondition(list.tags.first == builtin)
+        var untagged = ReferenceWatchlist(revision: 2, items: [], tags: catalog.tags)
+        try untagged.add(bank, tagIDs: [], expected: catalog)
+        precondition(untagged.items == [bank] && untagged.tags == catalog.tags)
+        precondition(catalog.nameError("全部", excluding: nil) != nil)
+        precondition(catalog.nameError("  ", excluding: nil) != nil)
+        precondition(catalog.nameError(" etf ", excluding: nil) != nil)
+        precondition(catalog.nameError(String(repeating: "字", count: 13), excluding: nil) != nil)
+        precondition(catalog.filtered(items, by: nil) == items && catalog.filtered(items, by: first).isEmpty)
+        try catalog.assign([first, second], to: fund.id)
+        try catalog.assign([first], to: bank.id)
+        precondition(catalog.filtered(items, by: first) == items && catalog.filtered(items, by: second) == [fund])
+        try catalog.put(id: first, name: "长期", tint: .teal)
+        catalog.tags.swapAt(0, 2)
+        try catalog.put(id: builtin.id, name: builtin.name, tint: .green)
+        try catalog.assign([first, builtin.id], to: bank.id)
+        let encoded = try JSONEncoder().encode(ReferenceWatchlist(revision: 3, items: items, tags: catalog.tags))
+        let decoded = ReferenceWatchTags(tags: try JSONDecoder().decode(ReferenceWatchlist.self, from: encoded).tags)
+        precondition(decoded.tags.last?.tint == .green && decoded.highDividendMembers == [bank.id])
+        precondition(decoded.filtered(items, by: builtin.id) == [bank])
+        let named = ReferenceWatchTag(id: UUID(), name: "高股息", tint: .pink, members: [fund.id])
+        precondition(ReferenceWatchTags(tags: [named]).tags == [named])
+        precondition(decoded == catalog && decoded.tags(for: fund.id).map(\.name) == ["ETF", "长期"])
+        precondition(decoded.tags(for: bank.id).first?.tint == .teal)
+        catalog.tags.removeFirst()
+        precondition(catalog.filtered(items, by: second) == items && catalog.tags(for: fund.id).count == 1)
+        precondition((try? catalog.assign([second], to: fund.id)) == nil)
+        catalog.retainMembers(in: [bank])
+        precondition(catalog.tags(for: fund.id).isEmpty && catalog.tags(for: bank.id).count == 2)
+        try catalog.assign([], to: bank.id)
+        precondition(catalog.highDividendMembers.isEmpty)
+        precondition(catalog.filtered(items, by: first).isEmpty && catalog.filtered(items, by: nil) == items)
+        print("Watch tags: naming, membership, order, persistence, filtering and removal passed")
+    }
+
     private static func watchlistSync() throws {
         let server = ReferenceWatch(id: UUID(), name: "已有", symbol: "TEST", market: "US-ETF", exchange: "XNAS", note: "线上", target: "")
         let local = ReferenceWatch(id: UUID(), name: "同一标的", symbol: "test", market: "US", exchange: "XNYS")
         let cn = ReferenceWatch(id: UUID(), name: "沪市", symbol: "600000.SH", market: "A", exchange: "SH", note: "观察", target: "12")
         let hk = ReferenceWatch(id: UUID(), name: "港股", symbol: "00700.HK", market: "HK", exchange: "HKEX")
         precondition(server.matches(local) && !server.matches(hk))
-        let snapshot = ReferenceWatchlist(revision: 7, items: [server, cn, hk])
+        var snapshot = ReferenceWatchlist(revision: 7, items: [server, cn, hk], tags: [])
+        let empty = ReferenceWatchTags()
+        let tag = UUID()
+        try snapshot.editTags(expected: empty) {
+            try $0.put(id: tag, name: "测试", tint: .teal)
+            try $0.assign([tag], to: cn.id)
+        }
+        precondition((try? snapshot.editTags(expected: empty) { $0.tags.removeAll() }) == nil)
+        precondition(snapshot.tags.last?.members == [cn.id])
         let cache = try JSONEncoder().encode(snapshot)
         let decoded = try JSONDecoder().decode(ReferenceWatchlist.self, from: cache)
         precondition(decoded == snapshot && decoded.items[1].target == "12")
-        let cleared = try JSONDecoder().decode(ReferenceWatchlist.self, from: Data(#"{"revision":8,"items":[]}"#.utf8))
+        let cleared = try JSONDecoder().decode(ReferenceWatchlist.self, from: Data(#"{"revision":8,"items":[],"tags":[]}"#.utf8))
         precondition(cleared.revision == 8 && cleared.items.isEmpty)
         let legacy = try JSONEncoder().encode(snapshot.items)
         precondition((try? JSONDecoder().decode(ReferenceWatchlist.self, from: legacy)) == nil)
         print("Watchlist: snapshot revision, order, identity, notes, targets and clearing passed")
     }
 
+    private static func watchOrderTests() throws {
+        let stocks = (0..<6).map { index in
+            ReferenceWatch(id: UUID(), name: "股票\(index)", symbol: "S\(index)", market: "US", exchange: "XNAS")
+        }
+        let ids = stocks.map(\.id)
+        var dividend = ReferenceWatchTag.highDividend
+        dividend.members = [ids[0], ids[2], ids[5]]
+        let overlap = ReferenceWatchTag(id: UUID(), name: "观察", tint: .blue, members: [ids[1], ids[5]])
+        let catalog = ReferenceWatchTags(tags: [overlap, dividend])
+        let original = ReferenceWatchlist(revision: 4, items: stocks, tags: catalog.tags)
+        let group = ReferenceWatchOrder(tag: dividend, items: catalog.filtered(stocks, by: dividend.id))
+        var list = original
+        list.items[5].note = "另一台设备的笔记"
+        list.items[0].target = "12.34"
+        try list.reorder([ids[5], ids[0], ids[2]], from: group)
+        precondition(list.items.map(\.id) == [ids[5], ids[1], ids[0], ids[3], ids[4], ids[2]])
+        precondition(list.items[0].note == "另一台设备的笔记" && list.items[2].target == "12.34")
+        precondition(list.tags == original.tags && list.revision == original.revision)
+        precondition(catalog.filtered(list.items, by: overlap.id).map(\.id) == [ids[5], ids[1]])
+        let all = ReferenceWatchOrder(tag: nil, items: list.items)
+        try list.reorder(Array(ids.reversed()), from: all)
+        let decoded = try JSONDecoder().decode(ReferenceWatchlist.self, from: JSONEncoder().encode(list))
+        precondition(decoded == list && decoded.items.map(\.id) == Array(ids.reversed()))
+        precondition(catalog.filtered(decoded.items, by: dividend.id).map(\.id) == [ids[5], ids[2], ids[0]])
+
+        func reject(_ current: ReferenceWatchlist, _ order: ReferenceWatchOrder, _ proposed: [UUID]) {
+            var copy = current
+            precondition((try? copy.reorder(proposed, from: order)) == nil && copy == current)
+        }
+        let proposed = [ids[5], ids[2], ids[0]]
+        reject(original, group, [ids[5], ids[5], ids[0]])
+        reject(original, group, [ids[5], ids[0]])
+        reject(original, group, [ids[5], ids[1], ids[0]])
+        reject(list, group, proposed)
+        reject(list, all, ids)
+        var changed = original
+        changed.tags[1].members.insert(ids[4])
+        reject(changed, group, proposed)
+        changed.tags.removeLast()
+        reject(changed, group, proposed)
+        changed.items.removeFirst()
+        reject(changed, ReferenceWatchOrder(tag: nil, items: stocks), ids)
+        print("Watch order: global and filtered moves, overlapping tags, fresh metadata, sync and stale drafts passed")
+    }
+
     static func main() async throws {
+        try stockCycles()
         try watchlistSync()
+        try watchTagTests()
+        try watchOrderTests()
         let rawPrices: [ReferenceRow] = [
             ["trade_date": .text("20250102"), "close": .number(100)],
             ["trade_date": .text("20250103"), "close": .number(50)]
@@ -924,6 +1058,45 @@ import FoundationNetworking
         print("PASS: rolling PE percentile, ties, five-year boundaries, no future bias, exact price pairing, dense archive and permanent incremental samples")
     }
 
+    private static func stockCycles() throws {
+        let stock = ReferenceWatch(id: UUID(), name: "示例", symbol: "TEST", market: "US", exchange: "XNAS")
+        let now = ISO8601DateFormatter().date(from: "2026-04-01T00:00:00Z")!
+        let rows: [(String, Double)] = [("20240126", 260), ("20250102", 130), ("20250103", 100),
+            ("20250110", 100), ("20250117", 80), ("20250124", 75), ("20250131", 90), ("20250203", 70)]
+        let snap = try ForwardDailySeries.build(rows, watch: stock, source: "sample", from: "20240126", through: "20250203")
+        let points = ReferenceHistory.stock(stock).points(in: snap, range: .all, now: now)
+        let archive = ReferenceCycleArchive(points: points, fetchedAt: now, source: snap.source)
+        precondition(archive.summaries[.year]?.high.value == 130 && archive.summaries[.threeYears]?.high.value == 260)
+        precondition(archive.summaries[.year]?.position == 0 && archive.summaries[.tenYears] == nil && archive.summaries[.all] == nil)
+        let chart = ReferenceHistorySeries.price(archive, range: .year, zone: nil)
+        precondition(chart.cycle?.high.value == 130 && chart.points.last == points.last)
+        precondition(archive.summaries[.fiveYears]?.high.value == 260)
+        precondition(ReferenceCycleArchive.requiredRange(chart: .month, analysis: .threeYears) == .fiveYears)
+        precondition(ReferenceCycleArchive.requiredRange(chart: .tenYears, analysis: .year) == .tenYears)
+        precondition(ReferenceCycleArchive.requiredRange(chart: .year, analysis: .tenYears) == .tenYears)
+        precondition(ReferenceCycleArchive.requiredRange(chart: .all, analysis: .tenYears) == .all)
+        precondition(ReferenceCycleArchive.requiredRange(chart: .tenYears, analysis: .all) == .all)
+        precondition(ReferenceHistorySeries.price(archive, range: .tenYears, zone: nil).points.isEmpty)
+        let flat = ReferenceCycle([points[2], points[3]])!
+        precondition(flat.position == nil && flat.drawdown == 0 && flat.rebound == 0 && flat.high == points[3])
+        let cycle = ReferenceCycle([points[2], points[4], points[5], points[6]])!
+        precondition(cycle.drawdown == -10 && cycle.rebound == 20 && cycle.position == 60)
+        let extended = try archive.extending([("20240126", 130), ("20130102", 50)], stock: stock, from: "20130101")
+        precondition(extended.daily.first?.value == 100 && extended.daily.count == points.count + 1)
+        precondition(extended.summaries[.tenYears] != nil && extended.summaries[.all] == nil)
+        let full = try extended.extending([("20130102", 50)], stock: stock, from: "20100101")
+        precondition(full.complete && full.summaries[.all] != nil)
+        precondition(ReferenceHistorySeries.price(extended, range: .all, zone: nil).points.isEmpty)
+        precondition(ReferenceHistorySeries.price(full, range: .year, zone: nil).points == chart.points)
+        let history = ReferenceHistorySeries.price(full, range: .all, zone: nil)
+        precondition(history.returnBaseline?.value == 100 && history.rangeReturn == -30)
+        do {
+            _ = try archive.extending([("20230102", 40)], stock: stock, from: "20230101")
+            preconditionFailure("An unanchored page must not be joined")
+        } catch ReferenceFailure.invalid { }
+        print("PASS: independent stock chart and analysis periods, adjusted page joins and complete history")
+    }
+
     private static func stockTrends() throws {
         let now = ISO8601DateFormatter().date(from: "2026-04-01T00:00:00Z")!
         let stock = ReferenceWatch(id: UUID(), name: "测试股票", symbol: "600036.SH", market: "A", exchange: "SSE")
@@ -974,9 +1147,9 @@ import FoundationNetworking
         let usQuote = snapshot([["symbol": .text("NVDA"), "datetime": .text("2026-03-31"), "close": .number(120)]], dateField: "datetime")
         let usPoints = ReferenceHistory.stock(usStock).points(in: usRows, now: now)
         precondition(usStock.latestPoint(quote: usQuote, history: usPoints, now: now)?.value == 120)
-        precondition(descriptor.ranges == [.yearToDate, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears])
+        precondition(descriptor.ranges == [.yearToDate, .month, .quarter, .halfYear, .year, .threeYears, .fiveYears, .tenYears, .all])
         precondition(ReferenceIndexReturn.periods == [.month, .quarter, .halfYear, .year, .yearToDate])
-        precondition(descriptor.ranges == ReferenceHistory.index(ReferenceIndex.china[0]).ranges)
+        precondition(Array(descriptor.ranges.dropLast(2)) == ReferenceHistory.index(ReferenceIndex.china[0]).ranges)
         precondition(ReferenceHistoryRange.halfYear.months == 6 && ReferenceHistoryRange.fiveYears.months == 60)
         let cutoff = descriptor.points(in: prices, range: .halfYear, now: now)
         precondition(cutoff.first?.period == "20250930", "The half-year chart excludes observations before the selected six-month range")
@@ -995,10 +1168,14 @@ import FoundationNetworking
             ["ts_code": .text(stock.symbol), "trade_date": .text("20260331"), "pe_ttm": .number(10)]
         ])
         let prepared = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, valuation: valuations, range: .fiveYears, now: now)
+        precondition(prepared.cycle?.high.value == prepared.points.map(\.value).max())
+        precondition(prepared.cycle?.low.value == prepared.points.map(\.value).min(),
+                     "The stock header uses all closes in the selected range, including days without PE data")
         precondition(prepared.comparison.map(\.id) == ["20250331", "20250930"], "PE comparison pairs only valid same-symbol, same-day closes and positive PE TTM")
         precondition(prepared.comparison.map(\.indexedPrice) == [100, 150] && prepared.comparison.map(\.indexedPE) == [100, 150])
         precondition(prepared.comparison.last?.point.value == 120 && prepared.comparison.last?.pe == 12, "Actual values remain available for the selected point")
         let rebased = ReferenceHistorySeries.prepare(descriptor, snapshot: prices, valuation: valuations, range: .year, now: now)
+        precondition(rebased.cycle?.first == rebased.points.first && rebased.cycle?.latest == rebased.points.last)
         precondition(rebased.comparison.first?.id == "20250331" && rebased.comparison.first?.indexedPE == 100)
         let dividendRequest = descriptor.dividendRequest(now: now)!
         precondition(dividendRequest.endpoint == "daily_basic" && dividendRequest.fields == ["ts_code", "trade_date", "dv_ttm"])

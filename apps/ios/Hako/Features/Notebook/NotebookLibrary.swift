@@ -60,6 +60,18 @@ struct NotebookLibrary: Codable, Equatable {
         return value
     }
 
+    func excludedFolders(for item: NotebookConfiguration, catalog: GitHubCatalog) -> Set<String> {
+        guard let repo = catalog.profile(for: .notebook, slot: item.id)?.option else { return [] }
+        let prefix = item.directory == "/" ? "" : item.directory + "/"
+        return Set(items.compactMap { other in
+            guard other.id != item.id, other.directory != "/", other.directory.hasPrefix(prefix),
+                  let target = catalog.profile(for: .notebook, slot: other.id)?.option,
+                  target.fullName.lowercased() == repo.fullName.lowercased(), target.branch == repo.branch
+            else { return nil }
+            return String(other.directory.dropFirst(prefix.count))
+        })
+    }
+
     func validated(_ item: NotebookConfiguration, repository: String?, catalog: GitHubCatalog) throws -> NotebookConfiguration {
         var value = item
         value.name = item.name.notebookTrimmed

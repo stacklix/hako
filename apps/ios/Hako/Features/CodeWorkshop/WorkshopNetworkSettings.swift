@@ -149,7 +149,7 @@ struct WorkshopConnectionEditor: View {
                 }
                 let id = UUID().uuidString
                 let body = try JSONSerialization.data(withJSONObject: ["id": id, "method": "connection.open", "params": [:]] as [String: Any])
-                let response = try await WorkshopLocalSocket.post(body, profile: candidate, local: selectedLocal)
+                let response = try await WorkshopLocalSocket.Calls().post(body, profile: candidate, local: selectedLocal)
                 let data = try await WorkshopSocketDecoder.shared.httpResult(response, id: id)
                 try WorkshopNetworkConfiguration.requireComputer(data, agentID: candidate.computerID)
                 struct Identity: Decodable { let computerId: String; let legacyComputerId: String? }
@@ -203,23 +203,35 @@ struct WorkshopBrowserGrants: View {
                 } footer: {
                     Text("在网页工坊的连接设置中输入配对码。3 分钟内有效，只能使用一次。重新生成会使前一个码失效。仅向可信浏览器授权，授权后可查看项目和会话并执行任务。")
                 }
-                Section("已授权的浏览器") {
+                Section {
                     if let browsers {
                         if browsers.isEmpty { Text("暂无网页授权").foregroundStyle(.secondary) }
                         ForEach(browsers) { item in
-                            HStack {
+                            HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.origin)
-                                    Text("编号 " + item.id.prefix(8)).font(.caption.monospaced())
-                                    Text(Date(timeIntervalSince1970: Double(item.created) / 1000).formatted())
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    if let usage = item.usage {
+                                        Text("\(usage.browser) · \(usage.operatingSystem)").font(.headline)
+                                        Text("最近使用  \(formattedTime(usage.lastUsed))").font(.subheadline)
+                                    } else {
+                                        Text("暂无使用记录").font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                    Text(item.origin).font(.subheadline).foregroundStyle(.secondary)
+                                    Text("编号  " + item.id.prefix(8)).font(.caption.monospaced())
+                                    Text("授权时间  \(formattedTime(item.created))").font(.caption).foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                                Button("撤销", role: .destructive) { revoking = item }.buttonStyle(.borderless)
+                                Spacer(minLength: 8)
+                                Button("撤销", role: .destructive) { revoking = item }
+                                    .buttonStyle(.borderless).fixedSize()
                             }
+                            .hakoFormRow()
                         }
                     }
                     Button("刷新列表") { Task { await manage("list") } }
+                        .hakoFormRow()
+                } header: {
+                    Text("已授权的浏览器")
+                } footer: {
+                    Text("按最近使用时间排序。只记录网页上的主动操作，自动刷新和重连不计入。")
                 }
                 if busy { ProgressView() }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -236,6 +248,10 @@ struct WorkshopBrowserGrants: View {
                 Text("\(item.origin) · \(item.id.prefix(8)) 将断开连接，已运行的任务会继续执行。")
             }
         }
+    }
+
+    private func formattedTime(_ milliseconds: Int64) -> String {
+        Date(timeIntervalSince1970: Double(milliseconds) / 1000).formatted(date: .numeric, time: .shortened)
     }
 
     private func manage(_ action: String, id: String? = nil) async {

@@ -6,6 +6,7 @@ struct BuildCenterSettingsDestination: View {
     var body: some View { EmptyView() }
 }
 typealias HakoApplicationOrderView = BuildCenterSettingsDestination
+typealias HakoFavoritesSheet = BuildCenterSettingsDestination
 typealias TrustedWiFiSettingsView = BuildCenterSettingsDestination
 typealias FRPSettingsView = BuildCenterSettingsDestination
 typealias HakoShortcutsView = BuildCenterSettingsDestination

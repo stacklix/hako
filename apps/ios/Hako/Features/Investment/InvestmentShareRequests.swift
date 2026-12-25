@@ -7,6 +7,7 @@ final class InvestmentShareRequests: ObservableObject {
     static let shared = InvestmentShareRequests()
     @Published private(set) var requests: [InvestmentShareRequest] = []
     @Published private(set) var issue: String?
+    @Published private(set) var stoppingRecognition = Set<UUID>()
     private var scope: String?
     private var files: InvestmentShareRequestFiles?
     private var sessions: [UUID: InvestmentAgentSession] = [:]
@@ -42,7 +43,7 @@ final class InvestmentShareRequests: ObservableObject {
         if nextScope != scope {
             processing?.cancel(); processing = nil
             sessions.values.forEach { $0.stop() }
-            sessions = [:]; requests = []; files = nil; scope = nextScope
+            sessions = [:]; requests = []; files = nil; scope = nextScope; stoppingRecognition = []
             HakoApplicationBadges.shared.set(0, for: HakoApplications.Application.investment.rawValue)
         }
         guard let scope else { return }
@@ -76,22 +77,22 @@ final class InvestmentShareRequests: ObservableObject {
             if existing == nil || terminal {
                 let images = try await Task.detached(priority: .utility) { try inbox.images(for: item) }.value
                 guard self.scope == scope, store.dataCacheScope == scope else { throw CancellationError() }
-                var messages: [InvestmentAgentConversation.Message] = [
-                    .init(id: item.id, text: item.text.isEmpty ? "识别交易截图" : item.text, isUser: true, images: images.map(\.data))
+                let messages: [InvestmentAgentConversation.Message] = [
+                    .init(id: item.id, text: item.investmentMessage, isUser: true, images: images.map(\.data))
                 ]
                 if let reply {
                     guard reply.scope == scope, reply.id == item.id else { throw CocoaError(.coderReadCorrupt) }
-                    messages.append(.init(text: reply.text, isUser: false))
+                    guard reply.modelKey == job.modelKey, reply.format == job.format else { throw CocoaError(.coderReadCorrupt) }
                 }
                 let conversation = InvestmentAgentConversation(messages: messages, history: reply?.wireHistory ?? Data("[]".utf8),
-                    modelKey: reply?.modelKey, format: LanguageModelFormat(rawValue: job.format),
-                    proposal: nil, canExport: false, commitStarted: false)
+                    modelKey: job.modelKey, format: LanguageModelFormat(rawValue: job.format),
+                    proposal: nil, canExport: false, commitStarted: false, pendingResponse: reply?.pendingResponse)
                 try InvestmentAgentConversationFile(url: files.conversation(item.id)).save(conversation)
                 if terminal { sessions.removeValue(forKey: item.id) }
             }
             let record = InvestmentShareRequest(id: item.id, scope: scope, createdAt: item.createdAt,
-                title: item.text.isEmpty ? "交易截图 · " + item.createdAt.formatted(date: .omitted, time: .shortened) : String(item.text.prefix(100)),
-                preview: reply.map { String($0.text.prefix(180)) } ?? "截图和消息已保存，正在后台识别", state: job.state == .failed ? .failed : terminal ? .recognized : .recognizing,
+                title: item.text.isEmpty ? "记账截图 · " + item.createdAt.formatted(date: .omitted, time: .shortened) : String(item.text.prefix(100)),
+                preview: terminal ? "已保存，等待核对账本" : "截图和消息已保存，正在后台识别", state: job.state == .failed ? .failed : terminal ? .recognized : .recognizing,
                 issue: job.issue, updatedAt: job.updatedAt)
             try files.save(record)
             replace(record)
@@ -103,7 +104,8 @@ final class InvestmentShareRequests: ObservableObject {
     func session(for id: UUID) -> InvestmentAgentSession? {
         guard let record = request(id), record.scope == scope, let files else { return nil }
         if let session = sessions[id] { return session }
-        let agent = InvestmentAgentSession(store: store, requestFile: files.conversation(id), requestScope: record.scope)
+        let agent = InvestmentAgentSession(store: store, requestFile: files.conversation(id), requestScope: record.scope,
+                                           sharedAt: record.createdAt)
         agent.sharedRequestDidPersist = { [weak self] agent in self?.update(id, agent: agent) }
         agent.sharedRequestDidFinish = { [weak self] state in self?.finish(id, state: state) }
         agent.restoreConversation()
@@ -123,7 +125,20 @@ final class InvestmentShareRequests: ObservableObject {
         startProcessing()
     }
 
+    func stopRecognition(_ id: UUID) async {
+        guard let record = request(id), record.scope == scope, record.scope == store.dataCacheScope,
+              record.state == .recognizing, stoppingRecognition.insert(id).inserted else { return }
+        do {
+            try await HakoShareAssistantTransfer.stop(id, scope: record.scope)
+            await refresh()
+        } catch {
+            stoppingRecognition.remove(id)
+            issue = "未能停止后台识别，截图已保留，请重试。"
+        }
+    }
+
     private func replace(_ record: InvestmentShareRequest) {
+        if record.state != .recognizing { stoppingRecognition.remove(record.id) }
         var next = requests.filter { $0.id != record.id }; next.append(record)
         requests = InvestmentShareRequest.ordered(next)
         HakoApplicationBadges.shared.set(pendingCount, for: HakoApplications.Application.investment.rawValue)

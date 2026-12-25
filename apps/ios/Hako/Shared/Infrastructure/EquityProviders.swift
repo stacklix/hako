@@ -9,22 +9,28 @@ import SwiftUI
 
     func longbridge(_ instrument: EquityInstrument, kind: LongbridgePrices.Kind,
                     from: String = "", through: String = "") async throws -> [EquityBar] {
+        try await LongbridgePrices.read(instrument, kind: kind, from: from, through: through, send: sendLongbridge)
+    }
+
+    func dividendYields(symbols: Set<String>) async throws -> [String: Double] {
+        try await LongbridgePrices.dividendYields(symbols: symbols, send: sendLongbridge)
+    }
+
+    private func sendLongbridge(_ operation: LongbridgePrices.Operation, body: [String: Any]) async throws -> Data {
         if signer == nil {
             signer = LongbridgeRequest(values: try HakoTokens.readGroup(containing: "longbridge.app-key"))
         }
         guard let signer else { throw LongbridgeRequest.Failure.missing }
-        return try await LongbridgePrices.read(instrument, kind: kind, from: from, through: through) { operation, body in
-            let request = try signer.make(operation, body: body)
-            let secrets = Array(signer.values.values) + [request.value(forHTTPHeaderField: "X-Api-Signature") ?? ""]
-            let (data, response) = try await HTTPTransport.data(for: request, source: self.logSource, secrets: secrets, logBody: false)
-            guard let status = (response as? HTTPURLResponse)?.statusCode else { throw LongbridgeRequest.Failure.malformed }
-            if status == 429 { throw LongbridgeRequest.Failure.limited }
-            guard status == 200, data.count <= 4 << 20,
-                  let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  envelope["code"] as? Int == 0, let value = envelope["data"] as? [String: Any]
-            else { throw LongbridgeRequest.Failure.denied }
-            return try JSONSerialization.data(withJSONObject: value)
-        }
+        let request = try signer.make(operation, body: body)
+        let secrets = Array(signer.values.values) + [request.value(forHTTPHeaderField: "X-Api-Signature") ?? ""]
+        let (data, response) = try await HTTPTransport.data(for: request, source: logSource, secrets: secrets, logBody: false)
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw LongbridgeRequest.Failure.malformed }
+        if status == 429 { throw LongbridgeRequest.Failure.limited }
+        guard status == 200, data.count <= 4 << 20,
+              let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              envelope["code"] as? Int == 0, let value = envelope["data"] as? [String: Any]
+        else { throw LongbridgeRequest.Failure.denied }
+        return try JSONSerialization.data(withJSONObject: value)
     }
 }
 

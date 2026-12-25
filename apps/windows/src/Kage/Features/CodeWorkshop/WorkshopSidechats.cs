@@ -22,6 +22,22 @@ internal sealed partial class CodeWorkshop
         }
     }
 
+    private async Task InitializeSidechatForkAsync(CodexAppServer server, WorkshopJob root, string threadId)
+    {
+        // Capture the visibility boundary from the fork itself, never from the moving parent.
+        await server.RequestAsync("thread/goal/clear", new { threadId }, stopping.Token);
+        var inherited = await server.RequestAsync("thread/turns/list", new { threadId, limit = 1,
+            sortDirection = "desc", itemsView = "summary" }, stopping.Token);
+        var data = CodexJson.Field(inherited, "data");
+        if (data.ValueKind != JsonValueKind.Array) throw new InvalidDataException("无法确认侧聊历史边界。");
+        var boundary = data.GetArrayLength() == 0 ? "" : CodexJson.Required(data[0], "id");
+        lock (gate)
+        {
+            root.InheritedTurnId = boundary;
+            Persist(root);
+        }
+    }
+
     public async Task<object?> SidechatsAsync(JsonElement parameters, CancellationToken token)
     {
         await sidechatGate.WaitAsync(token);

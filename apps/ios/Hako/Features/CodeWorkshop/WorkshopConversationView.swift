@@ -5,20 +5,23 @@ import ImageIO
 import UniformTypeIdentifiers
 import AVFoundation
 
+// Keep continuous offsets out of SwiftUI's view dependencies. Only a boundary
+// crossing needs to invalidate the floating panel.
+private final class WorkshopScrollTracker {
+    var following = ConversationScrollFollowing()
+    var visibleTop: CGFloat?
+}
+
 struct WorkshopConversationView: View {
     @ObservedObject var conversation: WorkshopConversation
     private let onSwitch: (() -> Void)?
     private let sidechatParent: WorkshopConversation?
     private let showSidechatList: (() -> Void)?
     private let newSidechat: (() -> Void)?
-    private let returnSidechat: ((String) -> Void)?
-    private let sidechatOverlayPresented: Bool
     @StateObject private var sidechats: WorkshopSidechats
     @State private var showingSidechats = false
     @State private var resolvedSidechatParent: WorkshopConversation?
-    @State private var standaloneSidechatTransfer: WorkshopSidechatTransfer?
-    @State private var returnToParent: WorkshopConversation?
-    @State private var openParentAfterTransfer = false
+    @State private var requestingSidechatReturn = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.hakoPinPreview) private var pinPreview
@@ -33,12 +36,12 @@ struct WorkshopConversationView: View {
     @State private var collapsedPlanIDs: Set<String> = []
     @State private var expandedFloatingPlanID: String?
     @State private var activePlanPosition: WorkshopExecutionPlan.Position?
-    @State private var transcriptVisibleTop: CGFloat?
+    @State private var planReachedTop = false
     @State private var contextPanelHeight: CGFloat = 0
     @State private var collapsedAgentGroups: Set<String> = []
     @State private var expandedAgentRows: Set<String> = []
     @State private var expandedFloatingAgentID: String?
-    @State private var agentTopPositions: [String: CGFloat] = [:]
+    @State private var pinnedAgentIDs: Set<String> = []
     @State private var floatingPanelsHeight: CGFloat = 0
     @ScaledMetric(relativeTo: .caption) private var contextIconSize = 12
     @State private var showingFiles = false
@@ -50,9 +53,9 @@ struct WorkshopConversationView: View {
     @State private var showingCamera = false
     @State private var cameraPermissionDenied = false
     @State private var capturedPhoto: Data?
-    @StateObject private var pageCapture = WorkshopPageCapture()
+    @StateObject private var pageCapture = SheetPageCapture()
     @State private var capturingPage = false
-    @State private var scrollFollowing = ConversationScrollFollowing()
+    @State private var scrollTracker = WorkshopScrollTracker()
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @FocusState private var focusedQuestion: WorkshopQuestionInputID?
     @State private var transcriptIsScrolling = false
@@ -61,30 +64,36 @@ struct WorkshopConversationView: View {
 
     init(conversation: WorkshopConversation, onSwitch: (() -> Void)? = nil,
          sidechatParent: WorkshopConversation? = nil, showSidechatList: (() -> Void)? = nil,
-         newSidechat: (() -> Void)? = nil, returnSidechat: ((String) -> Void)? = nil, sidechatOverlayPresented: Bool = false) {
+         newSidechat: (() -> Void)? = nil) {
         self.conversation = conversation
         self.onSwitch = onSwitch
         self.sidechatParent = sidechatParent
         self.showSidechatList = showSidechatList
         self.newSidechat = newSidechat
-        self.returnSidechat = returnSidechat
-        self.sidechatOverlayPresented = sidechatOverlayPresented
         _sidechats = StateObject(wrappedValue: WorkshopSidechats(parent: conversation))
         _promptLibrary = StateObject(wrappedValue: WorkshopPromptLibrary(store: conversation.store, agent: conversation.agent, application: conversation.application))
     }
 
-    private var transcriptVisible: Bool { detail == nil && artifact == nil && browserLink == nil && linkedFile == nil && previewPhoto == nil && !showingCamera && !showingInfo && !showingFiles && !showingTakeover && !showingSidechats && standaloneSidechatTransfer == nil && returnToParent == nil && !sidechatOverlayPresented }
+    private var transcriptVisible: Bool { detail == nil && artifact == nil && browserLink == nil && linkedFile == nil && previewPhoto == nil && !showingCamera && !showingInfo && !showingFiles && !showingTakeover && !showingSidechats }
     private var activeSidechatParent: WorkshopConversation? { sidechatParent ?? resolvedSidechatParent }
 
     private var activeExecutionPlan: WorkshopExecutionPlan? {
-        WorkshopExecutionPlan.active(in: conversation.entries, operation: conversation.operation)
+        conversation.activePlan
+    }
+
+    private func updatePlanBoundary() {
+        let reached: Bool
+        if let position = activePlanPosition, let top = scrollTracker.visibleTop {
+            reached = position.contentTop <= Double(top + (showingContextUsage ? contextPanelHeight : 0))
+        } else { reached = false }
+        if reached != planReachedTop { planReachedTop = reached }
     }
 
     private var floatingExecutionPlan: WorkshopExecutionPlan? {
         guard let plan = activeExecutionPlan else { return nil }
         let groups = conversation.presentation.groups
         guard let index = groups.firstIndex(where: { $0.entries.contains(where: { $0.id == plan.id }) }) else { return nil }
-        let visibleTop = transcriptVisibleTop.map { Double($0 + (showingContextUsage ? contextPanelHeight : 0)) }
+        let visibleTop = planReachedTop ? scrollTracker.visibleTop.map { Double($0 + (showingContextUsage ? contextPanelHeight : 0)) } : nil
         guard WorkshopExecutionPlan.shouldFloat(cardTop: activePlanPosition?.top(for: plan.id), visibleTop: visibleTop,
             cardIndex: index, firstVisibleIndex: groups.firstIndex(where: { visibleTranscriptIDs.contains($0.id) }),
             cardVisible: visibleTranscriptIDs.contains(groups[index].id)) else { return nil }
@@ -100,7 +109,7 @@ struct WorkshopConversationView: View {
         let groups = conversation.presentation.groups
         guard let index = groups.firstIndex(where: { $0.id == group.anchorID }) else { return nil }
         if let first = groups.firstIndex(where: { visibleTranscriptIDs.contains($0.id) }), index < first { return group }
-        guard visibleTranscriptIDs.contains(group.anchorID), let top = agentTopPositions[group.id], top <= floatingPanelsHeight else { return nil }
+        guard visibleTranscriptIDs.contains(group.anchorID), pinnedAgentIDs.contains(group.id) else { return nil }
         return group
     }
 
@@ -250,17 +259,6 @@ struct WorkshopConversationView: View {
         .sheet(isPresented: $showingTakeover) { WorkshopTakeoverView(conversation: conversation) }
         .sheet(isPresented: $showingFiles) { WorkshopFilesView(store: conversation.store, agent: conversation.agent, application: conversation.application, threadId: conversation.threadId, worktreeId: conversation.requestedWorktreeId) }
         .sheet(isPresented: $showingSidechats) { WorkshopSidechatSheet(model: sidechats) }
-        .sheet(item: $standaloneSidechatTransfer, onDismiss: {
-            if openParentAfterTransfer { openParentAfterTransfer = false; returnToParent = activeSidechatParent }
-        }) { transfer in
-            if let activeSidechatParent {
-                WorkshopSidechatReturnView(parent: activeSidechatParent, text: transfer.text) {
-                    openParentAfterTransfer = true
-                    standaloneSidechatTransfer = nil
-                }
-            }
-        }
-        .sheet(item: $returnToParent) { parent in NavigationStack { WorkshopConversationView(conversation: parent) } }
         .task(id: collaborationObservationID) { await observeCollaboration() }
         .task(id: selectedPhotos) { await loadPhotos(selectedPhotos) }
         .task { if conversation.models.isEmpty || conversation.modelError != nil { await conversation.loadModels() } }
@@ -311,11 +309,7 @@ struct WorkshopConversationView: View {
         let transcript = conversation.presentation
         let activePlanID = activeExecutionPlan?.id
         let artifactsByEntry = transcript.artifactsByEntry
-        let groups = transcript.groups.compactMap { group -> WorkshopEntryGroup? in
-            var group = group
-            group.entries.removeAll { $0.kind == "notice" && $0.id == conversation.operation?.unconfirmedNoticeID }
-            return group.entries.isEmpty ? nil : group
-        }
+        let groups = transcript.visibleGroups(excludingNotice: conversation.operation?.unconfirmedNoticeID)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if conversation.historyCursor != nil {
@@ -395,8 +389,12 @@ struct WorkshopConversationView: View {
         .scrollPosition($scrollPosition)
         .coordinateSpace(name: "workshop-transcript-viewport")
         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
-            visibleTranscriptIDs = Set(ids)
+            let visible = Set(ids)
+            if visible != visibleTranscriptIDs { visibleTranscriptIDs = visible }
         }
+        .onChange(of: activePlanPosition) { updatePlanBoundary() }
+        .onChange(of: contextPanelHeight) { updatePlanBoundary() }
+        .onChange(of: showingContextUsage) { updatePlanBoundary() }
         .onChange(of: activeExecutionPlan?.id) { _, _ in expandedFloatingPlanID = nil }
         .onChange(of: floatingExecutionPlan?.id) { _, id in
             if id == nil { expandedFloatingPlanID = nil }
@@ -413,7 +411,7 @@ struct WorkshopConversationView: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .onAppear {
             WorkshopRuntime.shared.enter(synchronizationOwner, conversation: conversation, preview: onSwitch != nil || pinPreview)
-            scrollFollowing = ConversationScrollFollowing()
+            scrollTracker.following = ConversationScrollFollowing()
             updateReadingLatest(scenePhase == .active && transcriptVisible)
             // Initial layout starts at the edge; subsequent corrections target
             // the stable final row rather than LazyVStack's estimated height.
@@ -425,10 +423,11 @@ struct WorkshopConversationView: View {
                 viewportHeight: geometry.visibleRect.height, visibleTop: geometry.visibleRect.minY,
                 visibleBottom: geometry.visibleRect.maxY)
         } action: { previous, geometry in
-            transcriptVisibleTop = CGFloat(geometry.visibleTop)
+            scrollTracker.visibleTop = CGFloat(geometry.visibleTop)
+            updatePlanBoundary()
             let layout = ConversationScrollFollowing.Layout(contentHeight: geometry.contentHeight,
                 viewportHeight: geometry.viewportHeight, visibleBottom: geometry.visibleBottom)
-            let followLatest = scrollFollowing.observe(layout)
+            let followLatest = scrollTracker.following.observe(layout)
             if focusedQuestion != nil {
                 if previous.viewportHeight > layout.viewportHeight { alignQuestionInput() }
             } else if followLatest { alignLatestMessage() }
@@ -443,23 +442,23 @@ struct WorkshopConversationView: View {
             Task { await conversation.store.flushComposerDrafts() }
         }
         .onChange(of: scenePhase) { _, phase in
-            updateReadingLatest(phase == .active && scrollFollowing.followsBottom && transcriptVisible)
+            updateReadingLatest(phase == .active && scrollTracker.following.followsBottom && transcriptVisible)
             if phase != .active { Task { await conversation.store.flushComposerDrafts() } }
         }
         .onChange(of: transcriptVisible) { _, visible in
-            updateReadingLatest(visible && scenePhase == .active && scrollFollowing.followsBottom)
+            updateReadingLatest(visible && scenePhase == .active && scrollTracker.following.followsBottom)
         }
         .onReceive(WorkshopRuntime.shared.visibilityChanges) { _ in
-            updateReadingLatest(scenePhase == .active && transcriptVisible && scrollFollowing.followsBottom)
+            updateReadingLatest(scenePhase == .active && transcriptVisible && scrollTracker.following.followsBottom)
         }
         .onScrollPhaseChange { _, phase, context in
             transcriptIsScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-            if phase == .tracking || phase == .interacting { scrollFollowing.beginInteraction() }
+            if phase == .tracking || phase == .interacting { scrollTracker.following.beginInteraction() }
             else if phase == .idle {
                 let geometry = context.geometry
                 let layout = ConversationScrollFollowing.Layout(contentHeight: geometry.contentSize.height,
                     viewportHeight: geometry.visibleRect.height, visibleBottom: geometry.visibleRect.maxY)
-                scrollFollowing.endInteraction(atBottom: layout.atBottom)
+                scrollTracker.following.endInteraction(atBottom: layout.atBottom)
             }
         }
         .onChange(of: conversation.presentation.revision) { _, _ in
@@ -469,14 +468,14 @@ struct WorkshopConversationView: View {
             if let id {
                 // Sending precedes the asynchronous renderer. Do not scroll the
                 // old lazy layout while the keyboard and operation footer change.
-                scrollFollowing.messageAppended(id)
+                scrollTracker.following.messageAppended(id)
                 followRenderedMessages()
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(HakoStyle.background)
         .background(WorkshopKeyboardDismissal())
-        .background(WorkshopPageCaptureHost(capture: pageCapture).frame(width: 0, height: 0))
+        .background(SheetPageCaptureHost(capture: pageCapture).frame(width: 0, height: 0))
     }
 
     private var collaborationObservationID: String {
@@ -499,7 +498,7 @@ struct WorkshopConversationView: View {
 
     private func followRenderedMessages() {
         let transcript = conversation.presentation
-        if scrollFollowing.presentationUpdated(containsMessage: transcript.containsMessage) { alignLatestMessage() }
+        if scrollTracker.following.presentationUpdated(containsMessage: transcript.containsMessage) { alignLatestMessage() }
     }
 
     private func alignLatestMessage() {
@@ -545,12 +544,18 @@ struct WorkshopConversationView: View {
                 }
                 if let completedTurn {
                     HStack(spacing: 6) {
-                        if let returnSidechat {
-                            Button { returnSidechat(entry.text) } label: { Label("发回主会话", systemImage: "arrow.up.right") }
+                        if conversation.parentThreadId != nil {
+                            Button {
+                                guard !requestingSidechatReturn, conversation.canSendPrompt else { return }
+                                requestingSidechatReturn = true
+                                Task {
+                                    defer { requestingSidechatReturn = false }
+                                    await conversation.sendPrompt("发回")
+                                }
+                            } label: { Label("发回主会话", systemImage: "arrow.up.right") }
                                 .frame(minHeight: 44)
-                        } else if activeSidechatParent != nil {
-                            Button { standaloneSidechatTransfer = .init(text: entry.text) } label: { Label("发回主会话", systemImage: "arrow.up.right") }
-                                .frame(minHeight: 44)
+                                .disabled(requestingSidechatReturn || !conversation.canSendPrompt)
+                                .accessibilityHint("在当前侧聊发送发回指令，由侧聊整理内容并通过工具发送给主会话")
                         } else if conversation.parentThreadId == nil, conversation.threadId != nil {
                             Button {
                                 sidechats.create(quote: entry.text)
@@ -588,8 +593,11 @@ struct WorkshopConversationView: View {
                 expanded: Binding(get: { !collapsedAgentGroups.contains(group.id) },
                     set: { if $0 { collapsedAgentGroups.remove(group.id) } else { collapsedAgentGroups.insert(group.id) } }),
                 expandedRows: $expandedAgentRows, floating: false)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("workshop-transcript-viewport")).minY } action: {
-                    agentTopPositions[group.id] = $0
+                .onGeometryChange(for: Bool.self) { [floatingPanelsHeight] geometry in
+                    geometry.frame(in: .named("workshop-transcript-viewport")).minY <= floatingPanelsHeight
+                } action: { pinned in
+                    if pinned { pinnedAgentIDs.insert(group.id) }
+                    else { pinnedAgentIDs.remove(group.id) }
                 }
             }
         } else if entry.kind == "plan", entry.plan?.isEmpty == false {
@@ -609,16 +617,17 @@ struct WorkshopConversationView: View {
         } else if entry.kind == "notice" {
             Text(entry.text).font(.footnote).foregroundStyle(HakoStyle.muted).textSelection(.enabled)
         } else {
+            let summary = entry.recordSummary
             Button { detail = entry } label: {
                 HStack(spacing: 7) {
                     Image(systemName: entry.recordIcon).font(.caption).frame(width: 16)
-                    Text(entry.recordSummary).lineLimit(1).truncationMode(.middle)
+                    Text(summary).lineLimit(1).truncationMode(.middle)
                         .font(.caption.monospaced()).foregroundStyle(HakoStyle.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").font(.caption2)
                 }.padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("\(entry.recordTitle)：\(entry.recordSummary)，查看详情")
+            }.buttonStyle(.plain).accessibilityLabel("\(entry.recordTitle)：\(summary)，查看详情")
         }
     }
 
@@ -1113,10 +1122,6 @@ private struct WorkshopComposerView: View {
             if !conversation.photos.isEmpty { WorkshopComposerAttachments(conversation: conversation, previewPhoto: $previewPhoto) }
             if loadingPhoto { Text("正在处理图片…").font(.caption).foregroundStyle(HakoStyle.muted) }
             WorkshopSynchronizationHint(conversation: conversation, takeover: takeover)
-            if conversation.canCompose && conversation.awaitingSubmissionCheck && conversation.synchronizationHint == nil {
-                Text(conversation.restoringCache || conversation.synchronizing ? "正在获取最新消息与任务状态，可先输入" : "任务状态待确认，可先输入，确认后可发送")
-                    .font(.caption).foregroundStyle(HakoStyle.muted)
-            }
             if conversation.choice.collaborationMode == .plan {
                 Label("计划模式 · 先讨论方案", systemImage: "list.bullet.clipboard")
                     .font(.caption).foregroundStyle(HakoStyle.muted)
@@ -1149,7 +1154,7 @@ private struct WorkshopComposerView: View {
                             .foregroundStyle(conversation.composerPrediction == nil ? Color(uiColor: .placeholderText) : HakoStyle.muted.opacity(0.6))
                             .padding(.vertical, 11).allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    WorkshopComposerTextEditor(input: input, snapshot: input.snapshot)
+                    WorkshopComposerTextEditor(input: input, snapshot: input.snapshot, replacementRevision: input.replacementRevision)
                         .disabled(!conversation.canCompose)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if conversation.awaitingSubmissionCheck {
@@ -1200,6 +1205,7 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
     // A reference alone is unchanged when text resets. Keep the rendered
     // value in the representable so attachment/layout changes cannot hide it.
     let snapshot: WorkshopComposerText
+    let replacementRevision: Int
     @Environment(\.isEnabled) private var enabled
 
     func makeCoordinator() -> Coordinator { Coordinator(input) }
@@ -1219,17 +1225,21 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        guard snapshot == input.snapshot else { return }
+        guard snapshot.editorID == input.editorID, replacementRevision == input.replacementRevision else { return }
         let coordinator = context.coordinator
+        let reset = coordinator.editorID != snapshot.editorID
+        let replace = reset || coordinator.replacementRevision != replacementRevision || coordinator.input !== input
+        guard replace || view.isEditable != enabled else { return }
         coordinator.applying = true
         view.delegate = nil
         defer { view.delegate = coordinator; coordinator.applying = false }
-        let reset = coordinator.editorID != snapshot.editorID
         coordinator.input = input
         coordinator.editorID = snapshot.editorID
-        if reset || view.text != snapshot.text {
+        coordinator.replacementRevision = replacementRevision
+        if replace {
             view.unmarkText()
-            view.text = snapshot.text
+            view.text = input.text
+            coordinator.measurement = nil
             if reset {
                 view.undoManager?.removeAllActions()
                 view.selectedRange = NSRange(location: 0, length: 0)
@@ -1241,7 +1251,7 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
             HakoLog.record(.codeWorkshop, "输入框已应用发送后重置",
                 detail: "editorId=\(snapshot.editorID); textLength=\(view.text?.utf16.count ?? 0)")
         }
-        view.isEditable = enabled
+        if view.isEditable != enabled { view.isEditable = enabled }
         if !enabled, view.isFirstResponder { view.resignFirstResponder() }
     }
 
@@ -1249,8 +1259,13 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
         guard let width = proposal.width, width > 0 else { return nil }
         let line = uiView.font?.lineHeight ?? 22
         let insets = uiView.textContainerInset.top + uiView.textContainerInset.bottom
+        if let cached = context.coordinator.measurement, cached.size.width == width, cached.font == uiView.font {
+            return cached.size
+        }
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: min(max(ceil(size.height), line + insets), line * 5 + insets))
+        let result = CGSize(width: width, height: min(max(ceil(size.height), line + insets), line * 5 + insets))
+        context.coordinator.measurement = (uiView.font, result)
+        return result
     }
 
     static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) { view.delegate = nil }
@@ -1258,6 +1273,8 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var input: WorkshopComposerInput
         var editorID: UUID
+        var replacementRevision: Int?
+        var measurement: (font: UIFont?, size: CGSize)?
         var applying = false
 
         init(_ input: WorkshopComposerInput) { self.input = input; editorID = input.editorID }
@@ -1286,6 +1303,7 @@ private struct WorkshopComposerTextEditor: UIViewRepresentable {
 
         func textViewDidChange(_ view: UITextView) {
             guard !applying, view.isEditable, view.isFirstResponder else { return }
+            measurement = nil
             input.updateText(view.text ?? "", editorID: editorID)
             view.invalidateIntrinsicContentSize()
         }

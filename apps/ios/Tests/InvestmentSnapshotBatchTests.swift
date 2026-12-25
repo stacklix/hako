@@ -6,6 +6,7 @@ import Foundation
 
     static func main() throws {
         try accountMonthsCommitBeforePortfolioAndResume()
+        try archivedAccountClosesOnceAndResumes()
         try obsoleteRowsAndEmptyLedgersCanBeRemoved()
         try monthBoundaryDailyGainKeepsUnroundedAnchor()
         try previewInputsCommitSeparatelyFromSnapshotBatches()
@@ -19,6 +20,50 @@ import Foundation
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2024-02-12")) == day("2024-02-29"))
         precondition(InvestmentBook.snapshotMonthEnd(containing: day("2026-12-31")) == day("2026-12-31"))
         print("Investment snapshot batches: account isolation, month checkpoints, retry, revision changes and obsolete rows passed")
+    }
+
+    static func archivedAccountClosesOnceAndResumes() throws {
+        let first = day("2026-10-30"), last = day("2026-10-31"), next = day("2026-11-01")
+        let end = day("2026-11-02"), now = day("2026-11-03")
+        let account = InvestmentAccount(name: "已清仓", currency: .usd, type: .securities)
+        var book = InvestmentClosingPriceFixtures.book(accounts: [account])
+        book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true), .init(day: end, price: 6, isDailyClose: true)]
+        try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: account.id)
+        try book.post(.init(day: last, kind: .adjustment, amount: 5), accountID: account.id)
+        try book.post(.init(day: last, kind: .withdrawal, amount: -105), accountID: account.id)
+        let before = book
+        try book.setArchived(true, accountID: account.id, at: last.addingTimeInterval(23 * 3600))
+        precondition(book.snapshotInputChange(comparedTo: before) == nil)
+        let full = try book.makeSelectiveSnapshots(in: first...end, accountDirtyFrom: [:], rebuild: true, now: now) { _, dates in
+            precondition(dates == [first, last])
+        }
+        book.dailySnapshots = full.snapshots
+        precondition(full.snapshots.accountValues?[account.id]?.count == 2)
+        precondition(full.snapshots.values[next]?.gain == 35 && full.snapshots.values[end]?.gain == 30)
+        precondition(full.snapshots.values[end]?.value == 0)
+        precondition(book.firstHistoricalSnapshotGap(through: end, now: now, requireInputs: false) == nil)
+        precondition(book.closingSnapshotAccountIDs(now: now).isEmpty)
+        let state = InvestmentClosingPriceFixtures.state(generation: 1, revision: 1, through: "2026-11-02",
+            tables: try records.encode(book, revision: 1))
+        let restored = try records.decode(state)
+        precondition(restored.snapshotBatchAccountIDs(in: next...end, state: state).isEmpty)
+        let incremental = try restored.makeSelectiveSnapshots(in: now...now, accountDirtyFrom: [:], now: now) { _, _ in
+            preconditionFailure("Archived account should not replay after its final close")
+        }
+        precondition(incremental.calculatedAccounts.isEmpty && incremental.snapshots.values[now]?.gain == 30)
+        precondition(incremental.snapshots.accountValues?[account.id]?[now] == nil)
+        let closing = restored.makeClosingSnapshots(through: now, rebuild: false, now: now)
+        precondition(closing?.values[now]?.gain == 30 && closing?.accountValues?[account.id]?[now] == nil)
+        var damaged = restored
+        damaged.dailySnapshots?.accountValues?[account.id]?.removeValue(forKey: last)
+        precondition(damaged.firstHistoricalSnapshotGap(through: end, now: now, requireInputs: true) == last)
+        var resumed = restored
+        try resumed.setArchived(false, accountID: account.id)
+        precondition(resumed.snapshotBatchStart(state: state, through: end, rebuild: false, now: now) == next)
+        let refill = try resumed.makeSelectiveSnapshots(in: next...end, accountDirtyFrom: [:], now: now)
+        precondition(refill.snapshots.accountValues?[account.id]?.count == 4)
+        precondition(refill.snapshots.values[end]?.gain == 30)
+        print("Archive snapshots: final close, FX, no further account writes, repair and restore passed")
     }
 
     static func selectiveReplayReusesUnchangedAccounts() throws {
@@ -196,7 +241,8 @@ import Foundation
         try book.post(.init(day: first, kind: .deposit, amount: 100), accountID: a.id)
         try book.post(.init(day: day("2026-11-02"), kind: .deposit, amount: 200), accountID: b.id)
         // Historical data of archived accounts still participates in total snapshots.
-        book.accounts[2].events = [.init(day: day("2026-10-31"), kind: .deposit, amount: 30)]
+        book.accounts[2].events = [.init(day: day("2026-10-31"), kind: .deposit, amount: 30),
+                                   .init(day: day("2026-11-01"), kind: .withdrawal, amount: -30)]
         book.fx[.usd] = [.init(day: first, price: 7, isDailyClose: true)]
         book.dailySnapshots = book.makeDailySnapshots(through: end, rebuild: true)
         book.accounts[0].events[0].amount = 150
@@ -254,7 +300,8 @@ import Foundation
         precondition(finished.dailySnapshots?.values.count == 5)
         precondition(finished.dailySnapshots?.accountValues?[a.id]?.count == 5)
         precondition(finished.dailySnapshots?.accountValues?[b.id]?.count == 2)
-        precondition(finished.dailySnapshots?.accountValues?[archived.id]?.count == 4)
+        precondition(finished.dailySnapshots?.accountValues?[archived.id]?.count == 2)
+        precondition(finished.dailySnapshots?.accountValues?[archived.id]?[day("2026-11-01")]?.cash == 0)
         precondition(finished.inspectData(through: day("2026-11-04")).issues.isEmpty)
     }
 

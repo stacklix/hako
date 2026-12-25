@@ -35,6 +35,7 @@ struct AssistantUserMessage: View {
     let text: String
     let images: [Data]
     var retry: (() -> Void)? = nil
+    var formattedText: Text? = nil
     let preview: ([Data], Int) -> Void
     var body: some View {
         HStack {
@@ -60,7 +61,7 @@ struct AssistantUserMessage: View {
                     }
                     .frame(maxWidth: CGFloat(min(images.count, 3) * 84 - 8), alignment: .leading)
                 }
-                if !text.isEmpty { Text(verbatim: text).textSelection(.enabled) }
+                if !text.isEmpty { (formattedText ?? Text(verbatim: text)).textSelection(.enabled) }
             }
             .padding(10)
             .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))

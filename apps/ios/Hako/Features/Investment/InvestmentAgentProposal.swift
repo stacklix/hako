@@ -33,7 +33,7 @@ struct InvestmentAgentProposal: Identifiable, Codable {
         let id: String
         let operation: Operation
         let title: String
-        let fields: [Field]
+        var fields: [Field]
         var accountID: UUID?
         var assetID: UUID?
         var linkedAccountID: UUID?
@@ -47,7 +47,23 @@ struct InvestmentAgentProposal: Identifiable, Codable {
     let snapshotsOnly: Bool
     let changes: [Change]
     let source: Source?
-    var destructive: Bool { actions.contains(where: \.deletesData) }
+    private(set) var expenses: ExpenseAgentPlan?
+    var destructive: Bool { expenses != nil ? changes.contains { $0.operation == .remove } : actions.contains(where: \.deletesData) }
+    var deletesOnly: Bool { expenses != nil ? changes.allSatisfy { $0.operation == .remove } : actions.allSatisfy(\.deletesData) }
+    var restorable: Bool { expenses != nil || source != nil }
+
+    init(base: InvestmentAgentSnapshot, expenses: ExpenseAgentPlan, preview: [Change]) {
+        id = UUID()
+        session = base.session
+        generation = base.generation
+        actions = []
+        book = InvestmentBook()
+        snapshotsOnly = false
+        changes = preview
+        source = nil
+        self.expenses = expenses
+    }
+
     var editable: Bool { !entryEditorIndices.isEmpty }
 
     func restored(for session: UUID) -> Self {
@@ -125,6 +141,8 @@ struct InvestmentAgentProposal: Identifiable, Codable {
     }
 
     func isStale(comparedTo current: InvestmentAgentSnapshot) throws -> Bool {
+        // Expense revisions are independent of investment snapshots and checked atomically on submit.
+        if expenses != nil { return session != current.session }
         guard let source else { return true }
         return try !source.matches(Self.sourceTables(current.book, revision: 0))
     }
@@ -454,7 +472,9 @@ extension InvestmentAgentProposal {
         }
 
         let items: [Item]
+        var expenseSummary: String?
         var summary: String {
+            if let expenseSummary { return expenseSummary }
             let trades = items.filter(\.transaction).count
             let others = items.count - trades
             if trades == 0 { return "\(others) 项操作" }
@@ -463,6 +483,21 @@ extension InvestmentAgentProposal {
     }
 
     var preview: Preview {
+        if let expenses {
+            let items = changes.map { change in
+                Preview.Item(id: change.id, title: change.title, operation: change.operation, transaction: true,
+                             groups: [.init(title: "", fields: change.fields)], sourceIDs: [change.id])
+            }
+            let counts = [Change.Operation.add, .edit, .remove].compactMap { operation -> String? in
+                let count = changes.filter { $0.operation == operation }.count
+                return count == 0 ? nil : "\(operation.rawValue) \(count) 笔"
+            }
+            var summary = "支出 · " + counts.joined(separator: "，")
+            if changes.allSatisfy({ $0.operation == .add }) {
+                summary += " · " + ExpenseEntry.amount(expenses.changes.compactMap(\.entry).reduce(0) { $0 + $1.cents })
+            }
+            return Preview(items: items, expenseSummary: summary)
+        }
         let records = recordPreview.items
         if let maintenance = actions.first, maintenance.kind == .refreshMarket || maintenance.kind == .rebuildSnapshots {
             var fields = Self.sections.compactMap { section -> Change.Field? in
@@ -621,7 +656,12 @@ extension InvestmentAgentProposal {
             }
             var groups: [Preview.Group] = []
             if [.addEvent, .editEvent].contains(action.kind), let assetGroup = record?.groups.first(where: { $0.fields.contains { $0.id == "selected_asset" } }) {
-                groups.append(assetGroup)
+                if setups[index] != nil, let asset = try? action.asset(in: book),
+                   changes.contains(where: { $0.id.hasPrefix("investment_assets:") && $0.assetID == asset.id && $0.operation == .add }) {
+                    groups.append(.init(title: assetGroup.title + " · 将登记标的", fields: assetGroup.fields))
+                } else {
+                    groups.append(assetGroup)
+                }
             } else {
                 for setup in setups[index] ?? [] {
                     let details = actions[setup].form(in: book)

@@ -24,6 +24,12 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is [SidechatMcp.Command])
+        {
+            try { Shutdown(await Task.Run(SidechatMcp.RunAsync)); }
+            catch (Exception) { Shutdown(1); }
+            return;
+        }
         if (e.Args.Length == 3 && e.Args[0] == "--install-session" && e.Args[1] == "--request")
         {
             AgentInstallSession? session = null;

@@ -806,7 +806,8 @@ struct CryptoTrend: View {
         return value.formatted(.number.notation(.compactName).precision(.fractionLength(0...digits(key))))
     }
     private func color(_ index: Int) -> Color {
-        index == 0 ? HakoStyle.adaptive(0x478d80, 0x78b8aa) : HakoStyle.adaptive(0x5b88bf, 0x8aaedb)
+        if keys.count == 1 { return HakoStyle.adaptive(0x478d80, 0x78b8aa) }
+        return index == 0 ? HakoStyle.adaptive(0x1749b5, 0x71b2ff) : HakoStyle.adaptive(0xbd5400, 0xffb454)
     }
     private func dateLabel(_ date: Date) -> String {
         let day = CryptoDay.key(date)

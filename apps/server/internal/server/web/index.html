@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="/consilium/device-files.css">
   <title>Sora · 管理控制台</title><link rel="icon" type="image/svg+xml" href="/consilium/sora-logo.svg"><link rel="stylesheet" href="/consilium/style.css"><script src="/consilium/app.js" defer></script><script src="/consilium/applications.js" defer></script><script src="/consilium/investment.js" defer></script><script src="/consilium/system-data.js" defer></script><link rel="stylesheet" href="/consilium/system-data.css"><script src="/consilium/workshop-connection.js" defer></script><script src="/consilium/marked.js" defer></script><script src="/consilium/workshop-diagrams.js" defer></script><script src="/consilium/workshop-markdown.js" defer></script><script src="/consilium/workshop-prototype.js" defer></script><script src="/consilium/workshop-image-markup.js" defer></script><script src="/consilium/workshop.js" defer></script><script src="/consilium/workshop-commands.js" defer></script><link rel="stylesheet" href="/consilium/workshop.css">
 <script src="/consilium/connection-backup.js" defer></script><link rel="stylesheet" href="/consilium/terminal-xterm.css"><link rel="stylesheet" href="/consilium/terminal.css"><script src="/consilium/terminal-xterm.js" defer></script><script src="/consilium/terminal-fit.js" defer></script><script src="/consilium/terminal-connection.js" defer></script><script src="/consilium/terminal.js" defer></script></head>
 <body>
@@ -10,6 +11,7 @@
   <aside id="main-navigation"><div class="main-nav-heading"><a class="brand" href="/consilium/"><span class="mark"><img class="sora-logo" src="/consilium/sora-logo.svg" alt=""></span> SORA</a><button id="nav-collapse" type="button" aria-label="收起主导航" aria-controls="main-navigation" aria-expanded="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button></div><p class="aside-label">管理控制台</p><nav aria-label="后台页面"><button id="nav-agents" class="nav-group-toggle" type="button" aria-controls="agents-subnav" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8"/></svg><span>接入管理</span><svg class="nav-group-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></button>
     <div id="agents-subnav" class="admin-subnav" role="group" aria-label="接入管理二级菜单" hidden>
       <a id="nav-agents-overview" href="/consilium/agents/overview">设备管理</a>
+      <a id="nav-agents-files" href="/consilium/agents/files">文件管理</a>
       <a id="nav-agents-terminal" href="/consilium/agents/terminal">终端</a>
       <a id="nav-applications" href="/consilium/applications">三方应用</a>
     </div>
@@ -180,11 +182,55 @@
         <section id="terminal-workspace" aria-labelledby="terminal-heading">
           <header class="terminal-header"><div class="terminal-heading-group"><button id="terminal-nav-expand" type="button" aria-label="展开主导航" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button><h2 id="terminal-heading">终端</h2><p id="terminal-device" class="eyebrow"></p></div><div class="terminal-header-actions"><label class="terminal-agent-field">设备<select id="terminal-agent" aria-label="选择终端设备" disabled><option value="">正在读取设备…</option></select></label><span id="terminal-session-count" class="muted"></span><button id="terminal-disconnect-all" type="button" class="danger" disabled>断开全部</button></div></header>
           <div class="terminal-layout">
-            <section class="terminal-sidebar" aria-label="SSH 连接管理"><div class="terminal-sidebar-heading"><strong>已保存连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" class="primary" disabled>＋ 新增连接</button><div class="connection-backup-actions"><button id="terminal-backup-save" type="button" disabled>保存配置到后台</button><button id="terminal-backup-pull" type="button" disabled>从后台拉取</button></div><p id="terminal-backup-status" class="terminal-local-note" role="status" aria-live="polite"></p><p class="terminal-local-note">配置按账号和设备隔离，可使用密码加密备份到后台。拉取按连接 ID 覆盖，本地其他连接保留。127.0.0.1 指向所选 Kage 电脑。</p></section>
-            <section class="terminal-main" aria-label="终端工作区"><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div><div class="terminal-banner"><span id="terminal-status" class="terminal-status" role="status">正在读取设备…</span><button id="terminal-reconnect" type="button" hidden>重新连接</button></div><div id="terminal-stage" class="terminal-stage"><div id="terminal-empty" class="terminal-empty"><strong>连接你的设备</strong><p>选择设备和左侧连接，或添加一个 SSH 目标。<br>通过 Sora 的 Agent 通道连接 Kage。</p></div></div><footer class="terminal-footer"><span>切换页面或设备会保留连接；刷新网页后结束会话。</span><span>Ctrl + C 中断 · Ctrl + Shift + C / V 复制粘贴</span></footer></section>
+            <section class="terminal-sidebar" aria-label="终端连接管理"><button id="terminal-powershell" type="button" class="primary" title="以所选设备上的 Kage 用户身份启动，无需 SSH" hidden disabled>本机 PowerShell</button><div class="terminal-sidebar-heading"><strong>已保存的 SSH 连接</strong><span id="terminal-connection-count" class="muted"></span></div><div id="terminal-connections" class="terminal-connections"></div><button id="terminal-add" type="button" disabled>＋ 新增 SSH 连接</button><div class="connection-backup-actions"><button id="terminal-backup-save" type="button" disabled>保存配置到后台</button><button id="terminal-backup-pull" type="button" disabled>从后台拉取</button></div><p id="terminal-backup-status" class="terminal-local-note" role="status" aria-live="polite"></p><p class="terminal-local-note">配置按账号和设备隔离，可使用密码加密备份到后台。拉取按连接 ID 覆盖，本地其他连接保留。</p></section>
+            <section class="terminal-main" aria-label="终端工作区"><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="终端会话"></div><div class="terminal-banner"><span id="terminal-status" class="terminal-status" role="status">正在读取设备…</span><button id="terminal-reconnect" type="button" hidden>重新连接</button></div><div id="terminal-stage" class="terminal-stage"><div id="terminal-empty" class="terminal-empty"><strong>连接你的设备</strong><p>选择设备，打开本机 PowerShell 或连接 SSH。<br>通过 Sora 的 Agent 通道连接 Kage。</p></div></div><footer class="terminal-footer"><span>切换页面或设备会保留连接；刷新网页后结束会话。</span><span>Ctrl + C 中断 · Ctrl + Shift + C / V 复制粘贴</span></footer></section>
           </div>
         </section>
       </section>
+      <section id="files-page" hidden aria-label="文件管理">
+        <div class="files-bar">
+          <label>设备<select id="files-device"><option>正在获取设备…</option></select></label>
+          <span id="files-state" class="muted" role="status"></span>
+          <div id="files-create">
+            <button id="files-new-folder" type="button">新建文件夹</button>
+            <button id="files-new" type="button" class="primary">＋ 新建文件</button>
+          </div>
+        </div>
+        <div id="files-pending" hidden>上次操作结果待确认，已暂停写入。
+          <button id="files-check" type="button">核对操作结果</button>
+          <button id="files-ack" type="button">已手动核对…</button>
+        </div>
+        <p id="files-error" role="alert" class="form-error" hidden></p>
+        <div id="files-browser">
+          <form id="files-search">
+            <label>当前目录<input id="files-query" type="search" placeholder="按名称搜索" maxlength="200" autocomplete="off"></label>
+            <button type="submit" id="files-find">搜索</button>
+            <button type="button" id="files-clear" hidden>清除</button>
+            <label><input id="files-hidden" type="checkbox">显示隐藏项目</label>
+            <button type="button" id="files-refresh">刷新</button>
+          </form>
+          <div id="files-path" aria-label="目录导航"></div>
+          <div id="files-scroll">
+            <table aria-label="目录内容">
+              <thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+              <tbody id="files-rows"></tbody>
+            </table>
+            <p id="files-empty" class="muted"></p>
+          </div>
+          <div class="files-bar"><span id="files-count" class="muted"></span><button id="files-more" hidden>加载更多</button></div>
+        </div>
+        <div id="files-editor" hidden>
+          <div class="files-bar">
+            <button id="files-back">← 返回目录</button><strong id="files-name"></strong>
+            <button id="files-reload">重新读取</button><button id="files-preview">预览</button>
+            <button id="files-save" class="primary">保存</button>
+          </div>
+          <p id="files-info" class="muted"></p>
+          <label id="files-field">文件内容<textarea id="files-text" spellcheck="false" autocomplete="off" wrap="off"></textarea></label>
+          <div id="files-markdown" hidden></div>
+        </div>
+      </section>
+      <script src="/consilium/device-files.js" defer></script>
       <section id="agents-page" hidden>
         <div class="registry-toolbar" id="agent-filters">
           <div class="registry-tabs" role="group" aria-label="设备状态">
@@ -365,9 +411,12 @@
 <dialog id="terminal-editor" aria-labelledby="terminal-editor-heading">
   <div class="section-heading"><h2 id="terminal-editor-heading">新增连接</h2><button id="terminal-editor-close" type="button" class="quiet" aria-label="关闭连接编辑">✕</button></div>
   <form id="terminal-form">
-    <label>连接名称<input id="terminal-name" required maxlength="80" autocomplete="off" placeholder="例如：本机 PowerShell"></label>
-    <div class="terminal-fields"><label>SSH 主机<input id="terminal-host" required maxlength="253" autocomplete="off" spellcheck="false" placeholder="127.0.0.1"></label><label>端口<input id="terminal-port" type="number" min="1" max="65535" required value="22"></label></div>
+    <label>连接名称<input id="terminal-name" required maxlength="80" autocomplete="off" placeholder="例如：开发环境"></label>
+    <label>连接方式<select id="terminal-kind"><option value="ssh">SSH</option><option value="powershell">本机 PowerShell</option></select></label>
+    <label id="terminal-auth-row">认证方式<select id="terminal-auth"><option value="password">密码</option><option value="privateKey">设备上的 SSH 私钥</option></select></label>
+    <div class="terminal-fields"><label>SSH 主机<input id="terminal-host" required maxlength="253" autocomplete="off" spellcheck="false" placeholder="输入主机名或地址"></label><label>端口<input id="terminal-port" type="number" min="1" max="65535" required value="22"></label></div>
     <div class="terminal-credentials"><label>用户名<input id="terminal-username" required maxlength="256" autocomplete="off" spellcheck="false"></label><label>SSH 密码<input id="terminal-password" type="password" maxlength="4096" autocomplete="new-password" placeholder="不记住时，每次连接输入"></label></div>
+    <div id="terminal-key-fields"><label>设备上的私钥路径<input id="terminal-key-path" maxlength="2048" autocomplete="off"></label><label>私钥口令（可选）<input id="terminal-key-passphrase" type="password" maxlength="4096" autocomplete="new-password"></label></div>
     <div class="terminal-options"><label class="terminal-check"><input id="terminal-remember" type="checkbox">在此浏览器记住 SSH 密码</label><label class="terminal-check"><input id="terminal-default" type="checkbox">设为当前设备的默认连接</label></div>
     <div class="terminal-fingerprint"><span id="terminal-saved-fingerprint"></span><button id="terminal-forget-fingerprint" type="button" class="quiet">清除信任</button></div>
     <p id="terminal-editor-error" class="terminal-form-error" role="alert" hidden></p>

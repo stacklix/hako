@@ -32,12 +32,26 @@ func TestInvestmentExportIncludesCSVAndExecutableSchema(t *testing.T) {
 	if _, err := f.s.persistInvestment(context.Background(), "other-owner", write); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.s.investment.Exec("INSERT INTO investment_expense_state(owner_id,revision) VALUES ('other-owner',0)"); err != nil {
+		t.Fatal(err)
+	}
+	var rev int64
+	for _, mutation := range []expenseMutation{
+		{Revision: &rev, Action: "saveCategory", Label: &expenseLabel{ID: "meal", Name: "用餐", Icon: "meal", Color: "#123ABC"}},
+		{Revision: &rev, Action: "saveTag", Label: &expenseLabel{ID: "tag", Name: "出行", Icon: "tag", Color: "#123ABC"}},
+		{Revision: &rev, Action: "saveEntry", Entry: &expenseEntry{ID: "lunch", Day: "2025-01-01", Clock: "12:00:00", Cents: 1234, CategoryID: "meal", TagIDs: []string{"tag"}, Note: "午餐"}},
+	} {
+		if code, data := consoleApplicationCall(f, "POST", "/api/v1/investment/expenses/2025-01", mutation, f.tokens.AccessToken); code != 200 {
+			t.Fatal(code, string(data))
+		}
+		rev++
+	}
 	status, body := f.call(http.MethodGet, path, nil, f.tokens.AccessToken)
 	if status != 200 {
 		t.Fatalf("export = %d %s", status, body)
 	}
 	archive, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
-	if err != nil || len(archive.File) != len(investmentTables)+2 {
+	if err != nil || len(archive.File) != len(investmentTables)+len(expenseTables)+2 {
 		t.Fatalf("archive: %v", err)
 	}
 	readFile := func(name string) string {
@@ -86,6 +100,15 @@ func TestInvestmentExportIncludesCSVAndExecutableSchema(t *testing.T) {
 	for _, table := range investmentTables {
 		readCSV(table.name)
 	}
+	state := readCSV("investment_expense_state")
+	labels := readCSV("investment_expense_labels")
+	payments := readCSV("investment_expenses")
+	tags := readCSV("investment_expense_tags")
+	if len(state) != 1 || state[0]["owner_id"] != books[0]["owner_id"] || state[0]["revision"] != "3" ||
+		len(labels) != 2 || labels[1]["name"] != "出行" || labels[1]["color"] != "#123ABC" || len(payments) != 1 || payments[0]["note"] != "午餐" || payments[0]["cents"] != "1234" ||
+		len(tags) != 1 || tags[0]["expense"] != "lunch" || tags[0]["tag"] != "tag" || tags[0]["db_created_at"] == "" {
+		t.Fatal("missing or unscoped expense export", state, labels, payments, tags)
+	}
 	fx := readCSV("market_daily_fx")
 	if len(fx) != 1 || fx[0]["rate"] != "7.1" {
 		t.Fatal("shared FX missing from export", fx)
@@ -102,7 +125,7 @@ func TestInvestmentExportIncludesCSVAndExecutableSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	schema, err := dbschema.Inspect(context.Background(), db)
-	if err != nil || schema.Version != investmentSchemaVersion || len(schema.Tables) != len(investmentTables)+2 {
+	if err != nil || schema.Version != investmentSchemaVersion || len(schema.Tables) != len(investmentTables)+len(expenseTables)+2 {
 		t.Fatalf("recreated schema: %+v, %v", schema, err)
 	}
 	var triggers int

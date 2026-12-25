@@ -22,7 +22,7 @@
       const row=document.createElement('div');row.className='terminal-connection';
       const info=document.createElement('div');info.className='terminal-connection-info';
       const name=document.createElement('strong');name.textContent=connection.name;name.title=connection.name;
-      const target=document.createElement('small');target.textContent=`${connection.username}@${connection.host}`;target.title=target.textContent;
+      const target=document.createElement('small');target.textContent=connection.shell?'本机 PowerShell':`${connection.username}@${connection.host}`;target.title=target.textContent;
       info.append(name,target);
       const menu=document.createElement('details');menu.className='terminal-connection-menu';
       const more=document.createElement('summary');more.textContent='⋯';more.setAttribute('aria-label','更多操作 '+connection.name);more.title='更多操作';
@@ -55,7 +55,7 @@
     for(const record of records.values())record.pane.hidden=record.id!==selected;
     get('terminal-empty').hidden=current.length>0;
     const record=records.get(selected);
-    message(record?.message || (agent?'选择左侧连接，开始 SSH 会话。':!loaded?'正在读取设备…':catalog.length?'所选设备不存在，请重新选择。':'还没有设备，请在总览中登记 Agent。'));
+    message(record?.message || (agent?'选择左侧操作，开始终端会话。':!loaded?'正在读取设备…':catalog.length?'所选设备不存在，请重新选择。':'还没有设备，请在总览中登记 Agent。'));
     get('terminal-reconnect').hidden=!record||live(record);
   }
   function stateTitle(record){return {connecting:'连接中',ready:'已连接',trust:'待确认主机',tested:'测试通过',failed:'失败',closed:'已断开'}[record.state];}
@@ -64,18 +64,34 @@
     if(record&&canFocus())record.term.focus();
     requestAnimationFrame(()=>{if(record&&records.has(id)&&selected===id&&visible()&&!editor.open&&!trust.open){record.fit.fit();record.transport?.resize(record.term.cols,record.term.rows);if(canFocus())record.term.focus();}});
   }
+  function renderEditorKind(){
+    const power=get('terminal-kind').value==='powershell', key=get('terminal-auth').value==='privateKey';
+    for(const name of ['host','port','username']){const input=get('terminal-'+name);input.required=!power;input.closest('label').hidden=power;}
+    get('terminal-auth-row').hidden=power;
+    get('terminal-password').closest('label').hidden=power||key;
+    get('terminal-remember').closest('label').hidden=power||key;
+    get('terminal-key-fields').hidden=power||!key;
+    get('terminal-key-path').required=!power&&key;
+    get('terminal-test').hidden=power;
+    get('terminal-saved-fingerprint').parentElement.hidden=power;
+  }
+  get('terminal-kind').addEventListener('change',renderEditorKind);
+  get('terminal-auth').addEventListener('change',renderEditorKind);
   function edit(connection){
     if(!scope)return;
-    editing={...(connection || {id:crypto.randomUUID(),name:'',host:'127.0.0.1',port:22,username:'',authentication:'password',password:'',fingerprint:'',remember:false})};
+    editing={...(connection || {id:crypto.randomUUID(),name:'',host:'',port:22,username:'',authentication:'password',password:'',fingerprint:'',remember:false})};
     get('terminal-editor-heading').textContent=connection?'编辑连接':'新增连接';
-    for(const [id,key] of [['name','name'],['host','host'],['port','port'],['username','username'],['password','password']])get('terminal-'+id).value=editing[key];
+    for(const [id,key] of [['name','name'],['host','host'],['port','port'],['username','username'],['password','password']])get('terminal-'+id).value=editing[key] ?? (key==='port'?22:'');
     get('terminal-remember').checked=editing.remember;get('terminal-default').checked=configuration.defaultID===editing.id||!configuration.connections.length;
     get('terminal-delete').hidden=!connection;get('terminal-editor-error').hidden=true;
-    renderFingerprint();editor.showModal();
+    get('terminal-kind').value=editing.shell || 'ssh'; get('terminal-auth').value=editing.authentication || 'password';
+    get('terminal-key-path').value=editing.privateKeyPath || ''; get('terminal-key-passphrase').value=editing.privateKeyPassphrase || '';
+    renderEditorKind();renderFingerprint();editor.showModal();
   }
   function renderFingerprint(){get('terminal-saved-fingerprint').textContent=editing.fingerprint?'已信任：'+editing.fingerprint:'尚未信任主机指纹';get('terminal-forget-fingerprint').hidden=!editing.fingerprint;}
   function formConnection(){
-    const value=local.normalize({...editing,name:get('terminal-name').value,host:get('terminal-host').value,port:get('terminal-port').value,username:get('terminal-username').value,
+    if(get('terminal-kind').value==='powershell')return local.normalize({id:editing.id,name:get('terminal-name').value,shell:'powershell'});
+    const value=local.normalize({...editing,shell:null,authentication:get('terminal-auth').value,privateKeyPath:get('terminal-key-path').value,privateKeyPassphrase:get('terminal-key-passphrase').value,name:get('terminal-name').value,host:get('terminal-host').value,port:get('terminal-port').value,username:get('terminal-username').value,
       password:get('terminal-password').value,remember:get('terminal-remember').checked});
     if(value.host!==editing.host||value.port!==editing.port)value.fingerprint='';
     return value;
@@ -84,16 +100,19 @@
     try{
       if(!get('terminal-form').reportValidity())return;
       const connection=formConnection();
-      if(intent!=='save'&&!connection.password)throw new Error('请输入本次连接的 SSH 密码。');
+      if(intent!=='save'&&!connection.shell&&connection.authentication==='password'&&!connection.password)throw new Error('请输入本次连接的 SSH 密码。');
       local.save(scope,connection,get('terminal-default').checked);reload();editor.close();
       if(intent!=='save')start(connection,intent==='test');
       else message('连接已保存在当前浏览器。');
     }catch(error){get('terminal-editor-error').textContent=error.message;get('terminal-editor-error').hidden=false;}
   }
   function connectSaved(connection){
-    if(!connection.password){edit(connection);get('terminal-password').focus();return;}
+    if(!connection.shell&&connection.authentication==='password'&&!connection.password){edit(connection);get('terminal-password').focus();return;}
     start(connection,false);
   }
+  get('terminal-powershell').addEventListener('click',()=>{
+    try {start({shell:'powershell',name:'本机 PowerShell'},false);} catch(error){report(error);}
+  });
   function start(connection,probe){
     if(!agent?.online)throw new Error('设备当前离线，请刷新设备状态后重试。');
     if([...records.values()].filter(r=>r.agentID===agent.id&&live(r)).length>=8)throw new Error('当前设备最多同时打开 8 个终端会话。');
@@ -117,7 +136,7 @@
   }
   function send(record,bytes){try{record.transport?.send(bytes);}catch(error){record.message=error.message;if(record.id===selected)renderTabs();}}
   function connect(record){
-    record.transport?.close();record.pendingOutput=0;record.state='connecting';record.message='正在连接 SSH…';record.offered=null;record.term.options.disableStdin=true;renderTabs();
+    record.transport?.close();record.pendingOutput=0;record.state='connecting';record.message=record.connection.shell?'正在启动本机 PowerShell…':'正在连接 SSH…';record.offered=null;record.term.options.disableStdin=true;renderTabs();
     let transport;
     try {
       transport=new local.Session({agentID:record.agentID,csrf,connection:record.connection,columns:Math.max(2,record.term.cols),rows:Math.max(2,record.term.rows),probe:record.probe,
@@ -166,7 +185,7 @@
   get('terminal-form').addEventListener('submit',event=>{event.preventDefault();saveForm(event.submitter?.value || 'save');});
   get('terminal-test').addEventListener('click',()=>saveForm('test'));
   get('terminal-editor-close').addEventListener('click',()=>editor.close());
-  editor.addEventListener('close',()=>{get('terminal-password').value='';editing=null;});
+  editor.addEventListener('close',()=>{get('terminal-password').value='';get('terminal-key-passphrase').value='';editing=null;});
   get('terminal-delete').addEventListener('click',async()=>{const id=editing?.id,owner=scope;if(!id||!await window.hakoDialogs.confirm('删除此连接？已经打开的会话会保留。',{title:'删除 SSH 连接',confirmLabel:'删除',danger:true}))return;if(scope?.account!==owner.account||scope?.agentID!==owner.agentID||editing?.id!==id)return;try{local.remove(owner,id);reload();editor.close();}catch(error){get('terminal-editor-error').textContent=error.message;get('terminal-editor-error').hidden=false;}});
   get('terminal-forget-fingerprint').addEventListener('click',async()=>{const target=editing;if(await window.hakoDialogs.confirm('清除已信任指纹？下次连接需要重新确认主机身份。',{title:'清除主机信任',confirmLabel:'清除信任',danger:true})&&editing===target){editing.fingerprint='';renderFingerprint();}});
   get('terminal-resume').addEventListener('click',()=>window.hakoNavigation.navigate(terminalPath(agent?.id)));
@@ -203,6 +222,8 @@
     if(!agent){const option=document.createElement('option');option.value='';option.textContent=!loaded?'正在读取设备…':catalog.length?'请选择设备':'没有设备';picker.append(option);}
     for(const value of catalog){const option=document.createElement('option');option.value=value.id;option.textContent=value.name+' · '+(value.online?'在线':'离线');picker.append(option);}
     picker.value=agent?.id||'';get('terminal-add').disabled=!agent;
+    get('terminal-powershell').hidden=agent?.modules?.localPowerShell?.version!==1;
+    get('terminal-powershell').disabled=!agent?.online;
     for(const id of ['terminal-backup-save','terminal-backup-pull'])get(id).disabled=!agent||backupBusy;
     if(records.get(selected)?.agentID!==agent?.id)selected=[...records.values()].filter(r=>r.agentID===agent?.id).at(-1)?.id||null;
     if(!scope){get('terminal-connections').replaceChildren();get('terminal-connection-count').textContent='0';}

@@ -46,7 +46,7 @@ func (s *Server) adminTerminal(w http.ResponseWriter, r *http.Request) {
 		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid_csrf"), time.Now().Add(time.Second))
 		return
 	}
-	s.streamSSH(r.Context(), r.PathValue("id"), ws, valid, func() {
+	s.streamSSH(r.Context(), r.PathValue("id"), ws, true, valid, func() {
 		// Only actual client input extends idle lifetime, never terminal output
 		// or transport pings. Revalidation continues throughout the connection.
 		s.adminMu.Lock()

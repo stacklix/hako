@@ -439,7 +439,7 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
             job.FinishedAt = completedAt * 1000;
         job.Message = state == "failed" ? CodexJson.Clip(CodexJson.Text(CodexJson.Field(turn, "error"), "message"), 1000) : null;
         var reply = CodexJson.Items(CodexJson.Field(turn, "items")).LastOrDefault(value => CodexJson.Text(value, "type") == "agentMessage");
-        job.ReplySummary = NotificationText(CodexJson.Text(reply, "text"), 240);
+        job.ReplySummary = NotificationText(CodexJson.Text(reply, "text"), 240, preserveLineBreaks: true);
         return true;
     }
 
@@ -466,6 +466,15 @@ internal sealed partial class CodeWorkshop : IAsyncDisposable
                     : CodexJson.Text(item, "status") == "failed" ? "图片生成失败。" : "正在生成图片…";
                 break;
             case "agentMessage": role = "assistant"; text = CodexJson.Text(item, "text"); break;
+            case "mcpToolCall" when SidechatMcp.IsSendItem(item):
+            case "dynamicToolCall" when CodexJson.Text(item, "tool") == SidechatMcp.Tool:
+                var status = CodexJson.Text(item, "status");
+                if (status == "inProgress") return new("notice", id, "正在发回主会话…");
+                var content = type == "mcpToolCall" ? CodexJson.Field(CodexJson.Field(item, "result"), "content") : CodexJson.Field(item, "contentItems");
+                var receipt = CodexJson.Items(content).FirstOrDefault(value => CodexJson.Text(value, "type") is "inputText" or "text");
+                var detail = CodexJson.Text(receipt, "text");
+                return new("notice", id, detail.Length > 0 ? CodexJson.Clip(detail, 400) :
+                    "未能读取发送回执，请核对主会话。");
             case "commandExecution": text = CodexJson.Text(item, "command") + "\n" + CodexJson.Text(item, "aggregatedOutput"); break;
             case "fileChange":
                 text = string.Join("\n\n", CodexJson.Items(CodexJson.Field(item, "changes")).Select(change =>
