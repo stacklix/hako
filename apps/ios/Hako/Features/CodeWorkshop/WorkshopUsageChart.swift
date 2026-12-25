@@ -2,19 +2,21 @@ import SwiftUI
 import Charts
 
 struct WorkshopUsageChart: View {
-    let usage: WorkshopUsageSnapshot
+    let usage: WorkshopUsageReport
     @State private var selectedDate: String?
     private let ticks = [0.0, 0.25, 0.5, 0.75, 1.0]
-    private var callsMaximum: Double { axisMaximum(for: usage.days.map(\.requestCount).max() ?? 0) }
-    private var tokensMaximum: Double { axisMaximum(for: usage.days.map(\.totalTokens).max() ?? 0) }
-    private var displayedDay: WorkshopUsageDay? { usage.days.first { $0.date == selectedDate } ?? usage.days.last }
+    private var callsMaximum: Double { axisMaximum(for: usage.days.compactMap(\.requests).max() ?? 0) }
+    private var tokensMaximum: Double { axisMaximum(for: usage.days.compactMap(\.tokens).max() ?? 0) }
+    private var displayedDay: WorkshopUsageReport.Day? { usage.days.first { $0.date == selectedDate } ?? usage.days.last }
+
+    private var hasRequests: Bool { usage.days.contains { $0.requests != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                legend("请求次数 · 左轴", color: .blue)
+                if hasRequests { legend("本机发送 · 左轴", color: .blue) }
                 Spacer()
-                legend("Token · 右轴", color: .orange)
+                legend(usage.usesAccountTokens ? "账号 Token · 右轴" : "本机 Token · 右轴", color: .orange)
             }
             Chart {
                 if let selectedDate, let day = usage.days.first(where: { $0.date == selectedDate }) {
@@ -24,10 +26,10 @@ struct WorkshopUsageChart: View {
                                     overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(day.date).foregroundStyle(.secondary)
-                                if usage.countsUserMessages {
-                                    Text("\(day.requestCount.formatted()) 次请求").foregroundStyle(.blue)
+                                if let requests = day.requests {
+                                    Text("\(requests.formatted()) 次发送").foregroundStyle(.blue)
                                 }
-                                Text("\(day.totalTokens.formatted()) token").foregroundStyle(.orange)
+                                Text(tokenLabel(day)).foregroundStyle(.orange)
                             }
                             .font(.caption).monospacedDigit()
                             .padding(8)
@@ -40,20 +42,22 @@ struct WorkshopUsageChart: View {
                         .zIndex(1)
                 }
                 ForEach(usage.days) { day in
-                    if usage.countsUserMessages {
-                        BarMark(x: .value("日期", day.date), y: .value("比例", Double(day.requestCount) / callsMaximum), width: .ratio(0.75))
-                            .position(by: .value("指标", "请求次数"))
+                    if let requests = day.requests {
+                        BarMark(x: .value("日期", day.date), y: .value("比例", Double(requests) / callsMaximum), width: .ratio(0.75))
+                            .position(by: .value("指标", "本机发送次数"))
                             .foregroundStyle(.blue)
                             .opacity(selectedDate == nil || selectedDate == day.date ? 1 : 0.4)
-                            .accessibilityLabel("\(day.date) 请求次数")
-                            .accessibilityValue("\(day.requestCount.formatted()) 次")
+                            .accessibilityLabel("\(day.date) 本机发送次数")
+                            .accessibilityValue("\(requests.formatted()) 次")
                     }
-                    BarMark(x: .value("日期", day.date), y: .value("比例", Double(day.totalTokens) / tokensMaximum), width: .ratio(0.75))
-                        .position(by: .value("指标", "Token"))
-                        .foregroundStyle(.orange)
-                        .opacity(selectedDate == nil || selectedDate == day.date ? 1 : 0.4)
-                        .accessibilityLabel("\(day.date) Token 用量")
-                        .accessibilityValue("\(day.totalTokens.formatted()) token")
+                    if let tokens = day.tokens {
+                        BarMark(x: .value("日期", day.date), y: .value("比例", Double(tokens) / tokensMaximum), width: .ratio(0.75))
+                            .position(by: .value("指标", "Token"))
+                            .foregroundStyle(.orange)
+                            .opacity(selectedDate == nil || selectedDate == day.date ? 1 : 0.4)
+                            .accessibilityLabel("\(day.date) Token 用量")
+                            .accessibilityValue("\(tokens.formatted()) token")
+                    }
                 }
             }
             .chartYScale(domain: 0...1)
@@ -63,7 +67,7 @@ struct WorkshopUsageChart: View {
                 AxisMarks(position: .leading, values: ticks) { value in
                     AxisGridLine()
                     AxisValueLabel {
-                        if let fraction = value.as(Double.self), usage.countsUserMessages {
+                        if let fraction = value.as(Double.self), hasRequests {
                             Text(compact(fraction * callsMaximum)).foregroundStyle(.blue)
                         }
                     }
@@ -104,12 +108,12 @@ struct WorkshopUsageChart: View {
                     Text(day.date).foregroundStyle(.secondary)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) {
-                            Text(usage.countsUserMessages ? "\(day.requestCount.formatted()) 次请求" : "请求次数未知").foregroundStyle(.blue)
-                            Text("\(day.totalTokens.formatted()) token").foregroundStyle(.orange)
+                            Text(day.requests.map { "\($0.formatted()) 次发送" } ?? "无本机发送数据").foregroundStyle(.blue)
+                            Text(tokenLabel(day)).foregroundStyle(.orange)
                         }
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(usage.countsUserMessages ? "\(day.requestCount.formatted()) 次请求" : "请求次数未知").foregroundStyle(.blue)
-                            Text("\(day.totalTokens.formatted()) token").foregroundStyle(.orange)
+                            Text(day.requests.map { "\($0.formatted()) 次发送" } ?? "无本机发送数据").foregroundStyle(.blue)
+                            Text(tokenLabel(day)).foregroundStyle(.orange)
                         }
                     }
                 }.font(.caption).monospacedDigit().accessibilityElement(children: .combine)
@@ -121,6 +125,9 @@ struct WorkshopUsageChart: View {
         .onChange(of: usage.days.map(\.date)) { _, dates in
             if let selectedDate, !dates.contains(selectedDate) { self.selectedDate = nil }
         }
+    }
+    private func tokenLabel(_ day: WorkshopUsageReport.Day) -> String {
+        day.tokens.map { "\($0.formatted()) Token" } ?? "未提供 Token 数据"
     }
     private func legend(_ title: String, color: Color) -> some View {
         HStack(spacing: 5) {

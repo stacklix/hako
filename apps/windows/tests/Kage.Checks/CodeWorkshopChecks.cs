@@ -1201,6 +1201,8 @@ internal static class CodeWorkshopChecks
             }
             object result = method switch
             {
+                "account/usage/read" => new { accountId = "private-account", summary = new { lifetimeTokens = 1234 },
+                    dailyUsageBuckets = new[] { new { startDate = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), tokens = 42 } } },
                 "account/rateLimits/read" => new { accountId = "private-account", rateLimitsByLimitId = new { codex = new {
                     primary = new { usedPercent = 25.5, windowDurationMins = 300, resetsAt = 1800000000 },
                     secondary = new { usedPercent = 60, windowDurationMins = 10080, resetsAt = 1800600000 },

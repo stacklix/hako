@@ -51,9 +51,15 @@ struct WorkshopQuotaCacheEntry: Codable, Sendable {
     let value: WorkshopQuotaSnapshot
     let cachedAt: Date
 
+    var expiresAt: Date { cachedAt.addingTimeInterval(3600) }
+    var refreshAt: Date {
+        guard let reset = value.weeklyWindow?.resetDate, reset > cachedAt else { return expiresAt }
+        return min(expiresAt, reset.addingTimeInterval(1))
+    }
+
     func snapshot(at now: Date) -> WorkshopQuotaSnapshot? {
         let age=now.timeIntervalSince(cachedAt)
-        return age >= 0 && age < 3600 ? value : nil
+        return age >= 0 && now < expiresAt ? value : nil
     }
 }
 
@@ -162,7 +168,7 @@ struct WorkshopUsageSnapshot: Decodable, Sendable {
         days.count == 7 && Set(days.map(\.date)).count == 7 && days.allSatisfy(\.isValid)
             && days.map(\.date) == days.map(\.date).sorted() && totalTokens != nil && totalRequests != nil
     }
-    private static func sum(_ values: [Int64]) -> Int64? {
+    fileprivate static func sum(_ values: [Int64]) -> Int64? {
         var total: Int64 = 0
         for value in values {
             let next = total.addingReportingOverflow(value)
@@ -190,5 +196,59 @@ struct WorkshopUsageDay: Decodable, Identifiable, Sendable {
             && reasoningOutputTokens >= 0 && totalTokens >= 0
             && (!breakdownAvailable || (cachedInputTokens <= inputTokens && reasoningOutputTokens <= outputTokens
                 && inputTokens <= Int64.max - outputTokens && totalTokens == inputTokens + outputTokens))
+    }
+}
+
+struct WorkshopAccountTokens: Decodable, Sendable {
+    struct Day: Decodable, Sendable {
+        let date: String
+        let tokens: Int64?
+    }
+    let days: [Day]
+
+    var isValid: Bool {
+        let dates = days.map(\.date)
+        let counts = days.compactMap(\.tokens)
+        return dates.count == 7 && Set(dates).count == 7 && dates == dates.sorted()
+            && dates.allSatisfy { $0.range(of: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z"#, options: .regularExpression) != nil }
+            && !counts.isEmpty && counts.allSatisfy { $0 >= 0 } && WorkshopUsageSnapshot.sum(counts) != nil
+    }
+}
+
+struct WorkshopUsageReport: Sendable {
+    struct Day: Identifiable, Sendable {
+        let date: String
+        let tokens: Int64?
+        let requests: Int64?
+        var id: String { date }
+        var shortDate: String { String(date.suffix(5)).replacingOccurrences(of: "-", with: ".") }
+    }
+
+    let days: [Day]
+    let usesAccountTokens: Bool
+    let local: WorkshopUsageSnapshot?
+    var totalTokens: Int64? { total(\.tokens) }
+    var totalRequests: Int64? { total(\.requests) }
+    private func total(_ key: KeyPath<Day, Int64?>) -> Int64? {
+        let counts = days.compactMap { $0[keyPath: key] }
+        return counts.count == 7 ? WorkshopUsageSnapshot.sum(counts) : nil
+    }
+
+    init?(account: WorkshopAccountTokens?, local: WorkshopUsageSnapshot?) {
+        let computer = local?.isValid == true ? local : nil
+        self.local = computer
+        let messages = computer?.countsUserMessages == true ? computer?.days : nil
+        if let account, account.isValid {
+            usesAccountTokens = true
+            // Do not fill gaps in account totals with data from one device.
+            days = account.days.map { row in
+                Day(date: row.date, tokens: row.tokens,
+                    requests: messages?.first { $0.date == row.date }?.requestCount)
+            }
+        } else if let computer {
+            usesAccountTokens = false
+            days = computer.days.map { Day(date: $0.date, tokens: $0.totalTokens,
+                                          requests: computer.countsUserMessages ? $0.requestCount : nil) }
+        } else { return nil }
     }
 }

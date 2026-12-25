@@ -107,6 +107,7 @@ internal sealed class WorkshopDispatcher : IAsyncDisposable, IWorkshopDispatcher
             "worktrees.list" => workshop.WorktreesAsync, "worktrees.create" => workshop.CreateWorktreeAsync,
             "worktrees.delete" => workshop.DeleteWorktreeAsync,
             "account.limits.read" => workshop.QuotaAsync,
+            "account.tokens.read" => workshop.AccountTokensAsync,
             "history.read" => workshop.HistoryAsync, "operation.read" => workshop.OperationAsync,
             "thread.access.read" => workshop.ThreadAccessAsync,
             "thread.takeover.preview" => workshop.TakeoverPreviewAsync,

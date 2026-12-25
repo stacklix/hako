@@ -33,6 +33,14 @@ internal static class WorkshopQuotaChecks
                 throw new Exception("Read-only Codex quota RPC failed or exposed account identity.");
             try { await service.QuotaAsync(JsonSerializer.SerializeToElement(new { unexpected=true }),default); throw new Exception("Unknown quota parameter accepted."); }
             catch (WorkshopException error) when (error.Code == "invalid_params") { }
+            var usage=JsonSerializer.SerializeToElement(await service.AccountTokensAsync(empty,default),WorkshopProtocol.Json);
+            var days=usage.GetProperty("days");
+            if (days.GetArrayLength()!=7 || days[6].GetProperty("tokens").GetInt64()!=42 ||
+                days[0].GetProperty("tokens").ValueKind!=JsonValueKind.Null ||
+                usage.GetRawText().Contains("private-account") || usage.GetRawText().Contains("lifetimeTokens"))
+                throw new Exception("Account usage RPC leaked data or misreported missing days.");
+            try { await service.AccountTokensAsync(JsonSerializer.SerializeToElement(new { unexpected=true }),default); throw new Exception("Unknown usage parameter accepted."); }
+            catch (WorkshopException error) when (error.Code == "invalid_params") { }
         }
         finally { Directory.Delete(directory,true); }
         Console.WriteLine("PASS: Codex quota stdio RPC, snapshot timestamp, privacy and strict query parameters.");
@@ -41,6 +49,19 @@ internal static class WorkshopQuotaChecks
     internal static void Run()
     {
         static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
+        var today = new DateOnly(2026, 1, 2);
+        var days = CodeWorkshop.AccountDays(Json("""
+            {"dailyUsageBuckets":[{"startDate":"2026-01-02","tokens":0},{"startDate":"2025-12-27","tokens":4000000000},
+              {"startDate":"2026-01-01","tokens":null},{"startDate":"2026-01-03","tokens":111},{"startDate":"2025-12-26","tokens":999}]}
+            """), today);
+        if (days.Length != 7 || days[0].Date != "2025-12-27" || days[0].Tokens != 4000000000 ||
+            days[5].Tokens != null || days[6].Tokens != 0) throw new Exception("Incorrect account token dates or values.");
+        foreach (var rows in new[] { "null", "[]", """[{"startDate":"2026-01-01","tokens":-1}]""",
+            """[{"startDate":"2026-01-01","tokens":2},{"startDate":"2026-01-01","tokens":2}]""" })
+        {
+            try { CodeWorkshop.AccountDays(Json("{\"dailyUsageBuckets\":" + rows + "}"), today); throw new Exception("Invalid account usage accepted."); }
+            catch (WorkshopException error) when (error.Code is "usage_unavailable" or "invalid_usage") { }
+        }
         var buckets = CodeWorkshop.QuotaBuckets(Json("""
             {"accountId":"private-account","rateLimitsByLimitId":{
               "other":{"limitName":"Other","normalModelSlug":"other-model","primary":{"usedPercent":120,"windowDurationMins":null,"resetsAt":null}},

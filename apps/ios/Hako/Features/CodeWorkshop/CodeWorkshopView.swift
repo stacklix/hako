@@ -82,7 +82,7 @@ struct CodeWorkshopView: View {
     }
 
     private var quotaRefreshID: String {
-        store.scope + "|" + store.selectedAgentID + "|\(quotaVisit)|\(quotaPageVisible && store.authenticated && conversation == nil && !creating && !settingsPresented)"
+        store.scope + "|" + store.selectedAgentID + "|\(quotaVisit)|\(quotaPageVisible && store.authenticated && store.selectedAgent?.supported == true && conversation == nil && !creating && !settingsPresented)"
     }
 
     var body: some View {

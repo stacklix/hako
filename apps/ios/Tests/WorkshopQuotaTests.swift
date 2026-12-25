@@ -112,6 +112,12 @@ import Foundation
         precondition(WorkshopQuotaWindow(usedPercent: 0, windowDurationMins: 10080, resetsAt: .infinity).resetDate == nil)
         precondition(WorkshopQuotaSnapshot(buckets: [.init(id: "codex", name: "", model: "", primary: window, secondary: nil)], checkedAt: 0).weeklyWindow == nil,
             "A five-hour quota must not be drawn as a weekly countdown")
+        let resetsSoon = WorkshopQuotaWindow(usedPercent: 60, windowDurationMins: 10080,
+                                              resetsAt: now.timeIntervalSince1970 + 10)
+        let upcoming = WorkshopQuotaSnapshot(buckets: [.init(id: "codex", name: "", model: "", primary: resetsSoon, secondary: nil)], checkedAt: 0)
+        precondition(WorkshopQuotaCacheEntry(value: upcoming, cachedAt: now).refreshAt == now.addingTimeInterval(11))
+        let elapsed = WorkshopQuotaCacheEntry(value: upcoming, cachedAt: now.addingTimeInterval(20))
+        precondition(elapsed.refreshAt == elapsed.expiresAt, "A past reset must not create an immediate refresh loop")
         let anotherWeek = WorkshopQuotaWindow(usedPercent: 5, windowDurationMins: 10080, resetsAt: week.resetsAt)
         let multiple = WorkshopQuotaSnapshot(buckets: [.init(id: "model", name: "", model: "other", primary: anotherWeek, secondary: nil)] + weekly.buckets, checkedAt: 0)
         precondition(multiple.weeklyWindow?.usedPercent == 68, "The Codex account window takes priority over a model-specific bucket")
@@ -128,6 +134,28 @@ import Foundation
         precondition(statistics.isValid && statistics.totalTokens == 700 && statistics.totalRequests == 14,
             "Cache input and reasoning output must not be counted twice")
         precondition(statistics.countsUserMessages && statistics.days.last?.shortDate == "11.26")
+        func account(_ counts: [Int64?]) -> WorkshopAccountTokens {
+            WorkshopAccountTokens(days: zip(statistics.days, counts).map { .init(date: $0.0.date, tokens: $0.1) })
+        }
+        let official = account([0, 1, 2, 3, 4, 5, 4_000_000_000])
+        let report = WorkshopUsageReport(account: official, local: statistics)!
+        precondition(report.usesAccountTokens && report.totalTokens == 4_000_000_015 && report.totalRequests == 14)
+        precondition(report.days.first?.tokens == 0 && report.days.last?.requests == 2)
+        let partial = WorkshopUsageReport(account: account([0, nil, 2, 3, 4, 5, 6]), local: statistics)!
+        precondition(partial.days[1].tokens == nil && partial.totalTokens == nil && partial.totalRequests == 14)
+        let independent = WorkshopUsageReport(account: official, local: nil)!
+        precondition(independent.totalTokens == report.totalTokens && independent.totalRequests == nil)
+        let localOnly = WorkshopUsageReport(account: nil, local: statistics)!
+        precondition(!localOnly.usesAccountTokens && localOnly.totalTokens == 700)
+        precondition(!account([Int64.max, 1, 0, 0, 0, 0, 0]).isValid)
+        precondition(!account([0, -1, 0, 0, 0, 0, 0]).isValid)
+        precondition(!account(Array(repeating: nil, count: 7)).isValid)
+        let repeated = WorkshopAccountTokens(days: Array(repeating: official.days[0], count: 7))
+        precondition(!repeated.isValid)
+        var shifted = days
+        shifted[0]["date"] = "2026-11-19"
+        let aligned = WorkshopUsageReport(account: official, local: try usage(shifted))!
+        precondition(aligned.days.first?.requests == nil && aligned.totalRequests == nil && aligned.days.last?.requests == 2)
         let duplicateDays = try usage(days + [days[0]])
         precondition(!duplicateDays.isValid, "Duplicate days must not inflate totals")
         var invalidDays = days

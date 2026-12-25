@@ -90,6 +90,11 @@ enum WorkshopConnectionState: Equatable {
 }
 
 enum WorkshopReadIssue {
+    static func needsNewConnection(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return code == .timedOut || code == .networkConnectionLost
+    }
+
     static func isCancellation(_ error: Error) -> Bool {
         if error is CancellationError { return true }
         let underlying = error as NSError
