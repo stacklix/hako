@@ -27,7 +27,9 @@ actor WorkshopSocketDecoder {
 @MainActor enum WorkshopLocalSocket {
     static func paired(_ id: String) -> Bool { false }
     static func pair(_ profile: WorkshopConnectionProfile, local: Bool, code: String) async throws -> String { fatalError() }
-    static func post(_ data: Data, profile: WorkshopConnectionProfile, local: Bool) async throws -> Data { fatalError() }
+    @MainActor final class Calls {
+        func post(_ data: Data, profile: WorkshopConnectionProfile, local: Bool) async throws -> Data { fatalError() }
+    }
 }
 @MainActor final class WorkshopStore: ObservableObject {
     var connectionProfiles: [WorkshopConnectionProfile] = []
