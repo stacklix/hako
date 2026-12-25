@@ -66,7 +66,8 @@ import CryptoKit
         precondition(GlobalProxyStore.shared.foregroundRefreshes == 2, "Foreground actions must register once and run on every activation")
         let cloud = HakoCloudSettings()
         HakoApplications.registerBackupScopes(in: cloud)
-        precondition(cloud.scopes == ["workshop", "qinglong", "investment"])
+        let expectedScopes = WorkshopBackup.scopes + InvestmentBackup.scopes + FinanceDataBackup.scopes
+        precondition(cloud.scopes == expectedScopes, "Unexpected backup registration order: \(cloud.scopes)")
         _ = HakoApplications.webhookSettings()
         let definitions = try HakoTokenMetadata.load(declarations: HakoApplications.credentialDeclarations)
         try verifyExistingRecords(definitions)
